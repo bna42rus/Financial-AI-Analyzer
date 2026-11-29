@@ -21,25 +21,28 @@ import {normalizeSourceIntent,sourcePeriodEdit} from './source-intent.ts';
 import {assistantAmountLiteral} from '../assistant-money.ts';
 import {calculateFinancial,parseCalculatorInput,calculatorRublesMinor} from '../calculators.ts';
 import type {LoanInput,CalculatorResult} from '../calculators.ts';
+import {calculatorDraft,requiredCalculatorFields} from './calculation.ts';
+import type {CalculationDraft,GeneralCalculatorInput,GeneralCalculatorResult} from './calculation.ts';
 
 type LoanResult=Extract<CalculatorResult,{kind:'loan'}>;
 type LoanDraft=Partial<Omit<LoanInput,'kind'>>;
 type Draft={kind:'read';metric:Query['metric']|null;grouping:Query['grouping'];comparison:Query['comparison'];filter:OperationsFilter;options:NonNullable<Query['options']>;global:GlobalSnapshot}
-  |{kind:'loan';input:LoanDraft;unresolvedFields?:string[]};
+  |{kind:'loan';input:LoanDraft;unresolvedFields?:string[]}|CalculationDraft;
 type Base={handle:string;requestId:string;dataRevision:string};
 export type ReadTask=Base&{kind:'read';node:TaskNode;result:WidgetResult};
 export type LoanTask=Base&{kind:'loan';input:LoanDraft;results:LoanResult[];unresolvedFields?:string[];comparison?:Extract<Outcome,{kind:'loan_comparison'}>};
-export type StoredTask=ReadTask|LoanTask;
+export type CalculationTask=Base&CalculationDraft&{result:GeneralCalculatorResult};
+export type StoredTask=ReadTask|LoanTask|CalculationTask;
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null};
 export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog};
 type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null};
 type Work=
   {kind:'read';node:TaskNode}|
-  {kind:'loan';input:LoanDraft;inputs:LoanInput[]}|
+  {kind:'loan';input:LoanDraft;inputs:LoanInput[]}|{kind:'calculation';input:GeneralCalculatorInput}|
   {kind:'loan_comparison';inputs:LoanInput[];criterion:'interest'|'total_paid'|'payment';objective:'min'|'max'};
 export type Prepared=Header&Work;
-export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|
+export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
   {kind:'loan_comparison';results:LoanResult[];valuesMinor:string[];deltasFromFirstMinor:string[];winnerIndexes:number[]};
 export type Preparation={status:'ready';state:State;task:Prepared}|
   {status:'waiting';state:State;code:string;missing:string[]}|
@@ -160,6 +163,16 @@ function prepareLoan(state:State,env:Environment,intent:Extract<Intent,{action:'
  try{inputs=loanInputs(input);}catch{return wait(state,env,{kind:'loan',input},parent,'TASK_LOAN_CONDITION_CONFLICT',['loan_conditions']);}
  return start(state,env,{kind:'loan',input,inputs},intent.presentation,parent);
 }
+function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{action:'calculate'}>,previous:StoredTask|null):Preparation{
+ const pending=intent.binding.mode==='answer'?state.pending?.draft:null;
+ if(pending&&pending.kind!=='calculation'||previous&&previous.kind!=='calculation')fail('TASK_CONTEXT_INCOMPATIBLE');
+ const prior=pending?.kind==='calculation'?pending:previous?.kind==='calculation'?previous:undefined;
+ let resolved;
+ try{resolved=calculatorDraft(intent.parameters,env.question,prior);}catch(e){if(e instanceof TypeError&&/^TASK_[A-Z_]+$/.test(e.message))fail(e.message);throw e;}
+ const parent=previous?.handle??null;
+ if(!resolved.input)return wait(state,env,resolved.draft,parent,resolved.missing.includes('calculation_conditions')?'TASK_CALCULATION_CONDITION_CONFLICT':'TASK_INPUT_REQUIRED',resolved.missing);
+ return start(state,env,{kind:'calculation',input:resolved.input},intent.presentation,parent);
+}
 export function prepareTask(state:State,env:Environment,raw:unknown):Preparation{
  check(state,env);let intent=parseIntent(raw);
  try{intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
@@ -194,9 +207,8 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
   return start(state,env,{kind:'loan_comparison',inputs,criterion:intent.parameters.criterion as 'interest'|'total_paid'|'payment',objective:intent.parameters.objective},intent.presentation,state.active);
  }
  if(intent.action!=='read'&&intent.action!=='calculate')return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
- if(intent.action==='calculate'&&intent.parameters.calculator!=='loan')return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
  const previous=selected(state,intent.binding);
- if(intent.action==='calculate')return prepareLoan(state,env,intent,previous);
+ if(intent.action==='calculate')return intent.parameters.calculator==='loan'?prepareLoan(state,env,intent,previous):prepareCalculation(state,env,intent,previous);
  const pending=intent.binding.mode==='answer'?state.pending?.draft:null;
  if(pending&&pending.kind!=='read'||previous&&previous.kind!=='read')fail('TASK_CONTEXT_INCOMPATIBLE');
  // Read-metric clarification is deliberately separate from the loan draft.
@@ -231,6 +243,7 @@ function canonical(value:unknown):string{
  * that check and its read one consistent snapshot. No permissive default. */
 export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>}):Promise<Outcome>{
  await services.guard(clone(task));
+ if(task.kind==='calculation')return {kind:'calculation',result:calculateFinancial(task.input) as GeneralCalculatorResult};
  if(task.kind==='read'){
   const result=await services.read(clone(task.node.query),clone(task));await services.guard(clone(task));
   return {kind:'read',result:clone(result)};
@@ -256,6 +269,9 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
   next.book=acceptTaskResult(next.book,{status:'resolved',query:task.node.query,node:task.node,inheritedFrom:task.node.parent});
   stored={...common,kind:'read',node:clone(task.node),result:clone(outcome.result)};
  }else if(task.kind==='loan'&&outcome.kind==='loan')stored={...common,kind:'loan',input:clone(task.input),results:clone(outcome.results)};
+ else if(task.kind==='calculation'&&outcome.kind==='calculation'){
+  const {kind,...input}=task.input;stored={...common,kind:'calculation',calculator:kind,input:clone(input),result:clone(outcome.result)};
+ }
  else if(task.kind==='loan_comparison'&&outcome.kind==='loan_comparison'){
   // Keep the comparison as a checked result. Common conditions can continue;
   // divergent conditions require a choice, never an arbitrary first variant.
@@ -272,7 +288,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
 }
 export function taskProjection(state:State){
  const pending=state.pending;
- const missing=pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:['metric'];
- return {active:state.active,pending:pending?{handle:pending.handle,kind:pending.draft.kind,missing}:null,tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
-  {handle:task.handle,kind:task.kind,variants:task.results.map((r,i)=>({handle:task.handle+'_v'+(i+1),input:clone(r.input)}))})};
+ const missing=pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...requiredCalculatorFields(pending.draft.calculator).filter(k=>(pending.draft as CalculationDraft).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:['metric'];
+ return {active:state.active,pending:pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:{})}:null,tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
+  task.kind==='calculation'?{handle:task.handle,kind:task.kind,calculator:task.calculator,input:clone(task.input)}:{handle:task.handle,kind:task.kind,variants:task.results.map((r,i)=>({handle:task.handle+'_v'+(i+1),input:clone(r.input)}))})};
 }

@@ -1,0 +1,28 @@
+/** Shared non-loan draft contract, backed by the existing closed calculators. */
+import {calculatorSchema,parseCalculatorInput} from '../calculators.ts';
+import type {CalculatorInput,CalculatorResult,LoanInput} from '../calculators.ts';
+import {questionQuote} from '../task-literals.ts';
+import type {CalculationParameters} from './intent.ts';
+
+export type GeneralCalculatorInput=Exclude<CalculatorInput,LoanInput>;
+export type GeneralCalculatorKind=GeneralCalculatorInput['kind'];
+export type GeneralCalculatorResult=Exclude<CalculatorResult,Extract<CalculatorResult,{kind:'loan'}>>;
+export type CalculationDraft={kind:'calculation';calculator:GeneralCalculatorKind;input:Record<string,unknown>;unresolvedFields?:string[]};
+export function requiredCalculatorFields(kind:GeneralCalculatorKind):string[]{
+ const schema=calculatorSchema.anyOf.find(s=>(s.properties.kind as {enum:string[]}).enum[0]===kind);
+ if(!schema)throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
+ return schema.required.filter(field=>field!=='kind');
+}
+export function calculatorDraft(params:CalculationParameters,question:string,previous?:CalculationDraft){
+ if(params.calculator==='loan')throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
+ if(previous&&previous.calculator!==params.calculator)throw new TypeError('TASK_CONTEXT_INCOMPATIBLE');
+ const draft:CalculationDraft={kind:'calculation',calculator:params.calculator,input:structuredClone(previous?.input??{})};
+ for(const edit of params.edits){if(edit.op==='clear')delete draft.input[edit.field];else{questionQuote(edit.quote,question);draft.input[edit.field]=structuredClone(edit.value);}}
+ const missing=requiredCalculatorFields(draft.calculator).filter(field=>draft.input[field]===undefined);
+ if(missing.length)return {draft,missing,input:null};
+ try{
+  const input=parseCalculatorInput({...draft.input,kind:draft.calculator});
+  if(input.kind==='loan')throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
+  return {draft,missing:[],input};
+ }catch{draft.unresolvedFields=['calculation_conditions'];return {draft,missing:['calculation_conditions'],input:null};}
+}

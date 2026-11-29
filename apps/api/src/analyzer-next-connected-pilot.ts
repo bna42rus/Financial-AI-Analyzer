@@ -1,0 +1,41 @@
+/** Synthetic connected-feature acceptance. Expectations run only after the
+ * ordinary HTTP engine; they never choose a tool or authorize execution. */
+import {createHash} from 'node:crypto';
+import {executeNextTurn} from './analyzer-next-turn.ts';
+import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
+import type {CalculatorExample} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
+import type {PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
+import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {AssistantModel,AssistantJournal} from './assistant-workflow.ts';
+
+type Case={id:string;chain:string;question:string;example?:CalculatorExample;information?:RegExp;missing?:string[]};
+const deposit=calculatorExamples.find(c=>c.id==='deposit')!,reserve=calculatorExamples.find(c=>c.id==='reserve')!;
+const changed=(base:CalculatorExample,id:string,question:string,input:Record<string,unknown>,numbers:Record<string,string>):Case=>({id,chain:base.id,question,example:{...base,id,question,input:{...base.input,...input} as CalculatorExample['input'],numbers}});
+export const connectedCases:readonly Case[]=[
+ ...calculatorExamples.map(example=>({id:'connected-'+example.id,chain:example.id,question:example.question,example})),
+ {id:'connected-help',chain:'help',question:'Что ты умеешь?',information:/Могу посчитать доходы/},
+ {id:'connected-unavailable',chain:'unavailable',question:'А какие функции у тебя пока недоступны?',information:/недоступны изменение операций/},
+ {id:'connected-deposit-capability',chain:'capability',question:'Ты умеешь посчитать вклад с капитализацией?',information:/могу рассчитать вклад/},
+ {id:'connected-help-typo',chain:'help-typo',question:'Что ты умееш?',information:/Могу посчитать доходы/},
+ {id:'connected-term-in-context',chain:'deposit',question:'Что означает капитализцаия процентов?',information:/Капитализация/},
+ changed(deposit,'connected-deposit-zero','Теперь ставка 0% годовых, прочие условия оставь прежними.',{annualRatePercent:'0'},{contributedMinor:'120000',interestMinor:'0',endingMinor:'120000'}),
+ changed(reserve,'connected-reserve-months','Теперь запас на 3 месяца, остальные условия прежние.',{reserveMonths:3},{'metrics.0.value':'12000000','metrics.1.value':'5000000','metrics.2.value':'7000000'}),
+ changed(reserve,'connected-reserve-expenses','А ежемесячные расходы 30000 рублей, остальное не меняй.',{reserveMonths:3,monthlyExpensesRubles:'30000'},{'metrics.0.value':'9000000','metrics.1.value':'5000000','metrics.2.value':'4000000'}),
+ {id:'connected-deposit-missing',chain:'deposit-clarification',question:'Новый вклад: 1000 рублей под 12% годовых на 2 месяца, пополнение 100 рублей в конце каждого месяца. Капитализацию ещё не выбрал — уточни её.',missing:['capitalization']},
+ // Separate interest: 10 RUB in month one, 11 RUB in month two after the
+ // first 100 RUB addition; the second addition earns nothing this period.
+ {id:'connected-deposit-answer',chain:'deposit-clarification',question:'Без капитализации.',example:{...deposit,input:{...deposit.input,capitalization:false} as CalculatorExample['input'],numbers:{contributedMinor:'120000',interestMinor:'2100',endingMinor:'122100'}}},
+];
+export const connectedVersion='analyzer-next-connected/1';
+export const connectedSignature=createHash('sha256').update(JSON.stringify({version:connectedVersion,cases:connectedCases.map(c=>({...c,information:c.information?.source}))})).digest('hex');
+export async function runConnectedTurn(c:Case,session:PrototypeSession,environment:Environment,model:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,dispatch:'allow'|'replay_only'='allow'){
+ const before=session.snapshot(),received=journal.receipt.calls.filter(c=>c.state==='received').length;
+ const {result,answer}=await executeNextTurn(session,environment,model,journal,authorize,async()=>{throw Error('CONNECTED_PRIVATE_READ_FORBIDDEN');},dispatch);
+ const after=session.snapshot(),calls=journal.receipt.calls;
+ let matches=false;
+ if(c.information)matches=result.status==='explanation'&&answer.mode==='ai'&&c.information.test(answer.text)&&calls.length===0&&JSON.stringify(before)===JSON.stringify(after);
+ else if(c.missing)matches=result.status==='waiting'&&answer.mode==='clarification'&&c.missing.every(f=>result.preparation.status==='waiting'&&result.preparation.missing.includes(f))&&after.history.length===before.history.length;
+ else if(c.example)matches=result.status==='completed'&&result.outcome.kind==='calculation'&&exampleMatches(c.example,result.outcome.result)&&JSON.stringify(answer.calculation)===JSON.stringify(result.outcome.result)&&after.history.length===before.history.length+1;
+ if(!c.information)matches=matches&&calls.length===2&&calls.every(c=>c.state==='received'&&!!c.usage)&&(calls[1]?.value as any)?.decision==='accept';
+ return {result,matches,resolved:c.information?'local_information':result.status==='completed'?result.outcome.kind:result.status,replayed:received>0,accepted:c.information?undefined:(calls[1]?.value as any)?.decision==='accept'};
+}

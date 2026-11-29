@@ -31,6 +31,7 @@ function publicFields(raw:unknown):unknown{
 function effect(preparation:Preparation):unknown{
  if(preparation.status==='ready'){
   const task=preparation.task;
+  if(task.kind==='calculation')return {status:'ready',kind:'calculation',input:publicFields(task.input),presentation:task.presentation};
   return task.kind==='read'?{status:'ready',kind:'read',query:publicFields(task.node.query),presentation:task.presentation}:
    {status:'ready',kind:task.kind,inputs:publicFields(task.inputs),...('criterion'in task?{criterion:task.criterion,objective:task.objective}:{}),presentation:task.presentation};
  }

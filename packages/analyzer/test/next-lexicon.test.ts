@@ -27,6 +27,8 @@ test('explicit forms, abbreviations and whole-word typos preserve the typed fina
   ['calendar_unit','мес.','month'],['time_relation','предыдущем','previous'],
   ['payment','дифиренцированный','differentiated'],['payment','аннуитентный','annuity'],
   ['metric','расхоодв','expenses'],['format','диаграммой','chart'],['format','графки','chart'],
+  ['financial_term','капитализцаия','capitalization'],['financial_term','капитализацией','capitalization'],
+  ['financial_term','диверсификацыя','diversification'],['calculator','депозитом','deposit'],['action','что ты умееш','capabilities'],
  ] as const)assert.equal(key(family,word,true),expected);
  assert.equal(resolveLexeme('format','графки').status,'unknown');
  assert.equal(key('calendar_month','июнь',true),'june');assert.equal(key('calendar_month','июль',true),'july');

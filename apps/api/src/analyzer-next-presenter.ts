@@ -4,9 +4,12 @@ import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {factDisplay} from '../../../packages/analyzer/src/report.ts';
+import {calculatorText} from '../../../packages/analyzer/src/calculators.ts';
+import {nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 
 const unavailable=(text:string,code:string,clarify=false):Answer=>({registryVersion,mode:clarify?'clarification':'unavailable',text,notice:{kind:clarify?'clarification':'error',code}});
 const fields:Record<string,string>={principalRubles:'сумму кредита',annualRatePercent:'годовую ставку',months:'срок в месяцах',metric:'что посчитать: расходы, доходы или другой показатель',loan_conditions:'совместимые условия кредита',payment:'тип платежа',prepayments:'условия досрочных платежей',rateChanges:'изменения ставки'};
+Object.assign(fields,{principalRubles:'начальную сумму',capitalization:'нужна ли капитализация процентов',monthlyAdditionRubles:'ежемесячное пополнение',targetRubles:'целевую сумму',initialRubles:'уже накопленную сумму',availableRubles:'доступную сумму',monthlyExpensesRubles:'ежемесячные расходы',monthlyIncomeRubles:'ежемесячные доходы',reserveMonths:'на сколько месяцев нужен резерв',monthlyPaymentRubles:'допустимый ежемесячный платёж',netReturnPercent:'чистую доходность за период',inflationPercent:'инфляцию за тот же период',currentRatePercent:'текущую ставку',newRatePercent:'новую ставку',currentMonths:'оставшийся срок',newMonths:'новый срок',upfrontFeesRubles:'разовые расходы',priceRubles:'стоимость покупки',reserveRubles:'сохраняемый резерв',baseRubles:'исходную сумму',percent:'процент',incomeRubles:'расчётный доход',exemptionRubles:'заданную необлагаемую сумму',rounding:'правило округления',bands:'заданные налоговые ступени',premiumRubles:'страховую премию',insuredLimitRubles:'страховой лимит',deductibleRubles:'размер франшизы',deductibleKind:'вид франшизы',lossRubles:'размер убытка',changePercent:'изменение стоимости в процентах',feesRubles:'комиссии',additions:'график пополнений',calculation_conditions:'совместимые условия расчёта'});
 export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,readAnswer?:Answer):Answer{
  if(result.status==='completed'){
   const out=result.outcome;
@@ -14,6 +17,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    if(!readAnswer||!isDeepStrictEqual(readAnswer.result,out.result))throw new TypeError('NEXT_RESULT_INVALID');
    return structuredClone(readAnswer);
   }
+  if(out.kind==='calculation')return {registryVersion,mode:'ai',text:calculatorText(out.result),calculation:structuredClone(out.result)};
   if(!prepared||prepared.kind==='read'||!out.results.length)throw new TypeError('NEXT_RESULT_INVALID');
   const text=out.kind==='loan'?'Расчёт кредита по указанным условиям.':
    (out.winnerIndexes.length===out.results.length?'По выбранному показателю варианты равны.':
@@ -26,6 +30,8 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(result.status==='waiting'&&result.preparation.status==='waiting')return unavailable('Для расчёта уточните: '+result.preparation.missing.map(f=>fields[f]??'условие расчёта').join(', ')+'.',result.preparation.code,true);
  if(result.status==='explanation'&&result.preparation.status==='explanation'){
   const p=result.preparation;
+  if(p.subject.kind==='concept'){const local=nextInformationText(p.subject.question);if(local)return {registryVersion,mode:'ai',text:local};}
+  if(p.subject.kind==='result'&&p.historical?.kind==='calculation')return {registryVersion,mode:'ai',text:'Это сохранённый расчёт по указанным тогда условиям. '+calculatorText(p.historical.result),calculation:structuredClone(p.historical.result)};
   if(p.subject.kind==='result'&&p.historical?.kind==='loan')return {registryVersion,mode:'ai',text:'Это сохранённый расчёт по условиям того вопроса. '+p.historical.results.map((r,i)=>'Вариант '+(i+1)+': проценты за весь срок '+factDisplay(r.interestMinor,'money')+', всего выплат '+factDisplay(r.totalPaidMinor,'money')+'.').join(' ')};
   if(p.subject.kind==='result'&&p.historical?.kind==='read')return {registryVersion,mode:'ai',text:'Это сохранённый результат по выбранным тогда условиям. '+p.historical.result.analysis+' При новом расчёте используются актуальные операции.'};
   if(p.subject.kind==='concept'&&/аннуитет|дифференц|тип.{0,15}плат[её]ж/iu.test(p.subject.question))return {registryVersion,mode:'ai',text:'При аннуитетном кредите регулярный платёж обычно одинаковый: сначала больше процентов, затем больше погашение долга. При дифференцированном основной долг гасится равными частями, а проценты и общий платёж уменьшаются. Тип платежа указан в кредитном договоре и графике банка. Для сравнения нужны одинаковые сумма, ставка, срок и дополнительные условия.'};

@@ -16,7 +16,7 @@ import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.t
 import {parseUnderstanding,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import {taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {State,Environment} from '../../../packages/analyzer/src/next/tasks.ts';
-import {understandingPrompt,understandingSchema} from '../../../packages/analyzer/src/next/understanding.ts';
+import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
 
 type Manifest={accountBinding:string;caseSignature:string;ids:string[]};
 const deny=():never=>{throw Error('PILOT_REVIEW_REFRESH_DENIED');};
@@ -36,7 +36,7 @@ export function refreshedReviewEvidence(raw:unknown,request:AssistantRequest,sta
  if(receipt.result||receipt.calls.length!==2||first?.state!=='received'||!first.usage||first.phase!=='understand'||old?.state!=='received'||!old.usage||old.phase!=='check_changes')return null;
  assertClosedSchema(old.value,nextReviewSchema);
  const input:ProviderInput={version:workflowPrototypeVersion,question:env.question,date:env.date,context:taskProjection(state)};
- if(first.fingerprint!==nextCallFingerprint({phase:'understand',prompt:understandingPrompt,input,schema:understandingSchema}))deny();
+ if(first.fingerprint!==nextCallFingerprint(nextUnderstandingCall(input,first)))deny();
  const reply=parseUnderstanding(candidate(first.value),state,env.question);
  const reviewFingerprint=nextCallFingerprint(nextReviewCall(input,reply,state,env,old));
  if(old.fingerprint===reviewFingerprint)return null;

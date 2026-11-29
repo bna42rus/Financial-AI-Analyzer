@@ -18,6 +18,7 @@ import {restoreNextSession} from '../src/analyzer-next-checkpoint.ts';
 import {nextStoreVersion} from '../src/analyzer-next-store.ts';
 import {nextEmailSetting,nextAllSetting} from '../src/analyzer-next-config.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
+import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
 let cookie: string, generation: string, account: string, operationIds: string[], calls = 0, outputs: unknown[], outgoing: any[], behavior = 'normal';
@@ -97,6 +98,25 @@ const loan=(edits:unknown[],binding:unknown={mode:'new'},format='auto')=>intent(
 const loanBody=async()=>({...await body(),text:'Кредит 100000 рублей под 10% на 24 месяца'});
 const initialLoan=()=>loan([setLoan('principalRubles','100000','100000 рублей'),setLoan('annualRatePercent','10','10%'),setLoan('months',24,'24 месяца')]);
 const saved=async(b:Awaited<ReturnType<typeof body>>)=>restoreNextSession({ownerId:'first',chatId:b.chatId,chatEpoch:b.chatEpoch,generation:b.generation},(await pg.owner.query("SELECT conversation FROM finance.assistant_conversation WHERE user_id='first' AND chat_id=$1",[b.chatId])).rows[0].conversation,config.wrappingKey).snapshot();
+
+test('HTTP connects deposit and reserve, persists generic state, and serves help without paid calls or lost pending conditions',async()=>{
+ for(const id of ['deposit','reserve']){
+  const c=calculatorExamples.find(c=>c.id===id)!,b={...await body(),text:c.question};
+  outputs=[intent('calculate',{calculator:c.input.kind,edits:Object.entries(c.input).filter(([k])=>k!=='kind').map(([field,value])=>setLoan(field,value,c.question))})];
+  const before=calls,r=await run(b);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().result.status,'completed');assert.equal(exampleMatches(c,r.json().answer.calculation),true);assert.equal(calls,before+2);
+  const snapshot=await saved(b);assert.equal(snapshot.history[0]?.kind,'calculation');
+  const reservations=(await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n;
+  const help=await run({...b,id:randomUUID(),text:'Что означает капитализцаия процентов?'});assert.equal(help.statusCode,200,help.body);assert.match(help.json().answer.text,/Капитализация/);assert.equal(calls,before+2);assert.deepEqual(await saved(b),snapshot);
+  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,reservations);
+  assert.equal((await run(b)).json().result.replayed,true);assert.equal(calls,before+2);
+ }
+ const b={...await body(),text:'Вклад 1000 рублей под 12% на 2 месяца.'};outputs=[intent('calculate',{calculator:'deposit',edits:[setLoan('principalRubles','1000','1000 рублей'),setLoan('annualRatePercent','12','12%'),setLoan('months',2,'2 месяца')]})];
+ const waiting=await run(b);assert.equal(waiting.json().result.status,'waiting');assert.match(waiting.json().answer.text,/капитализаци/);const pending=(await saved(b)).pending;
+ const old=calls;await run({...b,id:randomUUID(),text:'Что ты умеешь?'});assert.equal(calls,old);assert.deepEqual((await saved(b)).pending,pending);
+ outputs=[intent('calculate',{calculator:'deposit',edits:[setLoan('capitalization',false,'Без капитализации')]},{mode:'answer',clarification:pending!.handle,option:null})];
+ const complete=await run({...b,id:randomUUID(),text:'Без капитализации.'});assert.equal(complete.json().result.status,'completed');assert.equal(complete.json().answer.calculation.interestMinor,'2000');
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM finance.analyzer_dependency')).rows[0].n,'0');
+});
 
 test('opted-in HTTP reads current operations only after both calls, persists the signed context and replays after restart',async()=>{
  const b=await body();outputs=[read([{field:'period',op:'set',expression:'сентябрь 2026'}])];

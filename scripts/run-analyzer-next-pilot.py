@@ -38,7 +38,7 @@ def main():
     parser.add_argument('--source', required=True)
     parser.add_argument('--sha', required=True)
     parser.add_argument('--resume', help='Reuse an existing private run and its receipts by source SHA')
-    parser.add_argument('--suite', choices=['basic', 'additional', 'review', 'acceptance'], default='basic')
+    parser.add_argument('--suite', choices=['basic', 'additional', 'review', 'acceptance', 'connected'], default='basic')
     parser.add_argument('--retry-first-rejected', action='store_true', help='One explicit review retry; preserve prior receipt and cumulative cost')
     parser.add_argument('--refresh-changed-review', '--refresh-rejected-review', dest='refresh_rejected_review', action='store_true', help='Re-review changed server interpretation once, retaining the original verdict, received understanding and cumulative budget')
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -47,8 +47,8 @@ def main():
     args = parser.parse_args()
     if args.retry_first_rejected and (args.suite != 'review' or not args.resume):
         parser.error('--retry-first-rejected requires --suite review and --resume')
-    if args.refresh_rejected_review and (args.suite not in ('review', 'acceptance') or not args.resume):
-        parser.error('--refresh-rejected-review requires --suite review/acceptance and --resume')
+    if args.refresh_rejected_review and (args.suite not in ('review', 'acceptance', 'connected') or not args.resume):
+        parser.error('--refresh-rejected-review requires --suite review/acceptance/connected and --resume')
     if args.replay_only and not args.resume:
         parser.error('--replay-only requires --resume')
     if os.geteuid() != 0 or not re.fullmatch('[a-f0-9]{40}', args.sha):
@@ -62,7 +62,7 @@ def main():
     api = active.get('WorkingDirectory', '')
     if active.get('ActiveState') != 'active' or active.get('SubState') != 'running' or not re.fullmatch('/srv/cashneuro/staging/backend-releases/[a-f0-9]{40}/apps/api', api):
         raise RuntimeError('PILOT_ACTIVE_RELEASE_REQUIRED')
-    if args.suite == 'acceptance':
+    if args.suite in ('acceptance', 'connected'):
         if Path(api).parents[1].name != args.sha:
             raise RuntimeError('ACCEPTANCE_INSTALLED_RELEASE_REQUIRED')
         import urllib.request
@@ -107,12 +107,12 @@ def main():
             raise RuntimeError('PILOT_SOURCE_INCOMPLETE')
         print('PRECHECK: offline contracts and dialogs; scripted model replies, paid calls: 0.', flush=True)
         print('MODEL_RUN: only missing calls may dispatch.' if args.live else 'REPLAY_ONLY: model dispatch disabled.', flush=True)
-        checks = ['next-lexicon', 'next-contract', 'next-period', 'next-read-evidence', 'next-read-binding', 'next-tasks', 'next-workflow', 'next-regression', 'next-additional-pilot']
+        checks = ['next-lexicon', 'next-contract', 'next-period', 'next-read-evidence', 'next-read-binding', 'next-tasks', 'next-workflow', 'next-regression', 'next-additional-pilot', 'next-calculation']
         checked = subprocess.run(['/usr/bin/node', '--test', *[str(source / 'packages/analyzer/test' / (name+'.test.ts')) for name in checks]], cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
         if checked.returncode:
             raise RuntimeError('PILOT_OFFLINE_PRECHECK_FAILED')
-        if args.suite in ('review', 'acceptance'):
-            checked = subprocess.run(['/usr/bin/node', '--import', 'tsx', '--test', 'test/analyzer-next-review.test.ts', 'test/analyzer-next-review-pilot.test.ts', 'test/analyzer-next-review-retry.test.ts', 'test/analyzer-next-review-refresh.test.ts', 'test/analyzer-next-acceptance.test.ts'], cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
+        if args.suite in ('review', 'acceptance', 'connected'):
+            checked = subprocess.run(['/usr/bin/node', '--import', 'tsx', '--test', 'test/analyzer-next-calculators.test.ts', 'test/analyzer-next-review.test.ts', 'test/analyzer-next-review-pilot.test.ts', 'test/analyzer-next-review-retry.test.ts', 'test/analyzer-next-review-refresh.test.ts', 'test/analyzer-next-acceptance.test.ts'], cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
             if checked.returncode:
                 raise RuntimeError('PILOT_REVIEW_PRECHECK_FAILED')
         spec = importlib.util.spec_from_file_location('pilot_account', source / 'scripts/diagnose-analyzer-account-staging.py')

@@ -14,8 +14,10 @@ import {analysisOptionsSchema} from '../../../packages/analyzer/src/analysis.ts'
 import {calculatorSchema} from '../../../packages/analyzer/src/calculators.ts';
 import {nextReviewVersion} from './analyzer-next-review.ts';
 import {reviewPilotCases,reviewPilotVersion,reviewPilotSignature,reviewPilotPreparationMatches,reviewPilotOutcomeMatches} from './analyzer-next-review-pilot.ts';
+import {connectedCases,connectedVersion,connectedSignature} from './analyzer-next-connected-pilot.ts';
 export type SuiteCase={id:string;chain:string;question:string;ui?:AdditionalCase['ui']};
 export function createPilotSuite(name:unknown,catalog:Catalog){
+ if(name==='connected')return {name:'connected',version:connectedVersion,cases:connectedCases as readonly SuiteCase[],limitRub:'5',caseSignature:connectedSignature,global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),preparationMatches:()=>{throw Error('CONNECTED_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:(_c:SuiteCase,r:TurnResult)=>['completed','waiting','explanation'].includes(r.status)};
  if(name!==undefined&&name!=='basic'&&name!=='additional'&&name!=='review'&&name!=='acceptance')throw Error('PILOT_SUITE_INVALID');
  const acceptance=name==='acceptance',review=name==='review'||acceptance,additional=name==='additional'||review,cases:readonly SuiteCase[]=acceptance?[...additionalCases,...reviewPilotCases]:review?reviewPilotCases:additional?additionalCases:pilotCases;
  const version=acceptance?'analyzer-next-acceptance/1':review?reviewPilotVersion:additional?'analyzer-next-additional/1':'analyzer-next-pilot/1',limitRub=acceptance?'10':additional?'5':'10';

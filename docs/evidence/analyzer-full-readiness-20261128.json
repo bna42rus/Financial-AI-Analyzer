@@ -1,0 +1,101 @@
+{
+  "version": "cashneuro-full-readiness/1",
+  "layer": "server_components_only",
+  "runtimeSourceRevision": "68edd445585040b0fef2fd80d97a520840442bb7",
+  "providerCalls": 0,
+  "paidCalls": 0,
+  "databaseConnections": 0,
+  "completePoolExecuted": false,
+  "overall": "BLOCKED",
+  "counts": {
+    "COMPONENT_PASS": 2,
+    "BLOCKED": 5,
+    "FAIL": 0
+  },
+  "probes": [
+    {
+      "id": "capability_help_0",
+      "question": "Что ты умеешь?",
+      "status": "BLOCKED",
+      "actualStatus": "explanation",
+      "actualAnswerMode": "clarification",
+      "code": "NEXT_EXPLANATION_UNSUPPORTED",
+      "financialReads": 0,
+      "modelMeasured": false,
+      "understanding": "scripted",
+      "review": "scripted"
+    },
+    {
+      "id": "capability_help_1",
+      "question": "А какие функции у тебя пока недоступны?",
+      "status": "BLOCKED",
+      "actualStatus": "explanation",
+      "actualAnswerMode": "clarification",
+      "code": "NEXT_EXPLANATION_UNSUPPORTED",
+      "financialReads": 0,
+      "modelMeasured": false,
+      "understanding": "scripted",
+      "review": "scripted"
+    },
+    {
+      "id": "capitalization_explanation",
+      "question": "Что означает капитализация процентов?",
+      "status": "BLOCKED",
+      "actualStatus": "explanation",
+      "actualAnswerMode": "clarification",
+      "code": "NEXT_EXPLANATION_UNSUPPORTED",
+      "financialReads": 0,
+      "modelMeasured": false,
+      "understanding": "scripted",
+      "review": "scripted"
+    },
+    {
+      "id": "adapter_deposit",
+      "question": "Посчитай вклад по заданным условиям.",
+      "status": "BLOCKED",
+      "actualStatus": "unsupported",
+      "actualAnswerMode": "unavailable",
+      "code": "TASK_ADAPTER_NOT_IN_PILOT",
+      "financialReads": 0,
+      "modelMeasured": false,
+      "understanding": "scripted",
+      "review": "scripted"
+    },
+    {
+      "id": "adapter_reserve",
+      "question": "Рассчитай финансовую подушку.",
+      "status": "BLOCKED",
+      "actualStatus": "unsupported",
+      "actualAnswerMode": "unavailable",
+      "code": "TASK_ADAPTER_NOT_IN_PILOT",
+      "financialReads": 0,
+      "modelMeasured": false,
+      "understanding": "scripted",
+      "review": "scripted"
+    },
+    {
+      "id": "loan_zero_control",
+      "question": "Рассчитай аннуитетный кредит 120000 рублей под 0% на 12 месяцев.",
+      "status": "COMPONENT_PASS",
+      "actualStatus": "completed",
+      "actualAnswerMode": "ai",
+      "code": null,
+      "financialReads": 0,
+      "modelMeasured": false,
+      "understanding": "scripted",
+      "review": "scripted"
+    },
+    {
+      "id": "read_control",
+      "question": "Расходы за октябрь 2025 по категориям.",
+      "status": "COMPONENT_PASS",
+      "actualStatus": "completed",
+      "actualAnswerMode": "not_probed",
+      "code": null,
+      "financialReads": 1,
+      "modelMeasured": false,
+      "understanding": "scripted",
+      "review": "scripted"
+    }
+  ]
+}
