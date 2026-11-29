@@ -84,24 +84,48 @@ export function restoreReportDependencies(raw:unknown,state:Conversation):unknow
  if(!count||count+steps.length>5||prefix.length!==count||prefix.some(s=>s.kind!=='calculate'))return raw;
  return {...candidate,report:{...candidate.report,steps:[...prefix,...steps]}};
 }
-/** Complete, bounded loan input. Unknown conditions go to the normal planner.
- * No payment type is assumed: show both schedules when it was not specified. */
-export function localLoanPlan(question:string):AssistantPlan|null{
+const termCounts:Record<string,number>={один:1,два:2,три:3,четыре:4,пять:5,шесть:6,семь:7,восемь:8,девять:9,десять:10};
+const termLiteral=/(\d{1,3}|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять) (лет|года?|месяц(?:а|ев)?)/u;
+const rateLiteral=/([0-9]+(?:[.,][0-9]{1,2})?)\s*(?:%| процент(?:а|ов)?)(?: годовых)?/u;
+const termMonths=(count:string,unit:string)=>(termCounts[count]??Number(count))*(unit.startsWith('месяц')?1:12);
+type LoanTerms=Pick<LoanInput,'principalRubles'|'annualRatePercent'|'months'>&{payment?:LoanInput['payment']};
+/** All three loan conditions must be present. An absent payment type stays absent. */
+export function localLoanTerms(question:string,recognizePayment=paymentWord):LoanTerms|null{
  let text=folded(question);
- const principal=/^(?:(?:рассчитай|посчитай) )?(?:мне )?кредит ([0-9][0-9 ]*(?:[.,][0-9]{1,2})?)\s*(тыс(?:яч[аиу]?)?\.?|к|млн\.?|миллион(?:а|ов)?)?\s*(?:рублей|рубля|руб\.?|₽)?\s*/u.exec(text);
+ const principal=/^(?:(?:рассчитай|посчитай) )?(?:мне )?(?:([а-я]+) )?кредит (?:на )?(?:([0-9][0-9 ]*(?:[.,][0-9]{1,2})?)\s*(тыс(?:яч[аиу]?)?\.?|к|млн\.?|миллион(?:а|ов)?)?|(миллион|тысячу))\s*(?:рублей|рубля|руб\.?|₽)?\s*/u.exec(text);
  if(!principal)return null;text=text.slice(principal[0].length);
- const rate=/(?:под|ставка|со ставкой) ([0-9]+(?:[.,][0-9]{1,2})?)\s*%\s*(?:годовых)?/u.exec(text);
- const term=/(?:на|срок(?:ом)?) ([0-9]{1,3}) (лет|года?|месяц(?:а|ев)?)/u.exec(text);
+ const rate=new RegExp('(?:под|ставка|со ставкой) '+rateLiteral.source,'u').exec(text);
+ const term=new RegExp('(?:на|срок(?:ом)?) '+termLiteral.source,'u').exec(text);
  if(!rate||!term)return null;
  text=text.replace(rate[0],' ').replace(term[0],' ').replace(/[.,;:?！!]/gu,' ').replace(/\s+/gu,' ').trim();
  text=text.replace(/^(?:сколько (?:платить|платеж|в месяц платеж будет)(?: в месяц)?|какой (?:ежемесячный )?платеж|рассчитай платеж)$/u,'').trim();
- const payment=text?paymentWord(text):null;if(text&&!payment)return null;
+ const before=principal[1]?recognizePayment(principal[1]):null;
+ const after=text?recognizePayment(text.replace(/ платеж$/u,'')):null;
+ if((principal[1]&&!before)||(text&&!after)||(before&&after))return null;
  try{
-  const scale=principal[2]?.startsWith('м')?1000000n:principal[2]?1000n:1n;
-  const minor=BigInt(calculatorRublesMinor(principal[1]!.trim()))*scale;
-  const input:LoanInput={kind:'loan',principalRubles:(minor/100n)+'.'+(minor%100n).toString().padStart(2,'0'),annualRatePercent:rate[1]!.replace(',','.'),months:Number(term[1])*(term[2]!.startsWith('месяц')?1:12),payment:payment??'annuity'};
-  return loanPlan(payment?[input]:[input,{...input,payment:'differentiated'}]);
+  const scale=principal[3]?.startsWith('м')||principal[4]==='миллион'?1000000n:principal[3]||principal[4]?1000n:1n;
+  const minor=BigInt(calculatorRublesMinor(principal[2]?.trim()??'1'))*scale;
+  const payment=before??after;
+  return {principalRubles:(minor/100n)+'.'+(minor%100n).toString().padStart(2,'0'),
+   annualRatePercent:rate[1]!.replace(',','.'),months:termMonths(term[1]!,term[2]!),...(payment?{payment}:{})};
  }catch{return null;}
+}
+export function localLoanPlan(question:string):AssistantPlan|null{
+ const terms=localLoanTerms(question);if(!terms)return null;
+ try{
+  const input:LoanInput={kind:'loan',...terms,payment:terms.payment??'annuity'};
+  return loanPlan(terms.payment?[input]:[input,{...input,payment:'differentiated'}]);
+ }catch{return null;}
+}
+export function localLoanRate(phrase:string):string|null{
+ const match=new RegExp('^'+rateLiteral.source+'$','u').exec(phrase);
+ if(!match||match[1]!.length>40)return null;
+ const value=match[1]!.replace(',','.');
+ try{return BigInt(calculatorRublesMinor(value))<=100000n?value:null;}catch{return null;}
+}
+export function localLoanMonths(phrase:string):number|null{
+ const match=new RegExp('^'+termLiteral.source+'$','u').exec(phrase);
+ return match?termMonths(match[1]!,match[2]!):null;
 }
 
 /** Known scenario operations copy checked inputs, never model-generated numbers. */
@@ -124,8 +148,7 @@ export function localCalculatorPlan(question:string,state:Conversation):Assistan
   return loanPlan(ordered);
  }
  let rest=text,rate:string|undefined,months:number|undefined;
- const counts:Record<string,number>={один:1,два:2,три:3,четыре:4,пять:5,шесть:6,семь:7,восемь:8,девять:9,десять:10};
- rest=rest.replace(/(?:срок (?:сделай|измени на)|сроком|на) (\d{1,3}|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять) (лет|года?|месяц(?:а|ев)?)/u,(_m,n:string,unit:string)=>{months=(counts[n]??Number(n))*(unit.startsWith('месяц')?1:12);return ' ';});
+ rest=rest.replace(/(?:срок (?:сделай|измени на)|сроком|на) (\d{1,3}|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять) (лет|года?|месяц(?:а|ев)?)/u,(_m,n:string,unit:string)=>{months=termMonths(n,unit);return ' ';});
  rest=rest.replace(/ставк[ау] (?:нулевая|нулевую)/u,()=>{rate='0';return ' ';});
  rest=rest.replace(/(?:при ставке|со ставкой|ставка|ставку) ([0-9]+(?:[.,][0-9]{1,2})?)\s*%/u,(_m,n:string)=>{rate=n.replace(',','.');return ' ';});
  const selected=new Set<LoanInput['payment']>();

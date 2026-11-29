@@ -95,7 +95,7 @@ const intent=(action:string,parameters:unknown,binding:unknown={mode:'new'},form
 const read=(conditions:unknown[]=[],binding:unknown={mode:'new'})=>intent('read',{metric:'expenses',grouping:'category',comparison:null,conditions,options:{}},binding);
 const setLoan=(field:string,value:unknown,quote:string)=>({field,op:'set',value,quote});
 const loan=(edits:unknown[],binding:unknown={mode:'new'},format='auto')=>intent('calculate',{calculator:'loan',edits},binding,format);
-const loanBody=async()=>({...await body(),text:'Кредит 100000 рублей под 10% на 24 месяца'});
+const loanBody=async()=>({...await body(),text:'Сколько в итоге верну, если банк выдаст 100000 рублей под 10% на 24 месяца?'});
 const initialLoan=()=>loan([setLoan('principalRubles','100000','100000 рублей'),setLoan('annualRatePercent','10','10%'),setLoan('months',24,'24 месяца')]);
 const saved=async(b:Awaited<ReturnType<typeof body>>)=>restoreNextSession({ownerId:'first',chatId:b.chatId,chatEpoch:b.chatEpoch,generation:b.generation},(await pg.owner.query("SELECT conversation FROM finance.assistant_conversation WHERE user_id='first' AND chat_id=$1",[b.chatId])).rows[0].conversation,config.wrappingKey).snapshot();
 
@@ -147,7 +147,9 @@ test('HTTP keeps a pending loan across explanation and renders both schedules, a
  outputs=[intent('explain',{subject:{kind:'concept',question:'Что такое аннуитетный и дифференцированный?'}})];
  const explanation=await run({...b,id:randomUUID(),text:'Что такое аннуитетный и дифференцированный?'});assert.equal(explanation.statusCode,200,explanation.body);assert.match(explanation.json().answer.text,/основной долг/);assert.deepEqual((await saved(b)).pending,pending);
  outputs=[loan([setLoan('annualRatePercent','10','10%')],{mode:'answer',clarification:pending!.handle,option:null})];
+ const beforeRate=calls;
  const complete=await run({...b,id:randomUUID(),text:'10%'});assert.equal(complete.statusCode,200,complete.body);const report=complete.json().answer.report;assert.equal(report.sections.length,2);assert.ok(report.sections.every((s:any)=>s.calculation.rows.length===24));
+ assert.equal(complete.json().result.understandingCalls,0);assert.equal(calls,beforeRate);
  outputs=[loan([setLoan('payment','annuity','Аннуитетный')],{mode:'continue',conditions:'pin'})];
  const chosen=await run({...b,id:randomUUID(),text:'Аннуитетный'});assert.equal(chosen.statusCode,200,chosen.body);assert.equal(chosen.json().answer.calculation.input.payment,'annuity');
  outputs=[loan([{field:'payment',op:'clear'}],{mode:'continue',conditions:'pin'},'chart')];
@@ -467,4 +469,66 @@ test('local read grammar retains model review for a compound or ambiguous reques
  assert.equal(comparison.statusCode,200,comparison.body);
  assert.equal(comparison.json().result.status,'ambiguous',comparison.body);
  assert.equal(calls,(variants.length+1)*2);
+});
+
+test('explicit credit terms and ordinary loan follow-ups use the existing calculator without a provider',async()=>{
+ const b=await body();
+ const ask=async(text:string,id=randomUUID())=>{
+  const response=await run({...b,id,text});
+  assert.equal(response.statusCode,200,response.body);
+  const reply=response.json();
+  assert.equal(reply.result.status,'completed',response.body);
+  assert.equal(reply.result.understandingCalls,0);
+  assert.equal(reply.answer.mode,'deterministic');
+  return reply;
+ };
+ const first=await ask('Рассчитай кредит на миллион под 0 процентов на пять лет',b.id);
+ assert.deepEqual(first.answer.report.sections.map((section:any)=>section.calculation.input.payment),['annuity','differentiated']);
+ for(const {calculation} of first.answer.report.sections){
+  assert.equal(calculation.principalMinor,'100000000');
+  assert.equal(calculation.totalPaidMinor,'100000000');
+  assert.equal(calculation.interestMinor,'0');
+  assert.equal(calculation.rows.length,60);
+ }
+ const changed=await ask('Теперь ставка 12%');
+ assert.ok(changed.answer.report.sections.every((section:any)=>section.calculation.input.annualRatePercent==='12'));
+ const term=await ask('А если на 4 года?');
+ assert.ok(term.answer.report.sections.every((section:any)=>section.calculation.rows.length===48));
+ const chosen=await ask('А дифиренцированный?');
+ assert.equal(chosen.answer.calculation.input.payment,'differentiated');
+ assert.equal(chosen.answer.calculation.input.annualRatePercent,'12');
+ assert.equal(chosen.answer.calculation.rows[0].openingMinor,'100000000');
+ const chart=await ask('Покажи график платежей и процентов');
+ assert.equal(chart.answer.presentation.format,'chart');
+ assert.deepEqual(chart.answer.calculation.rows,chosen.answer.calculation.rows);
+ const both=await ask('Покажи оба графика платежей');
+ assert.equal(both.answer.report.sections.length,2);
+ const compared=await ask('Что выгоднее?');
+ assert.equal(compared.result.outcome.kind,'loan_comparison');
+ assert.deepEqual(compared.result.outcome.winnerIndexes,[1]);
+ assert.equal(compared.result.outcome.deltasFromFirstMinor[1],
+  (BigInt(both.answer.report.sections[1].calculation.interestMinor)-BigInt(both.answer.report.sections[0].calculation.interestMinor)).toString());
+ const replay=await ask('Рассчитай кредит на миллион под 0 процентов на пять лет',b.id);
+ assert.equal(replay.result.replayed,true);
+ assert.deepEqual(replay.answer,first.answer);
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM finance.analyzer_dependency')).rows[0].n,'0');
+});
+
+test('loan requests with extra conditions and unbound choices still require ordinary review',async()=>{
+ const b=await body();
+ for(const text of [
+  'Аннуитетный',
+  'Рассчитай кредит 100000 рублей под 10% в месяц на 24 месяца',
+  'Кредит 100000 рублей на 24 месяца под 10% с комиссией 3000 рублей',
+  'Кредит 100000 рублей под 10% на 24 месяца с досрочным взносом',
+ ]){
+  outputs=[{relevance:'ambiguous',intent:null}];
+  const checked=await run({...b,id:randomUUID(),text});
+  assert.equal(checked.statusCode,200,checked.body);
+  assert.equal(checked.json().result.status,'ambiguous',checked.body);
+ }
+ assert.equal(calls,8);
+ assert.equal((await saved(b)).history.length,0);
 });

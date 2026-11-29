@@ -38,7 +38,7 @@ export function isLoanChartResume(question:string){
  const words=chartWords(question);
  return !!words&&words.some(w=>/^(?:расчету|расчета|модели|модель|сценарию|сценария)$/u.test(w))&&words.some(w=>/^(?:кредита|кредиту|займа|займу)$/u.test(w));
 }
-function chartTarget(question:string,state:State){
+export function chartTarget(question:string,state:State){
  const words=chartWords(question);if(!words)return null;
  const active=state.history.find(t=>t.handle===state.active),loan=isLoanChartResume(question)?nearestLoan(state):active?.kind==='loan'?active:null;
  const both=(words.includes('оба')||words.includes('обоих'))&&(words.some(w=>w==='типа'||w==='типов')||words.some(w=>w==='платежей'||w==='платежи')&&!words.some(w=>/^(?:долга|долгом|процентов|процентами)$/u.test(w)));

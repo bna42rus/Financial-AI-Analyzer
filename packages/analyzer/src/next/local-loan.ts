@@ -1,0 +1,88 @@
+import {calculatorRublesMinor,parseCalculatorInput} from '../calculators.ts';
+import type {LoanInput} from '../calculators.ts';
+import {localLoanTerms,localLoanRate,localLoanMonths} from '../local-plan.ts';
+import {intentVersion} from './intent.ts';
+import type {Binding,CalculationParameters,SimpleIntent} from './intent.ts';
+import type {State} from './tasks.ts';
+import {resolveLexeme} from './lexicon.ts';
+import {chartTarget,paymentChoice} from './source-intent.ts';
+import {foldSource} from './source-literals.ts';
+
+type LoanEdit=Extract<CalculationParameters,{calculator:'loan'}>['edits'][number];
+const frame={version:intentVersion} as const;
+const keep={mode:'continue',conditions:'pin'} as const;
+const newLoan={mode:'new'} as const;
+function calculation(binding:Binding,edits:LoanEdit[],format:'auto'|'chart'='auto'):SimpleIntent{
+ return {...frame,action:'calculate',binding,parameters:{calculator:'loan',edits},presentation:{format,detail:'normal'}};
+}
+function exactPayment(phrase:string):LoanInput['payment']|null{
+ const word=resolveLexeme('payment',phrase);
+ return word.status==='known'&&(word.key==='annuity'||word.key==='differentiated')?word.key:null;
+}
+function sameTerms(a:LoanInput,b:LoanInput){
+ const changedFields=(input:LoanInput)=>JSON.stringify([
+  calculatorRublesMinor(input.principalRubles),calculatorRublesMinor(input.annualRatePercent),input.months,
+  input.prepayments??[],input.rateChanges??[],
+ ]);
+ return changedFields(a)===changedFields(b);
+}
+/** A complete literal or an unambiguous reply to this chat's active loan. */
+export function localLoanIntent(question:string,state:State):SimpleIntent|null{
+ const quote=question.trim();
+ if(!quote||quote.length>1000)return null;
+ const terms=localLoanTerms(quote,exactPayment);
+ if(terms){
+  try{parseCalculatorInput({kind:'loan',...terms,payment:terms.payment??'annuity'});}catch{return null;}
+  return calculation(newLoan,[
+   {field:'principalRubles',op:'set',value:terms.principalRubles,quote},
+   {field:'annualRatePercent',op:'set',value:terms.annualRatePercent,quote},
+   {field:'months',op:'set',value:terms.months,quote},
+   ...(terms.payment?[{field:'payment',op:'set',value:terms.payment,quote} as const]:[]),
+  ]);
+ }
+ if(state.running||state.failure)return null;
+ const pending=state.pending,active=state.history.find(t=>t.handle===state.active);
+ const phrase=foldSource(quote).replace(/[?!.]+$/u,'').trimEnd();
+ const payment=paymentChoice(quote);
+ if(pending){
+  if(pending.draft.kind!=='loan')return null;
+  const {input,unresolvedFields}=pending.draft;
+  if(unresolvedFields?.length)return null;
+  const binding={mode:'answer',clarification:pending.handle,option:null} as const;
+  if(payment)return calculation(binding,[{field:'payment',op:'set',value:payment.payment,quote:payment.quote}]);
+  if(input.annualRatePercent===undefined&&input.principalRubles!==undefined&&input.months!==undefined){
+   const rate=localLoanRate(phrase.replace(/^(?:ставка|под) /u,''));
+   if(rate!==null)return calculation(binding,[{field:'annualRatePercent',op:'set',value:rate,quote}]);
+  }
+  if(input.months===undefined&&input.principalRubles!==undefined&&input.annualRatePercent!==undefined){
+   const months=localLoanMonths(phrase.replace(/^(?:срок|на) /u,''));
+   if(months!==null&&months>=1&&months<=600)return calculation(binding,[{field:'months',op:'set',value:months,quote}]);
+  }
+  return null;
+ }
+
+ const chart=chartTarget(quote,state);
+ if(chart&&!chart.loan.unresolvedFields?.length)
+  return calculation({mode:'reference',handle:chart.loan.handle,conditions:'pin'},chart.both?[{field:'payment',op:'clear'}]:[],'chart');
+ if(active?.kind!=='loan'||active.unresolvedFields?.length)return null;
+ if(payment)return calculation(keep,[{field:'payment',op:'set',value:payment.payment,quote:payment.quote}]);
+
+ const unchangedSchedule=!active.input.prepayments?.length&&!active.input.rateChanges?.length;
+ if(unchangedSchedule){
+  const change=phrase.replace(/^(?:а если|теперь|тогда) /u,'');
+  const rate=/^(?:ставка|ставку на|со ставкой) (.+)$/u.exec(change);
+  const annual=rate?localLoanRate(rate[1]!):null;
+  if(annual!==null)return calculation(keep,[{field:'annualRatePercent',op:'set',value:annual,quote}]);
+  const term=/^(?:срок|на) (.+)$/u.exec(change);
+  const months=term?localLoanMonths(term[1]!):null;
+  if(months!==null&&months>=1&&months<=600)return calculation(keep,[{field:'months',op:'set',value:months,quote}]);
+ }
+
+ const comparative=/^(?:а )?(?:(?:что|какой из (?:них|этих вариантов)) (?:выгоднее|дешевле)(?: по процентам)?|сравни (?:эти варианты|оба варианта))$/u.test(phrase);
+ const [first,second]=active.results;
+ if(comparative&&active.results.length===2&&first&&second&&first.input.payment!==second.input.payment&&sameTerms(first.input,second.input)){
+  return {...frame,action:'compare',binding:keep,parameters:{scenarios:[active.handle+'_v1',active.handle+'_v2'],criterion:'interest',objective:'min'},
+   presentation:{format:'auto',detail:'normal'}};
+ }
+ return null;
+}
