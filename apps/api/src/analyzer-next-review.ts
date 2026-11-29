@@ -80,6 +80,10 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  // Old replies keep their exact wire contract. A malformed old verdict
  // still fails validation and cannot approve execution.
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(request))return request;
+ if(reviewInput.effect&&typeof reviewInput.effect==='object'&&'kind' in reviewInput.effect&&reviewInput.effect.kind==='deposit_comparison'){
+  return {...request,prompt:request.prompt+
+   '\nДля effect.kind=deposit_comparison сценарии уже проверены сервером. interest и net_return здесь означают начисленные проценты за весь срок до налогов, value — итоговую сумму. Ответ показывает выбранные варианты и разницу между ними. Для «на сколько» достаточно правильного критерия и сравниваемых сценариев: сумму разницы вычислит калькулятор. Верни только JSON по схеме проверки.'};
+ }
  if(reply.intent?.action==='calculate'){
   const outputInstruction='\nДля расчёта верни ровно объект с ключами version, decision, conditions. version="cashneuro-next-review/1". decision="accept" или "reject". Каждый элемент conditions содержит только quote из question и covered (true или false). Не возвращай исправленный intent, параметры, объяснение или вычисления. Для effect.status=waiting проверь, что запрошенное уточнение соответствует missing и известные условия сохранены.';
   return {...request,prompt:request.prompt+outputInstruction};

@@ -47,7 +47,7 @@ type Work=
   {kind:'proposal';change:AssistantChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'budgets';request:BudgetTaskRequest}|
   {kind:'loan';input:LoanDraft;inputs:LoanInput[]}|{kind:'calculation';input:GeneralCalculatorInput}|
   {kind:'loan_comparison';inputs:LoanInput[];criterion:'interest'|'total_paid'|'payment';objective:'min'|'max'}|
-  {kind:'deposit_comparison';inputs:DepositInput[];scenarios:string[];criterion:'net_return'|'value';objective:'min'|'max'};
+  {kind:'deposit_comparison';inputs:DepositInput[];scenarios:string[];criterion:'interest'|'net_return'|'value';objective:'min'|'max'};
 export type Prepared=Header&Work;
 export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
   {kind:'proposal';proposal:AssistantProposal}|{kind:'budgets';result:BudgetReadResult}|({kind:'loan_comparison';results:LoanResult[]}&RankedValues)|({kind:'deposit_comparison';results:DepositResult[]}&RankedValues);
@@ -212,7 +212,7 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
    return start(state,env,{kind:'read',node},intent.presentation,b!.handle);
   }
   const criterion=intent.parameters.criterion;
-  if((criterion==='net_return'||criterion==='value')&&refs.every(r=>r.task.kind==='calculation'&&r.task.result.kind==='deposit')){
+  if((criterion==='interest'||criterion==='net_return'||criterion==='value')&&refs.every(r=>r.task.kind==='calculation'&&r.task.result.kind==='deposit')){
    const inputs=refs.map(r=>((r.task as CalculationTask).result as DepositResult).input);
    const basic=(input:DepositInput)=>canonical([calculatorRublesMinor(input.principalRubles),calculatorRublesMinor(input.monthlyAdditionRubles??'0'),input.months]);
    if(new Set(inputs.map(basic)).size!==1)fail('TASK_DEPOSIT_COMPARISON_BASIS_MISMATCH');
@@ -300,7 +300,7 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
  }
  if(task.kind==='deposit_comparison'){
   const results=task.inputs.map(input=>calculateFinancial(input) as DepositResult);
-  return {kind:'deposit_comparison',results,...ranked(results.map(result=>task.criterion==='net_return'?result.interestMinor:result.endingMinor),task.objective)};
+  return {kind:'deposit_comparison',results,...ranked(results.map(result=>task.criterion==='value'?result.endingMinor:result.interestMinor),task.objective)};
  }
  const results=task.inputs.map(input=>calculateFinancial(input) as LoanResult);
  if(task.kind==='loan')return {kind:'loan',results};

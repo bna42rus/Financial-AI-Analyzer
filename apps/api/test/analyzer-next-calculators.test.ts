@@ -34,7 +34,7 @@ test('the savings live suite checks context, exact amounts and four model calls;
    sessions.set(c.chain,session);
    const common={version:intentVersion,presentation:{format:'auto',detail:'normal'}};
    const intent=c.comparison?
-    {...common,action:'compare',binding:{mode:'new'},parameters:{scenarios:['t1','t2'],criterion:'net_return',objective:'max'}}:
+    {...common,action:'compare',binding:{mode:'new'},parameters:{scenarios:['t1','t2'],criterion:'interest',objective:'max'}}:
     {...common,action:'calculate',binding:{mode:'continue',conditions:'pin'},parameters:{
      calculator:c.example?.input.kind,edits:[{field:'months',op:'set',value:4,quote:'четыре месяца'}],
     }};
@@ -67,6 +67,48 @@ test('the savings live suite checks context, exact amounts and four model calls;
   }
   assert.equal(paidCalls,replay?0:4);
  }
+});
+test('the paid Staging interest reply is reused and only the missing deposit review is billed',async()=>{
+ const session=new PrototypeSession(scope),auth=async()=>{};
+ const noModel=()=>{throw Error('Unexpected model');};
+ for(const [i,c] of savingsPilotCases.slice(0,2).entries()){
+  assert.equal((await runConnectedTurn(c,session,environment(8540+i,c.question),noModel,journal().value,auth,'replay_only')).matches,true);
+ }
+ const c=savingsPilotCases[2]!,env=environment(8542,c.question),checkpoint=session.snapshot();
+ const prior=():PrototypeSession=>PrototypeSession.fromTrustedCheckpoint(scope,checkpoint);
+ const input:ProviderInput={version:workflowPrototypeVersion,question:env.question,date:env.date,context:taskProjection(checkpoint)};
+ const received={relevance:'financial',intent:{version:intentVersion,action:'compare',binding:{mode:'new'},
+  parameters:{scenarios:['t1','t2'],criterion:'interest',objective:'max'},presentation:{format:'auto',detail:'normal'}}};
+ const saved=journal();
+ const first={state:'received' as const,phase:'understand' as const,fingerprint:nextCallFingerprint(nextUnderstandingCall(input)),
+  value:received,usage:{...fakeUsage,inputTokens:10162,outputTokens:478}};
+ saved.value.receipt.calls.push(structuredClone(first));
+ let sends=0;
+ const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){
+  assert.equal(call.phase,'check_changes');
+  assert.match(call.prompt,/сумму разницы вычислит калькулятор/u);
+  const effect=(call.input as {effect:{kind:string;criterion:string;scenarios:string[]}}).effect;
+  assert.equal(effect.kind,'deposit_comparison');
+  assert.equal(effect.criterion,'interest');
+  assert.deepEqual(effect.scenarios,['t1','t2']);
+  await before();sends++;
+  return {value:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]},usage:fakeUsage};
+ }};
+ const missing=await runConnectedTurn(c,prior(),env,()=>model,saved.value,auth,'replay_only');
+ assert.equal('code'in missing.result&&missing.result.code,'PILOT_REPLAY_MISSING');
+ assert.equal(saved.counts.reserves,0);
+ const run=async (dispatch:'allow'|'replay_only')=>{
+  const checked=await runConnectedTurn(c,prior(),env,()=>model,saved.value,auth,dispatch);
+  assert.equal(checked.matches,true);
+  assert.equal(checked.replayed,true);
+  assert.equal(checked.accepted,true);
+ };
+ await run('allow');
+ await run('replay_only');
+ assert.equal(sends,1);
+ assert.equal(saved.counts.reserves,1);
+ assert.equal(saved.counts.settles,1);
+ assert.deepEqual(saved.value.receipt.calls[0],first);
 });
 test('resume retains the charged receipt and can send only the skipped comparison',()=>{
  const ids=savingsPilotCases.map((_,i)=>id(8550+i));

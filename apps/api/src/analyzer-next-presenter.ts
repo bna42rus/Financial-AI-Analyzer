@@ -35,7 +35,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   }
   if(out.kind==='deposit_comparison'){
    if(prepared?.kind!=='deposit_comparison')throw new TypeError('NEXT_RESULT_INVALID');
-   const metric=prepared.criterion==='net_return'?'проценты за срок':'сумма к концу срока';
+   const metric=prepared.criterion==='value'?'сумма к концу срока':'проценты за срок';
    const text='Сравнение вкладов по показателю «'+metric+'». '+(out.winnerIndexes.length===out.results.length?
     'У вариантов одинаковый результат.':(prepared.objective==='max'?'Наибольшее':'Наименьшее')+' значение — '+out.winnerIndexes.map(i=>'вариант '+(i+1)).join(', ')+'.');
    const sections=out.results.map((calculation,i)=>({index:i+1,label:'Вклад '+(i+1),calculation:structuredClone(calculation)}));
