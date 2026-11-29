@@ -1,6 +1,6 @@
 /** Root-only synthetic pilot; spends only through the existing Staging ledger. */
 import {Pool} from 'pg';
-import {runConnectedTurn,connectedCases,connectedRetestCases,verifyConnectedRetest} from './analyzer-next-connected-pilot.ts';
+import {runConnectedTurn,connectedCases,connectedRetestCases,verifyConnectedRetest,connectedCompletionPlan} from './analyzer-next-connected-pilot.ts';
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -10,7 +10,7 @@ import {createStagingAssistantProvider,AssistantModelAdmissionError} from './ana
 import {withAssistantJournal,readAssistantPrivateFile,checkedAssistantReceipt} from './assistant-journal.ts';
 import type {AssistantAccounting} from './assistant-journal.ts';
 import {assistantRequestFingerprint} from './assistant-workflow.ts';
-import type {RunReceipt,AssistantRequest} from './assistant-workflow.ts';
+import type {RunReceipt,AssistantRequest,AssistantModel} from './assistant-workflow.ts';
 import {createCloudAssistantModel} from './assistant-transport.ts';
 import {pilotModelCall} from './analyzer-next-pilot-call.ts';
 import {prepareReviewRefresh,reviewRefreshBudgetIds,seedRefreshedUnderstanding} from './analyzer-next-review-refresh.ts';
@@ -36,12 +36,12 @@ async function main(){
  if(process.getuid?.()!==0||!['--live','--replay-only'].includes(mode))throw Error('PILOT_ROOT_LIVE_REQUIRED');
  let input='';for await(const chunk of process.stdin){input+=chunk.toString();if(input.length>262144)throw Error('PILOT_INPUT_TOO_LARGE');}
  const cfg=JSON.parse(input),suite=createPilotSuite(cfg.suite,catalog),reviewPilot=suite.name==='review'||suite.name==='acceptance'||suite.name==='connected';
- const retest=cfg.retestConnected===true;
- if(retest&&(replayOnly||suite.name!=='connected'||cfg.refreshRejectedReview||cfg.retryFirstRejected||
+ const retest=cfg.retestConnected===true,complete=cfg.completeConnected===true;
+ if((retest||complete)&&(retest&&complete||replayOnly||suite.name!=='connected'||cfg.refreshRejectedReview||cfg.retryFirstRejected||
      cfg.directory!=='/var/lib/cashneuro/analyzer-next-pilot/b90a896b41061f2ddf0526f9588a37107874c1d6')){
   throw Error('CONNECTED_RETEST_REQUIRES_ORIGINAL_RUN');
  }
- const limitRub=retest?'7':suite.limitRub;
+ const limitRub=complete?'8':retest?'7':suite.limitRub;
  if(!/^\/srv\/cashneuro\/staging\/backend-releases\/[a-f0-9]{40}\/apps\/api$/.test(cfg.activeApi)||!/^\/var\/lib\/cashneuro\/analyzer-next-pilot\/[a-f0-9]{40}$/.test(cfg.directory))throw Error('PILOT_PATH_INVALID');
  stagingDatabase('staging',cfg.databaseUrl);
  const dbUrl=new URL(cfg.databaseUrl);if(dbUrl.username!=='finance_api'||dbUrl.pathname!=='/finance_staging'||typeof cfg.userId!=='string'||!cfg.userId)throw Error('PILOT_DATABASE_DENIED');
@@ -52,14 +52,14 @@ async function main(){
   console.log('MODEL_ADMISSION '+JSON.stringify((provider.binding as {modelAdmission:unknown}).modelAdmission));
   if(!provider.costPeriod||!provider.allowed(cfg.email))throw Error('PILOT_MONTHLY_ACCOUNT_DENIED');
   const manifestPath=join(cfg.directory,'run.json'),accountBinding=createHash('sha256').update(cfg.userId+':'+provider.policy.projectId).digest('hex');let manifest:any;
-  try{manifest=await readAssistantPrivateFile(manifestPath);}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT'||retest)throw e;
+  try{manifest=await readAssistantPrivateFile(manifestPath);}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT'||retest||complete)throw e;
    const {writeFile}=await import('node:fs/promises');manifest={version:suite.version,accountBinding,ids:suite.cases.map(()=>randomUUID()),...(suite.caseSignature?{caseSignature:suite.caseSignature}:{})};await writeFile(manifestPath,JSON.stringify(manifest)+'\n',{flag:'wx',mode:0o600});}
   if(manifest.version!==suite.version||manifest.accountBinding!==accountBinding||manifest.caseSignature!==suite.caseSignature||!Array.isArray(manifest.ids)||manifest.ids.length!==suite.cases.length||new Set(manifest.ids).size!==suite.cases.length||manifest.ids.some((v:unknown)=>typeof v!=='string'||!/^[-a-f0-9]{36}$/.test(v)))throw Error('PILOT_MANIFEST_INVALID');
   let budgetIds=[...manifest.ids];
   const retests=suite.name==='connected'?connectedRetestCases(manifest.ids):[];
   const retestByIndex=new Map(retests.map(entry=>[entry.index,entry]));
   budgetIds.push(...retests.map(entry=>entry.id));
-  if(retest&&new Set(budgetIds).size!==budgetIds.length)throw Error('PILOT_MANIFEST_INVALID');
+  if((retest||complete)&&new Set(budgetIds).size!==budgetIds.length)throw Error('PILOT_MANIFEST_INVALID');
   if(cfg.retryFirstRejected){
    if(suite.name!=='review')throw Error('PILOT_RETRY_DENIED');const c=suite.cases[0]!,requestId=manifest.ids[0],global=suite.global(c),env={scope,requestId,question:c.question,date:'2026-11-25',global,dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
    const request:AssistantRequest={requestId,scope,question:c.question,global,conversation:emptyConversation(scope),dataRevision:env.dataRevision,timezone:'Europe/Moscow',now:new Date('2026-11-25T12:00:00Z')};
@@ -72,7 +72,10 @@ async function main(){
   const runCost=async(db:import('pg').PoolClient)=>BigInt((await db.query(`SELECT COALESCE(sum(CASE WHEN state IN ('settled','released') THEN settled_atoms ELSE reserved_atoms END),0)::text AS n FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=ANY($2::uuid[])`,[cfg.userId,budgetIds])).rows[0].n);
   const budget=()=>transaction(async db=>({month:await provider.budgetState!(db),run:await runCost(db)}));
   const before=await budget();
-  const selected=suite.cases.map((scenario,index)=>({scenario,index})).filter(({index})=>!retest||retestByIndex.has(index));
+  const selected=complete?connectedCompletionPlan(manifest.ids):suite.cases
+   .map((scenario,index)=>({scenario,index,requestId:retest?retestByIndex.get(index)?.id:manifest.ids[index],dispatch:replayOnly?'replay_only' as const:'allow' as const}))
+   .filter(({index})=>!retest||retestByIndex.has(index));
+  if(complete&&BigInt(before.month!.heldAtoms)>0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
   const authorize=async()=>{if(!provider.allowed(cfg.email))throw Error('PILOT_ACCOUNT_DENIED');};
   const runInputs=(c:typeof suite.cases[number],requestId:string)=>{
    const date=suite.name==='connected'?'2026-11-29':'2026-11-25';
@@ -90,14 +93,26 @@ async function main(){
     await verifyConnectedRetest(connectedCases[index]!,attempt.expectedFailure,new PrototypeSession(scope),environment,()=>provider.forNextRequest(),original,authorize);
    }
   }
-  console.log(`PILOT ${retest?'connected-retest':suite.name}: ${selected.length} synthetic turns; ${replayOnly?'replay only, dispatch disabled':'cumulative run ceiling '+limitRub+' RUB'}; run already spent or held ${rub(before.run)} RUB; MONTH_AVAILABLE ${rub(before.month!.remainingAtoms)} RUB`);
+  console.log(`PILOT ${complete?'connected-completion':retest?'connected-retest':suite.name}: ${selected.length} synthetic turns; ${replayOnly?'replay only, dispatch disabled':'cumulative run ceiling '+limitRub+' RUB'}; run already spent or held ${rub(before.run)} RUB; MONTH_AVAILABLE ${rub(before.month!.remainingAtoms)} RUB`);
   const sessions=new Map(suite.cases.map(c=>[c.chain,new PrototypeSession(scope)])),failedChains=new Set<string>();let tested=0,passed=0,skipped=0,newReservations=0;
-  for(const {scenario:c,index} of selected){
+  for(const {scenario:c,index,requestId,dispatch} of selected){
    if(failedChains.has(c.chain)){skipped++;continue;}
-   const session=sessions.get(c.chain)!,requestId=retest?retestByIndex.get(index)!.id:manifest.ids[index];
+   const session=sessions.get(c.chain)!;
    const {environment,request}=runInputs(c,requestId);
    let reviewDispatched=false;
-   const accounting:AssistantAccounting={async reserve(id,call,bound){if(replayOnly)throw Error('PILOT_REPLAY_MISSING');if(reviewPilot?![0,1].includes(call):call!==0)throw Error('PILOT_ONE_CALL_ONLY');await transaction(async db=>{
+   const modelMs=new Map<string,number>();
+   const connectedModel=():AssistantModel=>{
+    const model=provider.forNextRequest();
+    return {bound:model.bound,async complete(input,beforeDispatch){
+     let sentAt:number|undefined;
+     try{
+      return await model.complete(input,async()=>{await beforeDispatch();sentAt=performance.now();});
+     }finally{
+      if(sentAt!==undefined)modelMs.set(input.phase,Math.round(performance.now()-sentAt));
+     }
+    }};
+   };
+   const accounting:AssistantAccounting={async reserve(id,call,bound){if(dispatch==='replay_only')throw Error('PILOT_REPLAY_MISSING');if(reviewPilot?![0,1].includes(call):call!==0)throw Error('PILOT_ONE_CALL_ONLY');await transaction(async db=>{
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['cloud-task-dispatch:'+cfg.userId]);
     if(reviewPilot){
      const policy=provider.policy,remaining=rubAmount(limitRub)-await runCost(db);
@@ -126,7 +141,7 @@ async function main(){
     if(refresh){await seedRefreshedUnderstanding(journal,refresh.seed);console.log('REVIEW_REFRESH: original verdict retained; understanding reused; only changed review may dispatch within the same run ceiling.');}
     receipt=journal.receipt;
     if(suite.name==='connected'){
-     const checked=await runConnectedTurn(connectedCases[index]!,session,environment,()=>provider.forNextRequest(),journal,authorize,replayOnly?'replay_only':'allow');
+     const checked=await runConnectedTurn(connectedCases[index]!,session,environment,connectedModel,journal,authorize,dispatch);
      semantic=checked.matches;replayed=checked.replayed;resolved=checked.resolved;reviewAccepted=checked.accepted;return checked.result;
     }
     if(reviewPilot){
@@ -143,8 +158,13 @@ async function main(){
    const ok=semantic&&suite.outcomeMatches(c,result);tested++;if(ok)passed++;else failedChains.add(c.chain);
    const call=receipt?.calls[0],usage=reviewPilot?{inputTokens:receipt!.calls.reduce((n,c)=>n+(c.usage?.inputTokens??0),0),outputTokens:receipt!.calls.reduce((n,c)=>n+(c.usage?.outputTokens??0),0)}:call?.usage;let shape=resolved==='local_information'?'local:information':'invalid';try{const p=parseIntent((call?.value as any)?.intent);shape=p.action+':'+p.binding.mode+(p.action==='calculate'?':'+p.parameters.edits.map(e=>e.field).join(','):'');}catch{if(ok&&(resolved==='loan'||resolved==='loan_comparison'))shape='raw:recovered';}
    console.log(`${ok?'PASS':'FAIL'} ${c.id}: ${ok&&c.id==='review-rejects-lost-filter'?'expected rejection':result.status}${'code'in result?':'+result.code:''}; ${Math.round(performance.now()-started)} ms; ${reviewPilot?'understand='+(!call?(resolved==='local_information'?'not_required':'not_completed'):replayed?'reused':'new'):replayed?'replayed':'new'}; ${usage?.inputTokens??0}/${usage?.outputTokens??0} tokens; ${shape}; resolved=${resolved}${reviewPilot?'; reviewer='+(resolved==='local_information'?'not_required':reviewAccepted===undefined?'not completed':reviewAccepted?'accepted':'rejected')+'; review='+(resolved==='local_information'?'none':reviewDispatched?'new':reviewAccepted===undefined?'not_completed':'reused')+'; recorded calls='+receipt!.calls.length:''}`);
+   if(modelMs.size)console.log('TIMING '+c.id+': understand_ms='+(modelMs.get('understand')??'reused_or_absent')+' review_ms='+(modelMs.get('check_changes')??'reused_or_absent'));
+   if(complete&&!ok&&dispatch==='replay_only'){
+    console.log('STOP: previously confirmed scenario could not replay; no further dispatch.');
+    break;
+   }
    if(!ok){const details=pilotIntentDiagnostic(((reviewPilot?reviewPilotCandidate(c.id,call?.value):call?.value) as any)?.intent);console.log('DIAGNOSTIC '+c.id+' '+(providerCode||reviewCode||('code'in result?result.code:'PILOT_OUTCOME_MISMATCH'))+' '+sanitizeText(JSON.stringify(details)));}
-   if(reviewPilot&&!ok){console.log('REVIEW_DIAGNOSTIC '+c.id+' '+JSON.stringify(reviewPilotDiagnostic(receipt?.calls[1]?.value,c.question)));if(suite.name==='review'||/^(?:PILOT_RUN_COST_LIMIT$|ASSISTANT_BUDGET_EXHAUSTED$|AI_(?:USER|PROJECT)_COST_EXHAUSTED$|ASSISTANT_(?:DELIVERY_UNKNOWN|PROVIDER_CHANGED|RECONCILIATION)|AI_COST_RECONCILIATION)/.test(providerCode||('code'in result?result.code:''))){console.log('STOP: review pilot failed; no automatic retry or further dispatch.');break;}console.log('CHAIN_STOP: dependent turns skipped; independent chains continue without retry.');}
+   if(reviewPilot&&!ok){console.log('REVIEW_DIAGNOSTIC '+c.id+' '+JSON.stringify(reviewPilotDiagnostic(receipt?.calls[1]?.value,c.question)));if(suite.name==='review'||/^(?:PILOT_RUN_COST_LIMIT$|ASSISTANT_BUDGET_EXHAUSTED$|AI_(?:USER|PROJECT)_COST_EXHAUSTED$|ASSISTANT_(?:DELIVERY_UNKNOWN|PROVIDER_CHANGED|RECONCILIATION)|AI_COST_RECONCILIATION|AI_DELIVERY_UNKNOWN)/.test(providerCode||('code'in result?result.code:''))){console.log('STOP: review pilot failed; no automatic retry or further dispatch.');break;}console.log('CHAIN_STOP: dependent turns skipped; independent chains continue without retry.');}
    if(/^(?:PILOT_RUN_COST_LIMIT|AI_.*EXHAUSTED|ASSISTANT_RECONCILIATION_REQUIRED|ASSISTANT_DELIVERY_UNKNOWN|ASSISTANT_.*CHANGED)$/.test(providerCode)||result.status==='failed'&&/^(?:PILOT_RUN_COST_LIMIT|AI_.*EXHAUSTED|ASSISTANT_RECONCILIATION_REQUIRED)$/.test(result.code))break;
    const current=await budget();if(BigInt(current.month!.heldAtoms)>0n){console.log('STOP: unresolved cost hold; no retry');break;}
   }

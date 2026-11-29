@@ -41,7 +41,9 @@ def main():
     parser.add_argument('--suite', choices=['basic', 'additional', 'review', 'acceptance', 'connected'], default='basic')
     parser.add_argument('--retry-first-rejected', action='store_true', help='One explicit review retry; preserve prior receipt and cumulative cost')
     parser.add_argument('--refresh-changed-review', '--refresh-rejected-review', dest='refresh_rejected_review', action='store_true', help='Re-review changed server interpretation once, retaining the original verdict, received understanding and cumulative budget')
-    parser.add_argument('--retest-connected', action='store_true', help='Recheck four received failures once, with a 7 RUB cumulative ceiling including original spend')
+    connected_mode = parser.add_mutually_exclusive_group()
+    connected_mode.add_argument('--retest-connected', action='store_true', help='Recheck four received failures once, with a 7 RUB cumulative ceiling including original spend')
+    connected_mode.add_argument('--complete-connected', action='store_true', help='Replay confirmed replies and finish missing connected calls with an 8 RUB cumulative ceiling')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--live', action='store_true')
     mode.add_argument('--replay-only', action='store_true', help='Never dispatch a model request; require all saved replies')
@@ -52,6 +54,8 @@ def main():
         parser.error('--refresh-rejected-review requires --suite review/acceptance/connected and --resume')
     if args.retest_connected and (args.suite != 'connected' or not args.live or args.refresh_rejected_review or args.resume != 'b90a896b41061f2ddf0526f9588a37107874c1d6'):
         parser.error('--retest-connected requires --suite connected --live and the original --resume SHA')
+    if args.complete_connected and (args.suite != 'connected' or not args.live or args.refresh_rejected_review or args.resume != 'b90a896b41061f2ddf0526f9588a37107874c1d6'):
+        parser.error('--complete-connected requires --suite connected --live and the original --resume SHA')
     if args.replay_only and not args.resume:
         parser.error('--replay-only requires --resume')
     if os.geteuid() != 0 or not re.fullmatch('[a-f0-9]{40}', args.sha):
@@ -66,8 +70,24 @@ def main():
     if active.get('ActiveState') != 'active' or active.get('SubState') != 'running' or not re.fullmatch('/srv/cashneuro/staging/backend-releases/[a-f0-9]{40}/apps/api', api):
         raise RuntimeError('PILOT_ACTIVE_RELEASE_REQUIRED')
     if args.suite in ('acceptance', 'connected'):
-        if Path(api).parents[1].name != args.sha:
-            raise RuntimeError('ACCEPTANCE_INSTALLED_RELEASE_REQUIRED')
+        installed_sha = Path(api).parents[1].name
+        if installed_sha != args.sha:
+            if not args.complete_connected:
+                raise RuntimeError('ACCEPTANCE_INSTALLED_RELEASE_REQUIRED')
+            # This mode can run without rebuilding when the only differences
+            # are its own harness, tests and documentation.
+            allowed_changes = {
+                'apps/api/src/analyzer-next-connected-pilot.ts',
+                'apps/api/src/analyzer-next-pilot-main.ts',
+                'apps/api/test/analyzer-next-calculators.test.ts',
+                'docs/architecture/analyzer-v2/connected-calculators-v1.md',
+                'scripts/check-analyzer-connected-staging.sh',
+                'scripts/run-analyzer-next-pilot.py',
+            }
+            changed = run(['git', '-c', 'safe.directory='+str(repo), '-C', str(repo),
+                           'diff', '--no-renames', '--name-only', '-z', installed_sha, args.sha, '--'], text=True)
+            if set(changed.split('\x00')) - allowed_changes - {''}:
+                raise RuntimeError('ACCEPTANCE_INSTALLED_RELEASE_REQUIRED')
         import urllib.request
         with urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=5) as response:
             if json.load(response).get('analyzerNext') != 'all-staging':
@@ -137,7 +157,7 @@ def main():
             directory(journal_target)
             private(journal_target / 'run.json')
             print('Reusing the existing pilot receipts; '+('model dispatch disabled.' if args.replay_only else 'only missing replies may dispatch.'), flush=True)
-        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected}
+        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected}
         result = subprocess.run(['/usr/bin/node', '--import', 'tsx', 'src/analyzer-next-pilot-main.ts', '--replay-only' if args.replay_only else '--live'], cwd=source / 'apps/api', input=json.dumps(payload), text=True, env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'production'})
         return result.returncode
 

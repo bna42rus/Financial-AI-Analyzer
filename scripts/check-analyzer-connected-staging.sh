@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# Replay saved replies, or explicitly retest the four original interpretation failures.
+# Resume connected acceptance using the original run receipts.
 set -euo pipefail
 repo=${1:?checkout required}
 sha=${2:?commit required}
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-[[ $# = 2 || ( $# = 3 && "$3" = --retest-connected ) ]]
+[[ $# = 2 || ( $# = 3 && ( "$3" = --retest-connected || "$3" = --complete-connected ) ) ]]
 temporary=$(mktemp -d /tmp/cashneuro-connected-check-XXXXXXXX)
 trap 'rm -rf -- "$temporary"' EXIT
 git -C "$repo" archive "$sha" scripts | tar --no-same-owner -x -C "$temporary"
-if [[ $# = 3 ]]; then
+if [[ "${3:-}" = --complete-connected ]]; then
+  sudo /usr/bin/python3 -B "$temporary/scripts/run-analyzer-next-pilot.py" --source "$repo" --sha "$sha" --suite connected --resume b90a896b41061f2ddf0526f9588a37107874c1d6 --live --complete-connected
+  exit
+fi
+if [[ "${3:-}" = --retest-connected ]]; then
   bash "$temporary/scripts/enable-analyzer-next-staging.sh" "$repo" "$sha" --suite connected --resume b90a896b41061f2ddf0526f9588a37107874c1d6 --retest-connected
   exit
 fi

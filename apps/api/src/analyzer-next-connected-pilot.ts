@@ -82,3 +82,19 @@ export async function verifyConnectedRetest(
   throw Error('CONNECTED_RETEST_OUTCOME_CHANGED');
  }
 }
+
+// Reconstruct the prerequisite states with saved replies before letting any
+// unfinished turn reach the provider.
+const unfinishedConnectedCases=new Set([
+ 'connected-tax-rules','connected-insurance','connected-savings-schedule',
+ 'connected-term-in-context','connected-deposit-zero','connected-reserve-months',
+ 'connected-reserve-expenses','connected-deposit-missing','connected-deposit-answer',
+]);
+export function connectedCompletionPlan(ids:readonly string[]){
+ const retestIds=new Map(connectedRetestCases(ids).map(attempt=>[attempt.index,attempt.id]));
+ const plan=connectedCases.map((scenario,index)=>({
+  scenario,index,requestId:retestIds.get(index)??ids[index]!,
+  dispatch:unfinishedConnectedCases.has(scenario.id)?'allow' as const:'replay_only' as const,
+ }));
+ return [...plan.filter(entry=>entry.dispatch==='replay_only'),...plan.filter(entry=>entry.dispatch==='allow')];
+}
