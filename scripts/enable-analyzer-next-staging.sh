@@ -15,7 +15,7 @@ while (($#)); do
   case "$1" in
     --resume) resume=${2:?resume commit required}; [[ "$resume" =~ ^[0-9a-f]{40}$ ]]; pilot_args+=(--resume "$resume"); shift 2 ;;
     --refresh-changed-review) refresh=true; pilot_args+=(--refresh-changed-review); shift ;;
-    --suite) suite=${2:?suite required}; [[ "$suite" = acceptance || "$suite" = connected ]]; shift 2 ;;
+    --suite) suite=${2:?suite required}; [[ "$suite" = acceptance || "$suite" = connected || "$suite" = savings ]]; shift 2 ;;
     --retest-connected|--repair-connected) test -z "$connected_retry"; connected_retry=$1; pilot_args+=("$1"); shift ;;
     --replay-only) mode=(--replay-only); shift ;;
     *) echo 'UNSUPPORTED_ROLLOUT_ARGUMENT' >&2; exit 2 ;;
@@ -50,6 +50,8 @@ if [[ "$connected_retry" = --repair-connected ]]; then
   fi
 elif [[ "$connected_retry" = --retest-connected ]]; then
   echo 'CHECK: четыре вопроса с новыми вызовами модели. Накопительный потолок 7 ₽, включая расход первого прогона.'
+elif [[ "$suite" = savings ]]; then
+  echo 'CHECK: вклады и накопления. Семь новых синтетических реплик, из них три с моделью. Общий потолок 5 ₽ в пределах действующего месячного лимита.'
 else
   echo "CHECK: набор $suite; ${mode[0]}; acceptance максимум 10 ₽, connected максимум 5 ₽ внутри прежнего месячного лимита. Сохранённые ответы повторно не оплачиваются."
 fi

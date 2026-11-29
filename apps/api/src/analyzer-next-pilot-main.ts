@@ -26,6 +26,7 @@ import {prepareTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import {parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import {pilotSchema,pilotPrompt} from '../../../packages/analyzer/src/next/pilot.ts';
 import {createPilotSuite,pilotIntentDiagnostic} from './analyzer-next-pilot-suite.ts';
+import {savingsPilotCases} from './analyzer-next-savings-pilot.ts';
 import {scope,catalog,rows} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
@@ -35,7 +36,9 @@ async function main(){
  const mode=process.argv.slice(2).join(' '),replayOnly=mode==='--replay-only';
  if(process.getuid?.()!==0||!['--live','--replay-only'].includes(mode))throw Error('PILOT_ROOT_LIVE_REQUIRED');
  let input='';for await(const chunk of process.stdin){input+=chunk.toString();if(input.length>262144)throw Error('PILOT_INPUT_TOO_LARGE');}
- const cfg=JSON.parse(input),suite=createPilotSuite(cfg.suite,catalog),reviewPilot=suite.name==='review'||suite.name==='acceptance'||suite.name==='connected';
+ const cfg=JSON.parse(input),suite=createPilotSuite(cfg.suite,catalog);
+ const ordinaryCases=suite.name==='connected'?connectedCases:suite.name==='savings'?savingsPilotCases:null;
+ const reviewPilot=suite.name==='review'||suite.name==='acceptance'||ordinaryCases!==null;
  const retest=cfg.retestConnected===true,complete=cfg.completeConnected===true,repair=cfg.repairConnected===true;
  const resumedModeCount=Number(retest)+Number(complete)+Number(repair);
  if(resumedModeCount&&(resumedModeCount!==1||replayOnly&&!repair||suite.name!=='connected'||cfg.refreshRejectedReview||cfg.retryFirstRejected||
@@ -174,8 +177,8 @@ async function main(){
      if(seed)await seedRefreshedUnderstanding(journal,seed);
      if(refresh){await seedRefreshedUnderstanding(journal,refresh.seed);console.log('REVIEW_REFRESH: original verdict retained; understanding reused; only changed review may dispatch within the same run ceiling.');}
      receipt=journal.receipt;
-     if(suite.name==='connected'){
-      const checked=await runConnectedTurn(connectedCases[index]!,session,environment,connectedModel,journal,authorize,dispatch);
+     if(ordinaryCases){
+      const checked=await runConnectedTurn(ordinaryCases[index]!,session,environment,connectedModel,journal,authorize,dispatch);
       semantic=checked.matches;replayed=checked.replayed;resolved=checked.resolved;reviewAccepted=checked.accepted;return checked.result;
      }
      if(reviewPilot){
@@ -193,7 +196,9 @@ async function main(){
    journalMs+=performance.now()-actionEndedAt;
    const ok=semantic&&suite.outcomeMatches(c,result);tested++;if(ok)passed++;else failedChains.add(c.chain);
    const call=receipt?.calls[0],usage=reviewPilot?{inputTokens:receipt!.calls.reduce((n,c)=>n+(c.usage?.inputTokens??0),0),outputTokens:receipt!.calls.reduce((n,c)=>n+(c.usage?.outputTokens??0),0)}:call?.usage;let shape=resolved==='local_clarification'?'local:clarification':resolved==='local_information'?'local:information':'invalid';try{const p=parseIntent((call?.value as any)?.intent);shape=p.action+':'+p.binding.mode+(p.action==='calculate'?':'+p.parameters.edits.map(e=>e.field).join(','):'');}catch{if(ok&&(resolved==='loan'||resolved==='loan_comparison'))shape='raw:recovered';}
-   console.log(`${ok?'PASS':'FAIL'} ${c.id}: ${ok&&c.id==='review-rejects-lost-filter'?'expected rejection':result.status}${'code'in result?':'+result.code:''}; ${Math.round(performance.now()-started)} ms; ${reviewPilot?'understand='+(!call?(['local_information','local_clarification'].includes(resolved)?'not_required':'not_completed'):replayed?'reused':'new'):replayed?'replayed':'new'}; ${usage?.inputTokens??0}/${usage?.outputTokens??0} tokens; ${shape}; resolved=${resolved}${reviewPilot?'; reviewer='+(['local_information','local_clarification'].includes(resolved)?'not_required':reviewAccepted===undefined?'not completed':reviewAccepted?'accepted':'rejected')+'; review='+(['local_information','local_clarification'].includes(resolved)?'none':reviewDispatched?'new':reviewAccepted===undefined?'not_completed':'reused')+'; recorded calls='+receipt!.calls.length:''}`);
+   const local=ordinaryCases!==null&&!call&&result.understandingCalls===0&&result.status!=='failed';
+   if(local&&shape==='invalid')shape='local:calculation';
+   console.log(`${ok?'PASS':'FAIL'} ${c.id}: ${ok&&c.id==='review-rejects-lost-filter'?'expected rejection':result.status}${'code'in result?':'+result.code:''}; ${Math.round(performance.now()-started)} ms; ${reviewPilot?'understand='+(!call?(local?'not_required':'not_completed'):replayed?'reused':'new'):replayed?'replayed':'new'}; ${usage?.inputTokens??0}/${usage?.outputTokens??0} tokens; ${shape}; resolved=${resolved}${reviewPilot?'; reviewer='+(local?'not_required':reviewAccepted===undefined?'not completed':reviewAccepted?'accepted':'rejected')+'; review='+(local?'none':reviewDispatched?'new':reviewAccepted===undefined?'not_completed':'reused')+'; recorded calls='+receipt!.calls.length:''}`);
    if(modelMs.size)console.log('TIMING '+c.id+': understand_ms='+(modelMs.get('understand')??'reused_or_absent')+' review_ms='+(modelMs.get('check_changes')??'reused_or_absent')+
      ' reserve_ms='+Math.round(reserveMs)+' settle_ms='+Math.round(settleMs)+' journal_ms='+Math.round(journalMs));
    if((complete||repair)&&!ok&&dispatch==='replay_only'){
@@ -205,7 +210,7 @@ async function main(){
    if(/^(?:PILOT_RUN_COST_LIMIT|AI_.*EXHAUSTED|ASSISTANT_RECONCILIATION_REQUIRED|ASSISTANT_DELIVERY_UNKNOWN|ASSISTANT_.*CHANGED)$/.test(providerCode)||result.status==='failed'&&/^(?:PILOT_RUN_COST_LIMIT|AI_.*EXHAUSTED|ASSISTANT_RECONCILIATION_REQUIRED)$/.test(result.code))break;
    const current=await budget();if(BigInt(current.month!.heldAtoms)>0n){console.log('STOP: unresolved cost hold; no retry');break;}
   }
-  const after=await budget();console.log(`RESULT ${passed}/${tested}; total ${selected.length}; skipped ${skipped}; not run ${selected.length-tested-(['acceptance','connected'].includes(suite.name)?skipped:0)}; new reservations ${newReservations}; NEW_COST ${rub(after.run-before.run)} RUB; RUN_TOTAL ${rub(after.run)} RUB; MONTH_AVAILABLE ${rub(after.month!.remainingAtoms)} RUB; MONTH_HELD ${rub(after.month!.heldAtoms)} RUB; no financial data changed`);
+  const after=await budget();console.log(`RESULT ${passed}/${tested}; total ${selected.length}; skipped ${skipped}; not run ${selected.length-tested-(suite.name==='acceptance'||ordinaryCases?skipped:0)}; new reservations ${newReservations}; NEW_COST ${rub(after.run-before.run)} RUB; RUN_TOTAL ${rub(after.run)} RUB; MONTH_AVAILABLE ${rub(after.month!.remainingAtoms)} RUB; MONTH_HELD ${rub(after.month!.heldAtoms)} RUB; no financial data changed`);
   if(passed!==selected.length)process.exitCode=1;
  }finally{await pool.end();}
 }

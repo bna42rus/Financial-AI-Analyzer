@@ -15,9 +15,54 @@ import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.t
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {scope,catalog,id} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {connectedCases,connectedSignature,connectedRetestCases,connectedCompletionPlan,connectedDepositRepairPlan,connectedDepositRepairs,runConnectedTurn,verifyConnectedRetest} from '../src/analyzer-next-connected-pilot.ts';
+import {savingsPilotCases} from '../src/analyzer-next-savings-pilot.ts';
+import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
+test('the savings live suite checks context, exact amounts, and six model calls; replay uses the same receipts',async()=>{
+ const suite=createPilotSuite('savings',catalog);
+ assert.equal(suite.limitRub,'5');
+ assert.equal(suite.cases.length,7);
+ const journals=savingsPilotCases.map(()=>journal());
+ for(const replay of [false,true]){
+  const sessions=new Map<string,PrototypeSession>();
+  let paidCalls=0;
+  for(const [i,c] of savingsPilotCases.entries()){
+   const session=sessions.get(c.chain)??new PrototypeSession(scope);
+   sessions.set(c.chain,session);
+   const common={version:intentVersion,presentation:{format:'auto',detail:'normal'}};
+   const intent=c.comparison?
+    {...common,action:'compare',binding:{mode:'new'},parameters:{scenarios:['t1','t2'],criterion:'net_return',objective:'max'}}:
+    {...common,action:'calculate',binding:{mode:'continue',conditions:'pin'},parameters:{
+     calculator:c.example?.input.kind,edits:[c.id==='deposit-keep-terms'?
+      {field:'capitalization',op:'set',value:true,quote:'проценты прибавляются к остатку'}:
+      {field:'months',op:'set',value:4,quote:'четыре месяца'}],
+    }};
+   const receipt=journals[i]!;
+   const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){
+    assert.equal(replay,false);
+    assert.equal(c.requiresModel,true,c.id);
+    assert.equal(JSON.stringify(call.input).includes('1425120'),false);
+    await before();
+    paidCalls++;
+    const value=call.phase==='understand'?{relevance:'financial',intent}:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};
+    assertClosedSchema(value,call.schema);return {value,usage:fakeUsage};
+   }};
+   const env=environment(8500+i,c.question);
+   if(c.comparison){
+    const wrong={...c,comparison:{...c.comparison,winnerIndexes:[0]}};
+    const prior=PrototypeSession.fromTrustedCheckpoint(scope,session.snapshot());
+    const checked=await runConnectedTurn(wrong,prior,env,()=>model,receipt.value,async()=>{},replay?'replay_only':'allow');
+    assert.equal(checked.matches,false);
+   }
+   const checked=await runConnectedTurn(c,session,env,()=>model,receipt.value,async()=>{},replay?'replay_only':'allow');
+   assert.equal(checked.matches,true,c.id+': '+JSON.stringify(checked.result));
+   assert.equal(receipt.counts.reserves,c.requiresModel?2:0,c.id);
+  }
+  assert.equal(paidCalls,replay?0:6);
+ }
+});
 test('the HTTP engine executes all fourteen calculators through ordinary model review and replays both slots for free',async()=>{
  for(const [i,c]of calculatorExamples.entries()){
   const h=journal(),e=environment(8000+i,'Разбери задачу со всеми её условиями. '+c.question);let calls=0;

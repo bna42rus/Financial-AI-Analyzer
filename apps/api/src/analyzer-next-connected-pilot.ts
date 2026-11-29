@@ -10,7 +10,8 @@ import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.t
 import {nextReviewSchema} from './analyzer-next-review.ts';
 import type {AssistantModel,AssistantJournal} from './assistant-workflow.ts';
 
-type Case={id:string;chain:string;question:string;example?:CalculatorExample;information?:RegExp;missing?:string[]};
+type Case={id:string;chain:string;question:string;example?:CalculatorExample;information?:RegExp;missing?:string[];
+ requiresModel?:boolean;comparison?:{valuesMinor:string[];deltasFromFirstMinor:string[];winnerIndexes:number[]}};
 const deposit=calculatorExamples.find(c=>c.id==='deposit')!,reserve=calculatorExamples.find(c=>c.id==='reserve')!;
 const changed=(base:CalculatorExample,id:string,question:string,input:Record<string,unknown>,numbers:Record<string,string>):Case=>({id,chain:base.id,question,example:{...base,id,question,input:{...base.input,...input} as CalculatorExample['input'],numbers}});
 export const connectedCases:readonly Case[]=[
@@ -42,7 +43,13 @@ export async function runConnectedTurn(c:Case,session:PrototypeSession,environme
  if(c.information)matches=result.status==='explanation'&&answer.mode==='ai'&&c.information.test(answer.text)&&calls.length===0&&JSON.stringify(before)===JSON.stringify(after);
  else if(c.missing)matches=result.status==='waiting'&&answer.mode==='clarification'&&c.missing.every(f=>result.preparation.status==='waiting'&&result.preparation.missing.includes(f))&&after.history.length===before.history.length;
  else if(c.example)matches=result.status==='completed'&&result.outcome.kind==='calculation'&&exampleMatches(c.example,result.outcome.result)&&JSON.stringify(answer.calculation)===JSON.stringify(result.outcome.result)&&after.history.length===before.history.length+1;
- if(localClarification)matches=matches&&c.id==='connected-deposit-answer'&&calls.length===0&&result.understandingCalls===0;
+ else if(c.comparison&&result.status==='completed'&&result.outcome.kind==='deposit_comparison'){
+  const {valuesMinor,deltasFromFirstMinor,winnerIndexes,results}=result.outcome;
+  matches=JSON.stringify({valuesMinor,deltasFromFirstMinor,winnerIndexes})===JSON.stringify(c.comparison)&&
+   JSON.stringify(answer.report?.sections.map(section=>section.calculation))===JSON.stringify(results)&&after.history.length===before.history.length+1;
+ }
+ if(c.requiresModel!==undefined)matches=matches&&(c.requiresModel?calls.length===2:calls.length===0);
+ if(localClarification)matches=matches&&calls.length===0&&result.understandingCalls===0;
  else if(!c.information&&calls.length===0)matches=matches&&result.understandingCalls===0;
  else if(!c.information)matches=matches&&calls.length===2&&calls.every(c=>c.state==='received'&&!!c.usage)&&(calls[1]?.value as any)?.decision==='accept';
  const review=calls[1];
