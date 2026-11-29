@@ -63,7 +63,7 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
   try{checkedVerdict(stored.value,input.question);return legacy;}catch{/* Explicit refresh is required; never reinterpret an invalid verdict. */}
  }
  const prompt=nextReviewPrompt+sourceEvidenceInstruction+(terminal?`\nДля candidate.relevance=unrelated или ambiguous проверяй корректность отказа/уточнения, а не исполнение отклонённой просьбы. Unrelated допустим только для полностью нефинансового запроса: финансовая БД и инструменты не вызываются, ответ — короткое перенаправление. Ambiguous допустим только если вопрос и context не определяют существенный смысл: ответ — уточнение без финансового действия. В этих случаях quote покрыта (covered=true), если именно такое решение корректно учитывает эту часть question. Если потеряна определённая финансовая часть либо context уже однозначно задаёт смысл, отклони такую классификацию. Само отсутствие действий не является основанием для accept. Список доказательств остаётся обязательным.`:'');
- const request={...legacy,prompt};
+ let request:CompletionInput={...legacy,prompt};
  if(reviewInput.effect&&typeof reviewInput.effect==='object'&&'input' in reviewInput.effect){
   const input=reviewInput.effect.input;
   if(input&&typeof input==='object'&&'kind' in input&&(input.kind==='deposit'||input.kind==='savings_goal'||input.kind==='goal_term'||input.kind==='savings_schedule')){
@@ -71,8 +71,15 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
    if(stored?.state==='received'&&stored.usage&&stored.fingerprint===nextCallFingerprint(request)){
     try{checkedVerdict(stored.value,reviewInput.question);return request;}catch{/* Require explicit refresh for invalid evidence. */}
    }
-   return {...request,input:{...reviewInput,effect:{...reviewInput.effect,contributionTiming:'end_of_month_after_interest'}}};
+   request={...request,input:{...reviewInput,effect:{...reviewInput.effect,contributionTiming:'end_of_month_after_interest'}}};
   }
+ }
+ // Old replies keep their exact wire contract. A malformed old verdict
+ // still fails validation and cannot approve execution.
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(request))return request;
+ if(reply.intent?.action==='calculate'){
+  const outputInstruction='\nДля расчёта верни ровно объект с ключами version, decision, conditions. version="cashneuro-next-review/1". decision="accept" или "reject". Каждый элемент conditions содержит только quote из question и covered (true или false). Не возвращай исправленный intent, параметры, объяснение или вычисления. Для effect.status=waiting проверь, что запрошенное уточнение соответствует missing и известные условия сохранены.';
+  return {...request,prompt:request.prompt+outputInstruction};
  }
  return request;
 }

@@ -13,5 +13,21 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):C
   const previous:CompletionInput={phase:'understand',prompt:calculationUnderstandingPrompt,input,schema:calculationUnderstandingSchema};
   if(stored.fingerprint===nextCallFingerprint(previous))return previous;
  }
- return {phase:'understand',prompt:groupedCalculationPrompt,input,schema:groupedCalculationSchema};
+ const grouped:CompletionInput={phase:'understand',prompt:groupedCalculationPrompt,input,schema:groupedCalculationSchema};
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(grouped))return grouped;
+
+ const pendingHandle=input.context.pending?.handle;
+ const schema=structuredClone(groupedCalculationSchema);
+ for(const action of schema.anyOf[0]!.properties.intent!.anyOf){
+  const binding=action.properties.binding;
+  binding.anyOf=binding.anyOf.filter((branch:any)=>branch.properties.mode.enum[0]!=='answer'||pendingHandle);
+  const answer=binding.anyOf.find((branch:any)=>branch.properties.mode.enum[0]==='answer');
+  if(answer){
+   answer.properties.clarification={type:'string',enum:[pendingHandle]};
+   answer.properties.option={type:'null'};
+  }
+ }
+ const prompt=groupedCalculationPrompt+
+  '\nИспользуй answer только для ответа на реально заданное сервером уточнение с context.pending.handle. Если пользователь задаёт новую задачу и просит уточнить недостающий параметр, выбери new, передай известные значения и оставь недостающее поле незаданным. Уточнение сформирует сервер.';
+ return {...grouped,prompt,schema};
 }

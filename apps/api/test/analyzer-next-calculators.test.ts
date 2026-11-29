@@ -10,11 +10,11 @@ import {parseUnderstanding,PrototypeSession,workflowPrototypeVersion} from '../.
 import {taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {understandingPrompt,understandingSchema} from '../../../packages/analyzer/src/next/understanding.ts';
-import {calculationUnderstandingSchema,calculationUnderstandingPrompt,groupedCalculationSchema} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
+import {calculationUnderstandingSchema,calculationUnderstandingPrompt,groupedCalculationSchema,groupedCalculationPrompt} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {scope,catalog,id} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
-import {connectedCases,connectedRetestCases,connectedCompletionPlan,runConnectedTurn,verifyConnectedRetest} from '../src/analyzer-next-connected-pilot.ts';
+import {connectedCases,connectedRetestCases,connectedCompletionPlan,connectedDepositRepairPlan,connectedDepositRepairs,runConnectedTurn,verifyConnectedRetest} from '../src/analyzer-next-connected-pilot.ts';
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
@@ -56,7 +56,16 @@ test('received legacy understanding keeps its exact schema/prompt/fingerprint; c
  assert.deepEqual(nextUnderstandingCall(input,stored),legacy);assert.deepEqual(nextUnderstandingCall(input,{...stored,state:'unknown'}),legacy);
  const previous={...legacy,prompt:calculationUnderstandingPrompt,schema:calculationUnderstandingSchema};
  assert.deepEqual(nextUnderstandingCall(input,{...stored,fingerprint:nextCallFingerprint(previous)}),previous);
- assert.deepEqual(nextUnderstandingCall(input).schema,groupedCalculationSchema);
+ const grouped={...legacy,prompt:groupedCalculationPrompt,schema:groupedCalculationSchema};
+ assert.deepEqual(nextUnderstandingCall(input,{...stored,fingerprint:nextCallFingerprint(grouped)}),grouped);
+ const pendingHandle='c1';
+ const answer=(clarification:string)=>({relevance:'financial',intent:{version:intentVersion,action:'calculate',
+  binding:{mode:'answer',clarification,option:null},parameters:{calculator:'deposit',edits:[]},presentation:{format:'auto',detail:'normal'}}});
+ assert.throws(()=>assertClosedSchema(answer('clarify_capitalization'),nextUnderstandingCall(input).schema));
+ const pendingInput={...input,context:{...input.context,pending:{handle:pendingHandle,kind:'calculation' as const,missing:['capitalization']}}};
+ const pendingSchema=nextUnderstandingCall(pendingInput).schema;
+ assert.doesNotThrow(()=>assertClosedSchema(answer(pendingHandle),pendingSchema));
+ assert.throws(()=>assertClosedSchema(answer('other'),pendingSchema));
  assert.notEqual(nextCallFingerprint(nextUnderstandingCall({...input,question:input.question+' другое'},stored)),stored.fingerprint);
 });
 test('the exact new live-wave manifest passes the ordinary engine offline, including typo help and dependent clarifications',async()=>{
@@ -72,10 +81,14 @@ test('the exact new live-wave manifest passes the ordinary engine offline, inclu
  ]);
  for(const attempt of connectedRetestCases(ids))assert.equal(plan.find(entry=>entry.index===attempt.index)?.requestId,attempt.id);
  const journals=new Map(plan.map(entry=>[entry.requestId,journal().value]));
- const run=async (resume:boolean)=>{
+ const repairPlan=connectedDepositRepairPlan(ids),repairs=connectedDepositRepairs(ids);
+ assert.deepEqual(repairPlan.filter(entry=>entry.dispatch==='allow').map(entry=>entry.scenario.id),[
+  'connected-deposit-zero','connected-deposit-missing','connected-deposit-answer',
+ ]);
+ const run=async (mode:'initial'|'resume'|'repair')=>{
   const sessions=new Map<string,PrototypeSession>();
   let totalCalls=0;
-  const ordered=resume?plan:[...plan].sort((a,b)=>a.index-b.index);
+  const ordered=mode==='repair'?repairPlan:mode==='resume'?plan:[...plan].sort((a,b)=>a.index-b.index);
   for(const {index:i,scenario:c,requestId,dispatch} of ordered){
    const session=sessions.get(c.chain)??new PrototypeSession(scope);sessions.set(c.chain,session);
    let binding:unknown={mode:'new'},edits:unknown[]=[];
@@ -86,18 +99,49 @@ test('the exact new live-wave manifest passes the ordinary engine offline, inclu
    if(c.id==='connected-reserve-expenses'){binding={mode:'continue',conditions:'pin'};edits=[{field:'monthlyExpensesRubles',op:'set',value:'30000',quote:'30000 рублей'}];}
    if(c.missing){edits=Object.entries(calculatorExamples[0]!.input).filter(([k])=>!['kind','capitalization'].includes(k)).map(([field,value])=>({field,op:'set',value,quote:c.question}));}
    if(c.id==='connected-deposit-answer'){binding={mode:'answer',clarification:session.snapshot().pending!.handle,option:null};edits=[{field:'capitalization',op:'set',value:false,quote:'Без капитализации'}];}
-   const saved=journals.get(requestId)!;
-   if(resume&&dispatch==='allow')saved.receipt.calls.splice(c.id==='connected-tax-rules'?1:0);
+   const env={...environment(8400+i,c.question),requestId};
+   const saved=journals.get(requestId)??journal().value;
+   let expectedCalls=c.information?0:2;
+   if(mode!=='initial'&&dispatch==='replay_only')expectedCalls=0;
+   if(mode==='resume'&&dispatch==='allow'){
+    saved.receipt.calls.splice(c.id==='connected-tax-rules'?1:0);
+    if(c.id==='connected-tax-rules')expectedCalls=1;
+   }
+   if(mode==='repair'&&dispatch==='allow'){
+    const attempt=repairs.find(entry=>entry.index===i);
+    if(attempt){
+     const old=journals.get(attempt.originalId)!;
+     const state=session.snapshot();
+     const input:ProviderInput={version:workflowPrototypeVersion,question:env.question,date:env.date,context:taskProjection(state)};
+     const seed=structuredClone(old.receipt.calls[0]!);
+     if(attempt.reviewOnly){
+      const beforeChange=nextReviewCall(input,parseUnderstanding(seed.value,state,env.question),state,env);
+      const oldPrompt=beforeChange.prompt.split('\nДля расчёта верни ровно объект')[0]!;
+      old.receipt.calls[1]={...old.receipt.calls[1]!,fingerprint:nextCallFingerprint({...beforeChange,prompt:oldPrompt}),value:{result:'accept',evidence:[]}};
+      saved.receipt.calls.push(seed);
+      expectedCalls=1;
+     }else{
+      const oldValue=seed.value as {intent:{binding:unknown}};
+      oldValue.intent.binding={mode:'answer',clarification:'clarify_capitalization',option:null};
+      seed.fingerprint=nextCallFingerprint({phase:'understand',prompt:groupedCalculationPrompt,input,schema:groupedCalculationSchema});
+      old.receipt.calls=[seed];
+     }
+     const oldEnv={...env,requestId:attempt.originalId};
+     const checkpoint=PrototypeSession.fromTrustedCheckpoint(scope,state);
+     await verifyConnectedRetest(c,attempt.expectedFailure,checkpoint,oldEnv,()=>({bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(){assert.fail('Paid retry during preflight');}}),old.receipt,async()=>{});
+    }else saved.receipt.calls.length=0;
+   }
    let calls=0;
    const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){await before();calls++;const value=call.phase==='understand'?{relevance:'financial',intent:{version:intentVersion,action:'calculate',binding,parameters:{calculator,edits},presentation:{format:'auto',detail:'normal'}}}:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};assertClosedSchema(value,call.schema);return {value,usage:fakeUsage};}};
-   const r=await runConnectedTurn(c,session,{...environment(8400+i,c.question),requestId},()=>{assert.equal(!!c.information,false);return model;},saved,async()=>{},resume?dispatch:'allow');
-   assert.equal(r.matches,true,c.id+': '+JSON.stringify(r.result));assert.equal(calls,c.information||resume&&dispatch==='replay_only'?0:resume&&c.id==='connected-tax-rules'?1:2);
+   const r=await runConnectedTurn(c,session,env,()=>{assert.equal(!!c.information,false);return model;},saved,async()=>{},mode==='initial'?'allow':dispatch);
+   assert.equal(r.matches,true,c.id+': '+JSON.stringify(r.result));assert.equal(calls,expectedCalls);
    totalCalls+=calls;
   }
   return totalCalls;
  };
- assert.equal(await run(false),38);
- assert.equal(await run(true),15);
+ assert.equal(await run('initial'),38);
+ assert.equal(await run('resume'),15);
+ assert.equal(await run('repair'),5);
 });
 
 test('a refused pilot reservation identifies the limit at either phase, without recording a reviewer verdict',async()=>{

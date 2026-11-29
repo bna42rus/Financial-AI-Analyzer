@@ -6,6 +6,8 @@ import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test
 import type {CalculatorExample} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import type {PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
+import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
+import {nextReviewSchema} from './analyzer-next-review.ts';
 import type {AssistantModel,AssistantJournal} from './assistant-workflow.ts';
 
 type Case={id:string;chain:string;question:string;example?:CalculatorExample;information?:RegExp;missing?:string[]};
@@ -50,18 +52,19 @@ const connectedRetestFailures: Readonly<Record<string,string>>={
  'connected-goal-term':'INTENT_PROTOTYPE_INVALID',
  'connected-refinance':'TASK_REFERENCE_INVALID',
 };
+function connectedAttemptId(originalId:string,version:string){
+ const bytes=createHash('sha256').update(version+'\0'+originalId).digest().subarray(0,16);
+ bytes[6]=(bytes[6]!&0x0f)|0x50;
+ bytes[8]=(bytes[8]!&0x3f)|0x80;
+ const hex=bytes.toString('hex');
+ return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
 export function connectedRetestCases(ids:readonly string[]){
  return connectedCases.flatMap((scenario,index)=>{
   const expectedFailure=connectedRetestFailures[scenario.id];
   if(!expectedFailure)return [];
   const originalId=ids[index]!;
-  // A durable new identity for each changed call. Re-running the command
-  // resumes this same attempt and all of its billed slots.
-  const bytes=createHash('sha256').update('cashneuro-connected-retest/1\0'+originalId).digest().subarray(0,16);
-  bytes[6]=(bytes[6]!&0x0f)|0x50;
-  bytes[8]=(bytes[8]!&0x3f)|0x80;
-  const hex=bytes.toString('hex');
-  const id=[hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+  const id=connectedAttemptId(originalId,'cashneuro-connected-retest/1');
   return [{index,originalId,id,expectedFailure}];
  });
 }
@@ -70,10 +73,16 @@ export async function verifyConnectedRetest(
  scenario:Case, expectedFailure:string, session:PrototypeSession, environment:Environment,
  model:()=>AssistantModel, receipt:AssistantJournal['receipt'], authorize:()=>Promise<void>,
 ){
- const reviewRejected=expectedFailure==='SEMANTIC_REVIEW_REJECTED';
- if(receipt.result||receipt.calls.length!==(reviewRejected?2:1)||
+ const invalidReview=expectedFailure==='SEMANTIC_REVIEW_FAILED';
+ const twoCalls=invalidReview||expectedFailure==='SEMANTIC_REVIEW_REJECTED';
+ if(receipt.result||receipt.calls.length!==(twoCalls?2:1)||
     receipt.calls.some((call,index)=>call.state!=='received'||!call.usage||call.phase!==(index===0?'understand':'check_changes'))){
   throw Error('CONNECTED_RETEST_RECEIPT_INVALID');
+ }
+ if(invalidReview){
+  let valid=true;
+  try{assertClosedSchema(receipt.calls[1]!.value,nextReviewSchema);}catch{valid=false;}
+  if(valid)throw Error('CONNECTED_RETEST_OUTCOME_CHANGED');
  }
  const deny=async()=>{throw Error('CONNECTED_RETEST_PREFLIGHT_DISPATCH');};
  const journal={receipt,persist:deny,reserve:deny,settle:deny};
@@ -97,4 +106,27 @@ export function connectedCompletionPlan(ids:readonly string[]){
   dispatch:unfinishedConnectedCases.has(scenario.id)?'allow' as const:'replay_only' as const,
  }));
  return [...plan.filter(entry=>entry.dispatch==='replay_only'),...plan.filter(entry=>entry.dispatch==='allow')];
+}
+
+export function connectedDepositRepairs(ids:readonly string[]){
+ return connectedCases.flatMap((scenario,index)=>{
+  const reviewOnly=scenario.id==='connected-deposit-zero';
+  if(!reviewOnly&&scenario.id!=='connected-deposit-missing')return [];
+  const originalId=ids[index]!;
+  return [{index,originalId,id:connectedAttemptId(originalId,'cashneuro-connected-deposit-repair/1'),
+   reviewOnly,expectedFailure:reviewOnly?'SEMANTIC_REVIEW_FAILED':'TASK_CLARIFICATION_REFERENCE_INVALID'}];
+ });
+}
+
+export function connectedDepositRepairPlan(ids:readonly string[]){
+ const repairs=new Map(connectedDepositRepairs(ids).map(attempt=>[attempt.index,attempt]));
+ const previous=connectedCompletionPlan(ids);
+ const confirmed=[],pending=[];
+ for(const entry of previous){
+  const attempt=repairs.get(entry.index);
+  if(attempt||entry.scenario.id==='connected-deposit-answer'){
+   pending.push({...entry,requestId:attempt?.id??entry.requestId,dispatch:'allow' as const});
+  }else confirmed.push({...entry,dispatch:'replay_only' as const});
+ }
+ return [...confirmed,...pending];
 }

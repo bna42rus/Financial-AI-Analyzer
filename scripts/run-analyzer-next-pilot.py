@@ -44,6 +44,7 @@ def main():
     connected_mode = parser.add_mutually_exclusive_group()
     connected_mode.add_argument('--retest-connected', action='store_true', help='Recheck four received failures once, with a 7 RUB cumulative ceiling including original spend')
     connected_mode.add_argument('--complete-connected', action='store_true', help='Replay confirmed replies and finish missing connected calls with an 8 RUB cumulative ceiling')
+    connected_mode.add_argument('--repair-connected', action='store_true', help='Complete the three outstanding deposit turns within the existing 8 RUB cumulative ceiling')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--live', action='store_true')
     mode.add_argument('--replay-only', action='store_true', help='Never dispatch a model request; require all saved replies')
@@ -52,10 +53,9 @@ def main():
         parser.error('--retry-first-rejected requires --suite review and --resume')
     if args.refresh_rejected_review and (args.suite not in ('review', 'acceptance', 'connected') or not args.resume):
         parser.error('--refresh-rejected-review requires --suite review/acceptance/connected and --resume')
-    if args.retest_connected and (args.suite != 'connected' or not args.live or args.refresh_rejected_review or args.resume != 'b90a896b41061f2ddf0526f9588a37107874c1d6'):
-        parser.error('--retest-connected requires --suite connected --live and the original --resume SHA')
-    if args.complete_connected and (args.suite != 'connected' or not args.live or args.refresh_rejected_review or args.resume != 'b90a896b41061f2ddf0526f9588a37107874c1d6'):
-        parser.error('--complete-connected requires --suite connected --live and the original --resume SHA')
+    for flag, selected in (('--retest-connected', args.retest_connected), ('--complete-connected', args.complete_connected), ('--repair-connected', args.repair_connected)):
+        if selected and (args.suite != 'connected' or not args.live or args.refresh_rejected_review or args.resume != 'b90a896b41061f2ddf0526f9588a37107874c1d6'):
+            parser.error(f'{flag} requires --suite connected --live and the original --resume SHA')
     if args.replay_only and not args.resume:
         parser.error('--replay-only requires --resume')
     if os.geteuid() != 0 or not re.fullmatch('[a-f0-9]{40}', args.sha):
@@ -157,7 +157,7 @@ def main():
             directory(journal_target)
             private(journal_target / 'run.json')
             print('Reusing the existing pilot receipts; '+('model dispatch disabled.' if args.replay_only else 'only missing replies may dispatch.'), flush=True)
-        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected}
+        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected, 'repairConnected': args.repair_connected}
         result = subprocess.run(['/usr/bin/node', '--import', 'tsx', 'src/analyzer-next-pilot-main.ts', '--replay-only' if args.replay_only else '--live'], cwd=source / 'apps/api', input=json.dumps(payload), text=True, env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'production'})
         return result.returncode
 
