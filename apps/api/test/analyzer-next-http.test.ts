@@ -637,6 +637,15 @@ test('saved loan strategies compare locally with both schedules and no cost rese
  assert.match(sections[1].label,/уменьшение платежа/u);
  assert.equal(sections[0].calculation.rows.length,5);
  assert.equal(sections[1].calculation.rows.length,6);
+ const prepay=await run({...b,id:randomUUID(),text:loansPilotCases.find(c=>c.id==='prepay-free-form')!.question});
+ assert.equal(prepay.statusCode,200,prepay.body);
+ assert.equal(prepay.json().result.understandingCalls,0);
+ assert.equal(prepay.json().answer.calculation.months,3);
+ const refinance=await run({...b,id:randomUUID(),text:loansPilotCases.find(c=>c.id==='refinance-free-form')!.question});
+ assert.equal(refinance.statusCode,200,refinance.body);
+ assert.equal(refinance.json().result.understandingCalls,0);
+ assert.equal(refinance.json().answer.calculation.metrics[3].value,'19080');
+ assert.equal(refinance.json().answer.calculation.metrics[5].value,'1');
  assert.equal(calls,0);
  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
 });

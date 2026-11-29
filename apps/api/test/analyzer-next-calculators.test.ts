@@ -16,52 +16,63 @@ import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test
 import {scope,catalog,id} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {connectedCases,connectedSignature,connectedRetestCases,connectedCompletionPlan,connectedDepositRepairPlan,connectedDepositRepairs,runConnectedTurn,verifyConnectedRetest} from '../src/analyzer-next-connected-pilot.ts';
 import {savingsPilotCases,savingsPilotPlan,savingsPilotSignature} from '../src/analyzer-next-savings-pilot.ts';
-import {loansPilotCases} from '../src/analyzer-next-loans-pilot.ts';
+import {loansPilotCases,loansPilotPlan,loansPilotSignature} from '../src/analyzer-next-loans-pilot.ts';
 import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
-test('the credit pilot checks nine turns, with only two calls per free-form calculation and no recharges on replay',async()=>{
+test('all nine credit pilot turns pass with zero dispatch and the original paid receipts remain addressable',async()=>{
  const suite=createPilotSuite('loans',catalog);
  assert.equal(suite.cases.length,9);
  assert.equal(suite.limitRub,'5');
- const journals=loansPilotCases.map(()=>journal());
- for(const replay of [false,true]){
-  const sessions=new Map<string,PrototypeSession>();
-  let paid=0;
-  for(const [i,c] of loansPilotCases.entries()){
-   const session=sessions.get(c.chain)??new PrototypeSession(scope);
-   sessions.set(c.chain,session);
-   const expected=c.loan??c.example;
-   const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){
-    assert.equal(replay,false);
-    assert.equal(c.requiresModel,true);
-    assert.ok(expected);
-    if(c.loan&&call.phase==='understand')assert.match(call.prompt,/reduce_term сохраняет обычный платёж/u);
-    assert.doesNotMatch(JSON.stringify(call.input),/19080|unappliedPrepayments/u);
-    const edits=Object.entries(expected.input).filter(([field,value])=>field!=='kind'&&(!Array.isArray(value)||value.length>0))
-     .map(([field,value])=>({field,op:'set',value,quote:c.question}));
-    const value=call.phase==='understand'?{relevance:'financial',intent:{version:intentVersion,action:'calculate',
-     binding:{mode:'new'},parameters:{calculator:expected.input.kind,edits},presentation:{format:'auto',detail:'normal'}}}:
-     {version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};
-    assertClosedSchema(value,call.schema);
-    await before();paid++;
-    return {value,usage:fakeUsage};
-   }};
-   const env=environment(8800+i,c.question),checkpoint=session.snapshot(),h=journals[i]!;
-   const checked=await runConnectedTurn(c,session,env,()=>model,h.value,async()=>{},replay||!c.requiresModel?'replay_only':'allow');
-   assert.equal(checked.matches,true,c.id+': '+JSON.stringify(checked.result));
-   assert.equal(h.counts.reserves,c.requiresModel?2:0,c.id);
-   if(c.comparison){
-    for(const extra of [' И замени ставку на 8%.',' Без второго досрочного взноса.']){
-     assert.equal(localLoanIntent(c.question+extra,checkpoint),null);
-    }
-    assert.equal(localLoanIntent(c.question,{...checkpoint,active:checkpoint.history[0]!.handle}),null);
+ assert.equal(loansPilotSignature,'54c9448e74e5fb6d63d0e3e05c873ec68cde841df8c442fa524fd4f9099f3c7e');
+ const ids=loansPilotCases.map((_,i)=>id(8800+i)),plan=loansPilotPlan(ids);
+ assert.deepEqual(loansPilotPlan(ids),plan);
+ assert.deepEqual(plan.filter(entry=>entry.requestId!==ids[entry.index]).map(entry=>entry.scenario.id),
+  ['prepay-free-form','refinance-free-form']);
+ const sessions=new Map<string,PrototypeSession>();
+ for(const {scenario:c,index,requestId,dispatch} of plan){
+  const session=sessions.get(c.chain)??new PrototypeSession(scope);
+  sessions.set(c.chain,session);
+  assert.equal(dispatch,'replay_only');
+  const env={...environment(8800+index,c.question),requestId},checkpoint=session.snapshot(),h=journal();
+  const checked=await runConnectedTurn(c,session,env,()=>{throw Error('Unexpected model');},h.value,async()=>{},dispatch);
+  assert.equal(checked.matches,true,c.id+': '+JSON.stringify(checked.result));
+  assert.equal(h.counts.reserves,0,c.id);
+  if(c.comparison){
+   for(const extra of [' И замени ставку на 8%.',' Без второго досрочного взноса.']){
+    assert.equal(localLoanIntent(c.question+extra,checkpoint),null);
    }
+   assert.equal(localLoanIntent(c.question,{...checkpoint,active:checkpoint.history[0]!.handle}),null);
   }
-  assert.equal(paid,replay?0:4);
+ }
+});
+test('natural loan and refinance calculations preserve explicit terms and reject unsupported conditions on the local path',()=>{
+ const state=new PrototypeSession(scope).snapshot();
+ const q='Кредит 12000 рублей под 0% на 4 месяца. Платёж аннуитетный. После ежемесячного платежа в 1-м месяце досрочно внесу 1 500,50 рубля. После обычного платежа в третьем месяце внесу досрочно 500 рублей. Снизь ежемесячный платёж, срок оставь прежним.';
+ const refi='На текущем кредите осталось 12 тыс. рублей на три месяца под 12% годовых. Новый кредит на ту же сумму на 4 месяца под 0%. За оформление заплачу 50,25 рубля единовременно. Выгодно ли рефинансирование?';
+ const loan=localCalculatorIntent(q,state);
+ assert.ok(loan?.action==='calculate'&&loan.parameters.calculator==='loan');
+ const edits=loan.parameters.edits;
+ assert.deepEqual(edits.find(edit=>edit.field==='prepayments'),{field:'prepayments',op:'set',quote:q,value:[
+  {month:1,amountRubles:'1500.50',strategy:'reduce_payment'},{month:3,amountRubles:'500',strategy:'reduce_payment'},
+ ]});
+ const numbers=localCalculatorIntent(refi,state);
+ assert.ok(numbers?.action==='calculate'&&numbers.parameters.calculator==='refinance');
+ assert.equal(numbers.parameters.edits.find(edit=>edit.field==='upfrontFeesRubles'&&edit.op==='set')?.value,'50.25');
+ for(const bad of [
+  q.replace('После ежемесячного платежа','До ежемесячного платежа'),
+  q.replace('в третьем месяце','в первом месяце'),
+  q.replace('в третьем месяце','в следующем месяце'),
+  q.replace('Снизь ежемесячный платёж, срок оставь прежним','Хочу закрыть кредит раньше, сохрани основную часть обычного платежа'),
+  q+' И прибавь 250 рублей к ежемесячному платежу.',
+  refi.replace('на ту же сумму','на остаток за вычетом комиссии'),
+  refi.replace('рубля единовременно','рубля каждый месяц'),
+  refi.replace('За оформление заплачу 50,25 рубля единовременно. ',''),
+ ]){
+  assert.equal(localCalculatorIntent(bad,state),null,bad);
  }
 });
 test('the savings live suite checks exact amounts and sends only the free-form goal change to the model',async()=>{

@@ -1,11 +1,12 @@
 import {parseCalculatorInput} from '../calculators.ts';
-import type {CalculatorInput} from '../calculators.ts';
+import type {CalculatorInput,LoanInput} from '../calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
-import {localLoanMonths,localLoanRate} from '../local-plan.ts';
+import {localLoanMonths,localLoanRate,localLoanTerms} from '../local-plan.ts';
 import {intentVersion} from './intent.ts';
 import type {Binding,CalculationParameters,SimpleIntent} from './intent.ts';
 import type {State} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
+import {resolveLexeme} from './lexicon.ts';
 
 type Values=Record<string,unknown>;
 type Parse=(literal:string)=>unknown;
@@ -151,6 +152,50 @@ function naturalDeposit(phrase:string,quote:string):SimpleIntent|null{
   ...(match[4]?{capitalization:match[4].startsWith('с ')}:{}),
   ...(monthlyAddition!==undefined?{monthlyAdditionRubles:monthlyAddition}:{})},quote);
 }
+const monthOrdinals='первом втором третьем четвертом пятом шестом седьмом восьмом девятом десятом одиннадцатом двенадцатом'.split(' ');
+function loanPayment(word:string):LoanInput['payment']|null{
+ const term=resolveLexeme('payment',word);
+ return term.status==='known'&&(term.key==='annuity'||term.key==='differentiated')?term.key:null;
+}
+function naturalPrepayment(clauses:string[],quote:string):SimpleIntent|null{
+ const [credit,scheme,...rest]=clauses;
+ if(!credit||!scheme||rest.length<2||rest.length>121)return null;
+ const terms=localLoanTerms(credit.replace(/^смоделируй /u,''),loanPayment);
+ const name=/^платеж(?:и)? (.+)$/u.exec(scheme)?.[1];
+ const payment=name?loanPayment(name):null;
+ if(!terms||!payment||terms.payment&&terms.payment!==payment)return null;
+ const choice=rest.pop()!;
+ const shorter=/^(?:(?:уменьши|сократи) срок(?: кредита)?|хочу закрыть кредит раньше)$/u.test(choice);
+ const keepPrincipal=choice==='хочу закрыть кредит раньше, сохрани основную часть обычного платежа'&&payment==='differentiated';
+ const lower=/^(?:уменьши|снизь) (?:ежемесячный )?платеж(?:,? срок оставь прежним)?$/u.test(choice);
+ if(!shorter&&!keepPrincipal&&!lower)return null;
+ const events:NonNullable<LoanInput['prepayments']>=[];
+ for(const clause of rest){
+  const event=/^после (?:обычного|ежемесячного) платежа в(?:о)? (.+?) месяце (?:дополнительно внесу|досрочно внесу|внесу досрочно) (.+)$/u.exec(clause);
+  if(!event)return null;
+  const ordinal=event[1]!;
+  const month=/^[1-9]\d{0,2}(?:-м)?$/u.test(ordinal)?Number.parseInt(ordinal,10):monthOrdinals.indexOf(ordinal)+1;
+  const amountRubles=money(event[2]!);
+  if(month<1||month>terms.months||amountRubles===null||amountRubles==='0')return null;
+  events.push({month,amountRubles,strategy:lower?'reduce_payment':'reduce_term'});
+ }
+ const values={...terms,payment,prepayments:events};
+ try{parseCalculatorInput({...values,kind:'loan'});}catch{return null;}
+ return calculation('loan',values,quote);
+}
+function naturalRefinance(clauses:string[],quote:string):SimpleIntent|null{
+ if(clauses.length!==4)return null;
+ const old=/^на (?:старом|текущем|действующем) кредите осталось (.+?) на (.+?) под (.+)$/u.exec(clauses[0]!);
+ const next=/^новый кредит (?:на этот же остаток|на ту же сумму) на (.+?) под (.+)$/u.exec(clauses[1]!);
+ const fee=/^(?:за оформление (?:возьмут|заплачу) (.+?) (?:сразу|единовременно)|разовая комиссия за рефинансирование (.+))$/u.exec(clauses[2]!);
+ const request=/^(?:выгодно ли рефинансирование|сравни (?:старый и новый кредит|условия)|сколько сэкономлю(?: за весь срок)?(?: и когда окупятся расходы)?|когда окупятся расходы)$/u.test(clauses[3]!);
+ if(!old||!next||!fee||!request)return null;
+ const principalRubles=money(old[1]!),currentMonths=months(old[2]!),currentRatePercent=localLoanRate(old[3]!);
+ const newMonths=months(next[1]!),newRatePercent=localLoanRate(next[2]!),upfrontFeesRubles=money(fee[1]??fee[2]!);
+ if(principalRubles===null||principalRubles==='0'||currentMonths===null||currentRatePercent===null||
+    newMonths===null||newRatePercent===null||upfrontFeesRubles===null)return null;
+ return calculation('refinance',{principalRubles,currentMonths,currentRatePercent,newMonths,newRatePercent,upfrontFeesRubles},quote);
+}
 function depositCapitalization(phrase:string):boolean|null{
  const change=phrase
   .replace(/^(?:(?:оставь|возьми) (?:тот же|прежний) (?:вклад|депозит)[.!;]\s+|оставь (?:тот же|прежний) (?:вклад|депозит), (?:но )?)/u,'')
@@ -192,6 +237,9 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
  }
  const deposit=naturalDeposit(phrase,quote);
  if(deposit)return deposit;
+ const clauses=phrase.replace(/(?<=\d )(тыс|млн)\.(?= (?:руб|₽))/gu,'$1').split(/[.!?;]\s+/u);
+ const loan=naturalRefinance(clauses,quote)??naturalPrepayment(clauses,quote);
+ if(loan)return loan;
  if(state.pending||state.running||state.failure)return null;
  const comparison=depositComparison(phrase,state);
  if(comparison)return comparison;
