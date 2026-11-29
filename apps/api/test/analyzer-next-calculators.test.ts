@@ -21,7 +21,7 @@ import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
-test('the savings live suite checks context, exact amounts and four model calls; replay uses the same receipts',async()=>{
+test('the savings live suite checks exact amounts and sends only the free-form goal change to the model',async()=>{
  const suite=createPilotSuite('savings',catalog);
  assert.equal(suite.limitRub,'5');
  assert.equal(suite.cases.length,7);
@@ -33,9 +33,7 @@ test('the savings live suite checks context, exact amounts and four model calls;
    const session=sessions.get(c.chain)??new PrototypeSession(scope);
    sessions.set(c.chain,session);
    const common={version:intentVersion,presentation:{format:'auto',detail:'normal'}};
-   const intent=c.comparison?
-    {...common,action:'compare',binding:{mode:'new'},parameters:{scenarios:['t1','t2'],criterion:'interest',objective:'max'}}:
-    {...common,action:'calculate',binding:{mode:'continue',conditions:'pin'},parameters:{
+   const intent={...common,action:'calculate',binding:{mode:'continue',conditions:'pin'},parameters:{
      calculator:c.example?.input.kind,edits:[{field:'months',op:'set',value:4,quote:'четыре месяца'}],
     }};
    const receipt=journals[i]!;
@@ -65,7 +63,7 @@ test('the savings live suite checks context, exact amounts and four model calls;
     assert.equal(repeated.matches,true);
    }
   }
-  assert.equal(paidCalls,replay?0:4);
+  assert.equal(paidCalls,replay?0:2);
  }
 });
 test('the paid Staging interest reply is reused and only the missing deposit review is billed',async()=>{
@@ -74,7 +72,7 @@ test('the paid Staging interest reply is reused and only the missing deposit rev
  for(const [i,c] of savingsPilotCases.slice(0,2).entries()){
   assert.equal((await runConnectedTurn(c,session,environment(8540+i,c.question),noModel,journal().value,auth,'replay_only')).matches,true);
  }
- const c=savingsPilotCases[2]!,env=environment(8542,c.question),checkpoint=session.snapshot();
+ const c={...savingsPilotCases[2]!,requiresModel:true},env=environment(8542,c.question),checkpoint=session.snapshot();
  const prior=():PrototypeSession=>PrototypeSession.fromTrustedCheckpoint(scope,checkpoint);
  const input:ProviderInput={version:workflowPrototypeVersion,question:env.question,date:env.date,context:taskProjection(checkpoint)};
  const received={relevance:'financial',intent:{version:intentVersion,action:'compare',binding:{mode:'new'},
@@ -110,17 +108,39 @@ test('the paid Staging interest reply is reused and only the missing deposit rev
  assert.equal(saved.counts.settles,1);
  assert.deepEqual(saved.value.receipt.calls[0],first);
 });
-test('resume retains the charged receipt and can send only the skipped comparison',()=>{
+test('resume recalculates the two optimized turns locally and preserves the old receipt IDs',()=>{
  const ids=savingsPilotCases.map((_,i)=>id(8550+i));
  const resume=savingsPilotPlan(ids,true,false);
  assert.equal(savingsPilotSignature,'465dc8521e893c1bbb601c578258c9e07995edcdd34b6c66fdc70fddf9278710');
- assert.equal(resume.at(-1)?.scenario.id,'deposit-compare-saved');
- assert.equal(resume.at(-1)?.requestId,ids[2]);
- assert.equal(resume.at(-1)?.dispatch,'allow');
- assert.ok(resume.slice(0,-1).every(entry=>entry.dispatch==='replay_only'));
+ const comparison=resume.find(entry=>entry.scenario.id==='deposit-compare-saved')!;
+ assert.ok(!ids.includes(comparison.requestId));
+ assert.equal(comparison.requestId,savingsPilotPlan(ids,true,true)[2]?.requestId);
+ assert.ok(resume.every(entry=>entry.dispatch==='replay_only'));
  assert.equal(resume.find(entry=>entry.scenario.id==='savings-keep-goal')?.requestId,ids[6]);
  assert.ok(!ids.includes(resume.find(entry=>entry.scenario.id==='deposit-keep-terms')!.requestId));
  assert.ok(savingsPilotPlan(ids,true,true).every(entry=>entry.dispatch==='replay_only'));
+});
+test('an unambiguous comparison of two just-shown deposits can rank in either direction; other scopes stay reviewed',async()=>{
+ const session=new PrototypeSession(scope),auth=async()=>{};
+ const noModel=()=>{throw Error('Unexpected model');};
+ for(const [i,c] of savingsPilotCases.slice(0,2).entries()){
+  assert.equal((await runConnectedTurn(c,session,environment(8570+i,c.question),noModel,journal().value,auth,'replay_only')).matches,true);
+ }
+ const comparison=savingsPilotCases[2]!;
+ const checkpoint=session.snapshot();
+ const min={...comparison,question:'В каком из этих двух вкладов будет меньше процентов и на сколько?',
+  comparison:{...comparison.comparison!,winnerIndexes:[0]}};
+ assert.equal((await runConnectedTurn(min,session,environment(8572,min.question),noModel,journal().value,auth,'replay_only')).matches,true);
+ for(const question of [
+  'Где начислится больше процентов за весь срок?',
+  comparison.question+' Учти налог и комиссию.',
+  'В каком из этих двух вкладов будет больше процентов за месяц?',
+  'Возьми оба только что рассчитанных варианта вклада. Где начислится меньше процентов на тысячу рублей?',
+ ]){
+  assert.equal(localCalculatorIntent(question,checkpoint),null,question);
+ }
+ assert.equal(localCalculatorIntent(comparison.question,session.snapshot()),null,'A comparison result is not a calculated deposit');
+ assert.equal(localCalculatorIntent(comparison.question,{...checkpoint,active:checkpoint.history[0]!.handle}),null);
 });
 test('the rejected deposit continuation is local while compound commands and missing context still reach review',async()=>{
  const source=savingsPilotCases[0]!,change=savingsPilotCases[1]!,session=new PrototypeSession(scope);

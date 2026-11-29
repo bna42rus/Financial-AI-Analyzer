@@ -161,8 +161,20 @@ function depositCapitalization(phrase:string):boolean|null{
  if(!interest||interest[1]&&interest[2])return null;
  return !interest[1];
 }
-/** Deterministic routing for a fully recognized single scenario or one change
- * of an explicitly identified field in the active scenario. */
+function depositComparison(phrase:string,state:State):SimpleIntent|null{
+ const explicit=phrase==='сравни последние два вклада';
+ const contextual=/^(?:возьми (?:оба|два) только что рассчитанных варианта вклада[.?!;]\s+где|в каком из этих двух вкладов) (?:начислится|будет) (больше|меньше) процентов(?: за весь срок)?(?: и на сколько)?$/u.exec(phrase);
+ if(!explicit&&!contextual)return null;
+ const pair=explicit?state.history.filter(t=>t.kind==='calculation'&&t.calculator==='deposit').slice(-2):state.history.slice(-2);
+ // “Эти два” can refer to the pair just shown. Do not reach past another
+ // result type or choose a previous deposit while a different result is active.
+ if(pair.length!==2||!explicit&&pair[1]?.handle!==state.active||
+    pair.some(t=>t.kind!=='calculation'||t.calculator!=='deposit'))return null;
+ return {version:intentVersion,action:'compare',binding:{mode:'new'},
+  parameters:{scenarios:pair.map(t=>t.handle),criterion:'interest',objective:contextual?.[1]==='меньше'?'min':'max'},
+  presentation:{format:'auto',detail:'normal'}};
+}
+/** Fully recognized calculations, explicit comparisons and single-field changes. */
 export function localCalculatorIntent(question:string,state:State):SimpleIntent|null{
  const quote=question.trim();
  if(!quote||quote.length>1000)return null;
@@ -181,12 +193,9 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
  const deposit=naturalDeposit(phrase,quote);
  if(deposit)return deposit;
  if(state.pending||state.running||state.failure)return null;
+ const comparison=depositComparison(phrase,state);
+ if(comparison)return comparison;
  const active=state.history.find(task=>task.handle===state.active);
- if(phrase==='сравни последние два вклада'){
-  const scenarios=state.history.filter(task=>task.kind==='calculation'&&task.calculator==='deposit').slice(-2).map(task=>task.handle);
-  if(scenarios.length===2)return {version:intentVersion,action:'compare',binding:{mode:'new'},
-   parameters:{scenarios,criterion:'net_return',objective:'max'},presentation:{format:'auto',detail:'normal'}};
- }
  if(active?.kind!=='calculation')return null;
  if(active.calculator==='deposit'){
   const capitalization=depositCapitalization(phrase);

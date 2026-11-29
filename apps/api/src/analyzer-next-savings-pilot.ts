@@ -16,7 +16,7 @@ export const savingsPilotCases:readonly Case[]=[
   deposit,{contributedMinor:'1400000',interestMinor:'25000',endingMinor:'1425000'},false),
  calculation('deposit-keep-terms','deposit','Оставь тот же вклад. Пусть в конце каждого месяца проценты прибавляются к остатку и в следующем месяце тоже приносят проценты.',
   {...deposit,capitalization:true},{contributedMinor:'1400000',interestMinor:'25120',endingMinor:'1425120'},false),
- {id:'deposit-compare-saved',chain:'deposit',question:'Возьми оба только что рассчитанных варианта вклада. Где начислится больше процентов за весь срок и на сколько?',requiresModel:true,
+ {id:'deposit-compare-saved',chain:'deposit',question:'Возьми оба только что рассчитанных варианта вклада. Где начислится больше процентов за весь срок и на сколько?',requiresModel:false,
   comparison:{valuesMinor:['25000','25120'],deltasFromFirstMinor:['0','120'],winnerIndexes:[1]}},
  {id:'deposit-ask-capitalization',chain:'clarification',question:'Вклад 5000 рублей под 12% годовых на 2 месяца и пополнением 200 рублей в конце каждого месяца.',missing:['capitalization'],requiresModel:false},
  calculation('deposit-answer-capitalization','clarification','Без капитализации.',
@@ -29,16 +29,18 @@ export const savingsPilotCases:readonly Case[]=[
 ];
 // Route changed, but the original seven questions, data and outcomes still
 // identify the same paid run. Keep the v1 signature to reuse its receipts.
-const originalCases=savingsPilotCases.map(c=>c.id==='deposit-keep-terms'?{...c,requiresModel:true}:c);
+const localAttempts:Readonly<Record<string,string>>={
+ 'deposit-keep-terms':'cashneuro-savings-local-capitalization/1',
+ 'deposit-compare-saved':'cashneuro-savings-local-comparison/1',
+};
+const originalCases=savingsPilotCases.map(c=>localAttempts[c.id]?{...c,requiresModel:true}:c);
 export const savingsPilotSignature=createHash('sha256').update(JSON.stringify({version:savingsPilotVersion,cases:originalCases})).digest('hex');
 
 export function savingsPilotPlan(ids:readonly string[],resume:boolean,replayOnly:boolean){
- const plan=savingsPilotCases.map((scenario,index)=>{
-  const requestId=scenario.id==='deposit-keep-terms'?pilotAttemptId(ids[index]!,'cashneuro-savings-local-capitalization/1'):ids[index]!;
-  const canDispatch=!replayOnly&&scenario.requiresModel&&(!resume||scenario.id==='deposit-compare-saved');
+ return savingsPilotCases.map((scenario,index)=>{
+  const local=localAttempts[scenario.id];
+  const requestId=local?pilotAttemptId(ids[index]!,local):ids[index]!;
+  const canDispatch=!replayOnly&&!resume&&scenario.requiresModel;
   return {scenario,index,requestId,dispatch:canDispatch?'allow' as const:'replay_only' as const};
  });
- // The comparison has no descendants. Confirm both reconstructed chains
- // before spending on the only turn missed by the original run.
- return resume?[...plan.filter(entry=>entry.dispatch==='replay_only'),...plan.filter(entry=>entry.dispatch==='allow')]:plan;
 }

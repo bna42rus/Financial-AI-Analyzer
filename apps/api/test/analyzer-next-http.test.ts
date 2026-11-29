@@ -626,9 +626,10 @@ test('free-form deposit continuation and comparison are reviewed and use exact s
  assert.equal(second.json().answer.calculation.interestMinor,'2010');
  assert.equal(second.json().answer.calculation.input.months,2);
  assert.equal(calls,2);
- const simple=await run({...b,id:randomUUID(),text:'Сравни последние два вклада'});
+ const simple=await run({...b,id:randomUUID(),text:'Возьми оба только что рассчитанных варианта вклада. Где начислится больше процентов за весь срок и на сколько?'});
  assert.equal(simple.statusCode,200,simple.body);
  assert.equal(simple.json().result.outcome.kind,'deposit_comparison');
+ assert.equal(simple.json().answer.mode,'deterministic');
  assert.equal(simple.json().result.understandingCalls,0);
  assert.equal(calls,2);
  outputs=[intent('compare',{scenarios:['t1','t2'],criterion:'interest',objective:'max'})];
@@ -639,6 +640,7 @@ test('free-form deposit continuation and comparison are reviewed and use exact s
  assert.deepEqual(outcome.valuesMinor,['2000','2010']);
  assert.deepEqual(outcome.deltasFromFirstMinor,['0','10']);
  assert.deepEqual(outcome.winnerIndexes,[1]);
+ assert.deepEqual(simple.json().result.outcome,outcome);
  assert.match(compare.json().answer.text,/проценты за срок/u);
  assert.match(compare.json().answer.report.narrative[0].text,/0,10 ₽/u);
  assert.equal(calls,4);
