@@ -2,6 +2,8 @@
  * Parsing proves structure only. Preparation, semantic review and authorization
  * remain separate gates; never execute this value as a Registry command.
  */
+import {budgetViews,budgetReadSchema} from '../budget-read.ts';
+import type {BudgetTaskRequest} from '../budget-read.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
 import {calculatorSchema} from '../calculators.ts';
 import type {CalculatorInput} from '../calculators.ts';
@@ -57,6 +59,7 @@ const calculationSchema = {anyOf:calculatorSchema.anyOf.map(schema => {
 type Envelope<A extends string,P> = {version:typeof intentVersion; action:A; binding:Binding; parameters:P; presentation:Presentation};
 export type SimpleIntent =
   | Envelope<'read',{metric:Query['metric']|null; grouping:Query['grouping']|null; comparison:Query['comparison']|null; conditions:ConditionEdit[]; options:AnalysisOptions}>
+  | Envelope<'budgets',BudgetTaskRequest>
   | Envelope<'calculate',CalculationParameters>
   | Envelope<'compare',{scenarios:string[]; criterion:'interest'|'total_paid'|'payment'|'net_return'|'value'; objective:'min'|'max'}>
   | Envelope<'explain',{subject:{kind:'concept'; question:string}|{kind:'result'; handle:string}}>
@@ -69,13 +72,16 @@ export type SimpleIntent =
 export type ReportStep = {key:string; after:string[]; intent:SimpleIntent; bindings:{field:string; step:string; fact:string}[]};
 export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[]}>;
 const envelope = (action:string, parameters:unknown) => closed({version:en([intentVersion]), action:en([action]), binding:bindingSchema, parameters, presentation:presentationSchema});
+export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,view:en(budgetViews)}});
+export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
 const simpleSchemas = [
   envelope('read',closed({metric:nullable(en(queryMetrics)), grouping:nullable(en(queryGroupings)), comparison:nullable(en(queryComparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema})),
+  budgetIntentSchema,
   envelope('calculate',calculationSchema),
   envelope('compare',closed({scenarios:list(alias,6,2), criterion:en(['interest','total_paid','payment','net_return','value']), objective:en(['min','max'])})),
   envelope('explain',closed({subject:{anyOf:[closed({kind:en(['concept']),question:text}),closed({kind:en(['result']),handle:alias})]}})),
   envelope('advise',closed({goal:text, constraints:list(text,20), evidence:list(alias,20)})),
-  envelope('propose',assistantChangeSchema),
+  proposalIntentSchema,
   envelope('source',financialSourceSchema),
   // command is parsed only by the existing finite interfaceAction registry.
   envelope('interface',closed({command:text})),

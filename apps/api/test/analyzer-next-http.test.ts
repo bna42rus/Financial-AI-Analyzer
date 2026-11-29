@@ -212,3 +212,177 @@ test('all-Staging selection is a strict server-only setting and cannot enable an
  assert.equal(nextAllSetting(undefined),false);assert.equal(nextAllSetting('0'),false);assert.equal(nextAllSetting('1'),true);for(const value of ['true','yes','*',''])assert.throws(()=>nextAllSetting(value));
  for(const patch of [{environment:'development'},{profile:'control'},{assistantProvider:undefined},{analyzerNextAll:'1'}])await assert.rejects(createServer({...config,analyzerNextEmails:undefined,analyzerNextAll:true,...patch} as Config));
 });
+
+test('saved budgets use their own scope, forecast exact cents and replay without new provider work',async()=>{
+ const name='Синтетический план',budgetId=randomUUID();
+ const definition={filter:{accountIds:[account]},basis:'net',period:{kind:'fixed',from:'2026-09-01',through:'2026-09-30'},timezone:'Europe/Moscow'};
+ const insert=(user:string,id:string,label:string)=>pg.owner.query(
+  'INSERT INTO finance.budget(user_id,id,name,definition,limits) VALUES($1,$2,$3,$4,$5)',
+  [user,id,label,JSON.stringify(definition),JSON.stringify([{from:'2026-09-01',limitMinor:'40000'}])]);
+ await insert('first',budgetId,name);
+ await insert('second',randomUUID(),'Чужой бюджет');
+ const b=await body();
+ const local=await run({...b,text:'Сколько осталось по каждому бюджету?'});
+ assert.equal(local.statusCode,200,local.body);
+ const items=local.json().answer.report.sections[0].budgets.items;
+ assert.equal(items.length,1);
+ assert.equal(items[0].indicator.remainingMinor,'15310');
+ assert.equal(local.json().result.understandingCalls,0);
+ assert.equal(calls,0);
+ const forecast={...b,id:randomUUID(),text:'Оцени риск превышения бюджета «'+name+'» на 2026-09-15'};
+ outputs=[intent('budgets',{view:'forecast',names:[name],date:'2026-09-15'})];
+ const result=await run(forecast);
+ assert.equal(result.statusCode,200,result.body);
+ assert.equal(result.json().result.status,'completed',result.body);
+ assert.deepEqual(result.json().answer.report.sections[0].budgets.items[0].projection,
+  {asOf:'2026-09-15',observedMinor:'24690',elapsedDays:15,periodDays:30,projectedMinor:'49380',overMinor:'9380'});
+ assert.equal(calls,2);
+ assert.equal((await saved(forecast)).history.at(-1)?.kind,'budgets');
+ assert.equal((await run(forecast)).json().result.replayed,true);
+ assert.equal(calls,2);
+ const dependencies=await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',['first',forecast.id]);
+ assert.deepEqual(dependencies.rows.map(row=>row.transaction_id).sort(),[...operationIds].sort());
+ const followUp={...forecast,id:randomUUID(),text:'А сколько могу тратить в неделю по этому бюджету?'};
+ outputs=[intent('budgets',{view:'weekly'},{mode:'continue',conditions:'pin'})];
+ const weekly=await run(followUp);
+ assert.equal(weekly.statusCode,200,weekly.body);
+ assert.equal(weekly.json().answer.report.sections[0].budgets.items[0].weeklyMinor,'7144');
+ const budgetRows=await pg.owner.query('SELECT name FROM finance.budget WHERE user_id=$1',['first']);
+ assert.deepEqual(budgetRows.rows,[{name}]);
+});
+
+test('local savings uses real expense categories, preserves linked operations and never calls the model',async()=>{
+ const cafeIds=await within(async db=>{
+  const state=await financeView(db,'first');
+  return syntheticOperations(db,'first',3,account,state.categories.find(c=>c.name==='Еда вне дома'&&c.parentId===null)!.id,'Синтетическое кафе');
+ });
+ const b={...await body(),text:'Где я могу сократить расходы?'};
+ const latest={...b,text:'Как сократить расходы за сентябрь 2026?'};
+ outputs=[intent('read',{metric:'expenses',grouping:'category',comparison:'none',
+  conditions:[{field:'period',op:'set',expression:'сентябрь 2026'}],options:{purpose:'savings'}})];
+ const r=await run(latest);
+ assert.equal(r.statusCode,200,r.body);
+ assert.equal(r.json().result.status,'completed',r.body);
+ const suggestions=r.json().answer.analysis.savings;
+ assert.equal(suggestions.length,1);
+ assert.equal(suggestions[0].label,'Еда вне дома');
+ assert.equal(suggestions[0].operationCount,3);
+ assert.equal(suggestions[0].baseMinor,'37035');
+ assert.equal(suggestions[0].savingMinor,'3704');
+ assert.equal(suggestions[0].strictSavingMinor,'7407');
+ const deps=await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',['first',latest.id]);
+ assert.deepEqual(deps.rows.map(row=>row.transaction_id).sort(),[...operationIds,...cafeIds].sort());
+ const before=calls;
+ const local=await run({...b,id:randomUUID()});
+ assert.equal(local.statusCode,200,local.body);
+ assert.equal(local.json().result.status,'completed',local.body);
+ assert.equal(local.json().result.understandingCalls,0);
+ assert.equal(calls,before);
+ const exclusion={...latest,id:randomUUID(),text:'Где сэкономить, если Еда вне дома не трогай?'};
+ outputs=[intent('read',{metric:null,grouping:null,comparison:null,
+  conditions:[{field:'categories',op:'set',expression:'Еда вне дома не трогай'}],options:{}},{mode:'reference',handle:'t1',conditions:'pin'})];
+ const without=await run(exclusion);
+ assert.equal(without.statusCode,200,without.body);
+ assert.deepEqual(without.json().answer.analysis.savings,[]);
+ assert.equal(without.json().answer.result.totals.expenses,'24690');
+ const beforeRecurring=calls;
+ const recurring=await run({...b,id:randomUUID(),text:'Покажи повторные платежи'});
+ assert.equal(recurring.statusCode,200,recurring.body);
+ assert.equal(recurring.json().result.status,'completed',recurring.body);
+ const cafe=recurring.json().answer.analysis.recurring.find((payment:{merchant:string})=>payment.merchant==='Синтетическое кафе');
+ assert.equal(cafe?.count,3);
+ assert.equal(cafe?.totalMinor,'37035');
+ assert.equal(cafe?.regular,false);
+ assert.equal(calls,beforeRecurring);
+});
+
+test('scoped chat proposals require review and explicit preview, commit and undo',async()=>{
+ const b=await body();
+ outputs=[read()];
+ assert.equal((await run(b)).json().result.status,'completed');
+ const patch={comment:'Проверка по выбранному ответу'};
+ const proposalRequest={...b,id:randomUUID(),text:'Добавь этим операциям комментарий «'+patch.comment+'»'};
+ const makeProposal=(binding:unknown)=>intent('propose',{kind:'answer_operations',patch},binding);
+ outputs=[makeProposal({mode:'new'})];
+ const unbound=await run(proposalRequest);
+ assert.equal(unbound.json().result.code,'TASK_CHANGE_SCOPE_REQUIRED');
+ assert.equal(unbound.json().answer.proposal,undefined);
+ outputs=[makeProposal({mode:'reference',handle:'t1',conditions:'pin'})];
+ reviewAccepted=false;
+ const rejected=await run({...proposalRequest,id:randomUUID()});
+ assert.equal(rejected.json().result.code,'SEMANTIC_REVIEW_REJECTED');
+ assert.equal(rejected.json().answer.proposal,undefined);
+ reviewAccepted=true;
+
+ outputs=[makeProposal({mode:'reference',handle:'t1',conditions:'pin'})];
+ const accepted={...proposalRequest,id:randomUUID()};
+ const result=await run(accepted);
+ assert.equal(result.statusCode,200,result.body);
+ assert.equal(result.json().result.status,'completed',result.body);
+ const proposal=result.json().answer.proposal;
+ assert.equal(proposal.sourceAnswerId,b.id);
+ assert.deepEqual([...proposal.intent.operationIds].sort(),[...operationIds].sort());
+ assert.ok(!JSON.stringify(outgoing.at(-1)).includes(b.id));
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM finance.transaction WHERE comment=$1',[patch.comment])).rows[0].n,'0');
+ const tool={name:'finance_action',answerId:accepted.id,intent:proposal.intent};
+ const altered={...tool,intent:{...tool.intent,patch:{comment:'Подмена'}}};
+ const forged=await request('/finance/analyzer-propose',{actionId:randomUUID(),tool:altered});
+ assert.equal(forged.json().code,'ANALYZER_PROPOSAL_CHANGED');
+ const actionId=randomUUID();
+ const preview=await request('/finance/analyzer-propose',{actionId,tool});
+ assert.equal(preview.statusCode,200,preview.body);
+ assert.equal(preview.json().requiresConfirmation,true);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM finance.transaction WHERE comment=$1',[patch.comment])).rows[0].n,'0');
+ const committed=await request('/finance/commit',{actionId});
+ assert.equal(committed.statusCode,200,committed.body);
+ assert.deepEqual((await request('/finance/commit',{actionId})).json(),committed.json());
+ const affected=await pg.owner.query('SELECT id FROM finance.transaction WHERE comment=$1',[patch.comment]);
+ assert.deepEqual(affected.rows.map(row=>row.id).sort(),[...operationIds].sort());
+
+ const state=await within(db=>financeView(db,'first')),undoId=randomUUID();
+ const undo=await request('/finance/preview',{actionId:undoId,generation:state.generation,revision:state.revision,
+  intent:{kind:'undo',id:randomUUID(),value:actionId}});
+ assert.equal(undo.statusCode,200,undo.body);
+ const undone=await request('/finance/commit',{actionId:undoId});
+ assert.equal(undone.statusCode,200,undone.body);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM finance.transaction WHERE comment=$1',[patch.comment])).rows[0].n,'0');
+ const before=calls;
+ assert.equal((await run(accepted)).json().result.replayed,true);
+ assert.equal(calls,before);
+});
+
+test('new chat prepares categories, counterparties, rules and budgets through the ordinary confirmation path',async()=>{
+ const b=await body();
+ const readTransactions=async()=>(await pg.owner.query('SELECT id, comment, semantics FROM finance.transaction WHERE user_id=$1 ORDER BY id',['first'])).rows;
+ const originalOperations=await readTransactions();
+ const cases=[
+  {question:'Создай расходную категорию «Кофе с собой»',change:{kind:'create_category',name:'Кофе с собой',role:'expense'},table:'category'},
+  {question:'Создай контрагента «Учебная аренда»',change:{kind:'create_counterparty',name:'Учебная аренда'},table:'counterparty'},
+  {question:'Создай правило «Кофейня» на будущие покупки в Синтетическом кафе, категория Кофе с собой',change:{kind:'create_rule',name:'Кофейня',conditions:{merchantEquals:'Синтетическое кафе'},assignments:{role:'expense',categoryName:'Кофе с собой'}},table:'rule'},
+  {question:'Создай бюджет «Кофе месяц» на Кофе с собой, 1000 рублей на месяц со следующего месяца',change:{kind:'create_budget',name:'Кофе месяц',categoryName:'Кофе с собой',amountRubles:'1000',period:'month',basis:'net',applyFrom:'next'},table:'budget'},
+ ];
+ for(const scenario of cases){
+  const turn={...b,id:randomUUID(),text:scenario.question};
+  outputs=[intent('propose',scenario.change)];
+  const reply=await run(turn);
+  assert.equal(reply.statusCode,200,reply.body);
+  assert.equal(reply.json().result.status,'completed',reply.body);
+  const proposal=reply.json().answer.proposal,actionId=randomUUID();
+  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM finance.'+scenario.table+' WHERE id=$1',[turn.id])).rows[0].n,'0');
+  const preview=await request('/finance/analyzer-propose',{actionId,tool:{name:'finance_action',answerId:turn.id,intent:proposal.intent}});
+  assert.equal(preview.statusCode,200,preview.body);
+  assert.equal(preview.json().requiresConfirmation,true);
+  const committed=await request('/finance/commit',{actionId});
+  assert.equal(committed.statusCode,200,committed.body);
+  assert.equal((await pg.owner.query('SELECT name FROM finance.'+scenario.table+' WHERE user_id=$1 AND id=$2',['first',turn.id])).rows[0]?.name,scenario.change.name);
+  if(scenario.table==='budget'){
+   const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(reply.json().answer.computedAt));
+   const next=new Date(date.slice(0,7)+'-01T00:00:00Z');
+   next.setUTCMonth(next.getUTCMonth()+1);
+   const limits=(await pg.owner.query('SELECT limits FROM finance.budget WHERE user_id=$1 AND id=$2',['first',turn.id])).rows[0].limits;
+   assert.deepEqual(limits,[{from:next.toISOString().slice(0,10),limitMinor:'100000'}]);
+  }
+ }
+ assert.equal(originalOperations.length,operationIds.length);
+ assert.deepEqual(await readTransactions(),originalOperations);
+});

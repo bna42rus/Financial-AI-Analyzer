@@ -3,7 +3,7 @@ import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
-import {factDisplay} from '../../../packages/analyzer/src/report.ts';
+import {factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
 import {calculatorText} from '../../../packages/analyzer/src/calculators.ts';
 import {nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 
@@ -16,6 +16,22 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if(out.kind==='read'){
    if(!readAnswer||!isDeepStrictEqual(readAnswer.result,out.result))throw new TypeError('NEXT_RESULT_INVALID');
    return structuredClone(readAnswer);
+  }
+  if(out.kind==='proposal'){
+   if(prepared?.kind!=='proposal')throw new TypeError('NEXT_RESULT_INVALID');
+   return {registryVersion,mode:'ai',text:'Проверьте последствия и подтвердите изменение.',proposal:structuredClone(out.proposal)};
+  }
+  if(out.kind==='budgets'){
+   if(prepared?.kind!=='budgets')throw new TypeError('NEXT_RESULT_INVALID');
+   const view=prepared.request.view,label={actual:'Бюджеты',exceeded:'Превышенные бюджеты',forecast:'Оценка расходов до конца периода',weekly:'Недельный ориентир'}[view];
+   const section={index:1,label,budgets:structuredClone(out.result)};
+   const risk=out.result.items.filter(item=>BigInt(item.projection?.overMinor??'0')>0n);
+   const estimated=out.result.items.some(item=>item.projection);
+   const text=view==='forecast'&&risk.length?'При текущем темпе превышение возможно по бюджетам: '+risk.map(b=>b.name).join(', ')+'.':
+    view==='forecast'&&estimated?'В бюджетах с рассчитанной оценкой превышение при текущем темпе не ожидается.':
+    view==='forecast'?'Для оценки нужны активный лимит и операции за прошедшие дни периода.':
+    view==='exceeded'&&!out.result.items.length?'По этим условиям превышенных бюджетов нет.':'Расчёт по сохранённым бюджетам.';
+   return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',sections:[section],facts:sectionFacts(section),narrative:[]}};
   }
   if(out.kind==='calculation')return {registryVersion,mode:'ai',text:calculatorText(out.result),calculation:structuredClone(out.result)};
   if(!prepared||prepared.kind==='read'||!out.results.length)throw new TypeError('NEXT_RESULT_INVALID');
@@ -40,6 +56,8 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(result.status==='unrelated')return {registryVersion,mode:'redirect',text:'Я помогаю разбираться в финансах. Спросите о расходах, доходах или кредитном расчёте.'};
  if(result.status==='ambiguous')return unavailable('Уточните, что нужно посчитать или сравнить и за какой период.','MEANING_UNCLEAR',true);
  const code='code'in result?result.code:result.preparation.status==='unsupported'?result.preparation.code:'NEXT_RESULT_INVALID';
+ if(code==='TASK_CHANGE_SCOPE_REQUIRED'||code==='ASSISTANT_CHANGE_SCOPE_REQUIRED')return unavailable('Уточните выборку: сначала выведите нужные операции по актуальным данным.','TASK_CHANGE_SCOPE_REQUIRED',true);
+ if(code==='ASSISTANT_CHANGE_NEEDS_CHOICE')return unavailable('Уточните название или условия изменения.','ASSISTANT_CHANGE_NEEDS_CHOICE',true);
  if(/DELIVERY_UNKNOWN|RECONCILIATION_REQUIRED/.test(code))return unavailable('Не удалось подтвердить расход по обращению к ИИ. Сохранённый резерв требует сверки; новая отправка заблокирована.',code);
  if(/COST_EXHAUSTED|BUDGET_EXHAUSTED/.test(code))return unavailable('Доступный лимит расходов исчерпан. Проверьте лимит Анализатора.',code);
  return unavailable(result.status==='unsupported'?'Эта просьба пока не поддерживается целиком. Уточните задачу.':'Не удалось подтвердить полный и корректный результат. Уточните условия вопроса.',code);

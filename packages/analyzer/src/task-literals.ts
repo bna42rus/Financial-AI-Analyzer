@@ -22,7 +22,7 @@ const monthForms = ['январ(?:ь|я|е)', 'феврал(?:ь|я|е)', 'ма�
  * Resolved dates can only come from this message's exact period expression. */
 export function periodLiteral(literal: unknown, question: string, currentDate: string): Pick<OperationsFilter, 'from' | 'through'> {
   const quote = questionQuote(literal, question), today = day(currentDate), year = Number(today.slice(0, 4));
-  const s = normalized(quote).replace(/^(?:за|в)\s+/u, '').replace(/[.?]$/u, '');
+  const s = normalized(quote).replace(/^(?:за|в)\s+/u, '').replace(/[.?]$/u, '').replace(/^(последние|последних) (?:три|трех) (?=полных месяц)/u,'$1 3 ');
   if (/^\d{4}-\d{2}-\d{2}$/u.test(s)) return { from: day(s), through: day(s) };
   let m = /^(?:с\s+)?(\d{4}-\d{2}-\d{2})\s+(?:по|до|—)\s+(\d{4}-\d{2}-\d{2})(?:\s+включительно)?$/u.exec(s);
   if (m) return parseOperationsFilter({ from: m[1], through: m[2] });

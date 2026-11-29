@@ -6,6 +6,32 @@
   "measurement": "not_executed",
   "paidCalls": 0,
   "statusMeaning": "Candidate = symbol/file found; no claim about complete route, model quality, current server or owner acceptance. Missing = explicit contract/tool gap, not a source-wide proof of absence.",
+  "localHttpEvidence": {
+    "fixture": "apps/api/test/analyzer-next-http.test.ts",
+    "scope": "Синтетические операции, локальный PostgreSQL и запрограммированные ответы модели. Без независимой языковой и Staging-приёмки.",
+    "cases": [
+      {
+        "tasks": ["A07-01", "A07-05", "A07-06", "A16-01"],
+        "test": "local savings uses real expense categories, preserves linked operations and never calls the model",
+        "verified": "Две суммы экономии за один и тот же период, число операций, сохранение исходного периода при исключении категории, повторные платежи без утверждения об активной подписке, ноль обращений к модели для однозначных вопросов."
+      },
+      {
+        "tasks": ["A08-02", "A08-07", "A08-09"],
+        "test": "saved budgets use their own scope, forecast exact cents and replay without new provider work",
+        "verified": "Остаток по сохранённому лимиту, оценка в копейках на конец периода, недельный ориентир, изоляция владельцев, повтор без новых вызовов."
+      },
+      {
+        "tasks": ["A17-02", "A17-09", "A17-10"],
+        "test": "scoped chat proposals require review and explicit preview, commit and undo",
+        "verified": "Зафиксированная выборка, отказ без привязки, отклонение подмены, предпросмотр, подтверждение, повтор и отмена."
+      },
+      {
+        "tasks": ["A08-05", "A18-01", "A19-04", "A20-01"],
+        "test": "new chat prepares categories, counterparties, rules and budgets through the ordinary confirmation path",
+        "verified": "Предложения, затем подтверждённое создание категории, контрагента, правила на будущее и бюджета с лимитом со следующего периода."
+      }
+    ]
+  },
   "gaps": {
     "new_contract_adapter": "Адаптер нового контракта и подготовка задачи ещё не реализованы/проверены.",
     "end_to_end_acceptance": "Нужны эталонные данные, весь диалог, закрытые переформулировки и приёмка; наличие старого теста этого не доказывает.",

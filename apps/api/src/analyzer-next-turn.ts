@@ -4,6 +4,9 @@ import {nextModelCall} from './analyzer-next-model-call.ts';
 import {reviewNextUnderstanding} from './analyzer-next-review.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
+import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
+import type {AssistantChange,AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
+import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/analyzer/src/budget-read.ts';
 import {nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import type {SimpleIntent} from '../../../packages/analyzer/src/next/intent.ts';
@@ -32,7 +35,7 @@ function depositClarification(state:State,question:string):SimpleIntent|null{
 
 /** Same ordinary engine for HTTP and synthetic acceptance. The caller owns
  * authorization/read transactions; expectations are never execution services. */
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string)=>Promise<{answer:Answer;dependencyIds?:string[]}>,dispatch:'allow'|'replay_only'='allow'){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<{answer:Answer;dependencyIds?:string[]}>,dispatch:'allow'|'replay_only'='allow',additional?:{budgets:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose:(change:AssistantChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>}){
   const information=journal.receipt.calls.length?null:nextInformationText(env.question);
   if(information){
    await authorize();
@@ -40,20 +43,27 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const answer:Answer={registryVersion,mode:'ai',text:information};return {result,answer};
   }
   const clarification=journal.receipt.calls.length?null:depositClarification(session.snapshot(),env.question);
-  const model=clarification?null:getModel();
-  let prepared:Prepared|undefined,read:{answer:Answer;dependencyIds?:string[]}|undefined;
+  const local=clarification??(journal.receipt.calls.length?null:localAnalysisIntent(env.question));
+  const model=local?null:getModel();
+  let prepared:Prepared|undefined,read:{answer:Answer;dependencyIds?:string[]}|undefined,budgets:BudgetReadExecution|undefined,proposalDependencies:string[]|undefined;
   const result=await session.run(env,{async understand(input){
-   if(clarification)return {relevance:'financial',intent:clarification};
+   if(local)return {relevance:'financial',intent:local};
    return (await nextModelCall(model!,journal,nextUnderstandingCall(input,journal.receipt.calls[0]),0,dispatch)).value;
   }},{
    current:()=>env,authorize,
-   review:async(input,reply)=>clarification!==null||reviewNextUnderstanding(input,reply,session.snapshot(),env,model!,journal,dispatch),
+   review:async(input,reply)=>local!==null||reviewNextUnderstanding(input,reply,session.snapshot(),env,model!,journal,dispatch),
    tools:{guard:async task=>{await authorize();prepared=task;},read:async(query,task)=>{
-    if(!model)throw Error('TASK_CONTEXT_INCOMPATIBLE');
-    read=await readTool(query,task,model.bound.modelVersion);
+    read=await readTool(query,task,model?.bound.modelVersion??null);
     return read.answer.result!;
-   }},
+   },budgets:additional?async request=>{budgets=await additional.budgets(request);return budgets.value;}:undefined,
+    propose:additional?async (change,source)=>{
+     const prepared=await additional.propose(change,source);proposalDependencies=prepared.dependencyIds;
+     return prepared.proposal;
+    }:undefined},
+
   });
-  const answer=presentNextResult(result,prepared,read?.answer);if(prepared)answer.presentation=prepared.presentation;
-  return {result:clarification?{...result,understandingCalls:0}:result,answer,dependencyIds:read?.dependencyIds,localClarification:clarification!==null};
+  const answer=presentNextResult(result,prepared,read?.answer);
+  if(prepared)answer.presentation=prepared.presentation;
+  if(local&&answer.mode==='ai')answer.mode='deterministic';
+  return {result:local?{...result,understandingCalls:0}:result,answer,dependencyIds:read?.dependencyIds??budgets?.dependencyIds??proposalDependencies,localClarification:clarification!==null};
 }

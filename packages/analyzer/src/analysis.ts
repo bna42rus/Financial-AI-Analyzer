@@ -22,7 +22,7 @@ export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
  return r;
 }
 export type GroupChange={label:string;difference:string;filter:Query['filter']};
-export type AnalysisResult={version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter']}[];recurring?:{merchant:string;count:number;totalMinor:string;typicalMinor:string;firstDate:string;lastDate:string;intervalDays:number|null;regular:boolean;filter:Query['filter']}[]};
+export type AnalysisResult={version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter'];operationCount?:number;strictSavingMinor?:string}[];recurring?:{merchant:string;count:number;totalMinor:string;typicalMinor:string;firstDate:string;lastDate:string;intervalDays:number|null;regular:boolean;filter:Query['filter']}[]};
 const rounded=(n:bigint,d:bigint)=>n<0n?-((-n+d/2n)/d):(n+d/2n)/d;
 const median=(a:bigint[])=>a.length%2?a[(a.length-1)/2]!:rounded(a[a.length/2-1]!+a[a.length/2]!,2n);
 export const countMetric=(m:Metric)=>m==='attention'||m==='operation_count';
@@ -49,8 +49,22 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
  if(options.purpose==='savings'){
   if(metric!=='expenses'||query.grouping!=='category'||statistic!=='sum')throw new TypeError('SAVINGS_CATEGORY_EXPENSES_REQUIRED');
   const percent=options.reductionPercent??10;
-  answer.savings=result.points.filter(p=>BigInt(p.values.expenses??'0')>0n).slice(0,5).map(p=>({label:p.label,baseMinor:p.values.expenses!,reductionPercent:percent,savingMinor:rounded(BigInt(p.values.expenses!)*BigInt(percent),100n).toString(),filter:p.filter}));
-  answer.notes.push('Сценарий: уменьшение расходов выбранных категорий на '+percent+'% за такой же период. Это не прогноз и не автоматический лимит. Возможность сокращения лекарств, обязательных платежей и других необходимых расходов не предполагается. Эффекты категорий не складываются с другими пересекающимися мерами.');
+  const candidates=new Set(['еда вне дома','кафе и рестораны','рестораны и кафе','развлечения и хобби','развлечения']);
+  const points=result.tablePoints??result.points;
+  // Default suggestions use categories that can be reviewed, not assumptions
+  // about a specific purchase. An explicitly chosen category may be simulated.
+  const explicit=options.reductionPercent!==undefined&&!!(filter.categoryIds?.length||filter.subcategoryIds?.length);
+  answer.savings=points.filter(p=>BigInt(p.values.expenses??'0')>0n&&
+   (explicit||candidates.has(p.label.normalize('NFKC').trim().toLocaleLowerCase('ru-RU'))))
+   .sort((a,b)=>BigInt(a.values.expenses!)===BigInt(b.values.expenses!)?a.key.localeCompare(b.key):BigInt(a.values.expenses!)>BigInt(b.values.expenses!)?-1:1)
+   .slice(0,5).map(p=>{
+    const baseMinor=p.values.expenses!,amount=BigInt(baseMinor);
+    const operationCount=queryOperations(rows,catalog,{filter:{...p.filter,metric:'expenses'},sort:'date',direction:'asc',group:'none'}).total;
+    return {label:p.label,baseMinor,reductionPercent:percent,savingMinor:rounded(amount*BigInt(percent),100n).toString(),filter:p.filter,
+     operationCount,...(options.reductionPercent===undefined?{strictSavingMinor:rounded(amount*20n,100n).toString()}:{})};
+   });
+  answer.notes.push('База расчёта'+(filter.from||filter.through?' — '+[filter.from,filter.through].filter(Boolean).join(' — '):' — выбранные операции')+'. Использованы загруженные операции с учётом возвратов. Наличие записей за период не подтверждает полноту выписки.');
+  answer.notes.push('Суммы показывают, сколько высвободится при заданном сокращении за такой же период. Проверьте состав категории: отдельные платежи могут быть обязательными. Сценарии и пересекающиеся меры нельзя складывать.');
  }
  if(options.purpose==='recurring'){
   const groups=new Map<string,OperationRow[]>();for(const o of qualifying){const key=o.classification.merchant.value.trim();if(!key)continue;const a=groups.get(key)??[];a.push(o);groups.set(key,a);}

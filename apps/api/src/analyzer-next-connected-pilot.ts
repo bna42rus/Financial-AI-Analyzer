@@ -16,7 +16,7 @@ const changed=(base:CalculatorExample,id:string,question:string,input:Record<str
 export const connectedCases:readonly Case[]=[
  ...calculatorExamples.map(example=>({id:'connected-'+example.id,chain:example.id,question:example.question,example})),
  {id:'connected-help',chain:'help',question:'Что ты умеешь?',information:/Могу посчитать доходы/},
- {id:'connected-unavailable',chain:'unavailable',question:'А какие функции у тебя пока недоступны?',information:/недоступны изменение операций/},
+ {id:'connected-unavailable',chain:'unavailable',question:'А какие функции у тебя пока недоступны?',information:/недоступны работа с финансовыми документами/},
  {id:'connected-deposit-capability',chain:'capability',question:'Ты умеешь посчитать вклад с капитализацией?',information:/могу рассчитать вклад/},
  {id:'connected-help-typo',chain:'help-typo',question:'Что ты умееш?',information:/Могу посчитать доходы/},
  {id:'connected-term-in-context',chain:'deposit',question:'Что означает капитализцаия процентов?',information:/Капитализация/},
