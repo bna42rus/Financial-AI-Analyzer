@@ -21,7 +21,7 @@ function sameYearBody(value:string):string|null{
 }
 /** A contextual year is a separate source from the current calendar year or
  * the UI's merged period. Only a selected, bounded one-year task supplies it. */
-function qualifiedYear(value:string,date:string,reference:Period):{text:string}|null{
+function qualifiedYear(value:string,date:string,reference:Period,strict:boolean):{text:string}|null{
  const inclusive=value.endsWith(' включительно');if(inclusive)value=value.slice(0,-13);
  const contextual=sameYearBody(value);
  let body=contextual??value,year:number|null=null,calendar=false;
@@ -32,7 +32,7 @@ function qualifiedYear(value:string,date:string,reference:Period):{text:string}|
  if(contextual===null&&!calendar)return null;
  const match=/^(?:(с \d{1,2} по \d{1,2}) )?([\p{L}]+)\.?(?: (\d{4}))?$/u.exec(body);
  if(!match)return null;
- const month=resolveLexeme('calendar_month',match[2]!,true);if(month.status!=='known')return null;
+ const month=resolveLexeme('calendar_month',match[2]!,!strict);if(month.status!=='known')return null;
  if(contextual!==null){
   if(!reference.from||!reference.through)fail('TASK_PERIOD_YEAR_CONTEXT_REQUIRED');
   try{parseOperationsFilter(reference);}catch{fail('TASK_PERIOD_YEAR_CONTEXT_REQUIRED');}
@@ -56,18 +56,18 @@ function canonical(expression:string):Period|null{
  if(range)return parseOperationsFilter({from:range[1],through:range[2]});
  return null;
 }
-function literal(quote:string,date:string,previous:Period,allowBareTypos=true,reference:Period=previous):Period{
+function literal(quote:string,date:string,previous:Period,allowBareTypos=true,reference:Period=previous,strict=false):Period{
  const source=quote.normalize('NFKC').toLocaleLowerCase('ru-RU').replace(/[(),]/gu,' ').replace(/\s+/gu,' ').trim();
  let normalized=source.replace(/^(?:за|в)\s+/u,'').replace(/[.?]$/u,'').trim().replace(/^(\p{L}+)\s*[-–—]\s*(\d{4})$/u,'$1 $2')
   .replace(/^(январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)(?:[её]м|ю)(?=\s|$)/u,'$1ь')
   .replace(/^(март|август)(?:ом|у)(?=\s|$)/u,'$1').replace(/^ма(?:ем|ю)(?=\s|$)/u,'май');
- const qualified=qualifiedYear(normalized,date,reference);if(qualified)normalized=qualified.text;
+ const qualified=qualifiedYear(normalized,date,reference,strict);if(qualified)normalized=qualified.text;
  const month=/^([\p{L}]+)\.?(?:\s+(\d{4})(?: года| г\.?)?)?$/u.exec(normalized);
- if(month){const term=resolveLexeme('calendar_month',month[1]!,allowBareTypos||/^(?:за|в)\s/u.test(source)||!!month[2]);if(term.status==='known')normalized=term.canonical+(month[2]?' '+month[2]:'');}
+ if(month){const term=resolveLexeme('calendar_month',month[1]!,!strict&&(allowBareTypos||/^(?:за|в)\s/u.test(source)||!!month[2]));if(term.status==='known')normalized=term.canonical+(month[2]?' '+month[2]:'');}
  const range=/^(с \d{1,2} по \d{1,2} )([\p{L}]+)\.?( \d{4}(?: года)?(?: включительно)?)$/u.exec(normalized);
- if(range){const term=resolveLexeme('calendar_month',range[2]!,true);if(term.status==='known')normalized=range[1]+term.canonical+range[3];}
+ if(range){const term=resolveLexeme('calendar_month',range[2]!,!strict);if(term.status==='known')normalized=range[1]+term.canonical+range[3];}
  const relative=/^([\p{L}]+) ([\p{L}]+)\.?$/u.exec(normalized);
- if(relative){const relation=resolveLexeme('time_relation',relative[1]!,true),unit=resolveLexeme('calendar_unit',relative[2]!,true);if(relation.status==='known'&&unit.status==='known'&&unit.key==='month'&&['previous','current'].includes(relation.key))normalized=(relation.key==='previous'?'предыдущий':'текущий')+' месяц';}
+ if(relative){const relation=resolveLexeme('time_relation',relative[1]!,!strict),unit=resolveLexeme('calendar_unit',relative[2]!,!strict);if(relation.status==='known'&&unit.status==='known'&&unit.key==='month'&&['previous','current'].includes(relation.key))normalized=(relation.key==='previous'?'предыдущий':'текущий')+' месяц';}
  let period:Period;
  try{period=canonical(normalized)??periodLiteral(normalized,normalized,date);}catch(error){if(qualified)fail('TASK_PERIOD_YEAR_VALUE_UNSUPPORTED');throw error;}
  if(/^\p{L}+$/u.test(normalized)&&period.from?.endsWith('-01')&&period.from!==period.through&&previous.from&&previous.through){
@@ -78,6 +78,9 @@ function literal(quote:string,date:string,previous:Period,allowBareTypos=true,re
 }
 export function isCompletePeriodLiteral(value:string,date:string,previous:Period={}):boolean{
  if(!value||value.length>2000)return false;try{literal(value,date,previous);return true;}catch{return false;}
+}
+export function isExactPeriodLiteral(value:string,date:string,previous:Period={}):boolean{
+ if(!value||value.length>2000)return false;try{literal(value,date,previous,false,previous,true);return true;}catch{return false;}
 }
 export function periodFacts(question:string,date:string,previous:Period={},reference:Period=previous){
  if(!question||question.length>2000)fail('TASK_PERIOD_UNSUPPORTED');

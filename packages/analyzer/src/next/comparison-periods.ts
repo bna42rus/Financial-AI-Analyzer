@@ -6,7 +6,7 @@ type Period=Pick<OperationsFilter,'from'|'through'>;
 function fail(code:string):never{throw new TypeError(code);}
 const same=(a:Period,b:Period)=>a.from===b.from&&a.through===b.through;
 export function hasExplicitComparisonBase(question:string){return /(?<!\p{L})(?:относительно|по сравнению с|в сравнении с|по отношению к|база\s*[:—-]|базовый период\s*[:—-]|за базу\s+(?:возьми(?:те)?|прими(?:те)?))(?!\p{L})/iu.test(question);}
-export function comparisonPeriodOrder(periods:readonly [Period,Period],question:string,date:string):[number,number]{
+export function comparisonPeriodOrder(periods:readonly [Period,Period],question:string,date:string):[0|1,0|1]{
  const [a,b]=periods;
  if(!a.from||!a.through||!b.from||!b.through)fail('TASK_COMPARISON_PERIOD_REQUIRED');
  if(!(a.through<b.from||b.through<a.from))fail('TASK_COMPARISON_PERIOD_OVERLAP');
@@ -38,5 +38,5 @@ export function comparisonPeriodOrder(periods:readonly [Period,Period],question:
  if(!roleAnchors&&/(?<!\p{L})(?:баз(?:а|у|ой|овый|овым)|относительн\p{L}*)(?!\p{L})/u.test(text))fail('TASK_COMPARISON_DIRECTION_REQUIRED');
  if(explicit.size>1)fail('TASK_COMPARISON_DIRECTION_CONFLICT');
  const base=explicit.size?[...explicit][0]!:a.from<b.from?0:1;
- return [base,1-base];
+ return base===0?[0,1]:[1,0];
 }

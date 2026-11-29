@@ -22,14 +22,20 @@ const monthForms = ['январ(?:ь|я|е)', 'феврал(?:ь|я|е)', 'ма�
  * Resolved dates can only come from this message's exact period expression. */
 export function periodLiteral(literal: unknown, question: string, currentDate: string): Pick<OperationsFilter, 'from' | 'through'> {
   const quote = questionQuote(literal, question), today = day(currentDate), year = Number(today.slice(0, 4));
-  const s = normalized(quote).replace(/^(?:за|в)\s+/u, '').replace(/[.?]$/u, '').replace(/^(последние|последних) (?:три|трех) (?=полных месяц)/u,'$1 3 ');
+  const s = normalized(quote).replace(/^(?:за|в)\s+/u, '').replace(/[.?]$/u, '').replace(/^(последние|последних) (?:три|трех) (?=(?:полных )?месяц)/u,'$1 3 ');
   if (/^\d{4}-\d{2}-\d{2}$/u.test(s)) return { from: day(s), through: day(s) };
   let m = /^(?:с\s+)?(\d{4}-\d{2}-\d{2})\s+(?:по|до|—)\s+(\d{4}-\d{2}-\d{2})(?:\s+включительно)?$/u.exec(s);
   if (m) return parseOperationsFilter({ from: m[1], through: m[2] });
   if (s === 'сегодня') return { from: today, through: today };
   if (s === 'вчера') { const yesterday = plusDays(today, -1); return { from: yesterday, through: yesterday }; }
   if (/^(?:этот|текущий) месяц$/u.test(s)) return { from: today.slice(0, 7) + '-01', through: today };
-  if (/^(?:прошлый|предыдущий) месяц$/u.test(s)) {
+  const week = /^(эту|текущую|прошлую|предыдущую) неделю$/u.exec(s);
+  if (week) {
+    const isPast = ['прошлую','предыдущую'].includes(week[1]!);
+    const offset = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7;
+    return { from: plusDays(today, -offset - (isPast ? 7 : 0)), through: isPast ? plusDays(today, -offset - 1) : today };
+  }
+  if (/^(?:прошлый|предыдущий) (?:календарный )?месяц$/u.test(s)) {
     const d = new Date(today.slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1);
     return monthPeriod(d.getUTCFullYear(), d.getUTCMonth() + 1);
   }

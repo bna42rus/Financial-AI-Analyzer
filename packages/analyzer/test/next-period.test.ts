@@ -90,3 +90,13 @@ test('retained payload traverses the workflow and calculates real fixture totals
  assert.equal(result.status,'completed');if(result.status!=='completed'||result.outcome.kind!=='read')return;
  assert.equal(result.outcome.result.totals.expenses,'16800');assert.equal(calls,1);
 });
+
+test('closed week and natural three-month periods use the shared calendar',()=>{
+ for(const [phrase,from,through] of [
+  ['за эту неделю','2026-11-23','2026-11-25'],
+  ['за прошлую неделю','2026-11-16','2026-11-22'],
+  ['за прошлый календарный месяц','2026-10-01','2026-10-31'],
+  ['за последние три месяца','2026-08-25','2026-11-25'],
+  ['за последние три полных месяца','2026-08-01','2026-10-31'],
+ ] as const)assert.deepEqual(periodExpression(phrase,phrase,date),interval(from,through));
+});

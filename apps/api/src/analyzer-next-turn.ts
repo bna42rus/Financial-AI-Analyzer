@@ -4,6 +4,7 @@ import {nextModelCall} from './analyzer-next-model-call.ts';
 import {reviewNextUnderstanding} from './analyzer-next-review.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
+import {localReportIntent} from '../../../packages/analyzer/src/next/local-report.ts';
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import type {AssistantChange,AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/analyzer/src/budget-read.ts';
@@ -42,8 +43,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const result:TurnResult={status:'explanation',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false,preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
    const answer:Answer={registryVersion,mode:'ai',text:information};return {result,answer};
   }
-  const clarification=journal.receipt.calls.length?null:depositClarification(session.snapshot(),env.question);
-  const local=clarification??(journal.receipt.calls.length?null:localAnalysisIntent(env.question));
+  const state=journal.receipt.calls.length?null:session.snapshot();
+  const clarification=state?depositClarification(state,env.question):null;
+  const local=clarification??(state?localAnalysisIntent(env.question)??localReportIntent(env,state):null);
   const model=local?null:getModel();
   let prepared:Prepared|undefined,read:{answer:Answer;dependencyIds?:string[]}|undefined,budgets:BudgetReadExecution|undefined,proposalDependencies:string[]|undefined;
   const result=await session.run(env,{async understand(input){

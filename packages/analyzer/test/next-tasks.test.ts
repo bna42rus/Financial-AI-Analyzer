@@ -156,5 +156,5 @@ test('stale UI revision is rejected even when conditions are pinned',async()=>{
 test('invalid comparison and unsupported action stop before a financial tool call',()=>{
  const h=harness();const intent=read('expenses',[{field:'period',op:'set',expression:'октябрь 2025'}]);
  (intent.parameters as any).comparison='custom';assert.throws(()=>h.prepare('октябрь 2025',intent),/TASK_COMPARISON_PERIOD_REQUIRED/);
- const unsupported=h.prepare('Создай категорию',envelope('propose',{kind:'create_category',name:'Учебная категория',role:'expense'}));assert.equal(unsupported.status,'unsupported');assert.equal(h.reads,0);
+ const unsupported=h.prepare('Сделай компактнее',envelope('interface',{command:'compact'}));assert.equal(unsupported.status,'unsupported');assert.equal(h.reads,0);
 });

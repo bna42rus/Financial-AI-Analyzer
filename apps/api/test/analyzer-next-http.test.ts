@@ -87,7 +87,7 @@ beforeEach(async () => {
 async function body() {
   const created = await request('/finance/analyzer-chat', { id: randomUUID(), create: true }); assert.equal(created.statusCode, 200, created.body);
   const context = await request('/finance/analyzer-context', { generation }); assert.equal(context.statusCode, 200, context.body);
-  return { id: randomUUID(), chatId: created.json().id as string, chatEpoch: created.json().chatEpoch as string, generation, globalRevision: context.json().revision as number, text:'Расходы за сентябрь 2026 по категориям' };
+  return { id: randomUUID(), chatId: created.json().id as string, chatEpoch: created.json().chatEpoch as string, generation, globalRevision: context.json().revision as number, text:'Что показывают сохранённые операции по расходам за сентябрь 2026 по категориям?' };
 }
 const run = (b: Awaited<ReturnType<typeof body>>, target = server) => request('/finance/analyzer-task', b, target);
 
@@ -385,4 +385,86 @@ test('new chat prepares categories, counterparties, rules and budgets through th
  }
  assert.equal(originalOperations.length,operationIds.length);
  assert.deepEqual(await readTransactions(),originalOperations);
+});
+
+test('simple expense reports, follow-ups and two-month comparisons stay local on fresh data',async()=>{
+ const b=await body();
+ const ask=async(text:string,id=randomUUID())=>{
+  const response=await run({...b,id,text});
+  assert.equal(response.statusCode,200,response.body);
+  const reply=response.json();
+  assert.equal(reply.result.status,'completed',response.body);
+  assert.equal(reply.result.understandingCalls,0);
+  assert.equal(reply.answer.mode,'deterministic');
+  return reply;
+ };
+ const first=await ask('Сколько потратил за октябрь 2026?',b.id);
+ assert.equal(first.answer.result.totals.expenses,'0');
+ assert.equal(first.answer.query.filter.from,'2026-10-01');
+ assert.equal(first.answer.query.filter.through,'2026-10-31');
+ assert.equal(first.answer.query.grouping,'none');
+
+ const september=await ask('А теперь за сентябрь?');
+ assert.equal(september.answer.query.filter.from,'2026-09-01');
+ assert.equal(september.answer.query.filter.through,'2026-09-30');
+ assert.equal(september.answer.result.totals.expenses,'24690');
+ assert.equal(september.answer.followUp,true);
+ await within(async db=>{
+  const state=await financeView(db,'first');
+  await syntheticOperations(db,'first',1,account,state.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!.id);
+ });
+
+ const grouped=await ask('А по категориям?');
+ assert.equal(grouped.answer.query.grouping,'category');
+ assert.equal(grouped.answer.query.filter.through,'2026-09-30');
+ assert.equal(grouped.answer.result.totals.expenses,'37035');
+ assert.equal(grouped.answer.result.points[0].label,'Продукты');
+
+ const comparison=await ask('Сравни октябрь и сентябрь');
+ assert.equal(comparison.answer.query.grouping,'category');
+ assert.equal(comparison.answer.result.filter.from,'2026-10-01');
+ assert.equal(comparison.answer.result.comparisonFilter.through,'2026-09-30');
+ assert.equal(comparison.answer.result.previousTotals.expenses,'37035');
+ assert.equal(comparison.answer.analysis.comparison.difference,'-37035');
+
+ const explicit=await ask('Сравни расходы за сентябрь 2026 и октябрь 2026');
+ assert.equal(explicit.answer.query.grouping,'none');
+ assert.equal(explicit.answer.result.previousTotals.expenses,'37035');
+ assert.equal(explicit.answer.analysis.comparison.difference,'-37035');
+
+ const replay=await ask('Сколько потратил за октябрь 2026?',b.id);
+ assert.deepEqual(replay.answer,first.answer);
+ assert.equal(replay.result.historical,true);
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+});
+
+test('local read grammar retains model review for a compound or ambiguous request',async()=>{
+ const b=await body();
+ const variants=[
+  'Расходы за сентябрь 2026 по категориям и исключи их',
+  'Покажи расходы за сентябрь 2026 кроме кафе',
+  'Сравни расходы за сентябрь 2025 и октябрь',
+  'Сколько потратил в октябе?',
+ ];
+ for(const text of variants){
+  outputs=[{relevance:'ambiguous',intent:null}];
+  const r=await run({...b,id:randomUUID(),text});
+  assert.equal(r.statusCode,200,r.body);
+  assert.equal(r.json().result.status,'ambiguous',r.body);
+  assert.equal(r.json().answer.result,undefined);
+ }
+ assert.equal(calls,variants.length*2);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM finance.analyzer_dependency')).rows[0].n,'0');
+
+ const initial=await run({...b,id:randomUUID(),text:'Расходы за октябрь 2025'});
+ assert.equal(initial.json().result.understandingCalls,0);
+ const changed=await request('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:b.globalRevision,
+  filter:{from:'2026-01-01',through:'2026-12-31'},touched:['period']}});
+ assert.equal(changed.statusCode,200,changed.body);
+ outputs=[{relevance:'ambiguous',intent:null}];
+ const comparison=await run({...b,id:randomUUID(),globalRevision:changed.json().revision,text:'Сравни октябрь и сентябрь'});
+ assert.equal(comparison.statusCode,200,comparison.body);
+ assert.equal(comparison.json().result.status,'ambiguous',comparison.body);
+ assert.equal(calls,(variants.length+1)*2);
 });
