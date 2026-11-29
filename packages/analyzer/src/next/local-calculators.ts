@@ -151,6 +151,16 @@ function naturalDeposit(phrase:string,quote:string):SimpleIntent|null{
   ...(match[4]?{capitalization:match[4].startsWith('с ')}:{}),
   ...(monthlyAddition!==undefined?{monthlyAdditionRubles:monthlyAddition}:{})},quote);
 }
+function depositCapitalization(phrase:string):boolean|null{
+ const change=phrase
+  .replace(/^(?:(?:оставь|возьми) (?:тот же|прежний) (?:вклад|депозит)[.!;]\s+|оставь (?:тот же|прежний) (?:вклад|депозит), (?:но )?)/u,'')
+  .replace(/^(?:а )?теперь /u,'');
+ if(change==='с капитализацией'||change==='с ежемесячной капитализацией')return true;
+ if(change==='без капитализации')return false;
+ const interest=/^(?:пусть )?(?:в конце каждого месяца|каждый месяц) проценты (не )?(?:прибавляются|добавляются|причисляются) к (?:остатку|сумме|вкладу)( и в следующем месяце тоже приносят проценты)?$/u.exec(change);
+ if(!interest||interest[1]&&interest[2])return null;
+ return !interest[1];
+}
 /** Deterministic routing for a fully recognized single scenario or one change
  * of an explicitly identified field in the active scenario. */
 export function localCalculatorIntent(question:string,state:State):SimpleIntent|null{
@@ -172,11 +182,15 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
  if(deposit)return deposit;
  if(state.pending||state.running||state.failure)return null;
  const active=state.history.find(task=>task.handle===state.active);
- if(active?.kind!=='calculation')return null;
- if(active.calculator==='deposit'&&/^сравни последние два вклада$/u.test(phrase)){
+ if(phrase==='сравни последние два вклада'){
   const scenarios=state.history.filter(task=>task.kind==='calculation'&&task.calculator==='deposit').slice(-2).map(task=>task.handle);
   if(scenarios.length===2)return {version:intentVersion,action:'compare',binding:{mode:'new'},
    parameters:{scenarios,criterion:'net_return',objective:'max'},presentation:{format:'auto',detail:'normal'}};
+ }
+ if(active?.kind!=='calculation')return null;
+ if(active.calculator==='deposit'){
+  const capitalization=depositCapitalization(phrase);
+  if(capitalization!==null)return calculation('deposit',{capitalization},quote,{mode:'continue',conditions:'pin'});
  }
  if(!/^теперь /u.test(phrase))return null;
  const schema=calculators.find(c=>c.kind===active.calculator);

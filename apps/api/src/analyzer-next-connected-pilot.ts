@@ -65,7 +65,7 @@ const connectedRetestFailures: Readonly<Record<string,string>>={
  'connected-goal-term':'INTENT_PROTOTYPE_INVALID',
  'connected-refinance':'TASK_REFERENCE_INVALID',
 };
-function connectedAttemptId(originalId:string,version:string){
+export function pilotAttemptId(originalId:string,version:string){
  const bytes=createHash('sha256').update(version+'\0'+originalId).digest().subarray(0,16);
  bytes[6]=(bytes[6]!&0x0f)|0x50;
  bytes[8]=(bytes[8]!&0x3f)|0x80;
@@ -77,7 +77,7 @@ export function connectedRetestCases(ids:readonly string[]){
   const expectedFailure=connectedRetestFailures[scenario.id];
   if(!expectedFailure)return [];
   const originalId=ids[index]!;
-  const id=connectedAttemptId(originalId,'cashneuro-connected-retest/1');
+  const id=pilotAttemptId(originalId,'cashneuro-connected-retest/1');
   return [{index,originalId,id,expectedFailure}];
  });
 }
@@ -126,14 +126,14 @@ export function connectedDepositRepairs(ids:readonly string[]){
   const reviewOnly=scenario.id==='connected-deposit-zero';
   if(!reviewOnly&&scenario.id!=='connected-deposit-missing')return [];
   const originalId=ids[index]!;
-  return [{index,originalId,id:connectedAttemptId(originalId,'cashneuro-connected-deposit-repair/1'),
+  return [{index,originalId,id:pilotAttemptId(originalId,'cashneuro-connected-deposit-repair/1'),
    reviewOnly,expectedFailure:reviewOnly?'SEMANTIC_REVIEW_FAILED':'TASK_CLARIFICATION_REFERENCE_INVALID'}];
  });
 }
 
 export function connectedDepositAnswerId(ids:readonly string[]){
  const index=connectedCases.findIndex(scenario=>scenario.id==='connected-deposit-answer');
- return connectedAttemptId(ids[index]!,'cashneuro-connected-local-deposit-answer/1');
+ return pilotAttemptId(ids[index]!,'cashneuro-connected-local-deposit-answer/1');
 }
 
 export function connectedDepositRepairPlan(ids:readonly string[]){

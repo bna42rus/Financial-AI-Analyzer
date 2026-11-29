@@ -15,12 +15,13 @@ import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.t
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {scope,catalog,id} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {connectedCases,connectedSignature,connectedRetestCases,connectedCompletionPlan,connectedDepositRepairPlan,connectedDepositRepairs,runConnectedTurn,verifyConnectedRetest} from '../src/analyzer-next-connected-pilot.ts';
-import {savingsPilotCases} from '../src/analyzer-next-savings-pilot.ts';
+import {savingsPilotCases,savingsPilotPlan,savingsPilotSignature} from '../src/analyzer-next-savings-pilot.ts';
+import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
-test('the savings live suite checks context, exact amounts, and six model calls; replay uses the same receipts',async()=>{
+test('the savings live suite checks context, exact amounts and four model calls; replay uses the same receipts',async()=>{
  const suite=createPilotSuite('savings',catalog);
  assert.equal(suite.limitRub,'5');
  assert.equal(suite.cases.length,7);
@@ -35,9 +36,7 @@ test('the savings live suite checks context, exact amounts, and six model calls;
    const intent=c.comparison?
     {...common,action:'compare',binding:{mode:'new'},parameters:{scenarios:['t1','t2'],criterion:'net_return',objective:'max'}}:
     {...common,action:'calculate',binding:{mode:'continue',conditions:'pin'},parameters:{
-     calculator:c.example?.input.kind,edits:[c.id==='deposit-keep-terms'?
-      {field:'capitalization',op:'set',value:true,quote:'проценты прибавляются к остатку'}:
-      {field:'months',op:'set',value:4,quote:'четыре месяца'}],
+     calculator:c.example?.input.kind,edits:[{field:'months',op:'set',value:4,quote:'четыре месяца'}],
     }};
    const receipt=journals[i]!;
    const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){
@@ -59,9 +58,83 @@ test('the savings live suite checks context, exact amounts, and six model calls;
    const checked=await runConnectedTurn(c,session,env,()=>model,receipt.value,async()=>{},replay?'replay_only':'allow');
    assert.equal(checked.matches,true,c.id+': '+JSON.stringify(checked.result));
    assert.equal(receipt.counts.reserves,c.requiresModel?2:0,c.id);
+   if(c.comparison){
+    const question='Сравни последние два вклада';
+    const repeated=await runConnectedTurn({...c,question,requiresModel:false},session,environment(8590,question),
+     ()=>{throw Error('Unexpected model for an explicit comparison');},journal().value,async()=>{},'replay_only');
+    assert.equal(repeated.matches,true);
+   }
   }
-  assert.equal(paidCalls,replay?0:6);
+  assert.equal(paidCalls,replay?0:4);
  }
+});
+test('resume retains the charged receipt and can send only the skipped comparison',()=>{
+ const ids=savingsPilotCases.map((_,i)=>id(8550+i));
+ const resume=savingsPilotPlan(ids,true,false);
+ assert.equal(savingsPilotSignature,'465dc8521e893c1bbb601c578258c9e07995edcdd34b6c66fdc70fddf9278710');
+ assert.equal(resume.at(-1)?.scenario.id,'deposit-compare-saved');
+ assert.equal(resume.at(-1)?.requestId,ids[2]);
+ assert.equal(resume.at(-1)?.dispatch,'allow');
+ assert.ok(resume.slice(0,-1).every(entry=>entry.dispatch==='replay_only'));
+ assert.equal(resume.find(entry=>entry.scenario.id==='savings-keep-goal')?.requestId,ids[6]);
+ assert.ok(!ids.includes(resume.find(entry=>entry.scenario.id==='deposit-keep-terms')!.requestId));
+ assert.ok(savingsPilotPlan(ids,true,true).every(entry=>entry.dispatch==='replay_only'));
+});
+test('the rejected deposit continuation is local while compound commands and missing context still reach review',async()=>{
+ const source=savingsPilotCases[0]!,change=savingsPilotCases[1]!,session=new PrototypeSession(scope);
+ const deny=()=>{throw Error('Unexpected model or finance read');};
+ const begin=environment(8560,source.question),env=environment(8561,change.question);
+ const execute=(active:PrototypeSession,e:typeof env,h:ReturnType<typeof journal>,getModel:()=>AssistantModel=deny)=>
+  executeNextTurn(active,e,getModel,h.value,async()=>{},deny);
+ assert.equal((await execute(session,begin,journal())).result.status,'completed');
+ const checkpoint=session.snapshot();
+ const fromCheckpoint=()=>PrototypeSession.fromTrustedCheckpoint(scope,checkpoint);
+ // The actual Staging wire candidate chose a new task and supplied only capitalization.
+ const badReply={relevance:'financial',intent:{version:intentVersion,action:'calculate',binding:{mode:'new'},
+  parameters:{calculator:'deposit',edits:[{field:'capitalization',op:'set',value:true,quote:env.question.slice(env.question.indexOf('Пусть'))}]},
+  presentation:{format:'auto',detail:'normal'}}};
+ const rejected={version:nextReviewVersion,decision:'reject',conditions:[
+  {quote:'Оставь тот же вклад.',covered:false},{quote:badReply.intent.parameters.edits[0]!.quote,covered:true},
+ ]};
+ const input:ProviderInput={version:workflowPrototypeVersion,question:env.question,date:env.date,context:taskProjection(checkpoint)};
+ const recorded=journal();
+ const reviewCall=nextReviewCall(input,parseUnderstanding(badReply,checkpoint,env.question),checkpoint,env);
+ recorded.value.receipt.calls.push(
+  {phase:'understand',fingerprint:nextCallFingerprint(nextUnderstandingCall(input)),state:'received',value:badReply,usage:fakeUsage},
+  {phase:'check_changes',fingerprint:nextCallFingerprint(reviewCall),state:'received',value:rejected,usage:fakeUsage},
+ );
+ const oldReceipt=structuredClone(recorded.value.receipt);
+ const failed=await execute(fromCheckpoint(),env,recorded,()=>({
+  bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(){throw Error('No dispatch for receipt replay');},
+ }));
+ assert.equal(failed.result.status,'failed');
+ assert.equal('code'in failed.result&&failed.result.code,'SEMANTIC_REVIEW_REJECTED');
+ assert.deepEqual(recorded.value.receipt,oldReceipt);
+ assert.equal(recorded.counts.reserves,0);
+ const changed=await execute(session,env,journal());
+ assert.equal(changed.result.understandingCalls,0);
+ assert.equal(changed.answer.calculation?.kind,'deposit');
+ if(changed.answer.calculation?.kind!=='deposit')assert.fail();
+ assert.equal(changed.answer.calculation.endingMinor,'1425120');
+ assert.deepEqual(changed.answer.calculation.input,change.example?.input);
+ const off=await execute(session,environment(8562,'Возьми прежний депозит. Каждый месяц проценты не добавляются к вкладу.'),journal());
+ assert.equal(off.result.understandingCalls,0);
+ if(off.answer.calculation?.kind!=='deposit')assert.fail();
+ assert.equal(off.answer.calculation.endingMinor,'1425000');
+ for(const q of [
+  change.question+' И замени срок на полгода.',
+  change.question+' И сделай пополнение в начале месяца.',
+  'Каждый месяц проценты не добавляются к вкладу и в следующем месяце тоже приносят проценты.',
+  'Оставь прежний вклад.',
+  'Проценты каждый месяц начисляются на остаток.',
+  'Можно ли оставить вклад без капитализации?',
+ ]){
+  assert.equal(localCalculatorIntent(q,checkpoint),null,q);
+ }
+ assert.equal(localCalculatorIntent(change.question,new PrototypeSession(scope).snapshot()),null);
+ const pending=new PrototypeSession(scope);
+ assert.equal((await execute(pending,environment(8563,savingsPilotCases[3]!.question),journal())).result.status,'waiting');
+ assert.equal(localCalculatorIntent(change.question,pending.snapshot()),null);
 });
 test('the HTTP engine executes all fourteen calculators through ordinary model review and replays both slots for free',async()=>{
  for(const [i,c]of calculatorExamples.entries()){
