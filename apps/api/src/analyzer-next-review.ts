@@ -33,6 +33,7 @@ function effect(preparation:Preparation):unknown{
   const task=preparation.task;
   if(task.kind==='calculation')return {status:'ready',kind:'calculation',input:publicFields(task.input),presentation:task.presentation};
   if(task.kind==='proposal')return {status:'ready',kind:'proposal',change:task.change,sourceAnswerId:task.sourceAnswerId,presentation:task.presentation};
+  if(task.kind==='deposit_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),criterion:task.criterion,objective:task.objective,presentation:task.presentation};
   if(task.kind==='budgets')return {status:'ready',kind:'budgets',request:task.request,presentation:task.presentation};
   return task.kind==='read'?{status:'ready',kind:'read',query:publicFields(task.node.query),presentation:task.presentation}:
    {status:'ready',kind:task.kind,inputs:publicFields(task.inputs),...('criterion'in task?{criterion:task.criterion,objective:task.objective}:{}),presentation:task.presentation};

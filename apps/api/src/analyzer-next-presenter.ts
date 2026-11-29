@@ -33,6 +33,17 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     view==='exceeded'&&!out.result.items.length?'По этим условиям превышенных бюджетов нет.':'Расчёт по сохранённым бюджетам.';
    return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',sections:[section],facts:sectionFacts(section),narrative:[]}};
   }
+  if(out.kind==='deposit_comparison'){
+   if(prepared?.kind!=='deposit_comparison')throw new TypeError('NEXT_RESULT_INVALID');
+   const metric=prepared.criterion==='net_return'?'проценты за срок':'сумма к концу срока';
+   const text='Сравнение вкладов по показателю «'+metric+'». '+(out.winnerIndexes.length===out.results.length?
+    'У вариантов одинаковый результат.':(prepared.objective==='max'?'Наибольшее':'Наименьшее')+' значение — '+out.winnerIndexes.map(i=>'вариант '+(i+1)).join(', ')+'.');
+   const sections=out.results.map((calculation,i)=>({index:i+1,label:'Вклад '+(i+1),calculation:structuredClone(calculation)}));
+   const delta=out.valuesMinor.reduce((n,v)=>BigInt(v)>n?BigInt(v):n,BigInt(out.valuesMinor[0]!))-
+    out.valuesMinor.reduce((n,v)=>BigInt(v)<n?BigInt(v):n,BigInt(out.valuesMinor[0]!));
+   return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),
+    narrative:[{kind:'conclusion',text:'Разница между максимальным и минимальным результатом — '+factDisplay(delta.toString(),'money')+'.'}]}};
+  }
   if(out.kind==='calculation')return {registryVersion,mode:'ai',text:calculatorText(out.result),calculation:structuredClone(out.result)};
   if(!prepared||prepared.kind==='read'||!out.results.length)throw new TypeError('NEXT_RESULT_INVALID');
   const text=out.kind==='loan'?'Расчёт кредита по указанным условиям.':
@@ -56,6 +67,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(result.status==='unrelated')return {registryVersion,mode:'redirect',text:'Я помогаю разбираться в финансах. Спросите о расходах, доходах или кредитном расчёте.'};
  if(result.status==='ambiguous')return unavailable('Уточните, что нужно посчитать или сравнить и за какой период.','MEANING_UNCLEAR',true);
  const code='code'in result?result.code:result.preparation.status==='unsupported'?result.preparation.code:'NEXT_RESULT_INVALID';
+ if(code==='TASK_DEPOSIT_COMPARISON_BASIS_MISMATCH')return unavailable('Для сопоставимого сравнения выберите вклады с одинаковой начальной суммой, сроком и пополнениями.',code,true);
  if(code==='TASK_CHANGE_SCOPE_REQUIRED'||code==='ASSISTANT_CHANGE_SCOPE_REQUIRED')return unavailable('Уточните выборку: сначала выведите нужные операции по актуальным данным.','TASK_CHANGE_SCOPE_REQUIRED',true);
  if(code==='ASSISTANT_CHANGE_NEEDS_CHOICE')return unavailable('Уточните название или условия изменения.','ASSISTANT_CHANGE_NEEDS_CHOICE',true);
  if(/DELIVERY_UNKNOWN|RECONCILIATION_REQUIRED/.test(code))return unavailable('Не удалось подтвердить расход по обращению к ИИ. Сохранённый резерв требует сверки; новая отправка заблокирована.',code);

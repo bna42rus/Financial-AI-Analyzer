@@ -31,4 +31,4 @@ if [[ "${3:-}" = --retest-connected || "${3:-}" = --repair-connected ]]; then
 fi
 bash "$temporary/scripts/enable-analyzer-next-staging.sh" "$repo" "$sha" --resume 27dc6a314ea63bf3d7e17321400a5aba54b8fdac --refresh-changed-review --replay-only
 echo 'CONNECTED: воспроизводим сохранённые ответы первого запуска. Новые вызовы модели отключены.'
-sudo /usr/bin/python3 -B "$temporary/scripts/run-analyzer-next-pilot.py" --source "$repo" --sha "$sha" --suite connected --resume b90a896b41061f2ddf0526f9588a37107874c1d6 --replay-only
+sudo /usr/bin/python3 -B "$temporary/scripts/run-analyzer-next-pilot.py" --source "$repo" --sha "$sha" --suite connected --resume b90a896b41061f2ddf0526f9588a37107874c1d6 --repair-connected --replay-only

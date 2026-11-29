@@ -28,6 +28,9 @@ import {calculatorDraft,requiredCalculatorFields} from './calculation.ts';
 import type {CalculationDraft,GeneralCalculatorInput,GeneralCalculatorResult} from './calculation.ts';
 
 type LoanResult=Extract<CalculatorResult,{kind:'loan'}>;
+type DepositResult=Extract<GeneralCalculatorResult,{kind:'deposit'}>;
+type DepositInput=DepositResult['input'];
+type RankedValues={valuesMinor:string[];deltasFromFirstMinor:string[];winnerIndexes:number[]};
 type LoanDraft=Partial<Omit<LoanInput,'kind'>>;
 type Draft={kind:'read';metric:Query['metric']|null;grouping:Query['grouping'];comparison:Query['comparison'];filter:OperationsFilter;options:NonNullable<Query['options']>;global:GlobalSnapshot}
   |{kind:'loan';input:LoanDraft;unresolvedFields?:string[]}|CalculationDraft;
@@ -35,7 +38,7 @@ type Base={handle:string;requestId:string;dataRevision:string};
 export type ReadTask=Base&{kind:'read';node:TaskNode;result:WidgetResult};
 export type LoanTask=Base&{kind:'loan';input:LoanDraft;results:LoanResult[];unresolvedFields?:string[];comparison?:Extract<Outcome,{kind:'loan_comparison'}>};
 export type CalculationTask=Base&CalculationDraft&{result:GeneralCalculatorResult};
-export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';request:BudgetTaskRequest})|(Base&{kind:'proposal'});
+export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';request:BudgetTaskRequest})|(Base&{kind:'proposal'})|(Base&{kind:'deposit_comparison';scenarios:string[]});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null};
 export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog};
@@ -43,10 +46,11 @@ type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:strin
 type Work=
   {kind:'proposal';change:AssistantChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'budgets';request:BudgetTaskRequest}|
   {kind:'loan';input:LoanDraft;inputs:LoanInput[]}|{kind:'calculation';input:GeneralCalculatorInput}|
-  {kind:'loan_comparison';inputs:LoanInput[];criterion:'interest'|'total_paid'|'payment';objective:'min'|'max'};
+  {kind:'loan_comparison';inputs:LoanInput[];criterion:'interest'|'total_paid'|'payment';objective:'min'|'max'}|
+  {kind:'deposit_comparison';inputs:DepositInput[];scenarios:string[];criterion:'net_return'|'value';objective:'min'|'max'};
 export type Prepared=Header&Work;
 export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
-  {kind:'proposal';proposal:AssistantProposal}|{kind:'budgets';result:BudgetReadResult}|{kind:'loan_comparison';results:LoanResult[];valuesMinor:string[];deltasFromFirstMinor:string[];winnerIndexes:number[]};
+  {kind:'proposal';proposal:AssistantProposal}|{kind:'budgets';result:BudgetReadResult}|({kind:'loan_comparison';results:LoanResult[]}&RankedValues)|({kind:'deposit_comparison';results:DepositResult[]}&RankedValues);
 export type Preparation={status:'ready';state:State;task:Prepared}|
   {status:'waiting';state:State;code:string;missing:string[]}|
   {status:'explanation';state:State;subject:Extract<Intent,{action:'explain'}>['parameters']['subject'];historical:StoredTask|null}|
@@ -207,6 +211,13 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
    node.query={...node.query,options:{...target.options,comparisonPeriod:{from:base.filter.from,through:base.filter.through}}};
    return start(state,env,{kind:'read',node},intent.presentation,b!.handle);
   }
+  const criterion=intent.parameters.criterion;
+  if((criterion==='net_return'||criterion==='value')&&refs.every(r=>r.task.kind==='calculation'&&r.task.result.kind==='deposit')){
+   const inputs=refs.map(r=>((r.task as CalculationTask).result as DepositResult).input);
+   const basic=(input:DepositInput)=>canonical([calculatorRublesMinor(input.principalRubles),calculatorRublesMinor(input.monthlyAdditionRubles??'0'),input.months]);
+   if(new Set(inputs.map(basic)).size!==1)fail('TASK_DEPOSIT_COMPARISON_BASIS_MISMATCH');
+   return start(state,env,{kind:'deposit_comparison',inputs,scenarios:intent.parameters.scenarios,criterion,objective:intent.parameters.objective},intent.presentation,state.active);
+  }
   if(!refs.every(r=>r.task.kind==='loan')||!['interest','total_paid','payment'].includes(intent.parameters.criterion))fail('TASK_COMPARISON_INCOMPATIBLE');
   const inputs=refs.flatMap(r=>{const results=(r.task as LoanTask).results;return r.variant===null?results.map(v=>v.input):[results[r.variant]!.input];});
   if(inputs.length<2||inputs.length>6||new Set(inputs.map(v=>canonical(v))).size!==inputs.length)fail('TASK_COMPARISON_AMBIGUOUS');
@@ -287,11 +298,18 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
   const result=await services.budgets(clone(task.request));await services.guard(clone(task));
   return {kind:'budgets',result:clone(result)};
  }
+ if(task.kind==='deposit_comparison'){
+  const results=task.inputs.map(input=>calculateFinancial(input) as DepositResult);
+  return {kind:'deposit_comparison',results,...ranked(results.map(result=>task.criterion==='net_return'?result.interestMinor:result.endingMinor),task.objective)};
+ }
  const results=task.inputs.map(input=>calculateFinancial(input) as LoanResult);
  if(task.kind==='loan')return {kind:'loan',results};
  const valuesMinor=results.map(r=>task.criterion==='interest'?r.interestMinor:task.criterion==='total_paid'?r.totalPaidMinor:r.regularPaymentMinor);
- const values=valuesMinor.map(BigInt),best=values.reduce((a,b)=>task.objective==='min'?(a<b?a:b):(a>b?a:b));
- return {kind:'loan_comparison',results,valuesMinor,deltasFromFirstMinor:values.map(v=>(v-values[0]!).toString()),winnerIndexes:values.flatMap((v,i)=>v===best?[i]:[])};
+ return {kind:'loan_comparison',results,...ranked(valuesMinor,task.objective)};
+}
+function ranked(valuesMinor:string[],objective:'min'|'max'):RankedValues{
+ const values=valuesMinor.map(BigInt),best=values.reduce((a,b)=>objective==='min'?(a<b?a:b):(a>b?a:b));
+ return {valuesMinor,deltasFromFirstMinor:values.map(v=>(v-values[0]!).toString()),winnerIndexes:values.flatMap((v,i)=>v===best?[i]:[])};
 }
 export function finishTask(state:State,env:Environment,task:Prepared,outcome:Outcome|{kind:'failed';code:string}):{applied:boolean;state:State}{
  check(state,env);
@@ -309,6 +327,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
   stored={...common,kind:'read',node:clone(task.node),result:clone(outcome.result)};
  }else if(task.kind==='budgets'&&outcome.kind==='budgets')stored={...common,kind:'budgets',request:clone(task.request)};
  else if(task.kind==='proposal'&&outcome.kind==='proposal')stored={...common,kind:'proposal'};
+ else if(task.kind==='deposit_comparison'&&outcome.kind==='deposit_comparison')stored={...common,kind:'deposit_comparison',scenarios:[...task.scenarios]};
  else if(task.kind==='loan'&&outcome.kind==='loan')stored={...common,kind:'loan',input:clone(task.input),results:clone(outcome.results)};
  else if(task.kind==='calculation'&&outcome.kind==='calculation'){
   const {kind,...input}=task.input;stored={...common,kind:'calculation',calculator:kind,input:clone(input),result:clone(outcome.result)};
@@ -332,6 +351,7 @@ export function taskProjection(state:State){
  const missing=pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...requiredCalculatorFields(pending.draft.calculator).filter(k=>(pending.draft as CalculationDraft).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:['metric'];
  return {active:state.active,pending:pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:{})}:null,tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
   task.kind==='proposal'?{handle:task.handle,kind:task.kind}:
+  task.kind==='deposit_comparison'?{handle:task.handle,kind:task.kind,scenarios:[...task.scenarios]}:
   task.kind==='budgets'?{handle:task.handle,kind:task.kind,view:task.request.view,date:task.request.date,named:!!task.request.names}:
   task.kind==='calculation'?{handle:task.handle,kind:task.kind,calculator:task.calculator,input:clone(task.input)}:{handle:task.handle,kind:task.kind,variants:task.results.map((r,i)=>({handle:task.handle+'_v'+(i+1),input:clone(r.input)}))})};
 }

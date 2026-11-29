@@ -12,6 +12,7 @@ export function localAnalysisIntent(question:string):SimpleIntent|null{
  if(/^(?:покажи )?(?:(?:остаток|остатки) по (?:всем бюджетам|каждому бюджету|бюджетам)|сколько осталось по (?:всем бюджетам|каждому бюджету|бюджетам))$/u.test(q))view='actual';
  if(/^(?:покажи превышенные бюджеты|какие бюджеты (?:уже )?превышены)$/u.test(q))view='exceeded';
  if(/^(?:какие бюджеты (?:я )?рискую превысить|покажи прогноз по бюджетам)$/u.test(q))view='forecast';
+ if(/^(?:покажи )?недельный ориентир по (?:всем бюджетам|бюджетам)$/u.test(q))view='weekly';
  if(/^(?:как (?:мне )?(?:снизить|сократить) расходы|где (?:я могу|можно) (?:сократить расходы|сэкономить))$/u.test(q)){
   return {...frame,action:'read',parameters:{metric:'expenses',grouping:'category',comparison:'none',conditions:[],options:{purpose:'savings'}}};
  }

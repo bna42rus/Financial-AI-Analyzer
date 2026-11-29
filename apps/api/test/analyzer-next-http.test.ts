@@ -101,7 +101,7 @@ const saved=async(b:Awaited<ReturnType<typeof body>>)=>restoreNextSession({owner
 
 test('HTTP connects deposit and reserve, persists generic state, and serves help without paid calls or lost pending conditions',async()=>{
  for(const id of ['deposit','reserve']){
-  const c=calculatorExamples.find(c=>c.id===id)!,b={...await body(),text:c.question};
+  const c=calculatorExamples.find(c=>c.id===id)!,b={...await body(),text:'Разбери задачу со всеми её условиями. '+c.question};
   outputs=[intent('calculate',{calculator:c.input.kind,edits:Object.entries(c.input).filter(([k])=>k!=='kind').map(([field,value])=>setLoan(field,value,c.question))})];
   const before=calls,r=await run(b);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().result.status,'completed');assert.equal(exampleMatches(c,r.json().answer.calculation),true);assert.equal(calls,before+2);
   const snapshot=await saved(b);assert.equal(snapshot.history[0]?.kind,'calculation');
@@ -249,6 +249,10 @@ test('saved budgets use their own scope, forecast exact cents and replay without
  const weekly=await run(followUp);
  assert.equal(weekly.statusCode,200,weekly.body);
  assert.equal(weekly.json().answer.report.sections[0].budgets.items[0].weeklyMinor,'7144');
+ const localWeekly=await run({...b,id:randomUUID(),text:'Покажи недельный ориентир по всем бюджетам'});
+ assert.equal(localWeekly.statusCode,200,localWeekly.body);
+ assert.equal(localWeekly.json().result.understandingCalls,0);
+ assert.equal(localWeekly.json().answer.report.sections[0].budgets.items[0].name,name);
  const budgetRows=await pg.owner.query('SELECT name FROM finance.budget WHERE user_id=$1',['first']);
  assert.deepEqual(budgetRows.rows,[{name}]);
 });
@@ -303,7 +307,7 @@ test('scoped chat proposals require review and explicit preview, commit and undo
  outputs=[read()];
  assert.equal((await run(b)).json().result.status,'completed');
  const patch={comment:'Проверка по выбранному ответу'};
- const proposalRequest={...b,id:randomUUID(),text:'Добавь этим операциям комментарий «'+patch.comment+'»'};
+ const proposalRequest={...b,id:randomUUID(),text:'Для каждого совпадения из предыдущей выборки нужен служебный комментарий «'+patch.comment+'»'};
  const makeProposal=(binding:unknown)=>intent('propose',{kind:'answer_operations',patch},binding);
  outputs=[makeProposal({mode:'new'})];
  const unbound=await run(proposalRequest);
@@ -434,6 +438,25 @@ test('simple expense reports, follow-ups and two-month comparisons stay local on
  assert.equal(explicit.answer.result.previousTotals.expenses,'37035');
  assert.equal(explicit.answer.analysis.comparison.difference,'-37035');
 
+ const gross=await ask('Покажи расходы до возвратов за сентябрь 2026');
+ assert.equal(gross.answer.query.metric,'gross_expenses');
+ assert.equal(gross.answer.analysis.value,'37035');
+ const returns=await ask('Покажи возвраты и компенсации за сентябрь 2026 по банкам');
+ assert.equal(returns.answer.query.metric,'expense_reductions');
+ assert.equal(returns.answer.query.grouping,'bank');
+ const transfers=await ask('А теперь за октябрь 2026');
+ assert.equal(transfers.answer.query.metric,'expense_reductions');
+ assert.equal(transfers.answer.query.filter.from,'2026-10-01');
+ const count=await ask('Сколько операций за сентябрь 2026?');
+ assert.equal(count.answer.query.metric,'operation_count');
+ assert.equal(count.answer.analysis.value,'3');
+ const median=await ask('Медиана расходов за сентябрь 2026');
+ assert.equal(median.answer.analysis.statistic,'median');
+ assert.equal(median.answer.analysis.value,'12345');
+ const outgoing=await ask('Посчитай исходящие переводы за октябрь 2026 по банкам');
+ assert.equal(outgoing.answer.query.metric,'transfers_out');
+ assert.equal(outgoing.answer.analysis.value,'0');
+
  const replay=await ask('Сколько потратил за октябрь 2026?',b.id);
  assert.deepEqual(replay.answer,first.answer);
  assert.equal(replay.result.historical,true);
@@ -531,4 +554,98 @@ test('loan requests with extra conditions and unbound choices still require ordi
  }
  assert.equal(calls,8);
  assert.equal((await saved(b)).history.length,0);
+});
+
+test('each connected calculator has a labelled zero-call path through HTTP',async()=>{
+ const b=await body();
+ const cases:Record<string,string>={
+  'deposit':'Вклад 1000 рублей под 12% годовых на 2 месяца с капитализацией и пополнением 100 рублей в конце каждого месяца.',
+  'real-return':'Реальная доходность: чистая доходность 10%, инфляция 12%.',
+  'loan-capacity':'Доступная сумма кредита: ежемесячный платёж 1000 рублей, ставка 0%, срок 12 месяцев.',
+  'loan-term':'Срок погашения кредита: сумма 1000 рублей, ставка 0%, ежемесячный платёж 300 рублей.',
+  'savings-goal':'Ежемесячный взнос на цель: цель 12000 рублей, начальная сумма 0, ставка 0%, срок 12 месяцев.',
+  'goal-term':'Срок накопления: цель 1000 рублей, начальная сумма 100 рублей, ставка 0%, ежемесячное пополнение 300 рублей.',
+  'refinance':'Рефинансирование: остаток 12000 рублей, текущая ставка 0%, оставшийся срок 12 месяцев, новая ставка 0%, новый срок 12 месяцев, разовые расходы 100 рублей.',
+  'affordability':'Доступность покупки: цена 1000 рублей; доступно 2000 рублей; ежемесячные доходы 300 рублей; ежемесячные расходы 200 рублей; резерв 500 рублей; горизонт 2 месяца.',
+  'reserve':'Финансовая подушка: ежемесячные расходы 40 тыс. рублей, запас 6 месяцев, доступно 50 тыс. рублей.',
+  'percentage':'Посчитай 12,5% от 1000 рублей.',
+  'investment-change':'Сценарий вложения: начальная сумма 1000 рублей, изменение стоимости минус 10%, комиссии 5 рублей.',
+  'tax-rules':'Налог по заданным правилам: доход 1000 рублей, необлагаемая сумма 100 рублей, ступени до 500 рублей 10% / остальное 20%, округление до копеек.',
+  'insurance':'Страховой сценарий: премия 100, лимит 1000, франшиза 100, вид франшизы безусловная, убыток 500, событие признано страховым, других исключений нет.',
+  'savings-schedule':'График накоплений: начальная сумма 1000 рублей, срок 3 месяца, цель 1600 рублей, ставка 0%, пополнения в конце месяца 1:100 рублей / 3:500 рублей.',
+ };
+ assert.equal(Object.keys(cases).length,calculatorExamples.length);
+ for(const c of calculatorExamples){
+  const result=await run({...b,id:randomUUID(),text:cases[c.id]!});
+  assert.equal(result.statusCode,200,result.body);
+  const {answer,result:turn}=result.json();
+  assert.equal(turn.status,'completed',c.id+': '+result.body);
+  assert.equal(turn.understandingCalls,0,c.id);
+  assert.equal(answer.mode,'deterministic',c.id);
+  assert.equal(exampleMatches(c,answer.calculation),true,c.id);
+ }
+ const changed=await run({...b,id:randomUUID(),text:'Теперь цель 1800 рублей'});
+ assert.equal(changed.statusCode,200,changed.body);
+ assert.equal(changed.json().answer.calculation.metrics[3].value,'20000');
+ const scheduled=await run({...b,id:randomUUID(),text:'Кредит: сумма 12000 рублей; ставка 0%; срок 12 месяцев; схема аннуитетная; досрочные взносы 6:2000 рублей уменьшить срок'});
+ assert.equal(scheduled.statusCode,200,scheduled.body);
+ assert.equal(scheduled.json().answer.calculation.rows[5].extraMinor,'200000');
+ assert.equal(scheduled.json().answer.calculation.months,10);
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+});
+
+test('exact change instructions prepare scoped proposals without a model or automatic write',async()=>{
+ const b=await body();
+ const source=await run({...b,text:'Расходы за сентябрь 2026'});
+ assert.equal(source.json().result.status,'completed',source.body);
+ const edit={...b,id:randomUUID(),text:'Исключи эти операции из аналитики'};
+ const r=await run(edit);
+ assert.equal(r.statusCode,200,r.body);
+ assert.equal(r.json().result.understandingCalls,0);
+ const proposal=r.json().answer.proposal;
+ assert.equal(proposal.sourceAnswerId,b.id);
+ assert.deepEqual([...proposal.intent.operationIds].sort(),[...operationIds].sort());
+ const actionId=randomUUID();
+ const preview=await request('/finance/analyzer-propose',{actionId,tool:{name:'finance_action',answerId:edit.id,intent:proposal.intent}});
+ assert.equal(preview.statusCode,200,preview.body);
+ assert.equal(preview.json().requiresConfirmation,true);
+ assert.equal((await pg.owner.query('SELECT status FROM finance.action WHERE id=$1',[actionId])).rows[0].status,'previewed');
+ assert.equal(calls,0);
+});
+
+test('free-form deposit continuation and comparison are reviewed and use exact saved inputs',async()=>{
+ const b=await body();
+ const first=await run({...b,text:'Вклад 1000 рублей под 12% годовых на 2 месяца без капитализации'});
+ assert.equal(first.statusCode,200,first.body);
+ assert.equal(first.json().answer.calculation.interestMinor,'2000');
+ const q='Оставь прежние сумму, ставку и срок, но проценты каждый месяц прибавляй к сумме.';
+ outputs=[intent('calculate',{calculator:'deposit',edits:[setLoan('capitalization',true,'проценты каждый месяц прибавляй к сумме')]},{mode:'continue',conditions:'pin'})];
+ const second=await run({...b,id:randomUUID(),text:q});
+ assert.equal(second.statusCode,200,second.body);
+ assert.equal(second.json().answer.calculation.interestMinor,'2010');
+ assert.equal(second.json().answer.calculation.input.months,2);
+ assert.equal(calls,2);
+ const simple=await run({...b,id:randomUUID(),text:'Сравни последние два вклада'});
+ assert.equal(simple.statusCode,200,simple.body);
+ assert.equal(simple.json().result.outcome.kind,'deposit_comparison');
+ assert.equal(simple.json().result.understandingCalls,0);
+ assert.equal(calls,2);
+ outputs=[intent('compare',{scenarios:['t1','t2'],criterion:'net_return',objective:'max'})];
+ const compare=await run({...b,id:randomUUID(),text:'По двум предыдущим вариантам вклада выбери тот, где суммарные начисленные проценты больше. Сколько составляет разница?'});
+ assert.equal(compare.statusCode,200,compare.body);
+ const outcome=compare.json().result.outcome;
+ assert.equal(outcome.kind,'deposit_comparison');
+ assert.deepEqual(outcome.valuesMinor,['2000','2010']);
+ assert.deepEqual(outcome.deltasFromFirstMinor,['0','10']);
+ assert.deepEqual(outcome.winnerIndexes,[1]);
+ assert.equal(calls,4);
+ assert.equal((await saved(b)).history.at(-1)?.kind,'deposit_comparison');
+ assert.deepEqual(outgoing.at(-1).effect.scenarios,['t1','t2']);
+ const incompatible=await run({...b,id:randomUUID(),text:'Вклад 1100 рублей под 12% годовых на 2 месяца с капитализацией'});
+ assert.equal(incompatible.statusCode,200,incompatible.body);
+ const declined=await run({...b,id:randomUUID(),text:'Сравни последние два вклада'});
+ assert.equal(declined.statusCode,200,declined.body);
+ assert.equal(declined.json().answer.notice.code,'TASK_DEPOSIT_COMPARISON_BASIS_MISMATCH');
+ assert.equal(calls,4);
 });

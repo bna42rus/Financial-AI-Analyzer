@@ -29,7 +29,11 @@ export const connectedCases:readonly Case[]=[
  {id:'connected-deposit-answer',chain:'deposit-clarification',question:'Без капитализации.',example:{...deposit,input:{...deposit.input,capitalization:false} as CalculatorExample['input'],numbers:{contributedMinor:'120000',interestMinor:'2100',endingMinor:'122100'}}},
 ];
 export const connectedVersion='analyzer-next-connected/1';
-export const connectedSignature=createHash('sha256').update(JSON.stringify({version:connectedVersion,cases:connectedCases.map(c=>({...c,information:c.information?.source}))})).digest('hex');
+// The v1 receipts use the original criterion for this free help question.
+ // The current answer is still checked against the updated criterion below.
+export const connectedSignature=createHash('sha256').update(JSON.stringify({version:connectedVersion,cases:connectedCases.map(c=>({
+ ...c,information:c.id==='connected-unavailable'?'недоступны изменение операций':c.information?.source,
+}))})).digest('hex');
 export async function runConnectedTurn(c:Case,session:PrototypeSession,environment:Environment,model:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,dispatch:'allow'|'replay_only'='allow'){
  const before=session.snapshot(),received=journal.receipt.calls.filter(c=>c.state==='received').length;
  const {result,answer,localClarification}=await executeNextTurn(session,environment,model,journal,authorize,async()=>{throw Error('CONNECTED_PRIVATE_READ_FORBIDDEN');},dispatch);
@@ -39,6 +43,7 @@ export async function runConnectedTurn(c:Case,session:PrototypeSession,environme
  else if(c.missing)matches=result.status==='waiting'&&answer.mode==='clarification'&&c.missing.every(f=>result.preparation.status==='waiting'&&result.preparation.missing.includes(f))&&after.history.length===before.history.length;
  else if(c.example)matches=result.status==='completed'&&result.outcome.kind==='calculation'&&exampleMatches(c.example,result.outcome.result)&&JSON.stringify(answer.calculation)===JSON.stringify(result.outcome.result)&&after.history.length===before.history.length+1;
  if(localClarification)matches=matches&&c.id==='connected-deposit-answer'&&calls.length===0&&result.understandingCalls===0;
+ else if(!c.information&&calls.length===0)matches=matches&&result.understandingCalls===0;
  else if(!c.information)matches=matches&&calls.length===2&&calls.every(c=>c.state==='received'&&!!c.usage)&&(calls[1]?.value as any)?.decision==='accept';
  const review=calls[1];
  const decision=review?.state==='received'&&review.usage?(review.value as {decision?:unknown}|null)?.decision:undefined;

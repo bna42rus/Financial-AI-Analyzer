@@ -14,13 +14,13 @@ import {calculationUnderstandingSchema,calculationUnderstandingPrompt,groupedCal
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {scope,catalog,id} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
-import {connectedCases,connectedRetestCases,connectedCompletionPlan,connectedDepositRepairPlan,connectedDepositRepairs,runConnectedTurn,verifyConnectedRetest} from '../src/analyzer-next-connected-pilot.ts';
+import {connectedCases,connectedSignature,connectedRetestCases,connectedCompletionPlan,connectedDepositRepairPlan,connectedDepositRepairs,runConnectedTurn,verifyConnectedRetest} from '../src/analyzer-next-connected-pilot.ts';
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
 test('the HTTP engine executes all fourteen calculators through ordinary model review and replays both slots for free',async()=>{
  for(const [i,c]of calculatorExamples.entries()){
-  const h=journal(),e=environment(8000+i,c.question);let calls=0;
+  const h=journal(),e=environment(8000+i,'Разбери задачу со всеми её условиями. '+c.question);let calls=0;
   const reply={relevance:'financial',intent:{version:intentVersion,action:'calculate',binding:{mode:'new'},parameters:{calculator:c.input.kind,edits:Object.entries(c.input).filter(([field])=>field!=='kind').map(([field,value])=>({field,op:'set',value,quote:c.question}))},presentation:{format:'auto',detail:'normal'}}};
   const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){await before();calls++;
    for(const hidden of [scope.ownerId,scope.chatId,scope.generation,'numbers','expected','CalculatorExample'])assert.equal(JSON.stringify(call.input).includes(hidden),false,hidden);
@@ -72,6 +72,7 @@ test('the exact new live-wave manifest passes the ordinary engine offline, inclu
  const ids=connectedCases.map((_,i)=>id(8400+i));
  const plan=connectedCompletionPlan(ids);
  assert.equal(connectedCases.length,24);
+ assert.equal(connectedSignature,'511de554c0c8fb56492d52aee7c676c822bc6bbea54349f59333c49db19bbb28');
  assert.equal(new Set(plan.map(entry=>entry.requestId)).size,24);
  assert.ok(plan.slice(0,15).every(entry=>entry.dispatch==='replay_only'));
  assert.deepEqual(plan.slice(15).map(entry=>entry.scenario.id),[
@@ -104,7 +105,7 @@ test('the exact new live-wave manifest passes the ordinary engine offline, inclu
    if(c.id==='connected-deposit-answer'){binding={mode:'answer',clarification:session.snapshot().pending!.handle,option:null};edits=[{field:'capitalization',op:'set',value:false,quote:'Без капитализации'}];}
    const env={...environment(8400+i,c.question),requestId};
    const saved=journals.get(requestId)??journal().value;
-   let expectedCalls=c.information||c.id==='connected-deposit-answer'?0:2;
+   let expectedCalls=c.information||['connected-deposit','connected-percentage','connected-investment-change','connected-deposit-answer'].includes(c.id)?0:2;
    if(mode!=='initial'&&dispatch==='replay_only')expectedCalls=0;
    if(mode==='resume'&&dispatch==='allow'){
     saved.receipt.calls.splice(c.id==='connected-tax-rules'?1:0);
@@ -137,12 +138,12 @@ test('the exact new live-wave manifest passes the ordinary engine offline, inclu
    let calls=0;
    const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){await before();calls++;const value=call.phase==='understand'?{relevance:'financial',intent:{version:intentVersion,action:'calculate',binding,parameters:{calculator,edits},presentation:{format:'auto',detail:'normal'}}}:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};assertClosedSchema(value,call.schema);return {value,usage:fakeUsage};}};
    const r=await runConnectedTurn(c,session,env,()=>{assert.equal(!!c.information||c.id==='connected-deposit-answer',false);return model;},saved,async()=>{},mode==='initial'?'allow':dispatch);
-   assert.equal(r.matches,true,c.id+': '+JSON.stringify(r.result));assert.equal(calls,expectedCalls);
+   assert.equal(r.matches,true,c.id+': '+JSON.stringify(r.result));assert.equal(calls,expectedCalls,c.id);
    totalCalls+=calls;
   }
   return totalCalls;
  };
- assert.equal(await run('initial'),36);
+ assert.equal(await run('initial'),30);
  assert.equal(await run('resume'),13);
  assert.equal(await run('repair'),3);
 });
@@ -150,7 +151,7 @@ test('the exact new live-wave manifest passes the ordinary engine offline, inclu
 test('a refused pilot reservation identifies the limit at either phase, without recording a reviewer verdict',async()=>{
  const c=connectedCases.find(c=>c.id==='connected-percentage')!;
  for(const blocked of [0,1]){
-  const h=journal(),env=environment(9000+blocked,c.question);
+  const h=journal(),env=environment(9000+blocked,'Разбери способ расчёта. '+c.question);
   let sends=0;
   h.value.reserve=async index=>{if(index===blocked)throw Error('PILOT_RUN_COST_LIMIT');};
   const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(_call,before){

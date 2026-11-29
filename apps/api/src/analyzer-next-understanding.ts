@@ -37,7 +37,13 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):C
  for(const action of [budgetIntentSchema,proposalIntentSchema]){
   expanded.anyOf[0]!.properties.intent!.anyOf.push({...action,properties:{...action.properties,binding}});
  }
- return {...grouped,schema:expanded,prompt:prompt+
+ const expandedCall={...grouped,schema:expanded,prompt:prompt+
   '\nДля сохранённых бюджетов используй budgets: actual — факт и остаток, exceeded — уже превышенные, forecast — оценка на конец периода при текущем темпе, weekly — недельный ориентир. Имена budgets.names и даты YYYY-MM-DD копируй дословно из вопроса; без явной ISO-даты исторический факт не подменяй текущим. Бюджеты используют собственные условия. Для поиска способов экономии используй read с expenses, grouping=category и options.purpose=savings; для повторных платежей — read с metric=gross_expenses и options.purpose=recurring. Для исключения категории передавай conditions categories/set с полной дословной фразой: «без Такси» или «Еда вне дома не трогай». Сохраняй явно заданные условия и исключения.'+
   '\nДля явного запроса изменения используй propose: сервер готовит предложение, выполнение требует подтверждения. Для «эти операции» нужен выбранный read в context, через continue или reference. Если выбор неоднозначен, попроси уточнить. Создание нового правила действует на будущее; если просят применить его к прошлым операциям, не выдавай одно создание за выполнение обеих просьб. Платежи и переводы не поддерживаются.'};
+ const savings='deposit savings_goal goal_term savings_schedule'.split(' ');
+ const savingsContext=input.context.tasks.some(task=>task.kind==='calculation'&&savings.includes(task.calculator))||
+  savings.includes(input.context.pending?.calculator??'');
+ if(!savingsContext||stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(expandedCall))return expandedCall;
+ return {...expandedCall,prompt:expandedCall.prompt+
+  '\nВ уточнении по вкладу или накоплениям сверяйся с сохранённой задачей. Передавай только условия, которые пользователь меняет, включая нулевую ставку или нулевой взнос. Для compare указывай только handles сохранённых deposit. net_return — проценты до налогов, value — итоговая сумма. Условия сопоставимости и разницу проверяет сервер.'};
 }

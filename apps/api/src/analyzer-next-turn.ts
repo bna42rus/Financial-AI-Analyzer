@@ -4,6 +4,8 @@ import {nextModelCall} from './analyzer-next-model-call.ts';
 import {reviewNextUnderstanding} from './analyzer-next-review.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
+import {localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
+import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localReportIntent} from '../../../packages/analyzer/src/next/local-report.ts';
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
@@ -46,7 +48,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }
   const state=journal.receipt.calls.length?null:session.snapshot();
   const clarification=state?depositClarification(state,env.question):null;
-  const local=clarification??(state?localAnalysisIntent(env.question)??localReportIntent(env,state)??localLoanIntent(env.question,state):null);
+  const local=clarification??(state?localAnalysisIntent(env.question)??localReportIntent(env,state)??localLoanIntent(env.question,state)??localCalculatorIntent(env.question,state)??localChangeIntent(env.question,state):null);
   const model=local?null:getModel();
   let prepared:Prepared|undefined,read:{answer:Answer;dependencyIds?:string[]}|undefined,budgets:BudgetReadExecution|undefined,proposalDependencies:string[]|undefined;
   const result=await session.run(env,{async understand(input){

@@ -1,7 +1,8 @@
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import type {State,Environment,ReadTask} from './tasks.ts';
-import {resolveLexeme} from './lexicon.ts';
+import {analyzerLexicon,resolveLexeme} from './lexicon.ts';
+import {queryMetrics} from '../registry.ts';
 import {foldSource} from './source-literals.ts';
 import {isExactPeriodLiteral,periodExpression} from './period.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
@@ -16,6 +17,24 @@ const groupingPhrase='по (?:категориям|подкатегориям|с
 const groupingTail=new RegExp('(?:^| )('+groupingPhrase+')$','u');
 const groupingOnly=new RegExp('^'+groupingPhrase+'$','u');
 const hasYear=(s:string)=>/\b\d{4}\b/u.test(s);
+const metricForms=analyzerLexicon.filter(entry=>entry.family==='metric')
+ .flatMap(entry=>entry.forms.map(foldSource)).sort((a,b)=>b.length-a.length);
+const statistics={медиана:'median',среднее:'mean',минимум:'min',максимум:'max'} as const;
+
+function explicitMetric(phrase:string){
+ const command=/^(?:покажи|посчитай|выведи) (?:мои )?/u.exec(phrase);
+ const requested=command?phrase.slice(command[0].length):phrase;
+ const statisticWord=/^(медиана|среднее|минимум|максимум) /u.exec(requested);
+ if(!command&&!statisticWord&&!/^(?:сколько|количество|число) операций(?: |$)/u.test(phrase))return null;
+ const subject=statisticWord?requested.slice(statisticWord[0].length):requested;
+ const form=metricForms.find(value=>subject===value||subject.startsWith(value+' '));
+ if(!form)return null;
+ const match=resolveLexeme('metric',form);
+ const metric=match.status==='known'?queryMetrics.find(key=>key===match.key):undefined;
+ const statistic=statisticWord?statistics[statisticWord[1] as keyof typeof statistics]:undefined;
+ if(statistic&&metric!=='expenses'&&metric!=='gross_expenses'&&metric!=='income')return null;
+ return metric?{metric,tail:subject.slice(form.length).trim(),statistic}:null;
+}
 
 function grouping(phrase:string|undefined):Pick<Parameters,'grouping'|'options'>{
  const resolved=phrase?resolveLexeme('grouping',phrase):null;
@@ -29,8 +48,8 @@ function simpleActive(state:State):ReadTask|undefined{
  if(state.pending||state.running||state.failure)return;
  const task=state.history.find(t=>t.handle===state.active);
  if(task?.kind!=='read')return;
- const {metric,comparison,options}=task.node.query;
- if(!['expenses','income'].includes(metric)||comparison!=='none'||options?.purpose&&options.purpose!=='summary'||
+ const {comparison,options}=task.node.query;
+ if(comparison!=='none'||options?.purpose&&options.purpose!=='summary'||
     options?.statistic&&options.statistic!=='sum'||options?.dateBasis==='posted')return;
  return task;
 }
@@ -54,15 +73,17 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|null{
  };
 
  const request=/^(?:(?:покажи|посчитай|выведи) (?:мои )?(расходы|траты|доходы)|(?:мои )?(расходы|траты|доходы)|сколько (?:я )?(потратил[а]?|заработал[а]?)|как(?:ой|ие) (?:у меня )?(доходы?))(?=$| )/u.exec(phrase);
- if(request){
-  const metric=(request.slice(1).find(Boolean)??'').match(/^(?:доход|заработ)/u)?'income':'expenses';
-  const tail=phrase.slice(request[0].length).trim();
+ const named=explicitMetric(phrase);
+ if(named||request){
+  const metric=named?.metric??(/^(?:доход|заработ)/u.test(request?.slice(1).find(Boolean)??'')?'income':'expenses');
+  const tail=named?.tail??phrase.slice(request![0].length).trim();
   const suffix=groupingTail.exec(tail);
   const period=(suffix?tail.slice(0,suffix.index):tail).trim();
   if(period&&(!hasTemporalPrefix(period)||!validPeriod(period,{})))return null;
   const display=grouping(suffix?.[1]);
-  return read({...empty,...display,grouping:display.grouping??'none',metric,comparison:'none',
-   conditions:period?[setPeriod(period)]:[]},newReport);
+  if(named?.statistic&&suffix)return null;
+  return read({...empty,...display,grouping:display.grouping??(metric==='attention'?'operation':'none'),metric,comparison:'none',
+   options:named?.statistic?{statistic:named.statistic}:display.options,conditions:period?[setPeriod(period)]:[]},newReport);
  }
 
  const compare=/^(?:а )?(?:сравни|сопоставь)(?: (расходы|траты|доходы))? (.+?) и (.+)$/u.exec(phrase);
