@@ -37,5 +37,8 @@ export async function runConnectedTurn(c:Case,session:PrototypeSession,environme
  else if(c.missing)matches=result.status==='waiting'&&answer.mode==='clarification'&&c.missing.every(f=>result.preparation.status==='waiting'&&result.preparation.missing.includes(f))&&after.history.length===before.history.length;
  else if(c.example)matches=result.status==='completed'&&result.outcome.kind==='calculation'&&exampleMatches(c.example,result.outcome.result)&&JSON.stringify(answer.calculation)===JSON.stringify(result.outcome.result)&&after.history.length===before.history.length+1;
  if(!c.information)matches=matches&&calls.length===2&&calls.every(c=>c.state==='received'&&!!c.usage)&&(calls[1]?.value as any)?.decision==='accept';
- return {result,matches,resolved:c.information?'local_information':result.status==='completed'?result.outcome.kind:result.status,replayed:received>0,accepted:c.information?undefined:(calls[1]?.value as any)?.decision==='accept'};
+ const review=calls[1];
+ const decision=review?.state==='received'&&review.usage?(review.value as {decision?:unknown}|null)?.decision:undefined;
+ const accepted=decision==='accept'?true:decision==='reject'?false:undefined;
+ return {result,matches,resolved:c.information?'local_information':result.status==='completed'?result.outcome.kind:result.status,replayed:received>0,accepted};
 }

@@ -9,7 +9,7 @@ import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analy
 import {taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {understandingPrompt,understandingSchema} from '../../../packages/analyzer/src/next/understanding.ts';
-import {calculationUnderstandingSchema} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
+import {calculationUnderstandingSchema,calculationUnderstandingPrompt,groupedCalculationSchema} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {scope,catalog,id} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
@@ -50,7 +50,9 @@ test('received legacy understanding keeps its exact schema/prompt/fingerprint; c
  const s=new PrototypeSession(scope),input={version:workflowPrototypeVersion as typeof workflowPrototypeVersion,question:'Расходы за октябрь 2025',date:'2026-11-29',context:taskProjection(s.snapshot())},legacy={phase:'understand' as const,prompt:understandingPrompt,input,schema:understandingSchema};
  const stored={phase:'understand' as const,state:'received' as const,usage:fakeUsage,fingerprint:nextCallFingerprint(legacy),value:{}};
  assert.deepEqual(nextUnderstandingCall(input,stored),legacy);assert.deepEqual(nextUnderstandingCall(input,{...stored,state:'unknown'}),legacy);
- assert.deepEqual(nextUnderstandingCall(input).schema,calculationUnderstandingSchema);
+ const previous={...legacy,prompt:calculationUnderstandingPrompt,schema:calculationUnderstandingSchema};
+ assert.deepEqual(nextUnderstandingCall(input,{...stored,fingerprint:nextCallFingerprint(previous)}),previous);
+ assert.deepEqual(nextUnderstandingCall(input).schema,groupedCalculationSchema);
  assert.notEqual(nextCallFingerprint(nextUnderstandingCall({...input,question:input.question+' другое'},stored)),stored.fingerprint);
 });
 test('the exact new live-wave manifest passes the ordinary engine offline, including typo help and dependent clarifications',async()=>{
@@ -69,5 +71,50 @@ test('the exact new live-wave manifest passes the ordinary engine offline, inclu
   const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){await before();calls++;const value=call.phase==='understand'?{relevance:'financial',intent:{version:intentVersion,action:'calculate',binding,parameters:{calculator,edits},presentation:{format:'auto',detail:'normal'}}}:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};assertClosedSchema(value,call.schema);return {value,usage:fakeUsage};}};
   const r=await runConnectedTurn(c,session,environment(8400+i,c.question),()=>{assert.equal(!!c.information,false);return model;},h.value,async()=>{});
   assert.equal(r.matches,true,c.id+': '+JSON.stringify(r.result));assert.equal(calls,c.information?0:2);
+ }
+});
+
+test('a refused pilot reservation identifies the limit at either phase, without recording a reviewer verdict',async()=>{
+ const c=connectedCases.find(c=>c.id==='connected-percentage')!;
+ for(const blocked of [0,1]){
+  const h=journal(),env=environment(9000+blocked,c.question);
+  let sends=0;
+  h.value.reserve=async index=>{if(index===blocked)throw Error('PILOT_RUN_COST_LIMIT');};
+  const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(_call,before){
+   await before();sends++;
+   return {value:{relevance:'financial',intent:{version:intentVersion,action:'calculate',binding:{mode:'new'},parameters:{calculator:'percentage',edits:[
+    {field:'percent',op:'set',value:'12.5',quote:'12,5%'},
+    {field:'baseRubles',op:'set',value:'1000',quote:'1000 рублей'},
+   ]},presentation:{format:'auto',detail:'normal'}}},usage:fakeUsage};
+  }};
+  const checked=await runConnectedTurn(c,new PrototypeSession(scope),env,()=>model,h.value,async()=>{});
+  assert.equal(checked.result.status,'failed');
+  assert.equal('code'in checked.result&&checked.result.code,'PILOT_RUN_COST_LIMIT');
+  assert.equal(checked.accepted,undefined);
+  assert.equal(checked.matches,false);
+  assert.equal(sends,blocked);
+  assert.equal(h.counts.settles,blocked);
+  assert.equal(h.value.receipt.calls.length,blocked);
+ }
+});
+
+test('compact calculator edits retain per-field constraints, including the rejected deposit and savings shapes',()=>{
+ const actions=(schema:any)=>schema.anyOf[0].properties.intent.anyOf.find((b:any)=>b.properties.action.enum[0]==='calculate').properties.parameters.anyOf;
+ const original=actions(calculationUnderstandingSchema),grouped=actions(groupedCalculationSchema);
+ // Expand each grouped enum back into single-field branches. Every field,
+ // operator, value restriction and quote requirement must survive exactly.
+ for(const [index,branch] of grouped.entries()){
+  const expand=(edits:any[])=>edits.flatMap(edit=>edit.properties.field.enum.map((name:string)=>{
+   const single=structuredClone(edit);
+   single.properties.field.enum=[name];
+   return JSON.stringify(single);
+  })).sort();
+  assert.deepEqual(expand(branch.properties.edits.items.anyOf),expand(original[index].properties.edits.items.anyOf));
+ }
+ for(const [calculator,field,value] of [
+  ['deposit','initialRubles','1000'],['deposit','months','2'],['savings_schedule','monthlyAdditionRubles','300'],
+ ]){
+  const branch=grouped.find((b:any)=>b.properties.calculator.enum[0]===calculator);
+  assert.throws(()=>assertClosedSchema({calculator,edits:[{field,op:'set',value,quote:'синтетический пример'}]},branch));
  }
 });

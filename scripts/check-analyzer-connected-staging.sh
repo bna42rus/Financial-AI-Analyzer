@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One pinned Staging update, free accepted regression, then the new 24-turn wave.
+# Replay both existing Staging suites under their original run identities.
 set -euo pipefail
 repo=${1:?checkout required}
 sha=${2:?commit required}
@@ -9,5 +9,5 @@ temporary=$(mktemp -d /tmp/cashneuro-connected-check-XXXXXXXX)
 trap 'rm -rf -- "$temporary"' EXIT
 git -C "$repo" archive "$sha" scripts | tar --no-same-owner -x -C "$temporary"
 bash "$temporary/scripts/enable-analyzer-next-staging.sh" "$repo" "$sha" --resume 27dc6a314ea63bf3d7e17321400a5aba54b8fdac --refresh-changed-review --replay-only
-echo 'CONNECTED: 24 новых сценария, обычный движок и review, независимые числовые ожидания. Максимум 5 ₽; пополнения и изменения финансовых данных нет.'
-sudo /usr/bin/python3 -B "$temporary/scripts/run-analyzer-next-pilot.py" --source "$repo" --sha "$sha" --suite connected --live
+echo 'CONNECTED: воспроизводим сохранённые ответы первого запуска. Новые вызовы модели отключены.'
+sudo /usr/bin/python3 -B "$temporary/scripts/run-analyzer-next-pilot.py" --source "$repo" --sha "$sha" --suite connected --resume b90a896b41061f2ddf0526f9588a37107874c1d6 --replay-only
