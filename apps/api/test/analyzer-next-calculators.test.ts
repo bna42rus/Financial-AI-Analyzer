@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {executeNextTurn} from '../src/analyzer-next-turn.ts';
 import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import {nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
-import {nextReviewVersion} from '../src/analyzer-next-review.ts';
+import {nextReviewCall,nextReviewVersion} from '../src/analyzer-next-review.ts';
 import type {AssistantJournal,AssistantModel} from '../src/assistant-workflow.ts';
-import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
+import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
+import {parseUnderstanding,PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import {taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {understandingPrompt,understandingSchema} from '../../../packages/analyzer/src/next/understanding.ts';
@@ -13,7 +14,7 @@ import {calculationUnderstandingSchema,calculationUnderstandingPrompt,groupedCal
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {scope,catalog,id} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
-import {connectedCases,runConnectedTurn} from '../src/analyzer-next-connected-pilot.ts';
+import {connectedCases,connectedRetestCases,runConnectedTurn,verifyConnectedRetest} from '../src/analyzer-next-connected-pilot.ts';
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
@@ -23,6 +24,9 @@ test('the HTTP engine executes all fourteen calculators through ordinary model r
   const reply={relevance:'financial',intent:{version:intentVersion,action:'calculate',binding:{mode:'new'},parameters:{calculator:c.input.kind,edits:Object.entries(c.input).filter(([field])=>field!=='kind').map(([field,value])=>({field,op:'set',value,quote:c.question}))},presentation:{format:'auto',detail:'normal'}}};
   const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){await before();calls++;
    for(const hidden of [scope.ownerId,scope.chatId,scope.generation,'numbers','expected','CalculatorExample'])assert.equal(JSON.stringify(call.input).includes(hidden),false,hidden);
+   if(call.phase==='check_changes'&&['deposit','savings_goal','goal_term','savings_schedule'].includes(c.input.kind)){
+    assert.equal((call.input as {effect:{contributionTiming:string}}).effect.contributionTiming,'end_of_month_after_interest');
+   }
    const value=call.phase==='understand'?reply:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};assertClosedSchema(value,call.schema);return {value,usage:fakeUsage};}};
   const run=(session:PrototypeSession,replay=false)=>executeNextTurn(session,e,()=>model,h.value,async()=>{},async()=>{throw Error('No financial read');},replay?'replay_only':'allow');
   const result=await run(new PrototypeSession(scope));if(result.result.status!=='completed'||result.result.outcome.kind!=='calculation')throw Error(c.id+JSON.stringify(result));
@@ -116,5 +120,41 @@ test('compact calculator edits retain per-field constraints, including the rejec
  ]){
   const branch=grouped.find((b:any)=>b.properties.calculator.enum[0]===calculator);
   assert.throws(()=>assertClosedSchema({calculator,edits:[{field,op:'set',value,quote:'синтетический пример'}]},branch));
+ }
+});
+
+test('the live retest selects only four received failures, with repeatable new IDs and zero preflight calls',async()=>{
+ const ids=connectedCases.map((_,i)=>id(9100+i));
+ const attempts=connectedRetestCases(ids);
+ assert.deepEqual(attempts,connectedRetestCases(ids));
+ assert.deepEqual(attempts.map(a=>connectedCases[a.index]!.id),[
+  'connected-deposit','connected-savings-goal','connected-goal-term','connected-refinance',
+ ]);
+ assert.equal(new Set([...ids,...attempts.map(a=>a.id)]).size,ids.length+4);
+ for(const attempt of attempts){
+  const scenario=connectedCases[attempt.index]!;
+  const env={...environment(0,scenario.question),requestId:attempt.originalId};
+  const session=new PrototypeSession(scope),state=session.snapshot();
+  const input:ProviderInput={version:workflowPrototypeVersion,question:env.question,date:env.date,context:taskProjection(state)};
+  const edits=(fields:Record<string,unknown>)=>Object.entries(fields).map(([field,value])=>({field,op:'set',value,quote:env.question}));
+  const badParameters={
+   'connected-deposit':{calculator:'deposit',edits:edits({initialRubles:'1000',months:'2'})},
+   'connected-savings-goal':{calculator:'savings_schedule',edits:edits({targetRubles:'12000',months:12,annualRatePercent:'0'})},
+   'connected-goal-term':{calculator:'savings_schedule',edits:edits({initialRubles:'100',monthlyAdditionRubles:'300'})},
+   'connected-refinance':{scenarios:['current_refinance','new_refinance'],criterion:'interest',objective:'min'},
+  };
+  const value={relevance:'financial',intent:{version:intentVersion,action:scenario.id==='connected-refinance'?'compare':'calculate',binding:{mode:'new'},parameters:badParameters[scenario.id as keyof typeof badParameters],presentation:{format:'auto',detail:'normal'}}};
+  const old={phase:'understand' as const,prompt:calculationUnderstandingPrompt,input,schema:calculationUnderstandingSchema};
+  const {value:original}=journal();
+  original.receipt.calls.push({phase:'understand',state:'received',usage:fakeUsage,fingerprint:nextCallFingerprint(old),value});
+  if(scenario.id==='connected-savings-goal'){
+   const review=nextReviewCall(input,parseUnderstanding(value,state,env.question),state,env);
+   original.receipt.calls.push({phase:'check_changes',state:'received',usage:fakeUsage,fingerprint:nextCallFingerprint(review),value:{version:nextReviewVersion,decision:'reject',conditions:[{quote:'начальная сумма 0 рублей',covered:false}]}});
+  }
+  const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(){assert.fail('Preflight attempted model dispatch');}};
+  await verifyConnectedRetest(scenario,attempt.expectedFailure,session,env,()=>model,original.receipt,async()=>{});
+  assert.deepEqual(session.snapshot(),state);
+  original.receipt.calls[0]!.state='unknown';
+  await assert.rejects(verifyConnectedRetest(scenario,attempt.expectedFailure,new PrototypeSession(scope),env,()=>model,original.receipt,async()=>{}),/CONNECTED_RETEST_RECEIPT_INVALID/);
  }
 });

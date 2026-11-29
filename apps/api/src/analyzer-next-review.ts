@@ -55,14 +55,26 @@ function checkedVerdict(value:unknown,question:string){
 }
 export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt):CompletionInput{
  const terminal=reply.relevance==='unrelated'||reply.relevance==='ambiguous';
- const legacy:CompletionInput={phase:'check_changes',protocol:nextReviewVersion,prompt:nextReviewPrompt,input:nextReviewInput(input,reply,state,env),schema:nextReviewSchema};
+ const reviewInput=nextReviewInput(input,reply,state,env) as {question:string;effect:unknown};
+ const legacy:CompletionInput={phase:'check_changes',protocol:nextReviewVersion,prompt:nextReviewPrompt,input:reviewInput,schema:nextReviewSchema};
  // Preserve a verified old verdict only for this exact canonical input. An
  // invalid quote, changed effect or terminal-classification policy cannot use it.
  if(!terminal&&stored?.phase==='check_changes'&&stored.state==='received'&&stored.usage&&stored.fingerprint===nextCallFingerprint(legacy)){
   try{checkedVerdict(stored.value,input.question);return legacy;}catch{/* Explicit refresh is required; never reinterpret an invalid verdict. */}
  }
  const prompt=nextReviewPrompt+sourceEvidenceInstruction+(terminal?`\nДля candidate.relevance=unrelated или ambiguous проверяй корректность отказа/уточнения, а не исполнение отклонённой просьбы. Unrelated допустим только для полностью нефинансового запроса: финансовая БД и инструменты не вызываются, ответ — короткое перенаправление. Ambiguous допустим только если вопрос и context не определяют существенный смысл: ответ — уточнение без финансового действия. В этих случаях quote покрыта (covered=true), если именно такое решение корректно учитывает эту часть question. Если потеряна определённая финансовая часть либо context уже однозначно задаёт смысл, отклони такую классификацию. Само отсутствие действий не является основанием для accept. Список доказательств остаётся обязательным.`:'');
- return {...legacy,prompt};
+ const request={...legacy,prompt};
+ if(reviewInput.effect&&typeof reviewInput.effect==='object'&&'input' in reviewInput.effect){
+  const input=reviewInput.effect.input;
+  if(input&&typeof input==='object'&&'kind' in input&&(input.kind==='deposit'||input.kind==='savings_goal'||input.kind==='goal_term'||input.kind==='savings_schedule')){
+   // These calculators accrue interest before the monthly contribution.
+   if(stored?.state==='received'&&stored.usage&&stored.fingerprint===nextCallFingerprint(request)){
+    try{checkedVerdict(stored.value,reviewInput.question);return request;}catch{/* Require explicit refresh for invalid evidence. */}
+   }
+   return {...request,input:{...reviewInput,effect:{...reviewInput.effect,contributionTiming:'end_of_month_after_interest'}}};
+  }
+ }
+ return request;
 }
 export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow'):Promise<boolean>{
  const checked=await nextModelCall(model,journal,nextReviewCall(input,reply,state,env,journal.receipt.calls[1]),1,dispatch);

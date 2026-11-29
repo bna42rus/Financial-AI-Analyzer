@@ -1,14 +1,15 @@
 /** Root-only synthetic pilot; spends only through the existing Staging ledger. */
 import {Pool} from 'pg';
-import {runConnectedTurn,connectedCases} from './analyzer-next-connected-pilot.ts';
+import {runConnectedTurn,connectedCases,connectedRetestCases,verifyConnectedRetest} from './analyzer-next-connected-pilot.ts';
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {performance} from 'node:perf_hooks';
 import {createStagingAssistantProvider,AssistantModelAdmissionError} from './analyzer-assistant-provider.ts';
-import {withAssistantJournal,readAssistantPrivateFile} from './assistant-journal.ts';
+import {withAssistantJournal,readAssistantPrivateFile,checkedAssistantReceipt} from './assistant-journal.ts';
 import type {AssistantAccounting} from './assistant-journal.ts';
+import {assistantRequestFingerprint} from './assistant-workflow.ts';
 import type {RunReceipt,AssistantRequest} from './assistant-workflow.ts';
 import {createCloudAssistantModel} from './assistant-transport.ts';
 import {pilotModelCall} from './analyzer-next-pilot-call.ts';
@@ -35,6 +36,12 @@ async function main(){
  if(process.getuid?.()!==0||!['--live','--replay-only'].includes(mode))throw Error('PILOT_ROOT_LIVE_REQUIRED');
  let input='';for await(const chunk of process.stdin){input+=chunk.toString();if(input.length>262144)throw Error('PILOT_INPUT_TOO_LARGE');}
  const cfg=JSON.parse(input),suite=createPilotSuite(cfg.suite,catalog),reviewPilot=suite.name==='review'||suite.name==='acceptance'||suite.name==='connected';
+ const retest=cfg.retestConnected===true;
+ if(retest&&(replayOnly||suite.name!=='connected'||cfg.refreshRejectedReview||cfg.retryFirstRejected||
+     cfg.directory!=='/var/lib/cashneuro/analyzer-next-pilot/b90a896b41061f2ddf0526f9588a37107874c1d6')){
+  throw Error('CONNECTED_RETEST_REQUIRES_ORIGINAL_RUN');
+ }
+ const limitRub=retest?'7':suite.limitRub;
  if(!/^\/srv\/cashneuro\/staging\/backend-releases\/[a-f0-9]{40}\/apps\/api$/.test(cfg.activeApi)||!/^\/var\/lib\/cashneuro\/analyzer-next-pilot\/[a-f0-9]{40}$/.test(cfg.directory))throw Error('PILOT_PATH_INVALID');
  stagingDatabase('staging',cfg.databaseUrl);
  const dbUrl=new URL(cfg.databaseUrl);if(dbUrl.username!=='finance_api'||dbUrl.pathname!=='/finance_staging'||typeof cfg.userId!=='string'||!cfg.userId)throw Error('PILOT_DATABASE_DENIED');
@@ -45,10 +52,14 @@ async function main(){
   console.log('MODEL_ADMISSION '+JSON.stringify((provider.binding as {modelAdmission:unknown}).modelAdmission));
   if(!provider.costPeriod||!provider.allowed(cfg.email))throw Error('PILOT_MONTHLY_ACCOUNT_DENIED');
   const manifestPath=join(cfg.directory,'run.json'),accountBinding=createHash('sha256').update(cfg.userId+':'+provider.policy.projectId).digest('hex');let manifest:any;
-  try{manifest=await readAssistantPrivateFile(manifestPath);}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;
+  try{manifest=await readAssistantPrivateFile(manifestPath);}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT'||retest)throw e;
    const {writeFile}=await import('node:fs/promises');manifest={version:suite.version,accountBinding,ids:suite.cases.map(()=>randomUUID()),...(suite.caseSignature?{caseSignature:suite.caseSignature}:{})};await writeFile(manifestPath,JSON.stringify(manifest)+'\n',{flag:'wx',mode:0o600});}
   if(manifest.version!==suite.version||manifest.accountBinding!==accountBinding||manifest.caseSignature!==suite.caseSignature||!Array.isArray(manifest.ids)||manifest.ids.length!==suite.cases.length||new Set(manifest.ids).size!==suite.cases.length||manifest.ids.some((v:unknown)=>typeof v!=='string'||!/^[-a-f0-9]{36}$/.test(v)))throw Error('PILOT_MANIFEST_INVALID');
   let budgetIds=[...manifest.ids];
+  const retests=suite.name==='connected'?connectedRetestCases(manifest.ids):[];
+  const retestByIndex=new Map(retests.map(entry=>[entry.index,entry]));
+  budgetIds.push(...retests.map(entry=>entry.id));
+  if(retest&&new Set(budgetIds).size!==budgetIds.length)throw Error('PILOT_MANIFEST_INVALID');
   if(cfg.retryFirstRejected){
    if(suite.name!=='review')throw Error('PILOT_RETRY_DENIED');const c=suite.cases[0]!,requestId=manifest.ids[0],global=suite.global(c),env={scope,requestId,question:c.question,date:'2026-11-25',global,dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
    const request:AssistantRequest={requestId,scope,question:c.question,global,conversation:emptyConversation(scope),dataRevision:env.dataRevision,timezone:'Europe/Moscow',now:new Date('2026-11-25T12:00:00Z')};
@@ -60,17 +71,36 @@ async function main(){
   const transaction=async<T>(action:(db:import('pg').PoolClient)=>Promise<T>)=>{const db=await pool.connect();try{await db.query('BEGIN');await db.query("SELECT set_config('app.user_id',$1,true)",[cfg.userId]);const result=await action(db);await db.query('COMMIT');return result;}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}};
   const runCost=async(db:import('pg').PoolClient)=>BigInt((await db.query(`SELECT COALESCE(sum(CASE WHEN state IN ('settled','released') THEN settled_atoms ELSE reserved_atoms END),0)::text AS n FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=ANY($2::uuid[])`,[cfg.userId,budgetIds])).rows[0].n);
   const budget=()=>transaction(async db=>({month:await provider.budgetState!(db),run:await runCost(db)}));
-  const before=await budget();console.log(`PILOT ${suite.name}: ${suite.cases.length} synthetic turns; ${replayOnly?'replay only, dispatch disabled':'run ceiling '+suite.limitRub+' RUB'}; existing monthly cap preserved. MONTH_AVAILABLE ${rub(before.month!.remainingAtoms)} RUB`);
+  const before=await budget();
+  const selected=suite.cases.map((scenario,index)=>({scenario,index})).filter(({index})=>!retest||retestByIndex.has(index));
+  const authorize=async()=>{if(!provider.allowed(cfg.email))throw Error('PILOT_ACCOUNT_DENIED');};
+  const runInputs=(c:typeof suite.cases[number],requestId:string)=>{
+   const date=suite.name==='connected'?'2026-11-29':'2026-11-25';
+   const environment={scope,requestId,question:c.question,date,global:suite.global(c),dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
+   const request:AssistantRequest={requestId,scope,question:c.question,global:environment.global,conversation:emptyConversation(scope),dataRevision:environment.dataRevision,timezone:'Europe/Moscow',now:new Date(date+'T12:00:00Z')};
+   return {environment,request};
+  };
+  if(retest){
+   if(BigInt(before.month!.heldAtoms)>0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
+   for(const {scenario,index} of selected){
+    const attempt=retestByIndex.get(index)!;
+    const {environment,request}=runInputs(scenario,attempt.originalId);
+    const raw=await readAssistantPrivateFile(join(journalDirectory,attempt.originalId+'.json'));
+    const original=checkedAssistantReceipt(raw,assistantRequestFingerprint(request));
+    await verifyConnectedRetest(connectedCases[index]!,attempt.expectedFailure,new PrototypeSession(scope),environment,()=>provider.forNextRequest(),original,authorize);
+   }
+  }
+  console.log(`PILOT ${retest?'connected-retest':suite.name}: ${selected.length} synthetic turns; ${replayOnly?'replay only, dispatch disabled':'cumulative run ceiling '+limitRub+' RUB'}; run already spent or held ${rub(before.run)} RUB; MONTH_AVAILABLE ${rub(before.month!.remainingAtoms)} RUB`);
   const sessions=new Map(suite.cases.map(c=>[c.chain,new PrototypeSession(scope)])),failedChains=new Set<string>();let tested=0,passed=0,skipped=0,newReservations=0;
-  for(const [index,c]of suite.cases.entries()){
+  for(const {scenario:c,index} of selected){
    if(failedChains.has(c.chain)){skipped++;continue;}
-   const session=sessions.get(c.chain)!,requestId=manifest.ids[index],environment={scope,requestId,question:c.question,date:suite.name==='connected'?'2026-11-29':'2026-11-25',global:suite.global(c),dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
-   const request:AssistantRequest={requestId,scope,question:c.question,global:environment.global,conversation:emptyConversation(scope),dataRevision:environment.dataRevision,timezone:'Europe/Moscow',now:new Date(environment.date+'T12:00:00Z')};
+   const session=sessions.get(c.chain)!,requestId=retest?retestByIndex.get(index)!.id:manifest.ids[index];
+   const {environment,request}=runInputs(c,requestId);
    let reviewDispatched=false;
    const accounting:AssistantAccounting={async reserve(id,call,bound){if(replayOnly)throw Error('PILOT_REPLAY_MISSING');if(reviewPilot?![0,1].includes(call):call!==0)throw Error('PILOT_ONE_CALL_ONLY');await transaction(async db=>{
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['cloud-task-dispatch:'+cfg.userId]);
     if(reviewPilot){
-     const policy=provider.policy,remaining=rubAmount(suite.limitRub)-await runCost(db);
+     const policy=provider.policy,remaining=rubAmount(limitRub)-await runCost(db);
      const required=tokenCost(policy.price,bound.inputTokens,bound.outputTokens);
      if(required>remaining){
       console.log(`PILOT_RUN_COST_LIMIT ${c.id} phase=${call===0?'understand':'review'} remaining=${rub(remaining)} RUB required=${rub(required)} RUB`);
@@ -80,7 +110,7 @@ async function main(){
     }
     if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step=$3',[cfg.userId,id,'assistant_0'])).rowCount)throw Error('ASSISTANT_DELIVERY_UNKNOWN');
     const policy=provider.policy;await provider.prepareDispatch!(db,policy);
-    if(await runCost(db)+tokenCost(policy.price,bound.inputTokens,bound.outputTokens)>rubAmount(suite.limitRub))throw Error('PILOT_RUN_COST_LIMIT');
+    if(await runCost(db)+tokenCost(policy.price,bound.inputTokens,bound.outputTokens)>rubAmount(limitRub))throw Error('PILOT_RUN_COST_LIMIT');
     const fingerprint=createHash('sha256').update('analyzer-next-pilot/1:'+id).digest('hex');
     await db.query(`INSERT INTO commerce.analyzer_request(user_id,request_id,step,fingerprint,state,provider,model,period_start,anchor_at,usage_state) VALUES($1,$2,'assistant_0',$3,'sent','cashneuro-next-pilot/1',$4,$5,$5,'not_sent')`,[cfg.userId,id,fingerprint,bound.modelVersion,policy.projectPeriodStart]);
     await reserveCost(db,{userId:cfg.userId,requestId:id,step:'assistant_0',anchorAt:policy.projectPeriodStart,periodStart:policy.projectPeriodStart},policy,bound);await provider.authorizeDispatch(db,policy);
@@ -96,7 +126,7 @@ async function main(){
     if(refresh){await seedRefreshedUnderstanding(journal,refresh.seed);console.log('REVIEW_REFRESH: original verdict retained; understanding reused; only changed review may dispatch within the same run ceiling.');}
     receipt=journal.receipt;
     if(suite.name==='connected'){
-     const checked=await runConnectedTurn(connectedCases[index]!,session,environment,()=>provider.forNextRequest(),journal,async()=>{if(!provider.allowed(cfg.email))throw Error('PILOT_ACCOUNT_DENIED');},replayOnly?'replay_only':'allow');
+     const checked=await runConnectedTurn(connectedCases[index]!,session,environment,()=>provider.forNextRequest(),journal,authorize,replayOnly?'replay_only':'allow');
      semantic=checked.matches;replayed=checked.replayed;resolved=checked.resolved;reviewAccepted=checked.accepted;return checked.result;
     }
     if(reviewPilot){
@@ -118,8 +148,8 @@ async function main(){
    if(/^(?:PILOT_RUN_COST_LIMIT|AI_.*EXHAUSTED|ASSISTANT_RECONCILIATION_REQUIRED|ASSISTANT_DELIVERY_UNKNOWN|ASSISTANT_.*CHANGED)$/.test(providerCode)||result.status==='failed'&&/^(?:PILOT_RUN_COST_LIMIT|AI_.*EXHAUSTED|ASSISTANT_RECONCILIATION_REQUIRED)$/.test(result.code))break;
    const current=await budget();if(BigInt(current.month!.heldAtoms)>0n){console.log('STOP: unresolved cost hold; no retry');break;}
   }
-  const after=await budget();console.log(`RESULT ${passed}/${tested}; total ${suite.cases.length}; skipped ${skipped}; not run ${suite.cases.length-tested-(['acceptance','connected'].includes(suite.name)?skipped:0)}; new reservations ${newReservations}; NEW_COST ${rub(after.run-before.run)} RUB; RUN_TOTAL ${rub(after.run)} RUB; MONTH_AVAILABLE ${rub(after.month!.remainingAtoms)} RUB; MONTH_HELD ${rub(after.month!.heldAtoms)} RUB; no financial data changed`);
-  if(passed!==suite.cases.length)process.exitCode=1;
+  const after=await budget();console.log(`RESULT ${passed}/${tested}; total ${selected.length}; skipped ${skipped}; not run ${selected.length-tested-(['acceptance','connected'].includes(suite.name)?skipped:0)}; new reservations ${newReservations}; NEW_COST ${rub(after.run-before.run)} RUB; RUN_TOTAL ${rub(after.run)} RUB; MONTH_AVAILABLE ${rub(after.month!.remainingAtoms)} RUB; MONTH_HELD ${rub(after.month!.heldAtoms)} RUB; no financial data changed`);
+  if(passed!==selected.length)process.exitCode=1;
  }finally{await pool.end();}
 }
 main().catch(e=>{if(e instanceof AssistantModelAdmissionError)console.error('MODEL_DIAGNOSTIC '+JSON.stringify(e.diagnostic));console.error(e instanceof Error&&/^[A-Z][A-Z0-9_]{1,80}$/.test(e.message)?e.message:'PILOT_STOPPED');process.exitCode=1;});

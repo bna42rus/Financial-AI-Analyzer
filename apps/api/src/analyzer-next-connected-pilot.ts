@@ -42,3 +42,43 @@ export async function runConnectedTurn(c:Case,session:PrototypeSession,environme
  const accepted=decision==='accept'?true:decision==='reject'?false:undefined;
  return {result,matches,resolved:c.information?'local_information':result.status==='completed'?result.outcome.kind:result.status,replayed:received>0,accepted};
 }
+
+// Each of the four received failures is the first turn of its chain.
+const connectedRetestFailures: Readonly<Record<string,string>>={
+ 'connected-deposit':'INTENT_PROTOTYPE_INVALID',
+ 'connected-savings-goal':'SEMANTIC_REVIEW_REJECTED',
+ 'connected-goal-term':'INTENT_PROTOTYPE_INVALID',
+ 'connected-refinance':'TASK_REFERENCE_INVALID',
+};
+export function connectedRetestCases(ids:readonly string[]){
+ return connectedCases.flatMap((scenario,index)=>{
+  const expectedFailure=connectedRetestFailures[scenario.id];
+  if(!expectedFailure)return [];
+  const originalId=ids[index]!;
+  // A durable new identity for each changed call. Re-running the command
+  // resumes this same attempt and all of its billed slots.
+  const bytes=createHash('sha256').update('cashneuro-connected-retest/1\0'+originalId).digest().subarray(0,16);
+  bytes[6]=(bytes[6]!&0x0f)|0x50;
+  bytes[8]=(bytes[8]!&0x3f)|0x80;
+  const hex=bytes.toString('hex');
+  const id=[hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+  return [{index,originalId,id,expectedFailure}];
+ });
+}
+
+export async function verifyConnectedRetest(
+ scenario:Case, expectedFailure:string, session:PrototypeSession, environment:Environment,
+ model:()=>AssistantModel, receipt:AssistantJournal['receipt'], authorize:()=>Promise<void>,
+){
+ const reviewRejected=expectedFailure==='SEMANTIC_REVIEW_REJECTED';
+ if(receipt.result||receipt.calls.length!==(reviewRejected?2:1)||
+    receipt.calls.some((call,index)=>call.state!=='received'||!call.usage||call.phase!==(index===0?'understand':'check_changes'))){
+  throw Error('CONNECTED_RETEST_RECEIPT_INVALID');
+ }
+ const deny=async()=>{throw Error('CONNECTED_RETEST_PREFLIGHT_DISPATCH');};
+ const journal={receipt,persist:deny,reserve:deny,settle:deny};
+ const old=await runConnectedTurn(scenario,session,environment,model,journal,authorize,'replay_only');
+ if(old.matches||old.result.status!=='failed'||old.result.code!==expectedFailure){
+  throw Error('CONNECTED_RETEST_OUTCOME_CHANGED');
+ }
+}

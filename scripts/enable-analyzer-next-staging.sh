@@ -8,6 +8,7 @@ shift 2
 pilot_args=()
 resume=''
 refresh=false
+retest=false
 suite=acceptance
 mode=(--live)
 while (($#)); do
@@ -15,12 +16,17 @@ while (($#)); do
     --resume) resume=${2:?resume commit required}; [[ "$resume" =~ ^[0-9a-f]{40}$ ]]; pilot_args+=(--resume "$resume"); shift 2 ;;
     --refresh-changed-review) refresh=true; pilot_args+=(--refresh-changed-review); shift ;;
     --suite) suite=${2:?suite required}; [[ "$suite" = acceptance || "$suite" = connected ]]; shift 2 ;;
+    --retest-connected) retest=true; pilot_args+=(--retest-connected); shift ;;
     --replay-only) mode=(--replay-only); shift ;;
     *) echo 'UNSUPPORTED_ROLLOUT_ARGUMENT' >&2; exit 2 ;;
   esac
 done
 if "$refresh" && [[ -z "$resume" ]]; then echo 'REVIEW_REFRESH_REQUIRES_RESUME' >&2; exit 2; fi
 if [[ "${mode[0]}" = --replay-only && -z "$resume" ]]; then echo 'REPLAY_REQUIRES_RESUME' >&2; exit 2; fi
+if "$retest" && [[ "$suite" != connected || "$resume" != b90a896b41061f2ddf0526f9588a37107874c1d6 || "${mode[0]}" != --live || "$refresh" = true ]]; then
+  echo 'CONNECTED_RETEST_REQUIRES_ORIGINAL_RUN' >&2
+  exit 2
+fi
 test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
 log=$(mktemp /tmp/cashneuro-analyzer-check-XXXXXXXX.log)
 exec > >(tee "$log") 2>&1
@@ -36,5 +42,9 @@ else
   test "$status" = 3 || exit "$status"
   bash "$temporary/scripts/prepare-staging-release.sh" "$repo" "$sha" --preserve-active-ai --analyzer-next-all
 fi
-echo "CHECK: набор $suite; ${mode[0]}; acceptance максимум 10 ₽, connected максимум 5 ₽ внутри прежнего месячного лимита. Сохранённые ответы повторно не оплачиваются."
+if "$retest"; then
+  echo 'CHECK: четыре вопроса с новыми вызовами модели. Накопительный потолок 7 ₽, включая расход первого прогона.'
+else
+  echo "CHECK: набор $suite; ${mode[0]}; acceptance максимум 10 ₽, connected максимум 5 ₽ внутри прежнего месячного лимита. Сохранённые ответы повторно не оплачиваются."
+fi
 sudo /usr/bin/python3 -B "$temporary/scripts/run-analyzer-next-pilot.py" --source "$repo" --sha "$sha" --suite "$suite" "${mode[@]}" "${pilot_args[@]}"
