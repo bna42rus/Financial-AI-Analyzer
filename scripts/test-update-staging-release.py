@@ -1,3 +1,4 @@
+from contextlib import redirect_stdout
 import importlib.util
 from datetime import datetime, timezone
 import ast
@@ -22,6 +23,33 @@ gate = m.load_staging_gate()
 
 
 class UpdateTests(unittest.TestCase):
+    def test_update_waits_for_a_contended_install_lock_without_replacing_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'install.lock'
+            with path.open('ab') as held, path.open('ab') as waiting:
+                m.fcntl.flock(held, m.fcntl.LOCK_EX | m.fcntl.LOCK_NB)
+                with self.assertRaisesRegex(m.m.InstallationError, 'STAGING_INSTALL_LOCK_BUSY'):
+                    m.acquire_install_lock(waiting, timeout=0)
+                output=io.StringIO()
+                with patch.object(m.time,'sleep',side_effect=lambda _secs:m.fcntl.flock(held,m.fcntl.LOCK_UN)), redirect_stdout(output):
+                    self.assertTrue(m.acquire_install_lock(waiting))
+                self.assertIn('Ждём',output.getvalue())
+                with self.assertRaises(BlockingIOError):
+                    m.fcntl.flock(held, m.fcntl.LOCK_EX | m.fcntl.LOCK_NB)
+                m.fcntl.flock(waiting, m.fcntl.LOCK_UN)
+                self.assertFalse(m.acquire_install_lock(held))
+
+    def test_identical_connected_release_completed_during_the_wait_is_not_installed_twice(self):
+        sha='a'*40
+        argv=['update','--source','/unused','--sha',sha,'--preserve-active-ai','--analyzer-next-all']
+        with tempfile.TemporaryDirectory() as directory:
+            lock=Path(directory)/'install.lock'
+            with patch.object(m,'INSTALL_LOCK',lock), patch.object(m.os,'geteuid',return_value=0), patch.object(m.sys,'argv',argv), patch.object(m,'acquire_install_lock',return_value=True), patch.object(m,'inspect_next_release',return_value=True) as inspect_release, patch.object(m,'install') as install, redirect_stdout(io.StringIO()) as output:
+                m.main()
+            inspect_release.assert_called_once_with(sha)
+            install.assert_not_called()
+            self.assertEqual(json.loads(output.getvalue())['status'],'ALREADY_INSTALLED')
+
     def test_repeat_requires_matching_api_frontend_and_enabled_health(self):
         with tempfile.TemporaryDirectory() as directory:
             base=Path(directory);sha='b'*40;release=base/'backend-releases'/sha

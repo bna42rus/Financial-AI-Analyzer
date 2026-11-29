@@ -28,6 +28,7 @@ def load_staging_gate():
     gate_spec.loader.exec_module(gate)
     return gate
 
+INSTALL_LOCK = Path('/run/lock/cashneuro-assistant-install.lock')
 WORKER = 'cashneuro-staging-import.service'
 WORKER_UNIT = Path('/etc/systemd/system') / WORKER
 WORKER_ENV = Path('/etc/cashneuro/staging/finance-import.env')
@@ -632,6 +633,23 @@ def wait_release_health(release, keep_ai_paused):
     m.wait_health(not keep_ai_paused, assistant_enabled=False if keep_ai_paused else None)
 
 
+
+def acquire_install_lock(lock, timeout=60):
+    deadline = time.monotonic() + timeout
+    waited = False
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return waited
+        except BlockingIOError as error:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise m.InstallationError('STAGING_INSTALL_LOCK_BUSY') from error
+            if not waited:
+                print(f'Блокировка занята другой операцией. Ждём до {timeout} секунд.', flush=True)
+                waited = True
+            time.sleep(min(2, remaining))
+
 def main():
     if os.geteuid() != 0:
         raise m.InstallationError('ROOT_REQUIRED')
@@ -663,14 +681,24 @@ def main():
     if args.inspect_control_origin:
         print(control_settings()[0])
         return
-    lock = os.open('/run/lock/cashneuro-assistant-install.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    if args.rollback:
-        restore(Path(args.rollback).resolve())
-    elif args.source and args.sha:
-        install(Path(args.source).resolve(), args.sha, args.enable_classification, args.classification_evidence, args.tested_runtime_sha, args.keep_ai_paused, args.resume_ai, args.monthly_ai_budget, args.preserve_active_ai, args.full_staging, args.restore_default_tariffs, args.analyzer_next_all)
-    else:
-        raise m.InstallationError('ARGUMENTS_REQUIRED')
+    lock = os.open(INSTALL_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        waited = acquire_install_lock(lock)
+        if args.rollback:
+            restore(Path(args.rollback).resolve())
+        elif args.source and args.sha:
+            if (waited and args.analyzer_next_all and args.preserve_active_ai and not (
+                    args.full_staging or args.restore_default_tariffs or args.enable_classification
+                    or args.resume_ai or args.keep_ai_paused or args.monthly_ai_budget
+                    or args.classification_evidence or args.tested_runtime_sha)
+                    and inspect_next_release(args.sha)):
+                print(json.dumps({'status':'ALREADY_INSTALLED','analyzerNext':'all-staging','paidCalls':0}))
+                return
+            install(Path(args.source).resolve(), args.sha, args.enable_classification, args.classification_evidence, args.tested_runtime_sha, args.keep_ai_paused, args.resume_ai, args.monthly_ai_budget, args.preserve_active_ai, args.full_staging, args.restore_default_tariffs, args.analyzer_next_all)
+        else:
+            raise m.InstallationError('ARGUMENTS_REQUIRED')
+    finally:
+        os.close(lock)
 
 
 if __name__ == '__main__':

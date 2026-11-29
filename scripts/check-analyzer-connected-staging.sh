@@ -13,9 +13,15 @@ if [[ "${3:-}" = --complete-connected ]]; then
   exit
 fi
 if [[ "${3:-}" = --check-reservation ]]; then
-  sudo /usr/bin/python3 -B "$temporary/scripts/diagnose-analyzer-cost-staging.py" --benchmark-reservation
+  status=0
+  benchmark=$(sudo /usr/bin/python3 -B "$temporary/scripts/diagnose-analyzer-cost-staging.py" --benchmark-reservation) || status=$?
+  if ((status == 0)); then
+    bash "$temporary/scripts/enable-analyzer-next-staging.sh" "$repo" "$sha" --suite connected --resume b90a896b41061f2ddf0526f9588a37107874c1d6 --repair-connected --replay-only || status=$?
+  fi
+  printf '%s\n' "$benchmark"
+  exit "$status"
 fi
-if [[ "${3:-}" = --finish-connected || "${3:-}" = --check-reservation ]]; then
+if [[ "${3:-}" = --finish-connected ]]; then
   bash "$temporary/scripts/enable-analyzer-next-staging.sh" "$repo" "$sha" --suite connected --resume b90a896b41061f2ddf0526f9588a37107874c1d6 --repair-connected --replay-only
   exit
 fi
