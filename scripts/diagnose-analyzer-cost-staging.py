@@ -70,9 +70,68 @@ ROLLBACK;
 """ % encoded
 
 
+
+def reservation_benchmark(settings):
+    emails = settings.get('allowedEmails')
+    if (settings.get('realm') != 'staging/finance' or settings.get('monthly', {}).get('limitRub') != '100'
+            or not isinstance(emails, list) or len(emails) != 1 or not isinstance(emails[0], str)
+            or not re.fullmatch(r'[^\s@\x00-\x1f]{1,250}@[^\s@\x00-\x1f]{1,65}', emails[0])):
+        raise ValueError('SINGLE_STAGING_ACCOUNT_REQUIRED')
+    encoded = emails[0].lower().encode('utf-8').hex()
+    sql = [rf"""
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout='8s';
+SET LOCAL lock_timeout='1s';
+SELECT set_config('app.user_id', min(user_id), true) AS scoped_user FROM commerce.account_directory
+WHERE status='active' AND lower(email)=convert_from(decode('{encoded}','hex'),'UTF8')
+HAVING count(*)=1
+\gset
+SET LOCAL ROLE finance_api;
+SELECT pg_jit_available() AS jit_available, current_setting('jit') AS jit_setting
+\gset
+"""]
+    # Alternate order and replan so a different JIT setting cannot inherit
+    # the previous sample's plan. The entire comparison uses one snapshot.
+    for sample, variants in enumerate((('legacy', 'single', 'candidate'), ('candidate', 'single', 'legacy')), start=1):
+        for variant in variants:
+            prefix = f'{variant}{sample}'
+            jit = "'off'" if variant == 'candidate' else ":'jit_setting'"
+            projection = '*,commerce.finance_purchased_used() AS purchased_used' if variant == 'legacy' else 'base_remaining,purchased_remaining'
+            sql.append(rf"""
+SELECT set_config('jit',{jit},true) AS sample_jit
+\gset
+DISCARD PLANS;
+SELECT clock_timestamp() AS started_at
+\gset
+SELECT {projection} FROM commerce.finance_customer_allowance()
+WHERE current_setting('app.user_id',true)=:'scoped_user'
+\gset {prefix}_
+SELECT round(extract(epoch FROM clock_timestamp()-:'started_at'::timestamptz)*1000, 2) AS {prefix}_ms
+\gset
+""")
+    baselines = "(:'legacy1_base_remaining'::numeric,:'legacy1_purchased_remaining'::numeric)"
+    equal = ' AND '.join(
+        f"{baselines} = (:'{variant}{sample}_base_remaining'::numeric,:'{variant}{sample}_purchased_remaining'::numeric)"
+        for sample in (1, 2) for variant in ('legacy', 'single', 'candidate') if sample != 1 or variant != 'legacy'
+    )
+    sql.append(f"""
+SELECT json_build_object(
+ 'step','reservation-allowance-benchmark','paidCalls',0,
+ 'jitAvailable',:'jit_available'::boolean,'jitDefault',:'jit_setting',
+ 'legacyMs',ARRAY[:'legacy1_ms'::numeric,:'legacy2_ms'::numeric],
+ 'singleCalculationMs',ARRAY[:'single1_ms'::numeric,:'single2_ms'::numeric],
+ 'singleCalculationWithoutJitMs',ARRAY[:'candidate1_ms'::numeric,:'candidate2_ms'::numeric],
+ 'sameAllowance', {equal}
+);
+ROLLBACK;
+""")
+    return ''.join(sql)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--request-ids-stdin', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--request-ids-stdin', action='store_true')
+    mode.add_argument('--benchmark-reservation', action='store_true')
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise ValueError('ROOT_REQUIRED')
@@ -87,8 +146,14 @@ def main():
         raise ValueError('REQUEST_IDS_INVALID')
     settings = json.loads(path.read_text())
     output = account.run(['docker', 'exec', '-i', account.database(), 'sh', '-c',
-        'exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'], query(settings, request_ids,account_email=account_email))
+        'exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'],
+        reservation_benchmark(settings) if args.benchmark_reservation else query(settings, request_ids,account_email=account_email))
     report = json.loads(output)
+    if args.benchmark_reservation:
+        print(json.dumps(report, ensure_ascii=False))
+        if report.get('sameAllowance') is not True:
+            raise ValueError('BENCHMARK_ALLOWANCE_MISMATCH')
+        return
     if not report.get('accountFound'):
         raise ValueError('COST_ACCOUNT_NOT_FOUND')
     if any(not r.get('requestFound') or r.get('modelCalls') is None or int(r['modelCalls'])!=int(r['calls']) for r in report.get('requests',[])):

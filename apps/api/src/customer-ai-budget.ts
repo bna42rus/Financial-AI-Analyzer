@@ -20,6 +20,14 @@ export async function customerAiBudget(db:PoolClient,userId:string){
  return {totalLimit:row.quota+toUnits(row.purchased_remaining)+toUnits(row.purchased_used),limit:row.quota,remaining:toUnits(row.base_remaining),extra:toUnits(row.purchased_remaining),resetAt:row.period_end,manual:row.manual};
 }
 export async function assertCustomerAiBudget(db:PoolClient,userId:string,quote:bigint){
- const row=await accessUsage(db,userId);
+ // The quote needs only the two available balances. The full display
+ // projection recomputes the same ledger for purchased units already used.
+ // Keep JIT out of this short reservation transaction only.
+ await db.query('SET LOCAL jit = off');
+ const {rows:[row]}=await db.query<{base_remaining:string;purchased_remaining:string}>(
+  "SELECT base_remaining,purchased_remaining FROM commerce.finance_customer_allowance() WHERE current_setting('app.user_id',true)=$1",
+  [userId],
+ );
+ if(!row)throw new CostError('AI_BUDGET_PERIOD_REQUIRED');
  if(quote>BigInt(row.base_remaining)+BigInt(row.purchased_remaining))throw new CostError('AI_USER_COST_EXHAUSTED');
 }

@@ -38,6 +38,20 @@ class CostTests(unittest.TestCase):
         self.assertIn("'accountFound'",text)
         self.assertIn("'requestFound'",text)
 
+    def test_reservation_benchmark_is_read_only_and_scoped_to_the_runtime_role(self):
+        sql = m.reservation_benchmark(self.settings())
+        self.assertIn('REPEATABLE READ READ ONLY;', sql)
+        self.assertIn('SET LOCAL ROLE finance_api;', sql)
+        self.assertEqual(sql.count('commerce.finance_customer_allowance()'), 6)
+        self.assertEqual(sql.count('commerce.finance_purchased_used()'), 2)
+        self.assertEqual(sql.count("set_config('jit','off',true)"), 2)
+        self.assertIn("'sameAllowance'", sql)
+        self.assertTrue(sql.endswith('ROLLBACK;\n'))
+        self.assertNotIn('synthetic@example.test', sql)
+        self.assertNotIn('SYNTHETIC_SECRET', sql)
+        with self.assertRaisesRegex(ValueError, 'SINGLE_STAGING_ACCOUNT_REQUIRED'):
+            m.reservation_benchmark({**self.settings(), 'realm': 'production/finance'})
+
     def test_invalid_scope_or_ids_cannot_be_interpolated(self):
         for ids in [["';DROP TABLE example"], ['a']*129]:
             with self.assertRaisesRegex(ValueError,'REQUEST_IDS_INVALID'):

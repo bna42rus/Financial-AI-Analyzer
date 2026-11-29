@@ -4,7 +4,7 @@ set -euo pipefail
 repo=${1:?checkout required}
 sha=${2:?commit required}
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-[[ $# = 2 || ( $# = 3 && ( "$3" = --retest-connected || "$3" = --complete-connected || "$3" = --repair-connected || "$3" = --finish-connected ) ) ]]
+[[ $# = 2 || ( $# = 3 && ( "$3" = --retest-connected || "$3" = --complete-connected || "$3" = --repair-connected || "$3" = --finish-connected || "$3" = --check-reservation ) ) ]]
 temporary=$(mktemp -d /tmp/cashneuro-connected-check-XXXXXXXX)
 trap 'rm -rf -- "$temporary"' EXIT
 git -C "$repo" archive "$sha" scripts | tar --no-same-owner -x -C "$temporary"
@@ -12,7 +12,10 @@ if [[ "${3:-}" = --complete-connected ]]; then
   sudo /usr/bin/python3 -B "$temporary/scripts/run-analyzer-next-pilot.py" --source "$repo" --sha "$sha" --suite connected --resume b90a896b41061f2ddf0526f9588a37107874c1d6 --live --complete-connected
   exit
 fi
-if [[ "${3:-}" = --finish-connected ]]; then
+if [[ "${3:-}" = --check-reservation ]]; then
+  sudo /usr/bin/python3 -B "$temporary/scripts/diagnose-analyzer-cost-staging.py" --benchmark-reservation
+fi
+if [[ "${3:-}" = --finish-connected || "${3:-}" = --check-reservation ]]; then
   bash "$temporary/scripts/enable-analyzer-next-staging.sh" "$repo" "$sha" --suite connected --resume b90a896b41061f2ddf0526f9588a37107874c1d6 --repair-connected --replay-only
   exit
 fi

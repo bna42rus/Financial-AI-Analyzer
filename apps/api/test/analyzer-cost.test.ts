@@ -8,6 +8,7 @@ import { prepareFinance } from '../src/finance.ts';
 import { analyzerQuota } from '../src/analyzer.ts';
 import { createYandexTransport } from '../src/yandex-transport.ts';
 import { createYandexAnalyzer } from '../src/yandex-runtime.ts';
+import { assertCustomerAiBudget } from '../src/customer-ai-budget.ts';
 import { settleCost } from '../src/analyzer-cost.ts';
 import type { CostPolicy } from '../src/analyzer-cost.ts';
 import { rubAmount, tokenCost } from '../../../packages/analyzer/src/cost.ts';
@@ -50,6 +51,28 @@ async function request(user='first'){
 }
 const usage={inputTokens:20,outputTokens:10,modelVersion:'synthetic-1'};
 async function waitForPaid(){for(let n=0;n<200;n++){if(paidCalls)return;await new Promise(resolve=>setTimeout(resolve,5));}throw new Error('Paid dispatch did not reach the synthetic barrier');}
+test('reservation checks the same available allowance once and scopes the planner setting to its transaction',async()=>{
+ const db=await metadata.connect();
+ try{
+  const defaultJit=(await db.query('SHOW jit')).rows[0].jit;
+  await db.query('BEGIN');
+  await db.query("SELECT set_config('app.user_id',$1,true)",['first']);
+  await db.query('SET LOCAL jit = on');
+  const legacy=(await db.query("SELECT *,commerce.finance_purchased_used() AS purchased_used FROM commerce.finance_customer_allowance()")).rows[0];
+  const available=BigInt(legacy.base_remaining)+BigInt(legacy.purchased_remaining);
+  await assertCustomerAiBudget(db,'first',available);
+  assert.equal((await db.query('SHOW jit')).rows[0].jit,'off');
+  await assert.rejects(assertCustomerAiBudget(db,'first',available+1n),/AI_USER_COST_EXHAUSTED/);
+  await assert.rejects(assertCustomerAiBudget(db,'second',0n),/AI_BUDGET_PERIOD_REQUIRED/);
+  await db.query('ROLLBACK');
+  assert.equal((await db.query('SHOW jit')).rows[0].jit,defaultJit);
+  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+ }finally{
+  await db.query('ROLLBACK');
+  db.release();
+ }
+});
+
 test('durable user/project reservation settles exact actual cost; exact retry is free',async()=>{
   const service=createYandexAnalyzer(metadata,transport,policy),r=await request();
   await service.call(r,v=>v);assert.equal(paidCalls,1);assert.equal(tokenizerCalls,1);
