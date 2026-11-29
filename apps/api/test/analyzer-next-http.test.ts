@@ -113,8 +113,16 @@ test('HTTP connects deposit and reserve, persists generic state, and serves help
  const b={...await body(),text:'Вклад 1000 рублей под 12% на 2 месяца.'};outputs=[intent('calculate',{calculator:'deposit',edits:[setLoan('principalRubles','1000','1000 рублей'),setLoan('annualRatePercent','12','12%'),setLoan('months',2,'2 месяца')]})];
  const waiting=await run(b);assert.equal(waiting.json().result.status,'waiting');assert.match(waiting.json().answer.text,/капитализаци/);const pending=(await saved(b)).pending;
  const old=calls;await run({...b,id:randomUUID(),text:'Что ты умеешь?'});assert.equal(calls,old);assert.deepEqual((await saved(b)).pending,pending);
- outputs=[intent('calculate',{calculator:'deposit',edits:[setLoan('capitalization',false,'Без капитализации')]},{mode:'answer',clarification:pending!.handle,option:null})];
- const complete=await run({...b,id:randomUUID(),text:'Без капитализации.'});assert.equal(complete.json().result.status,'completed');assert.equal(complete.json().answer.calculation.interestMinor,'2000');
+ const choice={...b,id:randomUUID(),text:'Без капитализации.'};
+ const complete=await run(choice);
+ assert.equal(complete.statusCode,200,complete.body);
+ assert.equal(complete.json().result.status,'completed');
+ assert.equal(complete.json().result.understandingCalls,0);
+ assert.equal(complete.json().answer.calculation.interestMinor,'2000');
+ assert.equal((await saved(b)).pending,null);
+ assert.equal((await run(choice)).json().result.replayed,true);
+ assert.equal(calls,old);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE request_id=$1',[choice.id])).rows[0].n,'0');
  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM finance.analyzer_dependency')).rows[0].n,'0');
 });
 

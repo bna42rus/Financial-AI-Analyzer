@@ -32,17 +32,18 @@ export const connectedVersion='analyzer-next-connected/1';
 export const connectedSignature=createHash('sha256').update(JSON.stringify({version:connectedVersion,cases:connectedCases.map(c=>({...c,information:c.information?.source}))})).digest('hex');
 export async function runConnectedTurn(c:Case,session:PrototypeSession,environment:Environment,model:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,dispatch:'allow'|'replay_only'='allow'){
  const before=session.snapshot(),received=journal.receipt.calls.filter(c=>c.state==='received').length;
- const {result,answer}=await executeNextTurn(session,environment,model,journal,authorize,async()=>{throw Error('CONNECTED_PRIVATE_READ_FORBIDDEN');},dispatch);
+ const {result,answer,localClarification}=await executeNextTurn(session,environment,model,journal,authorize,async()=>{throw Error('CONNECTED_PRIVATE_READ_FORBIDDEN');},dispatch);
  const after=session.snapshot(),calls=journal.receipt.calls;
  let matches=false;
  if(c.information)matches=result.status==='explanation'&&answer.mode==='ai'&&c.information.test(answer.text)&&calls.length===0&&JSON.stringify(before)===JSON.stringify(after);
  else if(c.missing)matches=result.status==='waiting'&&answer.mode==='clarification'&&c.missing.every(f=>result.preparation.status==='waiting'&&result.preparation.missing.includes(f))&&after.history.length===before.history.length;
  else if(c.example)matches=result.status==='completed'&&result.outcome.kind==='calculation'&&exampleMatches(c.example,result.outcome.result)&&JSON.stringify(answer.calculation)===JSON.stringify(result.outcome.result)&&after.history.length===before.history.length+1;
- if(!c.information)matches=matches&&calls.length===2&&calls.every(c=>c.state==='received'&&!!c.usage)&&(calls[1]?.value as any)?.decision==='accept';
+ if(localClarification)matches=matches&&c.id==='connected-deposit-answer'&&calls.length===0&&result.understandingCalls===0;
+ else if(!c.information)matches=matches&&calls.length===2&&calls.every(c=>c.state==='received'&&!!c.usage)&&(calls[1]?.value as any)?.decision==='accept';
  const review=calls[1];
  const decision=review?.state==='received'&&review.usage?(review.value as {decision?:unknown}|null)?.decision:undefined;
  const accepted=decision==='accept'?true:decision==='reject'?false:undefined;
- return {result,matches,resolved:c.information?'local_information':result.status==='completed'?result.outcome.kind:result.status,replayed:received>0,accepted};
+ return {result,matches,resolved:localClarification?'local_clarification':c.information?'local_information':result.status==='completed'?result.outcome.kind:result.status,replayed:received>0,accepted};
 }
 
 // Each of the four received failures is the first turn of its chain.
@@ -118,14 +119,21 @@ export function connectedDepositRepairs(ids:readonly string[]){
  });
 }
 
+export function connectedDepositAnswerId(ids:readonly string[]){
+ const index=connectedCases.findIndex(scenario=>scenario.id==='connected-deposit-answer');
+ return connectedAttemptId(ids[index]!,'cashneuro-connected-local-deposit-answer/1');
+}
+
 export function connectedDepositRepairPlan(ids:readonly string[]){
  const repairs=new Map(connectedDepositRepairs(ids).map(attempt=>[attempt.index,attempt]));
  const previous=connectedCompletionPlan(ids);
  const confirmed=[],pending=[];
  for(const entry of previous){
   const attempt=repairs.get(entry.index);
-  if(attempt||entry.scenario.id==='connected-deposit-answer'){
-   pending.push({...entry,requestId:attempt?.id??entry.requestId,dispatch:'allow' as const});
+  if(attempt){
+   pending.push({...entry,requestId:attempt.id,dispatch:'allow' as const});
+  }else if(entry.scenario.id==='connected-deposit-answer'){
+   pending.push({...entry,requestId:connectedDepositAnswerId(ids),dispatch:'replay_only' as const});
   }else confirmed.push({...entry,dispatch:'replay_only' as const});
  }
  return [...confirmed,...pending];

@@ -54,8 +54,8 @@ def main():
     if args.refresh_rejected_review and (args.suite not in ('review', 'acceptance', 'connected') or not args.resume):
         parser.error('--refresh-rejected-review requires --suite review/acceptance/connected and --resume')
     for flag, selected in (('--retest-connected', args.retest_connected), ('--complete-connected', args.complete_connected), ('--repair-connected', args.repair_connected)):
-        if selected and (args.suite != 'connected' or not args.live or args.refresh_rejected_review or args.resume != 'b90a896b41061f2ddf0526f9588a37107874c1d6'):
-            parser.error(f'{flag} requires --suite connected --live and the original --resume SHA')
+        if selected and (args.suite != 'connected' or (not args.live and flag != '--repair-connected') or args.refresh_rejected_review or args.resume != 'b90a896b41061f2ddf0526f9588a37107874c1d6'):
+            parser.error(f'{flag} requires --suite connected and the original --resume SHA (with --live for retest or completion)')
     if args.replay_only and not args.resume:
         parser.error('--replay-only requires --resume')
     if os.geteuid() != 0 or not re.fullmatch('[a-f0-9]{40}', args.sha):

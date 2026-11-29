@@ -1,6 +1,6 @@
 /** Root-only synthetic pilot; spends only through the existing Staging ledger. */
 import {Pool} from 'pg';
-import {runConnectedTurn,connectedCases,connectedRetestCases,verifyConnectedRetest,connectedCompletionPlan,connectedDepositRepairs,connectedDepositRepairPlan} from './analyzer-next-connected-pilot.ts';
+import {runConnectedTurn,connectedCases,connectedRetestCases,verifyConnectedRetest,connectedCompletionPlan,connectedDepositRepairs,connectedDepositRepairPlan,connectedDepositAnswerId} from './analyzer-next-connected-pilot.ts';
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -38,7 +38,7 @@ async function main(){
  const cfg=JSON.parse(input),suite=createPilotSuite(cfg.suite,catalog),reviewPilot=suite.name==='review'||suite.name==='acceptance'||suite.name==='connected';
  const retest=cfg.retestConnected===true,complete=cfg.completeConnected===true,repair=cfg.repairConnected===true;
  const resumedModeCount=Number(retest)+Number(complete)+Number(repair);
- if(resumedModeCount&&(resumedModeCount!==1||replayOnly||suite.name!=='connected'||cfg.refreshRejectedReview||cfg.retryFirstRejected||
+ if(resumedModeCount&&(resumedModeCount!==1||replayOnly&&!repair||suite.name!=='connected'||cfg.refreshRejectedReview||cfg.retryFirstRejected||
      cfg.directory!=='/var/lib/cashneuro/analyzer-next-pilot/b90a896b41061f2ddf0526f9588a37107874c1d6')){
   throw Error('CONNECTED_RETEST_REQUIRES_ORIGINAL_RUN');
  }
@@ -62,6 +62,7 @@ async function main(){
   budgetIds.push(...retests.map(entry=>entry.id));
   const depositRepairs=suite.name==='connected'?connectedDepositRepairs(manifest.ids):[];
   budgetIds.push(...depositRepairs.map(entry=>entry.id));
+  if(suite.name==='connected')budgetIds.push(connectedDepositAnswerId(manifest.ids));
   if(resumedModeCount&&new Set(budgetIds).size!==budgetIds.length)throw Error('PILOT_MANIFEST_INVALID');
   if(cfg.retryFirstRejected){
    if(suite.name!=='review')throw Error('PILOT_RETRY_DENIED');const c=suite.cases[0]!,requestId=manifest.ids[0],global=suite.global(c),env={scope,requestId,question:c.question,date:'2026-11-25',global,dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
@@ -75,7 +76,7 @@ async function main(){
   const runCost=async(db:import('pg').PoolClient)=>BigInt((await db.query(`SELECT COALESCE(sum(CASE WHEN state IN ('settled','released') THEN settled_atoms ELSE reserved_atoms END),0)::text AS n FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=ANY($2::uuid[])`,[cfg.userId,budgetIds])).rows[0].n);
   const budget=()=>transaction(async db=>({month:await provider.budgetState!(db),run:await runCost(db)}));
   const before=await budget();
-  const selected=repair?connectedDepositRepairPlan(manifest.ids):complete?connectedCompletionPlan(manifest.ids):suite.cases
+  const selected=repair?connectedDepositRepairPlan(manifest.ids).map(entry=>replayOnly?{...entry,dispatch:'replay_only' as const}:entry):complete?connectedCompletionPlan(manifest.ids):suite.cases
    .map((scenario,index)=>({scenario,index,requestId:retest?retestByIndex.get(index)?.id:manifest.ids[index],dispatch:replayOnly?'replay_only' as const:'allow' as const}))
    .filter(({index})=>!retest||retestByIndex.has(index));
   if((complete||repair)&&BigInt(before.month!.heldAtoms)>0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
@@ -191,8 +192,8 @@ async function main(){
    });
    journalMs+=performance.now()-actionEndedAt;
    const ok=semantic&&suite.outcomeMatches(c,result);tested++;if(ok)passed++;else failedChains.add(c.chain);
-   const call=receipt?.calls[0],usage=reviewPilot?{inputTokens:receipt!.calls.reduce((n,c)=>n+(c.usage?.inputTokens??0),0),outputTokens:receipt!.calls.reduce((n,c)=>n+(c.usage?.outputTokens??0),0)}:call?.usage;let shape=resolved==='local_information'?'local:information':'invalid';try{const p=parseIntent((call?.value as any)?.intent);shape=p.action+':'+p.binding.mode+(p.action==='calculate'?':'+p.parameters.edits.map(e=>e.field).join(','):'');}catch{if(ok&&(resolved==='loan'||resolved==='loan_comparison'))shape='raw:recovered';}
-   console.log(`${ok?'PASS':'FAIL'} ${c.id}: ${ok&&c.id==='review-rejects-lost-filter'?'expected rejection':result.status}${'code'in result?':'+result.code:''}; ${Math.round(performance.now()-started)} ms; ${reviewPilot?'understand='+(!call?(resolved==='local_information'?'not_required':'not_completed'):replayed?'reused':'new'):replayed?'replayed':'new'}; ${usage?.inputTokens??0}/${usage?.outputTokens??0} tokens; ${shape}; resolved=${resolved}${reviewPilot?'; reviewer='+(resolved==='local_information'?'not_required':reviewAccepted===undefined?'not completed':reviewAccepted?'accepted':'rejected')+'; review='+(resolved==='local_information'?'none':reviewDispatched?'new':reviewAccepted===undefined?'not_completed':'reused')+'; recorded calls='+receipt!.calls.length:''}`);
+   const call=receipt?.calls[0],usage=reviewPilot?{inputTokens:receipt!.calls.reduce((n,c)=>n+(c.usage?.inputTokens??0),0),outputTokens:receipt!.calls.reduce((n,c)=>n+(c.usage?.outputTokens??0),0)}:call?.usage;let shape=resolved==='local_clarification'?'local:clarification':resolved==='local_information'?'local:information':'invalid';try{const p=parseIntent((call?.value as any)?.intent);shape=p.action+':'+p.binding.mode+(p.action==='calculate'?':'+p.parameters.edits.map(e=>e.field).join(','):'');}catch{if(ok&&(resolved==='loan'||resolved==='loan_comparison'))shape='raw:recovered';}
+   console.log(`${ok?'PASS':'FAIL'} ${c.id}: ${ok&&c.id==='review-rejects-lost-filter'?'expected rejection':result.status}${'code'in result?':'+result.code:''}; ${Math.round(performance.now()-started)} ms; ${reviewPilot?'understand='+(!call?(['local_information','local_clarification'].includes(resolved)?'not_required':'not_completed'):replayed?'reused':'new'):replayed?'replayed':'new'}; ${usage?.inputTokens??0}/${usage?.outputTokens??0} tokens; ${shape}; resolved=${resolved}${reviewPilot?'; reviewer='+(['local_information','local_clarification'].includes(resolved)?'not_required':reviewAccepted===undefined?'not completed':reviewAccepted?'accepted':'rejected')+'; review='+(['local_information','local_clarification'].includes(resolved)?'none':reviewDispatched?'new':reviewAccepted===undefined?'not_completed':'reused')+'; recorded calls='+receipt!.calls.length:''}`);
    if(modelMs.size)console.log('TIMING '+c.id+': understand_ms='+(modelMs.get('understand')??'reused_or_absent')+' review_ms='+(modelMs.get('check_changes')??'reused_or_absent')+
      ' reserve_ms='+Math.round(reserveMs)+' settle_ms='+Math.round(settleMs)+' journal_ms='+Math.round(journalMs));
    if((complete||repair)&&!ok&&dispatch==='replay_only'){

@@ -83,8 +83,11 @@ test('the exact new live-wave manifest passes the ordinary engine offline, inclu
  const journals=new Map(plan.map(entry=>[entry.requestId,journal().value]));
  const repairPlan=connectedDepositRepairPlan(ids),repairs=connectedDepositRepairs(ids);
  assert.deepEqual(repairPlan.filter(entry=>entry.dispatch==='allow').map(entry=>entry.scenario.id),[
-  'connected-deposit-zero','connected-deposit-missing','connected-deposit-answer',
+  'connected-deposit-zero','connected-deposit-missing',
  ]);
+ assert.equal(repairPlan.at(-1)?.scenario.id,'connected-deposit-answer');
+ assert.notEqual(repairPlan.at(-1)?.requestId,ids.at(-1));
+ assert.equal(repairPlan.at(-1)?.dispatch,'replay_only');
  const run=async (mode:'initial'|'resume'|'repair')=>{
   const sessions=new Map<string,PrototypeSession>();
   let totalCalls=0;
@@ -101,7 +104,7 @@ test('the exact new live-wave manifest passes the ordinary engine offline, inclu
    if(c.id==='connected-deposit-answer'){binding={mode:'answer',clarification:session.snapshot().pending!.handle,option:null};edits=[{field:'capitalization',op:'set',value:false,quote:'Без капитализации'}];}
    const env={...environment(8400+i,c.question),requestId};
    const saved=journals.get(requestId)??journal().value;
-   let expectedCalls=c.information?0:2;
+   let expectedCalls=c.information||c.id==='connected-deposit-answer'?0:2;
    if(mode!=='initial'&&dispatch==='replay_only')expectedCalls=0;
    if(mode==='resume'&&dispatch==='allow'){
     saved.receipt.calls.splice(c.id==='connected-tax-rules'?1:0);
@@ -133,15 +136,15 @@ test('the exact new live-wave manifest passes the ordinary engine offline, inclu
    }
    let calls=0;
    const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){await before();calls++;const value=call.phase==='understand'?{relevance:'financial',intent:{version:intentVersion,action:'calculate',binding,parameters:{calculator,edits},presentation:{format:'auto',detail:'normal'}}}:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};assertClosedSchema(value,call.schema);return {value,usage:fakeUsage};}};
-   const r=await runConnectedTurn(c,session,env,()=>{assert.equal(!!c.information,false);return model;},saved,async()=>{},mode==='initial'?'allow':dispatch);
+   const r=await runConnectedTurn(c,session,env,()=>{assert.equal(!!c.information||c.id==='connected-deposit-answer',false);return model;},saved,async()=>{},mode==='initial'?'allow':dispatch);
    assert.equal(r.matches,true,c.id+': '+JSON.stringify(r.result));assert.equal(calls,expectedCalls);
    totalCalls+=calls;
   }
   return totalCalls;
  };
- assert.equal(await run('initial'),38);
- assert.equal(await run('resume'),15);
- assert.equal(await run('repair'),5);
+ assert.equal(await run('initial'),36);
+ assert.equal(await run('resume'),13);
+ assert.equal(await run('repair'),3);
 });
 
 test('a refused pilot reservation identifies the limit at either phase, without recording a reviewer verdict',async()=>{
@@ -223,4 +226,48 @@ test('the live retest selects only four received failures, with repeatable new I
   original.receipt.calls[0]!.state='unknown';
   await assert.rejects(verifyConnectedRetest(scenario,attempt.expectedFailure,new PrototypeSession(scope),env,()=>model,original.receipt,async()=>{}),/CONNECTED_RETEST_RECEIPT_INVALID/);
  }
+});
+
+test('only a complete explicit capitalization choice resolves a matching draft without model or private reads',async()=>{
+ const deposit=calculatorExamples[0]!.input;
+ const seedSession=new PrototypeSession(scope);
+ const question='Вклад 1000 рублей под 12% годовых на 2 месяца, с пополнением 100 рублей в конце каждого месяца.';
+ const initial=environment(9920,question);
+ const edits=Object.entries(deposit).filter(([field])=>field!=='kind'&&field!=='capitalization')
+  .map(([field,value])=>({field,value,op:'set',quote:question}));
+ const journalSeed=journal();
+ const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(input,before){
+  await before();
+  const value=input.phase==='understand'?
+   {relevance:'financial',intent:{version:intentVersion,action:'calculate',binding:{mode:'new'},parameters:{calculator:'deposit',edits},presentation:{format:'auto',detail:'normal'}}}:
+   {version:nextReviewVersion,decision:'accept',conditions:[{quote:question,covered:true}]};
+  return {value,usage:fakeUsage};
+ }};
+ const noRead=async()=>assert.fail('Private read');
+ const start=await executeNextTurn(seedSession,initial,()=>model,journalSeed.value,async()=>{},noRead);
+ assert.equal(start.result.status,'waiting');
+ const state=seedSession.snapshot();
+ for(const [i,phrase] of [' С   капитализацией! ','Без капитализации.'].entries()){
+  const session=PrototypeSession.fromTrustedCheckpoint(scope,state);
+  const h=journal();
+  let checks=0;
+  const r=await executeNextTurn(session,environment(9921+i,phrase),()=>assert.fail('Model required'),h.value,async()=>{checks++;},noRead);
+  assert.equal(r.localClarification,true);
+  assert.equal(r.result.status,'completed');
+  assert.equal(r.result.understandingCalls,0);
+  assert.equal(checks,3);
+  assert.equal(h.counts.reserves,0);
+  assert.equal(h.value.receipt.calls.length,0);
+  assert.equal(session.snapshot().pending,null);
+  assert.equal(r.answer.calculation?.kind,'deposit');
+  if(r.answer.calculation?.kind==='deposit')assert.equal(r.answer.calculation.input.capitalization,i===0);
+ }
+ const h=journal();
+ const stopModel=()=>{throw Error('FALLBACK');};
+ const waiting=()=>PrototypeSession.fromTrustedCheckpoint(scope,state);
+ await assert.rejects(executeNextTurn(waiting(),environment(9923,'Без капитализации, но на 3 года'),stopModel,h.value,async()=>{},noRead),/FALLBACK/);
+ await assert.rejects(executeNextTurn(new PrototypeSession(scope),environment(9924,'Без капитализации.'),stopModel,h.value,async()=>{},noRead),/FALLBACK/);
+ const denied=await executeNextTurn(waiting(),environment(9925,'Без капитализации.'),stopModel,h.value,async()=>{throw Error('DENIED');},noRead);
+ assert.equal(denied.result.status,'failed');
+ assert.equal(h.value.receipt.calls.length,0);
 });

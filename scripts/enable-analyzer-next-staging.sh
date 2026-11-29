@@ -23,7 +23,7 @@ while (($#)); do
 done
 if "$refresh" && [[ -z "$resume" ]]; then echo 'REVIEW_REFRESH_REQUIRES_RESUME' >&2; exit 2; fi
 if [[ "${mode[0]}" = --replay-only && -z "$resume" ]]; then echo 'REPLAY_REQUIRES_RESUME' >&2; exit 2; fi
-if [[ -n "$connected_retry" ]] && [[ "$suite" != connected || "$resume" != b90a896b41061f2ddf0526f9588a37107874c1d6 || "${mode[0]}" != --live || "$refresh" = true ]]; then
+if [[ -n "$connected_retry" ]] && [[ "$suite" != connected || "$resume" != b90a896b41061f2ddf0526f9588a37107874c1d6 || "$refresh" = true || ( "$connected_retry" = --retest-connected && "${mode[0]}" != --live ) ]]; then
   echo 'CONNECTED_RETEST_REQUIRES_ORIGINAL_RUN' >&2
   exit 2
 fi
@@ -43,7 +43,11 @@ else
   bash "$temporary/scripts/prepare-staging-release.sh" "$repo" "$sha" --preserve-active-ai --analyzer-next-all
 fi
 if [[ "$connected_retry" = --repair-connected ]]; then
-  echo 'CHECK: три оставшихся шага по вкладу. Накопительный потолок 8 ₽ с учётом предыдущих прогонов.'
+  if [[ "${mode[0]}" = --replay-only ]]; then
+    echo 'CHECK: воспроизводим сохранённые ответы и проверяем локальный ответ на уточнение вклада.'
+  else
+    echo 'CHECK: три шага по вкладу. Накопительный потолок 8 ₽ с учётом предыдущих прогонов.'
+  fi
 elif [[ "$connected_retry" = --retest-connected ]]; then
   echo 'CHECK: четыре вопроса с новыми вызовами модели. Накопительный потолок 7 ₽, включая расход первого прогона.'
 else
