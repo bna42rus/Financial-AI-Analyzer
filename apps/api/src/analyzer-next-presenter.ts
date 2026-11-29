@@ -4,18 +4,35 @@ import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
+import {weekdayLabel} from '../../../packages/analyzer/src/next/weekdays.ts';
 import {calculatorText,uniformPrepaymentStrategy} from '../../../packages/analyzer/src/calculators.ts';
 import {nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
+import {analyzerLexicon} from '../../../packages/analyzer/src/next/lexicon.ts';
 
 const unavailable=(text:string,code:string,clarify=false):Answer=>({registryVersion,mode:clarify?'clarification':'unavailable',text,notice:{kind:clarify?'clarification':'error',code}});
 const fields:Record<string,string>={principalRubles:'сумму кредита',annualRatePercent:'годовую ставку',months:'срок в месяцах',metric:'что посчитать: расходы, доходы или другой показатель',loan_conditions:'совместимые условия кредита',payment:'тип платежа',prepayments:'условия досрочных платежей',rateChanges:'изменения ставки'};
 Object.assign(fields,{principalRubles:'начальную сумму',capitalization:'нужна ли капитализация процентов',monthlyAdditionRubles:'ежемесячное пополнение',targetRubles:'целевую сумму',initialRubles:'уже накопленную сумму',availableRubles:'доступную сумму',monthlyExpensesRubles:'ежемесячные расходы',monthlyIncomeRubles:'ежемесячные доходы',reserveMonths:'на сколько месяцев нужен резерв',monthlyPaymentRubles:'допустимый ежемесячный платёж',netReturnPercent:'чистую доходность за период',inflationPercent:'инфляцию за тот же период',currentRatePercent:'текущую ставку',newRatePercent:'новую ставку',currentMonths:'оставшийся срок',newMonths:'новый срок',upfrontFeesRubles:'разовые расходы',priceRubles:'стоимость покупки',reserveRubles:'сохраняемый резерв',baseRubles:'исходную сумму',percent:'процент',incomeRubles:'расчётный доход',exemptionRubles:'заданную необлагаемую сумму',rounding:'правило округления',bands:'заданные налоговые ступени',premiumRubles:'страховую премию',insuredLimitRubles:'страховой лимит',deductibleRubles:'размер франшизы',deductibleKind:'вид франшизы',lossRubles:'размер убытка',changePercent:'изменение стоимости в процентах',feesRubles:'комиссии',additions:'график пополнений',calculation_conditions:'совместимые условия расчёта'});
-export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,readAnswer?:Answer):Answer{
+export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,readAnswer?:Answer,reportAnswers?:Answer[]):Answer{
  if(result.status==='completed'){
   const out=result.outcome;
   if(out.kind==='read'){
    if(!readAnswer||!isDeepStrictEqual(readAnswer.result,out.result))throw new TypeError('NEXT_RESULT_INVALID');
    return structuredClone(readAnswer);
+  }
+  if(out.kind==='read_report'){
+   if(!reportAnswers||reportAnswers.length!==out.results.length||reportAnswers.some((part,i)=>!part.query||!isDeepStrictEqual(part.result,out.results[i])))
+    throw new TypeError('NEXT_RESULT_INVALID');
+   const sections=reportAnswers.map((answer,i)=>{
+    const metric=answer.query!.metric;
+    const statistic=answer.analysis?.statistic;
+    const title=(answer.query!.filter.weekdays&&weekdayLabel(answer.query!.filter.weekdays))||
+     (answer.query!.filter.kind==='purchase'?'Покупки':analyzerLexicon.find(entry=>entry.family==='metric'&&entry.key===metric)?.label??'Операции');
+    const label=statistic&&statistic!=='sum'?title+' · '+({mean:'среднее',median:'медиана',min:'минимум',max:'максимум'}[statistic]):title;
+    const {from,through}=answer.query!.filter;
+    const period=from&&through?(from===through?from:from+' — '+through):'';
+    return {index:i+1,label:period?label+' · '+period:label,answer:structuredClone(answer)};
+   });
+   return {registryVersion,mode:'ai',text:'Расчёты по запросу.',report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),narrative:[]}};
   }
   if(out.kind==='proposal'){
    if(prepared?.kind!=='proposal')throw new TypeError('NEXT_RESULT_INVALID');

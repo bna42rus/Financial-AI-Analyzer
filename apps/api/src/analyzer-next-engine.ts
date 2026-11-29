@@ -5,18 +5,30 @@ import {executeNextTurn} from './analyzer-next-turn.ts';
 import {prepareAssistantChange} from './assistant-changes.ts';
 import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
+import {operationsDataset} from './operations.ts';
+import type {Query} from '../../../packages/analyzer/src/registry.ts';
 
 /** The only HTTP engine assembly: mandatory semantic review before private read,
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
 export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>){
- return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,within})=>
-  executeNextTurn(session,env,()=>provider.forNextRequest(),journal,()=>within(async()=>{}),
-   (query,task,modelVersion)=>within(db=>calculateAnalyzerQuery(db,userId,query,calendar.now,{
+ return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,within})=>{
+  const read=(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,dataset?:Awaited<ReturnType<typeof operationsDataset>>)=>calculateAnalyzerQuery(db,userId,query,calendar.now,{
     mode:modelVersion?'ai':'deterministic',timezone:calendar.timezone,
     periodFromQuestion:query.filter.from!==env.global.filter.from||query.filter.through!==env.global.filter.through,
-    followUp:task.parent!==null,
+    followUp,
     ...(modelVersion?{provider:{id:'cashneuro-analyzer-next/1',model:modelVersion,version:'cashneuro-next-store/1'}}:{}),
-   })), 'allow',{
+   },dataset);
+  return executeNextTurn(session,env,()=>provider.forNextRequest(),journal,()=>within(async()=>{}),
+   (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
+    readReport:(queries,modelVersion)=>within(async db=>{
+     const dataset=await operationsDataset(db,userId);
+     const results=[];
+     for(const {query,presentation} of queries){
+      const result=await read(db,query,modelVersion,false,dataset);
+      results.push({...result,answer:{...result.answer,presentation}});
+     }
+     return results;
+    }),
     budgets:({view,...request})=>within(db=>readAnalyzerBudgets(db,userId,request,calendar.now,view)),
     propose:(change,sourceAnswerId)=>within(async db=>{
      const proposal=await prepareAssistantChange(db,userId,env.requestId,change,sourceAnswerId);
@@ -24,5 +36,6 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
       'SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[userId,sourceAnswerId]):null;
      return {proposal,dependencyIds:dependencies?.rows.map(row=>row.transaction_id)??[]};
     }),
-   }));
+   });
+ });
 }

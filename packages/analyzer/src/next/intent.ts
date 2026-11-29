@@ -74,8 +74,9 @@ export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[]}>;
 const envelope = (action:string, parameters:unknown) => closed({version:en([intentVersion]), action:en([action]), binding:bindingSchema, parameters, presentation:presentationSchema});
 export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,view:en(budgetViews)}});
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
+const readSchema=envelope('read',closed({metric:nullable(en(queryMetrics)), grouping:nullable(en(queryGroupings)), comparison:nullable(en(queryComparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema}));
 const simpleSchemas = [
-  envelope('read',closed({metric:nullable(en(queryMetrics)), grouping:nullable(en(queryGroupings)), comparison:nullable(en(queryComparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema})),
+  readSchema,
   budgetIntentSchema,
   envelope('calculate',calculationSchema),
   envelope('compare',closed({scenarios:list(alias,6,2), criterion:en(['interest','total_paid','payment','net_return','value']), objective:en(['min','max'])})),
@@ -92,6 +93,15 @@ const reportSchema = (stepIntent:unknown) => envelope('report',closed({steps:lis
   key:alias, after:list(alias,12), intent:stepIntent, bindings:list(closed({field:fieldName,step:alias,fact:fieldName}),20),
 }),12,1)}));
 export const intentSchema = {anyOf:[...simpleSchemas,reportSchema({anyOf:simpleSchemas})]};
+const independent={type:'array',maxItems:0,items:{type:'null'}};
+const newBinding=closed({mode:en(['new'])});
+export const independentReadReportSchema=closed({
+ version:en([intentVersion]),action:en(['report']),binding:newBinding,
+ parameters:closed({steps:list(closed({
+  key:alias,after:independent,bindings:independent,intent:{...readSchema,properties:{...readSchema.properties,binding:newBinding}},
+ }),5,2)}),
+ presentation:presentationSchema,
+});
 function invalid():never {throw new TypeError('INTENT_PROTOTYPE_INVALID');}
 function unique(values:string[]) {if(new Set(values).size!==values.length) invalid();}
 function checkSimple(intent:SimpleIntent) {

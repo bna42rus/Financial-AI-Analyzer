@@ -232,6 +232,11 @@ test('saved budgets use their own scope, forecast exact cents and replay without
  assert.equal(items[0].indicator.remainingMinor,'15310');
  assert.equal(local.json().result.understandingCalls,0);
  assert.equal(calls,0);
+ const named=await run({...b,id:randomUUID(),text:'Покажи прогноз по бюджету «'+name+'» на 2026-09-15'});
+ assert.equal(named.statusCode,200,named.body);
+ assert.equal(named.json().result.understandingCalls,0);
+ assert.equal(named.json().answer.report.sections[0].budgets.items[0].projection.projectedMinor,'49380');
+ assert.equal(calls,0);
  const forecast={...b,id:randomUUID(),text:'Оцени риск превышения бюджета «'+name+'» на 2026-09-15'};
  outputs=[intent('budgets',{view:'forecast',names:[name],date:'2026-09-15'})];
  const result=await run(forecast);
@@ -246,10 +251,11 @@ test('saved budgets use their own scope, forecast exact cents and replay without
  const dependencies=await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',['first',forecast.id]);
  assert.deepEqual(dependencies.rows.map(row=>row.transaction_id).sort(),[...operationIds].sort());
  const followUp={...forecast,id:randomUUID(),text:'А сколько могу тратить в неделю по этому бюджету?'};
- outputs=[intent('budgets',{view:'weekly'},{mode:'continue',conditions:'pin'})];
  const weekly=await run(followUp);
  assert.equal(weekly.statusCode,200,weekly.body);
  assert.equal(weekly.json().answer.report.sections[0].budgets.items[0].weeklyMinor,'7144');
+ assert.equal(weekly.json().result.understandingCalls,0);
+ assert.equal(calls,2);
  const localWeekly=await run({...b,id:randomUUID(),text:'Покажи недельный ориентир по всем бюджетам'});
  assert.equal(localWeekly.statusCode,200,localWeekly.body);
  assert.equal(localWeekly.json().result.understandingCalls,0);
@@ -284,6 +290,12 @@ test('local savings uses real expense categories, preserves linked operations an
  assert.equal(local.statusCode,200,local.body);
  assert.equal(local.json().result.status,'completed',local.body);
  assert.equal(local.json().result.understandingCalls,0);
+ assert.equal(calls,before);
+ const scoped=await run({...b,id:randomUUID(),text:'Посмотри последние три полных месяца и найди варианты экономии'});
+ assert.equal(scoped.statusCode,200,scoped.body);
+ assert.equal(scoped.json().result.understandingCalls,0);
+ assert.ok(Array.isArray(scoped.json().answer.analysis?.savings));
+ assert.match(scoped.json().answer.query.filter.from,/^\d{4}-\d{2}-01$/);
  assert.equal(calls,before);
  const exclusion={...latest,id:randomUUID(),text:'Где сэкономить, если Еда вне дома не трогай?'};
  outputs=[intent('read',{metric:null,grouping:null,comparison:null,
@@ -493,6 +505,102 @@ test('local read grammar retains model review for a compound or ambiguous reques
  assert.equal(comparison.statusCode,200,comparison.body);
  assert.equal(comparison.json().result.status,'ambiguous',comparison.body);
  assert.equal(calls,(variants.length+1)*2);
+});
+
+test('financial flow reports use a consistent data snapshot and retain whole-result dependencies without AI',async()=>{
+ const b=await body();
+ const ask=async(text:string,requestId=randomUUID())=>{
+  const response=await run({...b,id:requestId,text});
+  assert.equal(response.statusCode,200,response.body);
+  const result=response.json();
+  assert.equal(result.result.status,'completed',response.body);
+  assert.equal(result.result.understandingCalls,0);
+  return result;
+ };
+ const flow=await ask('Покажи валовые расходы и возвраты отдельно за сентябрь 2026',b.id);
+ assert.equal(flow.answer.mode,'deterministic');
+ assert.equal(flow.result.outcome.kind,'read_report');
+ assert.deepEqual(flow.answer.report.sections.map((s:any)=>[s.answer.query.metric,s.answer.analysis.value]),
+  [['gross_expenses','24690'],['refunds','0']]);
+ assert.equal((await saved(b)).history.at(-1)?.kind,'read_report');
+ const deps=await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',['first',b.id]);
+ assert.deepEqual(deps.rows.map(r=>r.transaction_id).sort(),[...operationIds].sort());
+ assert.deepEqual((await ask('Покажи валовые расходы и возвраты отдельно за сентябрь 2026',b.id)).answer,flow.answer);
+
+ const dates=await ask('Сколько ушло денег сегодня и вчера?');
+ const boundaries=dates.answer.report.sections.map((s:any)=>s.answer.query.filter);
+ assert.equal(boundaries[0].from,boundaries[0].through);
+ assert.equal(boundaries[1].from,boundaries[1].through);
+ assert.equal(Date.parse(boundaries[0].from)-Date.parse(boundaries[1].from),86400000);
+ const week=await ask('Разбей расходы по выходным и будням за сентябрь 2026');
+ assert.deepEqual(week.answer.report.sections.map((s:any)=>[s.label.split(' · ')[0],s.answer.analysis.value]),
+  [['Выходные','0'],['Будни','24690']]);
+ const median=await ask('Какова медианная сумма покупки за сентябрь 2026?');
+ assert.equal(median.answer.query.filter.kind,'purchase');
+ assert.equal(median.answer.analysis.value,'12345');
+ const limitsId=randomUUID();
+ const limits=await ask('Какая самая крупная и самая маленькая покупка за сентябрь 2026?',limitsId);
+ assert.deepEqual(limits.answer.report.sections.map((s:any)=>[s.answer.analysis.statistic,s.answer.analysis.value]),
+  [['max','12345'],['min','12345']]);
+ const details=await request('/finance/analyzer-answer-rows',{answerId:limitsId,offset:0,section:2});
+ assert.equal(details.statusCode,200,details.body);
+ assert.equal(details.json().points.length,2);
+ const category=await ask('Покажи расходы по категории «Продукты» за сентябрь 2026');
+ assert.equal(category.answer.query.filter.categoryIds.length,1);
+ assert.equal(category.answer.analysis.value,'24690');
+ const named=await ask('Покажи расходы по счёту «Synthetic assistant account» за сентябрь 2026');
+ assert.deepEqual(named.answer.query.filter.accountIds,[account]);
+ const explanation=await ask('Из каких операций получились эти расходы?');
+ assert.equal(explanation.answer.query.grouping,'operation');
+ assert.deepEqual(explanation.answer.query.filter,named.answer.query.filter);
+ assert.equal(explanation.answer.presentation.format,'operations');
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+});
+
+test('free-form independent financial reads require review and cannot execute mutating sections',async()=>{
+ const b=await body();
+ const gross=read([{field:'period',op:'set',expression:'сентябрь 2026'}]).intent;
+ const refund={...gross,parameters:{...gross.parameters as Record<string,unknown>,metric:'refunds'}};
+ const report=(...intents:unknown[])=>intent('report',{steps:intents.map((step,i)=>({key:'part'+(i+1),after:[],bindings:[],intent:step}))});
+ const text='Мне нужны расходы за сентябрь 2026, а также отдельно возвраты за тот же период.';
+ outputs=[report(gross,refund)];
+ const initial=await run({...b,text});
+ assert.equal(initial.statusCode,200,initial.body);
+ assert.equal(initial.json().result.outcome.kind,'read_report',initial.body);
+ assert.deepEqual(initial.json().answer.report.sections.map((s:any)=>s.answer.analysis.value),['24690','0']);
+ assert.equal(outgoing[1].effect.kind,'read_report');
+ assert.equal(outgoing[1].effect.sections.length,2);
+ assert.equal(calls,2);
+ const replay=await run({...b,text});
+ assert.equal(replay.json().result.replayed,true);
+ assert.deepEqual(replay.json().answer,initial.json().answer);
+ assert.equal(calls,2);
+ const holidayText='Хочу понять, сколько расходов приходится на выходные дни, а сколько на будние дни в сентябре 2026.';
+ const withDays=(weekdays:number[])=>({...gross,parameters:{...gross.parameters as Record<string,unknown>,options:{weekdays}}});
+ outputs=[report(withDays([0,6]),withDays([1,2,3,4,5]))];
+ const holiday=await run({...b,id:randomUUID(),text:holidayText});
+ assert.equal(holiday.json().result.status,'completed',holiday.body);
+ assert.deepEqual(holiday.json().answer.report.sections.map((s:any)=>s.answer.analysis.value),['0','24690']);
+ outputs=[report(gross,withDays([0,6]))];
+ const invented=await run({...b,id:randomUUID(),text});
+ assert.equal(invented.json().result.code,'TASK_EVIDENCE_MISSING',invented.body);
+ assert.equal(invented.json().answer.report,undefined);
+
+ reviewAccepted=false;
+ outputs=[report(gross,refund)];
+ const rejectedId=randomUUID();
+ const rejected=await run({...b,id:rejectedId,text});
+ assert.equal(rejected.json().result.code,'SEMANTIC_REVIEW_REJECTED');
+ assert.equal(rejected.json().answer.report,undefined);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM finance.analyzer_dependency WHERE message_id=$1',[rejectedId])).rows[0].n,'0');
+
+ reviewAccepted=true;
+ outputs=[report(gross,intent('propose',{kind:'create_category',role:'expense',name:'Тестовая категория'}).intent)];
+ const mixed=await run({...b,id:randomUUID(),text:'Покажи расходы за сентябрь 2026 и создай категорию «Тестовая категория».'});
+ assert.equal(mixed.json().result.status,'unsupported',mixed.body);
+ assert.equal(mixed.json().answer.report,undefined);
+ assert.equal((await pg.owner.query("SELECT count(*) AS n FROM finance.category WHERE name='Тестовая категория'")).rows[0].n,'0');
 });
 
 test('explicit credit terms and ordinary loan follow-ups use the existing calculator without a provider',async()=>{

@@ -26,6 +26,7 @@ import {calculateFinancial,parseCalculatorInput,calculatorRublesMinor} from '../
 import type {LoanInput,CalculatorResult} from '../calculators.ts';
 import {calculatorDraft,requiredCalculatorFields} from './calculation.ts';
 import type {CalculationDraft,GeneralCalculatorInput,GeneralCalculatorResult} from './calculation.ts';
+import {hasWeekdaySource} from './weekdays.ts';
 
 type LoanResult=Extract<CalculatorResult,{kind:'loan'}>;
 type DepositResult=Extract<GeneralCalculatorResult,{kind:'deposit'}>;
@@ -38,18 +39,21 @@ type Base={handle:string;requestId:string;dataRevision:string};
 export type ReadTask=Base&{kind:'read';node:TaskNode;result:WidgetResult};
 export type LoanTask=Base&{kind:'loan';input:LoanDraft;results:LoanResult[];unresolvedFields?:string[];comparison?:Extract<Outcome,{kind:'loan_comparison'}>};
 export type CalculationTask=Base&CalculationDraft&{result:GeneralCalculatorResult};
-export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';request:BudgetTaskRequest})|(Base&{kind:'proposal'})|(Base&{kind:'deposit_comparison';scenarios:string[]});
+export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';request:BudgetTaskRequest})|(Base&{kind:'proposal'})|(Base&{kind:'deposit_comparison';scenarios:string[]})|(Base&{kind:'read_report';count:number});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null};
 export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog};
 type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null};
 type Work=
-  {kind:'proposal';change:AssistantChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'budgets';request:BudgetTaskRequest}|
+  {kind:'proposal';change:AssistantChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[]}|
+  {kind:'budgets';request:BudgetTaskRequest}|
   {kind:'loan';input:LoanDraft;inputs:LoanInput[]}|{kind:'calculation';input:GeneralCalculatorInput}|
   {kind:'loan_comparison';inputs:LoanInput[];criterion:'interest'|'total_paid'|'payment';objective:'min'|'max'}|
   {kind:'deposit_comparison';inputs:DepositInput[];scenarios:string[];criterion:'interest'|'net_return'|'value';objective:'min'|'max'};
 export type Prepared=Header&Work;
+export type ReportRead={query:Query;presentation:Presentation};
 export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
+  {kind:'read_report';results:WidgetResult[]}|
   {kind:'proposal';proposal:AssistantProposal}|{kind:'budgets';result:BudgetReadResult}|({kind:'loan_comparison';results:LoanResult[]}&RankedValues)|({kind:'deposit_comparison';results:DepositResult[]}&RankedValues);
 export type Preparation={status:'ready';state:State;task:Prepared}|
   {status:'waiting';state:State;code:string;missing:string[]}|
@@ -145,6 +149,9 @@ function expressionEdit(field:Condition,expression:string,env:Environment,base:Q
     category.parentId?{categoryIds:[category.parentId],subcategoryIds:[category.id]}:{categoryIds:[category.id]};
   }else value=group==='accounts'?{accountIds:[item.id]}:{counterpartyIds:[item.id]};
  }else if(field==='merchant')value={merchant:expression};
+ else if(field==='kind'&&/^покуп(?:ка|ки|ок)$/u.test(expression.toLocaleLowerCase('ru-RU')))value={kind:'purchase'};
+ else if(field==='inclusion'&&/^(?:исключено из аналитики|исключенные из аналитики)$/u.test(expression.toLocaleLowerCase('ru-RU').replaceAll('ё','е')))
+  value={inclusion:'excluded',includeExcluded:true};
  else fail('TASK_CONDITION_ADAPTER_MISSING');
  return {field,op:'set',value:parseOperationsFilter(value)};
 }
@@ -194,6 +201,19 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
  if(intent.action==='explain'){
   const historical=intent.parameters.subject.kind==='result'?lookup(state,intent.parameters.subject.handle).task:null;
   return {status:'explanation',state:clone(state),subject:clone(intent.parameters.subject),historical:clone(historical)};
+ }
+ if(intent.action==='report'){
+  const steps=intent.parameters.steps;
+  if(intent.binding.mode!=='new'||steps.length<2||steps.length>5||
+     steps.some(step=>step.after.length||step.bindings.length||step.intent.action!=='read'||step.intent.binding.mode!=='new'))
+   return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
+  const queries=steps.map(step=>{
+   const p=prepareTask(state,env,step.intent);
+   if(p.status!=='ready'||p.task.kind!=='read'||p.task.parent!==null)fail('TASK_REPORT_READ_INCOMPLETE');
+   return {query:p.task.node.query,presentation:p.task.presentation};
+  });
+  if(new Set(queries.map(({query})=>canonical(query))).size!==queries.length)fail('TASK_REPORT_DUPLICATE_SCOPE');
+  return start(state,env,{kind:'read_report',queries},intent.presentation,null);
  }
  if(intent.action==='compare'){
   if(intent.binding.mode!=='new')selected(state,intent.binding);
@@ -264,6 +284,10 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
  });
  node=readBase(state,env,prior,pin,metric??'expenses',grouping,comparison,edits,initial);
  node.query=parseTool({...node.query,options:{...(pending?.kind==='read'?pending.options:prior?.node.query.options),...p.options}}) as Query;
+ if(p.options.weekdays?.length){
+  if(!hasWeekdaySource(p.options.weekdays,env.question))fail('TASK_EVIDENCE_MISSING');
+  node.query={...node.query,filter:parseOperationsFilter({...node.query.filter,weekdays:p.options.weekdays})};
+ }
  if(!node.query.filter.from&&!node.query.filter.through&&
    (node.query.options?.purpose==='savings'||node.query.options?.purpose==='recurring')){
   const period='последние 3 полных месяца';
@@ -281,12 +305,18 @@ function canonical(value:unknown):string{
 /** Caller must authorize before exposing state/aliases; guard also checks the
  * expected access/data revisions at execution. A future DB adapter must make
  * that check and its read one consistent snapshot. No permissive default. */
-export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:AssistantChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>}):Promise<Outcome>{
+export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readReport?:(queries:ReportRead[])=>Promise<WidgetResult[]>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:AssistantChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>}):Promise<Outcome>{
  await services.guard(clone(task));
  if(task.kind==='calculation')return {kind:'calculation',result:calculateFinancial(task.input) as GeneralCalculatorResult};
  if(task.kind==='read'){
   const result=await services.read(clone(task.node.query),clone(task));await services.guard(clone(task));
   return {kind:'read',result:clone(result)};
+ }
+ if(task.kind==='read_report'){
+  if(!services.readReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
+  const results=await services.readReport(clone(task.queries));await services.guard(clone(task));
+  if(results.length!==task.queries.length)fail('TASK_RESULT_KIND_MISMATCH');
+  return {kind:'read_report',results:clone(results)};
  }
  if(task.kind==='proposal'){
   if(!services.propose)fail('TASK_ADAPTER_NOT_IN_PILOT');
@@ -325,7 +355,8 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
  if(task.kind==='read'&&outcome.kind==='read'){
   next.book=acceptTaskResult(next.book,{status:'resolved',query:task.node.query,node:task.node,inheritedFrom:task.node.parent});
   stored={...common,kind:'read',node:clone(task.node),result:clone(outcome.result)};
- }else if(task.kind==='budgets'&&outcome.kind==='budgets')stored={...common,kind:'budgets',request:clone(task.request)};
+ }else if(task.kind==='read_report'&&outcome.kind==='read_report')stored={...common,kind:'read_report',count:task.queries.length};
+ else if(task.kind==='budgets'&&outcome.kind==='budgets')stored={...common,kind:'budgets',request:clone(task.request)};
  else if(task.kind==='proposal'&&outcome.kind==='proposal')stored={...common,kind:'proposal'};
  else if(task.kind==='deposit_comparison'&&outcome.kind==='deposit_comparison')stored={...common,kind:'deposit_comparison',scenarios:[...task.scenarios]};
  else if(task.kind==='loan'&&outcome.kind==='loan')stored={...common,kind:'loan',input:clone(task.input),results:clone(outcome.results)};
@@ -350,7 +381,7 @@ export function taskProjection(state:State){
  const pending=state.pending;
  const missing=pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...requiredCalculatorFields(pending.draft.calculator).filter(k=>(pending.draft as CalculationDraft).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:['metric'];
  return {active:state.active,pending:pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:{})}:null,tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
-  task.kind==='proposal'?{handle:task.handle,kind:task.kind}:
+  task.kind==='proposal'||task.kind==='read_report'?{handle:task.handle,kind:task.kind}:
   task.kind==='deposit_comparison'?{handle:task.handle,kind:task.kind,scenarios:[...task.scenarios]}:
   task.kind==='budgets'?{handle:task.handle,kind:task.kind,view:task.request.view,date:task.request.date,named:!!task.request.names}:
   task.kind==='calculation'?{handle:task.handle,kind:task.kind,calculator:task.calculator,input:clone(task.input)}:{handle:task.handle,kind:task.kind,variants:task.results.map((r,i)=>({handle:task.handle+'_v'+(i+1),input:clone(r.input)}))})};

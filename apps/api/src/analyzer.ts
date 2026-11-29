@@ -173,13 +173,12 @@ export async function analyzerPropose(db:PoolClient,userId:string,value:unknown)
 
 /** Shared exact financial execution for both HTTP contracts. No model arithmetic. */
 export async function calculateAnalyzerQuery(db:PoolClient,userId:string,query:Query,now:Date,options:{mode:Answer['mode'];periodFromQuestion:boolean;followUp:boolean;timezone?:string;provider?:Answer['provider']},dataset?:Awaited<ReturnType<typeof operationsDataset>>){
- await assertReferences(db,userId,query.filter);const {state,operations}=dataset??await operationsDataset(db,userId);
+ await assertReferences(db,userId,query.filter);const {state,operations,links}=dataset??await operationsDataset(db,userId);
   const widget=parseWidget({id:randomUUID(),name:metricNames[query.metric],metrics:[query.metric],grouping:query.grouping,filter:query.filter,period:'global',comparison:query.comparison==='custom'?{kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},chart:query.options?.chart??(query.grouping==='time'?'line':query.grouping==='none'?'table':'bar'),topN:query.options?.topN??10,granularity:query.options?.granularity??'auto',direction:query.options?.direction??'desc'});
   const result=calculateWidget(widget,operations,state,{},now,options.timezone??await financialTimezone(db,userId)??'Etc/UTC');
   const selected=queryOperations(operations,state,{filter:query.filter,sort:'date',direction:'asc',group:'none'}).operations;
   let dependencyIds=selected.map(o=>o.id);if(result.comparisonFilter)dependencyIds=[...new Set([...dependencyIds,...queryOperations(operations,state,{filter:result.comparisonFilter,sort:'date',direction:'asc',group:'none'}).operations.map(o=>o.id)])];
   // Linked source facts outside the visible period contribute to terminal allocations.
-  const links=(await db.query('SELECT source_id,target_id FROM finance.link WHERE user_id=$1',[userId])).rows;
   dependencyIds=connectedDependencies(dependencyIds,links);
   const answer:Answer={text:result.operationCount?'Расчёт по вашим сохранённым операциям.':'По этим условиям операций нет.',mode:options.mode,registryVersion,query,result,widget,generation:state.generation,revision:state.revision,accountCount:new Set(selected.map(o=>o.accountId)).size,actionOperationCount:queryOperations(operations,state,{filter:{...query.filter,metric:query.metric},sort:'date',direction:'asc',group:'none'}).total,computedAt:now.toISOString(),periodFromQuestion:options.periodFromQuestion,followUp:options.followUp,...(options.provider?{provider:options.provider}:{})};
  answer.analysis=decorateAnalysis(query,operations,state,result);

@@ -35,6 +35,7 @@ function effect(preparation:Preparation):unknown{
   if(task.kind==='proposal')return {status:'ready',kind:'proposal',change:task.change,sourceAnswerId:task.sourceAnswerId,presentation:task.presentation};
   if(task.kind==='deposit_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),criterion:task.criterion,objective:task.objective,presentation:task.presentation};
   if(task.kind==='budgets')return {status:'ready',kind:'budgets',request:task.request,presentation:task.presentation};
+  if(task.kind==='read_report')return {status:'ready',kind:task.kind,sections:publicFields(task.queries),presentation:task.presentation};
   return task.kind==='read'?{status:'ready',kind:'read',query:publicFields(task.node.query),presentation:task.presentation}:
    {status:'ready',kind:task.kind,inputs:publicFields(task.inputs),...('criterion'in task?{criterion:task.criterion,objective:task.objective}:{}),presentation:task.presentation};
  }

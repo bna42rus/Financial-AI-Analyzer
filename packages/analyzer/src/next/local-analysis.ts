@@ -1,18 +1,37 @@
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import type {BudgetView} from '../budget-read.ts';
+import type {State} from './tasks.ts';
+import {foldSource} from './source-literals.ts';
+import {isExactPeriodLiteral} from './period.ts';
 
 /** Whole requests with one unambiguous read. Any additional condition goes
  * through ordinary understanding and semantic review. */
-export function localAnalysisIntent(question:string):SimpleIntent|null{
- const q=question.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').trim()
-  .replace(/\s+/gu,' ').replace(/[?!.]+$/u,'').trimEnd();
+export function localAnalysisIntent(question:string,state:State,date:string):SimpleIntent|null{
+ const plain=question.normalize('NFKC').trim().replace(/[?!.]+$/u,'').trimEnd();
+ const q=foldSource(plain);
  const frame={version:intentVersion,binding:{mode:'new'},presentation:{format:'auto',detail:'normal'}} as const;
  let view:BudgetView|null=null;
  if(/^(?:покажи )?(?:(?:остаток|остатки) по (?:всем бюджетам|каждому бюджету|бюджетам)|сколько осталось по (?:всем бюджетам|каждому бюджету|бюджетам))$/u.test(q))view='actual';
  if(/^(?:покажи превышенные бюджеты|какие бюджеты (?:уже )?превышены)$/u.test(q))view='exceeded';
  if(/^(?:какие бюджеты (?:я )?рискую превысить|покажи прогноз по бюджетам)$/u.test(q))view='forecast';
  if(/^(?:покажи )?недельный ориентир по (?:всем бюджетам|бюджетам)$/u.test(q))view='weekly';
+ const named=/^(сколько осталось по|покажи прогноз по|покажи недельный ориентир по) бюджету ["«“]([^"«»“”]+)["»”](?: на (\d{4}-\d{2}-\d{2}))?$/iu.exec(plain);
+ if(named&&named[2]!.trim()&&named[2]!.length<=160&&(!named[3]||isExactPeriodLiteral(named[3],date))){
+  const instruction=foldSource(named[1]!);
+  const view=instruction==='сколько осталось по'?'actual':instruction==='покажи прогноз по'?'forecast':'weekly';
+  return {...frame,action:'budgets',parameters:{view,names:[named[2]!.trim()],...(named[3]?{date:named[3]}:{})}};
+ }
+ const current=state.history.find(task=>task.handle===state.active);
+ if(!state.pending&&!state.running&&!state.failure&&current?.kind==='budgets'&&current.request.names?.length===1&&
+   /^(?:а )?сколько могу тратить в неделю по этому бюджету$/u.test(q)){
+  return {...frame,action:'budgets',binding:{mode:'continue',conditions:'pin'},parameters:{view:'weekly'}};
+ }
+ if(/^(?:посмотри|возьми) последние (?:три|3) полных месяца и найди варианты экономии$/u.test(q)){
+  const expression=/последние (?:три|3) полных месяца/u.exec(q)![0];
+  return {...frame,action:'read',parameters:{metric:'expenses',grouping:'category',comparison:'none',
+   conditions:[{field:'period',op:'set',expression}],options:{purpose:'savings'}}};
+ }
  if(/^(?:как (?:мне )?(?:снизить|сократить) расходы|где (?:я могу|можно) (?:сократить расходы|сэкономить))$/u.test(q)){
   return {...frame,action:'read',parameters:{metric:'expenses',grouping:'category',comparison:'none',conditions:[],options:{purpose:'savings'}}};
  }

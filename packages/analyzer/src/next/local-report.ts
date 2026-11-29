@@ -1,11 +1,12 @@
 import {intentVersion} from './intent.ts';
-import type {SimpleIntent} from './intent.ts';
+import type {Intent,SimpleIntent} from './intent.ts';
 import type {State,Environment,ReadTask} from './tasks.ts';
 import {analyzerLexicon,resolveLexeme} from './lexicon.ts';
 import {queryMetrics} from '../registry.ts';
 import {foldSource} from './source-literals.ts';
 import {isExactPeriodLiteral,periodExpression} from './period.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
+import {weekend,workweek} from './weekdays.ts';
 
 type ReadIntent=Extract<SimpleIntent,{action:'read'}>;
 type Parameters=ReadIntent['parameters'];
@@ -20,6 +21,54 @@ const hasYear=(s:string)=>/\b\d{4}\b/u.test(s);
 const metricForms=analyzerLexicon.filter(entry=>entry.family==='metric')
  .flatMap(entry=>entry.forms.map(foldSource)).sort((a,b)=>b.length-a.length);
 const statistics={медиана:'median',среднее:'mean',минимум:'min',максимум:'max'} as const;
+const empty={metric:null,grouping:null,comparison:null,conditions:[],options:{}} satisfies Parameters;
+
+function report(reads:ReadIntent[]):Extract<Intent,{action:'report'}>{
+ return {version:intentVersion,action:'report',binding:newReport,presentation:{format:'auto',detail:'normal'},
+  parameters:{steps:reads.map((intent,i)=>({key:'part'+(i+1),intent,after:[],bindings:[]}))}};
+}
+const baseRead=(metric:Parameters['metric'],conditions:Parameters['conditions']=[],options:Parameters['options']={},grouping:Parameters['grouping']='none')=>
+ read({...empty,metric,conditions,options,grouping,comparison:'none'},newReport);
+
+function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Intent,{action:'report'}>|null{
+ const days=/^(?:сколько (?:ушло денег|(?:я )?потратил[а]?)|покажи расходы) (сегодня|вчера) и (сегодня|вчера)$/u.exec(phrase);
+ if(days&&days[1]!==days[2])return report(days.slice(1).map(day=>baseRead('expenses',[setPeriod(day)])));
+ const week=/^(?:разбей|покажи) расходы по (будням|выходным) и (будням|выходным)(?: (за .+))?$/u.exec(phrase);
+ if(week&&week[1]!==week[2]&&(!week[3]||isExactPeriodLiteral(week[3],date))){
+  const conditions=week[3]?[setPeriod(week[3])]:[];
+  return report([week[1],week[2]].map(day=>baseRead('expenses',conditions,{weekdays:day==='будням'?workweek:weekend})));
+ }
+ const gross=/^(?:покажи|посчитай) валовые расходы и возвраты(?: отдельно)?(?: (за .+))?$/u.exec(phrase);
+ if(gross&&(!gross[1]||isExactPeriodLiteral(gross[1],date))){
+  const conditions=gross[1]?[setPeriod(gross[1])]:[];
+  return report([baseRead('gross_expenses',conditions),baseRead('refunds',conditions)]);
+ }
+ const purchase=/^(?:какова |покажи )?(медианная|средняя) сумма (покупки|покупок)(?: (за .+))?$/u.exec(phrase);
+ if(purchase&&(!purchase[3]||isExactPeriodLiteral(purchase[3],date)))
+  return baseRead('gross_expenses',[{field:'kind',op:'set',expression:purchase[2]!},...(purchase[3]?[setPeriod(purchase[3])]:[])],
+   {statistic:purchase[1]==='медианная'?'median':'mean'});
+ const ends=/^(?:какая |покажи )?самая крупная и самая маленькая покупка(?: (за .+))?$/u.exec(phrase);
+ if(ends&&(!ends[1]||isExactPeriodLiteral(ends[1],date))){
+  const conditions:Parameters['conditions']=[{field:'kind',op:'set',expression:'покупка'},...(ends[1]?[setPeriod(ends[1])]:[])];
+  return report([baseRead('gross_expenses',conditions,{statistic:'max',topN:1},'operation'),
+   baseRead('gross_expenses',conditions,{statistic:'min',topN:1,direction:'asc'},'operation')]);
+ }
+ if(/^сколько расходов исключено из аналитики$/u.test(phrase))
+  return baseRead('expenses',[{field:'inclusion',op:'set',expression:'исключено из аналитики'}]);
+ if(/^сколько осталось от доходов после расходов$/u.test(phrase))return baseRead('difference');
+ if(/^сколько (?:я )?переводил[а]? себе между своими счетами$/u.test(phrase))return baseRead('own_transfers');
+ return null;
+}
+
+// Require a role and explicit quotes for named filters. The same scope
+// resolver checks uniqueness and user ownership for model-generated reads.
+function namedFilter(tail:string):{period:string;edit:Parameters['conditions'][number]}|null{
+ const match=/^(.*?)(?:^| )(по счету|по категории|от контрагента|у контрагента|по контрагенту) "([^"]+)"(?: (за .+))?$/u.exec(tail);
+ if(!match||match[1]&&match[4])return null;
+ const role=match[2]!;
+ const field=role==='по счету'?'accounts':role==='по категории'?'categories':'counterparties';
+ return {period:match[1]||match[4]||'',edit:{field,op:'set',expression:match[3]!}};
+}
 
 function explicitMetric(phrase:string){
  const command=/^(?:покажи|посчитай|выведи) (?:мои )?/u.exec(phrase);
@@ -55,7 +104,7 @@ function simpleActive(state:State):ReadTask|undefined{
 }
 /** Cheap, complete clauses only. Remain on the reviewed path for anything
  * with an unrecognized condition, ambiguous binding, or unsupported period. */
-export function localReportIntent(env:Environment,state:State):ReadIntent|null{
+export function localReportIntent(env:Environment,state:State):ReadIntent|Extract<Intent,{action:'report'}>|null{
  const phrase=foldSource(env.question).replace(/[?!.]+$/u,'').trimEnd()
   .replace(/^(?:скажи|подскажи),?\s+/u,'');
  const active=simpleActive(state);
@@ -63,7 +112,8 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|null{
  const oldGlobal=active?.node.global;
  const sameCalendarScope=oldGlobal&&oldGlobal.filter.from===env.global.filter.from&&
   oldGlobal.filter.through===env.global.filter.through&&(oldGlobal.touched.period??0)===(env.global.touched.period??0);
- const empty={metric:null,grouping:null,comparison:null,conditions:[],options:{}} satisfies Parameters;
+ const extra=additionalLocalReport(phrase,env.date);
+ if(extra)return extra;
  const hasTemporalPrefix=(s:string)=>/^(?:за |в |с |сегодня$|вчера$)/u.test(s);
  const validPeriod=(s:string,prior:typeof reference)=>{
   if(!isExactPeriodLiteral(s,env.date,prior))return false;
@@ -78,12 +128,15 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|null{
   const metric=named?.metric??(/^(?:доход|заработ)/u.test(request?.slice(1).find(Boolean)??'')?'income':'expenses');
   const tail=named?.tail??phrase.slice(request![0].length).trim();
   const suffix=groupingTail.exec(tail);
-  const period=(suffix?tail.slice(0,suffix.index):tail).trim();
+  const scope=(suffix?tail.slice(0,suffix.index):tail).trim();
+  const namedScope=namedFilter(scope);
+  const period=namedScope?.period??scope;
   if(period&&(!hasTemporalPrefix(period)||!validPeriod(period,{})))return null;
   const display=grouping(suffix?.[1]);
   if(named?.statistic&&suffix)return null;
   return read({...empty,...display,grouping:display.grouping??(metric==='attention'?'operation':'none'),metric,comparison:'none',
-   options:named?.statistic?{statistic:named.statistic}:display.options,conditions:period?[setPeriod(period)]:[]},newReport);
+   options:named?.statistic?{statistic:named.statistic}:display.options,
+   conditions:[...(period?[setPeriod(period)]:[]),...(namedScope?[namedScope.edit]:[])]},newReport);
  }
 
  const compare=/^(?:а )?(?:сравни|сопоставь)(?: (расходы|траты|доходы))? (.+?) и (.+)$/u.exec(phrase);
@@ -107,6 +160,11 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|null{
 
  if(!active)return null;
  const follow=phrase.replace(/^(?:(?:а|и|теперь|тогда) )+/u,'');
+ if(/^(?:покажи список операций|из каких операций получились эти расходы)$/u.test(follow)&&
+    (follow.startsWith('покажи')||active.node.query.metric==='expenses')){
+  const pinned=read({...empty,grouping:'operation'},{mode:'continue',conditions:'pin'});
+  return {...pinned,presentation:{format:'operations',detail:'normal'}};
+ }
  if(sameCalendarScope&&hasTemporalPrefix(follow)&&validPeriod(follow,reference))return read({...empty,conditions:[setPeriod(follow)]},continuation);
  const by=follow.replace(/^(?:разбей|покажи|раздели|разложи) /u,'');
  if(groupingOnly.test(by))return read({...empty,...grouping(by)},continuation);
