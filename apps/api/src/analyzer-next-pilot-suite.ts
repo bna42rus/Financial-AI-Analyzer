@@ -16,9 +16,15 @@ import {nextReviewVersion} from './analyzer-next-review.ts';
 import {reviewPilotCases,reviewPilotVersion,reviewPilotSignature,reviewPilotPreparationMatches,reviewPilotOutcomeMatches} from './analyzer-next-review-pilot.ts';
 import {connectedCases,connectedVersion,connectedSignature} from './analyzer-next-connected-pilot.ts';
 import {savingsPilotCases,savingsPilotVersion,savingsPilotSignature} from './analyzer-next-savings-pilot.ts';
+import {loansPilotCases,loansPilotVersion,loansPilotSignature} from './analyzer-next-loans-pilot.ts';
 export type SuiteCase={id:string;chain:string;question:string;ui?:AdditionalCase['ui']};
+const ordinarySuites={
+ connected:{version:connectedVersion,cases:connectedCases,caseSignature:connectedSignature},
+ savings:{version:savingsPilotVersion,cases:savingsPilotCases,caseSignature:savingsPilotSignature},
+ loans:{version:loansPilotVersion,cases:loansPilotCases,caseSignature:loansPilotSignature},
+};
 export function createPilotSuite(name:unknown,catalog:Catalog){
- if(name==='connected'||name==='savings')return {name,version:name==='connected'?connectedVersion:savingsPilotVersion,cases:(name==='connected'?connectedCases:savingsPilotCases) as readonly SuiteCase[],limitRub:'5',caseSignature:name==='connected'?connectedSignature:savingsPilotSignature,global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:(_c:SuiteCase,r:TurnResult)=>['completed','waiting','explanation'].includes(r.status)};
+ if(name==='connected'||name==='savings'||name==='loans')return {name,...ordinarySuites[name],limitRub:'5',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:(_c:SuiteCase,r:TurnResult)=>['completed','waiting','explanation'].includes(r.status)};
  if(name!==undefined&&name!=='basic'&&name!=='additional'&&name!=='review'&&name!=='acceptance')throw Error('PILOT_SUITE_INVALID');
  const acceptance=name==='acceptance',review=name==='review'||acceptance,additional=name==='additional'||review,cases:readonly SuiteCase[]=acceptance?[...additionalCases,...reviewPilotCases]:review?reviewPilotCases:additional?additionalCases:pilotCases;
  const version=acceptance?'analyzer-next-acceptance/1':review?reviewPilotVersion:additional?'analyzer-next-additional/1':'analyzer-next-pilot/1',limitRub=acceptance?'10':additional?'5':'10';

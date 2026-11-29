@@ -53,7 +53,21 @@ export function calculateScenario(rawInput:ScenarioInput,tools:{money:(v:string)
   r.title='План накопления на цель';metric('Цель',target);metric('Пополнение в конце месяца',addition);metric('Срок, месяцев',BigInt(months),'count');metric('Итог накоплений',balance);r.assumptions.push('Ставка — условие сценария, не гарантированная доходность. Налоги, комиссии и изменение цены цели не включены.');
  }else if(input.kind==='refinance'){
   const principal=amount(input.principalRubles);if(!principal)fail('CALCULATOR_INPUT_INVALID');const old=loan(principal,input.currentRatePercent,input.currentMonths),next=loan(principal,input.newRatePercent,input.newMonths),fees=amount(input.upfrontFeesRubles);
-  r.title='Сравнение рефинансирования';metric('Текущий платёж',BigInt(old.regularPaymentMinor));metric('Новый платёж',BigInt(next.regularPaymentMinor));metric('Снижение платежа',BigInt(old.regularPaymentMinor)-BigInt(next.regularPaymentMinor));metric('Экономия процентов за вычетом разовых расходов',BigInt(old.interestMinor)-BigInt(next.interestMinor)-fees);metric('Разовые расходы',fees);r.scenarios=[old,next];r.assumptions.push('Сравниваются полные оставшиеся сроки. Это не официальная ПСК; дополнительные страховки и комиссии следует включить в разовые расходы. Уменьшение платежа само по себе не означает экономию.');
+  const saving=BigInt(old.totalPaidMinor)-BigInt(next.totalPaidMinor)-fees;
+  r.title='Сравнение рефинансирования';metric('Текущий платёж',BigInt(old.regularPaymentMinor));metric('Новый платёж',BigInt(next.regularPaymentMinor));metric('Снижение платежа',BigInt(old.regularPaymentMinor)-BigInt(next.regularPaymentMinor));metric('Экономия процентов за вычетом разовых расходов',saving);metric('Разовые расходы',fees);r.scenarios=[old,next];r.assumptions.push('Сравниваются полные оставшиеся сроки. Это не официальная ПСК; дополнительные страховки и комиссии следует включить в разовые расходы. Уменьшение платежа само по себе не означает экономию.');
+  if(saving>=0n){
+   // Find the first month after which cumulative savings stay nonnegative.
+   // A temporary benefit can disappear again when the new term is longer.
+   let month=Math.max(old.rows.length,next.rows.length),cumulative=saving;
+   while(month){
+    const index=month-1;
+    cumulative-=BigInt(old.rows[index]?.paymentMinor??'0')-BigInt(next.rows[index]?.paymentMinor??'0');
+    if(cumulative<0n)break;
+    month--;
+   }
+   metric('Срок окупаемости, месяцев',BigInt(month),'count');
+   r.assumptions.push('Окупаемость — первый месяц, после которого накопленная экономия за вычетом разовых расходов остаётся неотрицательной до конца обоих графиков. Ноль означает окупаемость с начала расчёта.');
+  }else r.assumptions.push('Разовые расходы и платежи по новому графику не окупаются за весь срок сравнения.');
  }else if(input.kind==='affordability'){
   const reserve=amount(input.reserveRubles),flow=amount(input.monthlyIncomeRubles)-amount(input.monthlyExpensesRubles);let balance=amount(input.availableRubles)-amount(input.priceRubles);const sufficient=balance>=reserve;
   r.title='Влияние покупки на запас денег';metric('После покупки',balance);metric('Ежемесячный денежный поток',flow);metric('Требуемый резерв',reserve);for(let m=1;m<=input.months;m++){balance+=flow;r.rows.push({month:m,amountMinor:flow.toString(),closingMinor:balance.toString()});}metric('В конце сценария',balance);r.assumptions.push(sufficient&&r.rows.every(p=>BigInt(p.closingMinor)>=reserve)?'В заданном сценарии резерв сохраняется.':'В заданном сценарии резерв нарушается.');r.assumptions.push('Доходы и расходы заданы явно. Неизвестные обязательства и изменения не предсказываются.');

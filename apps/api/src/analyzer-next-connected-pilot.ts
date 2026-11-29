@@ -4,14 +4,15 @@ import {createHash} from 'node:crypto';
 import {executeNextTurn} from './analyzer-next-turn.ts';
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import type {CalculatorExample} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
+import type {LoanInput} from '../../../packages/analyzer/src/calculators.ts';
 import type {PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {nextReviewSchema} from './analyzer-next-review.ts';
 import type {AssistantModel,AssistantJournal} from './assistant-workflow.ts';
 
-type Case={id:string;chain:string;question:string;example?:CalculatorExample;information?:RegExp;missing?:string[];
- requiresModel?:boolean;comparison?:{valuesMinor:string[];deltasFromFirstMinor:string[];winnerIndexes:number[]}};
+type Case={id:string;chain:string;question:string;example?:CalculatorExample;loan?:CalculatorExample<LoanInput>;information?:RegExp;missing?:string[];
+ requiresModel?:boolean;comparisonKind?:'loan_comparison'|'deposit_comparison';comparison?:{valuesMinor:string[];deltasFromFirstMinor:string[];winnerIndexes:number[]}};
 const deposit=calculatorExamples.find(c=>c.id==='deposit')!,reserve=calculatorExamples.find(c=>c.id==='reserve')!;
 const changed=(base:CalculatorExample,id:string,question:string,input:Record<string,unknown>,numbers:Record<string,string>):Case=>({id,chain:base.id,question,example:{...base,id,question,input:{...base.input,...input} as CalculatorExample['input'],numbers}});
 export const connectedCases:readonly Case[]=[
@@ -43,7 +44,12 @@ export async function runConnectedTurn(c:Case,session:PrototypeSession,environme
  if(c.information)matches=result.status==='explanation'&&answer.mode==='ai'&&c.information.test(answer.text)&&calls.length===0&&JSON.stringify(before)===JSON.stringify(after);
  else if(c.missing)matches=result.status==='waiting'&&answer.mode==='clarification'&&c.missing.every(f=>result.preparation.status==='waiting'&&result.preparation.missing.includes(f))&&after.history.length===before.history.length;
  else if(c.example)matches=result.status==='completed'&&result.outcome.kind==='calculation'&&exampleMatches(c.example,result.outcome.result)&&JSON.stringify(answer.calculation)===JSON.stringify(result.outcome.result)&&after.history.length===before.history.length+1;
- else if(c.comparison&&result.status==='completed'&&result.outcome.kind==='deposit_comparison'){
+ else if(c.loan&&result.status==='completed'&&result.outcome.kind==='loan'){
+  const [loan]=result.outcome.results;
+  matches=result.outcome.results.length===1&&!!loan&&exampleMatches(c.loan,loan)&&
+   JSON.stringify(answer.calculation)===JSON.stringify(loan)&&after.history.length===before.history.length+1;
+ }
+ else if(c.comparison&&result.status==='completed'&&result.outcome.kind===(c.comparisonKind??'deposit_comparison')){
   const {valuesMinor,deltasFromFirstMinor,winnerIndexes,results}=result.outcome;
   matches=JSON.stringify({valuesMinor,deltasFromFirstMinor,winnerIndexes})===JSON.stringify(c.comparison)&&
    JSON.stringify(answer.report?.sections.map(section=>section.calculation))===JSON.stringify(results)&&after.history.length===before.history.length+1;

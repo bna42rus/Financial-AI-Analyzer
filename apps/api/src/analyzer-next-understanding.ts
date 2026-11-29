@@ -43,7 +43,11 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):C
  const savings='deposit savings_goal goal_term savings_schedule'.split(' ');
  const savingsContext=input.context.tasks.some(task=>task.kind==='calculation'&&savings.includes(task.calculator))||
   savings.includes(input.context.pending?.calculator??'');
- if(!savingsContext||stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(expandedCall))return expandedCall;
- return {...expandedCall,prompt:expandedCall.prompt+
-  '\nВ уточнении по вкладу или накоплениям сверяйся с сохранённой задачей. Передавай только условия, которые пользователь меняет, включая нулевую ставку или нулевой взнос. Для compare указывай только handles сохранённых deposit. net_return — проценты до налогов, value — итоговая сумма. Условия сопоставимости и разницу проверяет сервер.'};
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(expandedCall))return expandedCall;
+ const current=savingsContext?{...expandedCall,prompt:expandedCall.prompt+
+  '\nВ уточнении по вкладу или накоплениям сверяйся с сохранённой задачей. Передавай только условия, которые пользователь меняет, включая нулевую ставку или нулевой взнос. Для compare указывай только handles сохранённых deposit. net_return — проценты до налогов, value — итоговая сумма. Условия сопоставимости и разницу проверяет сервер.'}:expandedCall;
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(current))return current;
+ if(!/досроч|дополнительно внес/iu.test(input.question))return current;
+ return {...current,prompt:current.prompt+
+  '\nДля досрочного погашения кредита используй loan и prepayments: month — номер месяца, amountRubles — сумма дополнительно к обычному платежу. reduce_term сохраняет обычный платёж (для дифференцированного — основную часть) и сокращает срок, reduce_payment пересчитывает платежи на оставшийся срок. Не считай досрочный взнос частью обычного платежа. Не додумывай сумму, номер месяца или стратегию.'};
 }

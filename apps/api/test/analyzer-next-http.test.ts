@@ -14,6 +14,7 @@ import { prepareFinance, financeView, acceptAccount, importEpoch } from '../src/
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {nextReviewVersion} from '../src/analyzer-next-review.ts';
+import {loansPilotCases} from '../src/analyzer-next-loans-pilot.ts';
 import {restoreNextSession} from '../src/analyzer-next-checkpoint.ts';
 import {nextStoreVersion} from '../src/analyzer-next-store.ts';
 import {nextEmailSetting,nextAllSetting} from '../src/analyzer-next-config.ts';
@@ -612,6 +613,32 @@ test('exact change instructions prepare scoped proposals without a model or auto
  assert.equal(preview.json().requiresConfirmation,true);
  assert.equal((await pg.owner.query('SELECT status FROM finance.action WHERE id=$1',[actionId])).rows[0].status,'previewed');
  assert.equal(calls,0);
+});
+
+test('saved loan strategies compare locally with both schedules and no cost reservations',async()=>{
+ const b=await body();
+ const [initial,switchStrategy,compare]=loansPilotCases;
+ const replies=[];
+ for(const [i,c] of [initial!,switchStrategy!,compare!].entries()){
+  const response=await run({...b,id:i?randomUUID():b.id,text:c.question});
+  assert.equal(response.statusCode,200,response.body);
+  const payload=response.json();
+  assert.equal(payload.result.status,'completed',response.body);
+  assert.equal(payload.result.understandingCalls,0);
+  replies.push(payload);
+ }
+ assert.equal(replies[0].answer.calculation.months,5);
+ assert.equal(replies[1].answer.calculation.months,6);
+ assert.equal(replies[2].result.outcome.kind,'loan_comparison');
+ assert.deepEqual(replies[2].result.outcome.valuesMinor,['30000','34000']);
+ assert.deepEqual(replies[2].result.outcome.winnerIndexes,[0]);
+ const sections=replies[2].answer.report.sections;
+ assert.match(sections[0].label,/уменьшение срока/u);
+ assert.match(sections[1].label,/уменьшение платежа/u);
+ assert.equal(sections[0].calculation.rows.length,5);
+ assert.equal(sections[1].calculation.rows.length,6);
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
 });
 
 test('free-form deposit continuation and comparison are reviewed and use exact saved inputs',async()=>{

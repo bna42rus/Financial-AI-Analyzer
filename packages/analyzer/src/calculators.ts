@@ -19,6 +19,10 @@ export type LoanInput={kind:'loan';principalRubles:string;annualRatePercent:stri
 export type BasicCalculatorInput=LoanInput|{kind:'deposit';principalRubles:string;annualRatePercent:string;months:number;capitalization:boolean;monthlyAdditionRubles?:string}|{kind:'real_return';netReturnPercent:string;inflationPercent:string};
 export type CalculatorInput=BasicCalculatorInput|ScenarioInput;
 export type LoanRow={month:number;openingMinor:string;annualRateBps:number;interestMinor:string;principalMinor:string;paymentMinor:string;extraMinor:string;unusedExtraMinor:string;closingMinor:string};
+export function uniformPrepaymentStrategy(input:LoanInput){
+ const first=input.prepayments?.[0]?.strategy;
+ return first&&input.prepayments?.every(event=>event.strategy===first)?first:null;
+}
 export type DepositRow={month:number;openingMinor:string;interestMinor:string;additionMinor:string;closingMinor:string};
 export type BasicCalculatorResult={version:typeof calculatorVersion;kind:'loan';input:LoanInput;principalMinor:string;regularPaymentMinor:string;totalPaidMinor:string;interestMinor:string;months:number;interestSavedMinor:string;monthsSaved:number;unappliedPrepayments:number[];rows:LoanRow[];assumptions:string[]}
  |{version:typeof calculatorVersion;kind:'deposit';input:Extract<CalculatorInput,{kind:'deposit'}>;contributedMinor:string;interestMinor:string;endingMinor:string;rows:DepositRow[];assumptions:string[]}

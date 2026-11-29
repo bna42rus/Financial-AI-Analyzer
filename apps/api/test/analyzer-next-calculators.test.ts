@@ -16,11 +16,54 @@ import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test
 import {scope,catalog,id} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {connectedCases,connectedSignature,connectedRetestCases,connectedCompletionPlan,connectedDepositRepairPlan,connectedDepositRepairs,runConnectedTurn,verifyConnectedRetest} from '../src/analyzer-next-connected-pilot.ts';
 import {savingsPilotCases,savingsPilotPlan,savingsPilotSignature} from '../src/analyzer-next-savings-pilot.ts';
+import {loansPilotCases} from '../src/analyzer-next-loans-pilot.ts';
+import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
+test('the credit pilot checks nine turns, with only two calls per free-form calculation and no recharges on replay',async()=>{
+ const suite=createPilotSuite('loans',catalog);
+ assert.equal(suite.cases.length,9);
+ assert.equal(suite.limitRub,'5');
+ const journals=loansPilotCases.map(()=>journal());
+ for(const replay of [false,true]){
+  const sessions=new Map<string,PrototypeSession>();
+  let paid=0;
+  for(const [i,c] of loansPilotCases.entries()){
+   const session=sessions.get(c.chain)??new PrototypeSession(scope);
+   sessions.set(c.chain,session);
+   const expected=c.loan??c.example;
+   const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){
+    assert.equal(replay,false);
+    assert.equal(c.requiresModel,true);
+    assert.ok(expected);
+    if(c.loan&&call.phase==='understand')assert.match(call.prompt,/reduce_term сохраняет обычный платёж/u);
+    assert.doesNotMatch(JSON.stringify(call.input),/19080|unappliedPrepayments/u);
+    const edits=Object.entries(expected.input).filter(([field,value])=>field!=='kind'&&(!Array.isArray(value)||value.length>0))
+     .map(([field,value])=>({field,op:'set',value,quote:c.question}));
+    const value=call.phase==='understand'?{relevance:'financial',intent:{version:intentVersion,action:'calculate',
+     binding:{mode:'new'},parameters:{calculator:expected.input.kind,edits},presentation:{format:'auto',detail:'normal'}}}:
+     {version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};
+    assertClosedSchema(value,call.schema);
+    await before();paid++;
+    return {value,usage:fakeUsage};
+   }};
+   const env=environment(8800+i,c.question),checkpoint=session.snapshot(),h=journals[i]!;
+   const checked=await runConnectedTurn(c,session,env,()=>model,h.value,async()=>{},replay||!c.requiresModel?'replay_only':'allow');
+   assert.equal(checked.matches,true,c.id+': '+JSON.stringify(checked.result));
+   assert.equal(h.counts.reserves,c.requiresModel?2:0,c.id);
+   if(c.comparison){
+    for(const extra of [' И замени ставку на 8%.',' Без второго досрочного взноса.']){
+     assert.equal(localLoanIntent(c.question+extra,checkpoint),null);
+    }
+    assert.equal(localLoanIntent(c.question,{...checkpoint,active:checkpoint.history[0]!.handle}),null);
+   }
+  }
+  assert.equal(paid,replay?0:4);
+ }
+});
 test('the savings live suite checks exact amounts and sends only the free-form goal change to the model',async()=>{
  const suite=createPilotSuite('savings',catalog);
  assert.equal(suite.limitRub,'5');

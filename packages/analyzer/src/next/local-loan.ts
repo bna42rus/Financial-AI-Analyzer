@@ -1,9 +1,9 @@
-import {calculatorRublesMinor,parseCalculatorInput} from '../calculators.ts';
+import {calculatorRublesMinor,parseCalculatorInput,uniformPrepaymentStrategy} from '../calculators.ts';
 import type {LoanInput} from '../calculators.ts';
 import {localLoanTerms,localLoanRate,localLoanMonths} from '../local-plan.ts';
 import {intentVersion} from './intent.ts';
 import type {Binding,CalculationParameters,SimpleIntent} from './intent.ts';
-import type {State} from './tasks.ts';
+import type {LoanTask,State} from './tasks.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {chartTarget,paymentChoice} from './source-intent.ts';
 import {foldSource} from './source-literals.ts';
@@ -25,6 +25,15 @@ function sameTerms(a:LoanInput,b:LoanInput){
   input.prepayments??[],input.rateChanges??[],
  ]);
  return changedFields(a)===changedFields(b);
+}
+function previousPrepaymentPair(state:State,active:LoanTask){
+ const [earlier,later]=state.history.slice(-2);
+ if(earlier?.kind!=='loan'||later?.handle!==active.handle||earlier.results.length!==1||active.results.length!==1)return null;
+ const a=earlier.results[0]!.input,b=active.results[0]!.input;
+ const first=uniformPrepaymentStrategy(a),second=uniformPrepaymentStrategy(b);
+ if(!first||!second||first===second||a.payment!==b.payment)return null;
+ const withSameStrategy={...a,prepayments:a.prepayments!.map(event=>({...event,strategy:second}))};
+ return sameTerms(withSameStrategy,b)?[earlier.handle,active.handle]:null;
 }
 /** A complete literal or an unambiguous reply to this chat's active loan. */
 export function localLoanIntent(question:string,state:State):SimpleIntent|null{
@@ -64,8 +73,22 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
  const chart=chartTarget(quote,state);
  if(chart&&!chart.loan.unresolvedFields?.length)
   return calculation({mode:'reference',handle:chart.loan.handle,conditions:'pin'},chart.both?[{field:'payment',op:'clear'}]:[],'chart');
- if(active?.kind!=='loan'||active.unresolvedFields?.length)return null;
+ if(active?.kind!=='loan')return null;
+ const comparePrepayments=/^сравни (?:сокращение|уменьшение) срока и (?:снижение|уменьшение) платежа(?: по процентам)?$/u.test(phrase);
+ if(comparePrepayments){
+  const scenarios=previousPrepaymentPair(state,active);
+  if(scenarios)return {...frame,action:'compare',binding:newLoan,parameters:{scenarios,criterion:'interest',objective:'min'},
+   presentation:{format:'auto',detail:'normal'}};
+  return null;
+ }
+ if(active.unresolvedFields?.length)return null;
  if(payment)return calculation(keep,[{field:'payment',op:'set',value:payment.payment,quote:payment.quote}]);
+ const strategy=active.input.prepayments?.length?
+  /^(?:для всех досрочных взносов|с теми же досрочными взносами) (?:уменьши|сократи|снизь) (срок|платеж)$/u.exec(phrase):null;
+ if(strategy){
+  const value=active.input.prepayments!.map(event=>({...event,strategy:strategy[1]==='срок'?'reduce_term' as const:'reduce_payment' as const}));
+  return calculation(keep,[{field:'prepayments',op:'set',value,quote}]);
+ }
 
  const unchangedSchedule=!active.input.prepayments?.length&&!active.input.rateChanges?.length;
  if(unchangedSchedule){

@@ -4,7 +4,7 @@ import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
-import {calculatorText} from '../../../packages/analyzer/src/calculators.ts';
+import {calculatorText,uniformPrepaymentStrategy} from '../../../packages/analyzer/src/calculators.ts';
 import {nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 
 const unavailable=(text:string,code:string,clarify=false):Answer=>({registryVersion,mode:clarify?'clarification':'unavailable',text,notice:{kind:clarify?'clarification':'error',code}});
@@ -52,7 +52,13 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     (prepared.kind==='loan_comparison'?{interest:'проценты за весь срок',total_paid:'всего выплат',payment:'первый платёж'}[prepared.criterion]:'проценты')+'» — '+out.winnerIndexes.map(i=>'вариант '+(i+1)).join(', ')+'.')+
     ' Сравниваются только выбранные варианты; точные суммы приведены ниже.';
   if(out.results.length===1)return {registryVersion,mode:'ai',text,calculation:structuredClone(out.results[0]!)};
-  return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',facts:[],narrative:[],sections:out.results.map((calculation,i)=>({index:i+1,label:'Вариант '+(i+1)+' · '+(calculation.input.payment==='annuity'?'аннуитетный':'дифференцированный'),calculation:structuredClone(calculation)}))}};
+  const sections=out.results.map((calculation,i)=>{
+   const payment=calculation.input.payment==='annuity'?'аннуитетный':'дифференцированный';
+   const strategy=uniformPrepaymentStrategy(calculation.input);
+   const strategyLabel=strategy==='reduce_term'?' · уменьшение срока':strategy==='reduce_payment'?' · уменьшение платежа':'';
+   return {index:i+1,label:'Вариант '+(i+1)+' · '+payment+strategyLabel,calculation:structuredClone(calculation)};
+  });
+  return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',facts:[],narrative:[],sections}};
  }
  if(result.status==='waiting'&&result.preparation.status==='waiting')return unavailable('Для расчёта уточните: '+result.preparation.missing.map(f=>fields[f]??'условие расчёта').join(', ')+'.',result.preparation.code,true);
  if(result.status==='explanation'&&result.preparation.status==='explanation'){

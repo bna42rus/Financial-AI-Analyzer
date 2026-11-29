@@ -1,7 +1,8 @@
 /** Synthetic acceptance vectors. Never part of provider input. Amounts below
  * are independent integer-cent examples, not calls to the tested calculator. */
-import type {GeneralCalculatorInput,GeneralCalculatorResult} from '../../src/next/calculation.ts';
-export type CalculatorExample={id:string;question:string;input:GeneralCalculatorInput;numbers:Record<string,string>};
+import type {GeneralCalculatorInput} from '../../src/next/calculation.ts';
+import type {CalculatorInput,CalculatorResult} from '../../src/calculators.ts';
+export type CalculatorExample<Input extends CalculatorInput=GeneralCalculatorInput>={id:string;question:string;input:Input;numbers:Record<string,string|number>};
 export const calculatorExamples:readonly CalculatorExample[]=[
  {id:'deposit',question:'Вклад 1000 рублей под 12% годовых на 2 месяца с капитализацией и пополнением 100 рублей в конце каждого месяца.',input:{kind:'deposit',principalRubles:'1000',annualRatePercent:'12',months:2,capitalization:true,monthlyAdditionRubles:'100'},numbers:{contributedMinor:'120000',interestMinor:'2110',endingMinor:'122110'}},
  {id:'real-return',question:'Посчитай реальную доходность: чистая доходность 10%, инфляция 12% за тот же период.',input:{kind:'real_return',netReturnPercent:'10',inflationPercent:'12'},numbers:{realReturnPercent:'-1.79'}},
@@ -24,7 +25,7 @@ function canonical(value:unknown):string{
   return v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b))):v;
  });
 }
-export function exampleMatches(example:CalculatorExample,result:GeneralCalculatorResult){
+export function exampleMatches(example:CalculatorExample<CalculatorInput>,result:CalculatorResult){
  if(result.kind!==example.input.kind||canonical(result.input)!==canonical(example.input))return false;
  return Object.entries(example.numbers).every(([path,value])=>{let at:unknown=result;for(const key of path.split('.'))at=at&&typeof at==='object'?(at as Record<string,unknown>)[key]:undefined;return at===value;});
 }

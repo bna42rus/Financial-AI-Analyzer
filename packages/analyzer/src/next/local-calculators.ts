@@ -201,6 +201,11 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   const capitalization=depositCapitalization(phrase);
   if(capitalization!==null)return calculation('deposit',{capitalization},quote,{mode:'continue',conditions:'pin'});
  }
+ if(active.calculator==='refinance'){
+  const fees=/^(?:а если|теперь) (?:комиссия за рефинансирование|разовые расходы на рефинансирование) (.+)$/u.exec(phrase);
+  const amount=fees?money(fees[1]!):null;
+  if(amount!==null)return calculation('refinance',{upfrontFeesRubles:amount},quote,{mode:'continue',conditions:'pin'});
+ }
  if(!/^теперь /u.test(phrase))return null;
  const schema=calculators.find(c=>c.kind===active.calculator);
  const values=schema&&!schema.requiredPhrases?labelled(schema,phrase.slice(7)):null;
