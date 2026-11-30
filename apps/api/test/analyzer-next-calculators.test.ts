@@ -20,7 +20,8 @@ import {loansPilotCases,loansPilotPlan,loansPilotSignature} from '../src/analyze
 import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
-import {deliveryCases,runDeliveryTurn} from '../src/analyzer-next-delivery-pilot.ts';
+import {deliveryCases,deliveryPilotPlan,deliverySignature,runDeliveryTurn} from '../src/analyzer-next-delivery-pilot.ts';
+import {localReportIntent} from '../../../packages/analyzer/src/next/local-report.ts';
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
@@ -35,10 +36,18 @@ test('delivery suite verifies every synthetic result with zero paid calls and ca
   ].map(([field,value,quote])=>({field,op:'set',value,quote}))})},
   'delivery-off-topic':{relevance:'unrelated',intent:null},
  };
- const sessions=new Map<string,PrototypeSession>(),failures:string[]=[];
- for(const [index,c]of deliveryCases.entries()){
-  const e=environment(9400+index,c.question),h=journal(),session=sessions.get(c.chain)??new PrototypeSession(scope);
-  sessions.set(c.chain,session);
+ assert.equal(deliverySignature,'598167bdcdf79b772bb9926f0e70c3003cda0b0f05907ec958c6061fc8b749a6');
+ const ids=deliveryCases.map((_,index)=>id(9400+index));
+ const plan=deliveryPilotPlan(ids,true);
+ assert.deepEqual(deliveryPilotPlan(ids,true),plan);
+ assert.ok(plan.every(entry=>entry.dispatch==='replay_only'));
+ assert.deepEqual(plan.filter(entry=>entry.requestId!==ids[entry.index]).map(entry=>entry.scenario.id),
+  ['delivery-reviewed-report','delivery-reviewed-card']);
+ assert.deepEqual(deliveryPilotPlan(ids,false).filter(entry=>entry.dispatch==='allow').map(entry=>entry.scenario.id),['delivery-off-topic']);
+ const dialogs=new Map<string,PrototypeSession>(),failures:string[]=[];
+ for(const {scenario:c,index,requestId} of plan){
+  const e={...environment(9400+index,c.question),requestId},h=journal(),session=dialogs.get(c.chain)??new PrototypeSession(scope);
+  dialogs.set(c.chain,session);
   const previous=session.snapshot(),model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){
    assert.ok(c.requiresModel,c.id);await before();
    const value=call.phase==='understand'?frames[c.id]:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};
@@ -53,7 +62,38 @@ test('delivery suite verifies every synthetic result with zero paid calls and ca
   assert.deepEqual(replay.answer,measured.answer,c.id);
   assert.equal(h.counts.reserves,c.requiresModel?2:0,c.id);
  }
+ // Simple wording runs locally. The original, reviewed paths remain available
+ // when a message contains a construction the local grammar does not cover.
+ for(const [index,id] of ['delivery-reviewed-report','delivery-reviewed-card'].entries()){
+  const baseline=deliveryCases.find(c=>c.id===id)!;
+  const c={...baseline,question:'Пожалуйста, помоги разобраться. '+baseline.question,requiresModel:true};
+  const e=environment(9500+index,c.question),h=journal();
+  const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){
+   await before();
+   const value=call.phase==='understand'?frames[id]:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};
+   assertClosedSchema(value,call.schema);
+   return {value,usage:fakeUsage};
+  }};
+  assert.equal((await runDeliveryTurn(c,new PrototypeSession(scope),e,()=>model,h.value,async()=>{},'allow')).matches,true,c.id);
+  assert.equal(h.counts.reserves,2);
+ }
  assert.deepEqual(failures,[]);
+});
+test('local report and credit card grammars keep amounts, separate periods and unrecognized conditions',async()=>{
+ const state=new PrototypeSession(scope).snapshot();
+ const expenses=environment(9600,'Покажи расходы до возвратов за сентябрь 2025 и отдельно возвраты за октябрь 2025.');
+ const report=localReportIntent(expenses,state);
+ if(report?.action!=='report')assert.fail();
+ assert.deepEqual(report.parameters.steps.map(step=>step.intent.action==='read'&&[step.intent.parameters.metric,step.intent.parameters.conditions[0]]),
+  [['gross_expenses',{field:'period',op:'set',expression:'за сентябрь 2025'}],['refunds',{field:'period',op:'set',expression:'за октябрь 2025'}]]);
+ assert.equal(localReportIntent({...expenses,question:expenses.question.replace('сентябрь 2025','сентябрь 2025 без такси')},state),null);
+ const q='По выписке по условиям льготного периода кредитной карты нужно внести 12 345,67 рубля. Банк уже учёл 1 000,12 рубля. Окончание льготного периода — 2026-12-31. Покажи остаток и срок на дату 2026-12-30.';
+ const card=localCalculatorIntent(q,state);
+ if(card?.action!=='calculate'||card.parameters.calculator!=='card_grace')assert.fail();
+ assert.deepEqual(card.parameters.edits.map(edit=>edit.op==='set'?edit.value:null),['12345.67','1000.12','2026-12-31','2026-12-30']);
+ for(const message of [q+' И рассчитай проценты после окончания.',q.replace('Банк уже учёл','Банк ещё не учёл'),q.replace('2026-12-31','2026-11-31')]){
+  assert.equal(localCalculatorIntent(message,state),null);
+ }
 });
 test('all nine credit pilot turns pass with zero dispatch and the original paid receipts remain addressable',async()=>{
  const suite=createPilotSuite('loans',catalog);

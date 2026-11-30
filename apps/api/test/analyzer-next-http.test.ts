@@ -659,6 +659,21 @@ test('matching bank and clock filters reach operation reads, and a compound foll
  assert.equal(calls,0);
 });
 
+test('explicit report and card questions finish through HTTP without model reservations',async()=>{
+ const b=await body();
+ const report=await run({...b,text:'Мне нужно увидеть полный расход за сентябрь 2026 и отдельно сумму возвратов за сентябрь 2026, двумя разными итогами.'});
+ assert.equal(report.statusCode,200,report.body);
+ assert.equal(report.json().result.understandingCalls,0);
+ assert.deepEqual(report.json().answer.report.sections.map((s:any)=>s.answer.analysis.value),['24690','0']);
+ const card=await run({...b,id:randomUUID(),text:'По выписке для льготного периода моей кредитной карты надо погасить 30000 рублей. Банк уже зачёл 10000 рублей. Последний день — 2026-10-31. Посчитай остаток и дни по состоянию на 2026-10-26.'});
+ assert.equal(card.statusCode,200,card.body);
+ assert.equal(card.json().result.understandingCalls,0);
+ assert.deepEqual(card.json().answer.calculation.metrics.map((metric:any)=>metric.value),['2000000','5']);
+ assert.equal(calls,0);
+ const reserved=await pg.owner.query("SELECT count(*) FROM commerce.ai_cost_reservation WHERE user_id='first'");
+ assert.equal(Number(reserved.rows[0].count),0);
+});
+
 test('explicit credit terms and ordinary loan follow-ups use the existing calculator without a provider',async()=>{
  const b=await body();
  const ask=async(text:string,id=randomUUID())=>{

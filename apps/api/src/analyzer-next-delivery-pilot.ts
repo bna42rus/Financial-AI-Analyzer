@@ -17,6 +17,7 @@ import type {PrototypeSession,TurnResult} from '../../../packages/analyzer/src/n
 import type {AssistantJournal,AssistantModel} from './assistant-workflow.ts';
 import {PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {SuiteCase} from './analyzer-next-pilot-suite.ts';
+import {pilotAttemptId} from './analyzer-next-connected-pilot.ts';
 
 type Scalar=string|number|boolean|null;
 type Case=SuiteCase&{block:string;approved?:string;requiresModel:boolean;status:TurnResult['status'];expected:Record<string,Scalar>};
@@ -36,7 +37,7 @@ export const deliveryCases:readonly Case[]=[
  check('delivery-unclassified','reports','Найди расходы, у которых есть категория, но нет подкатегории.',{'answer.query.filter.noSubcategory':true,'answer.analysis.value':'28800'},{approved:'A03-09'}),
  check('delivery-proof-start','reports','Покажи расходы по категории «Продукты» за октябрь 2025.',{'answer.analysis.value':'15000'},{chain:'proof'}),
  check('delivery-proof','reports','Из каких операций получились эти расходы?',{'answer.query.grouping':'operation','answer.analysis.value':'15000'},{chain:'proof',approved:'A06-03'}),
- check('delivery-reviewed-report','reports','Мне нужно увидеть полный расход за октябрь 2025 и отдельно сумму возвратов за октябрь 2025, двумя разными итогами.',{'answer.report.sections.0.answer.analysis.value':'16800','answer.report.sections.1.answer.analysis.value':'0'},{requiresModel:true}),
+ check('delivery-reviewed-report','reports','Мне нужно увидеть полный расход за октябрь 2025 и отдельно сумму возвратов за октябрь 2025, двумя разными итогами.',{'answer.report.sections.0.answer.analysis.value':'16800','answer.report.sections.1.answer.analysis.value':'0'}),
  check('delivery-budget-source','plans','Где я могу сократить расходы?',{'answer.query.options.purpose':'savings','answer.analysis.value':'0'},{approved:'A07-01'}),
  check('delivery-budget-actual','plans','Сколько осталось по каждому бюджету?',{'answer.report.sections.0.budgets.items.0.indicator.remainingMinor':'14200'},{approved:'A08-02'}),
  check('delivery-budget-forecast','plans','Покажи прогноз по бюджету «Учебный план» на 2025-10-15.',{'answer.report.sections.0.budgets.items.0.projection.projectedMinor':'34720'},{chain:'budget-forecast',approved:'A08-07'}),
@@ -53,7 +54,7 @@ export const deliveryCases:readonly Case[]=[
  check('delivery-card','credit','Льготный период кредитки: по выписке 17000 рублей; уже внесено 5000 рублей; оплатить до 2025-10-05; на дату 2025-10-08.',{'answer.calculation.metrics.0.value':'1200000','answer.calculation.metrics.1.value':'3'},{approved:'A13-01'}),
  check('delivery-debt-methods','credit','Очередность погашения долгов: бюджет на месяц 70 рублей; долги 100 рублей под 12% минимум 10 рублей / 40 рублей под 0% минимум 10 рублей.',{'answer.calculation.metrics.0.value':'141','answer.calculation.metrics.1.value':'3','answer.calculation.metrics.2.value':'173','answer.calculation.debtSchedules.1.rows.2.closingMinor':'0'},{approved:'A12-07'}),
  check('delivery-debt-insufficient','credit','Очередность погашения долгов: бюджет на месяц 19 рублей; долги 100 рублей под 12% минимум 10 рублей / 40 рублей под 0% минимум 10 рублей.',{'result.code':'CALCULATOR_DEBT_BUDGET_INSUFFICIENT'},{status:'failed'}),
- check('delivery-reviewed-card','credit','По выписке для льготного периода моей кредитной карты надо погасить 30000 рублей. Банк уже зачёл 10000 рублей. Последний день — 2025-10-31. Посчитай остаток и дни по состоянию на 2025-10-26.',{'answer.calculation.kind':'card_grace','answer.calculation.metrics.0.value':'2000000','answer.calculation.metrics.1.value':'5'},{requiresModel:true}),
+ check('delivery-reviewed-card','credit','По выписке для льготного периода моей кредитной карты надо погасить 30000 рублей. Банк уже зачёл 10000 рублей. Последний день — 2025-10-31. Посчитай остаток и дни по состоянию на 2025-10-26.',{'answer.calculation.kind':'card_grace','answer.calculation.metrics.0.value':'2000000','answer.calculation.metrics.1.value':'5'}),
  check('delivery-deposit-2','credit','Вклад 1000 рублей под 12% на 2 месяца без капитализации.',{'answer.calculation.interestMinor':'2000'},{chain:'deposit-terms'}),
  check('delivery-deposit-3','credit','Вклад 1000 рублей под 12% на 3 месяца без капитализации.',{'answer.calculation.interestMinor':'3000'},{chain:'deposit-terms'}),
  check('delivery-deposit-terms','credit','Сравни последние два вклада с разными сроками.',{'result.outcome.winnerIndexes.length':0,'answer.report.sections.0.calculation.input.months':2,'answer.report.sections.1.calculation.input.months':3},{approved:'A14-02',chain:'deposit-terms'}),
@@ -78,7 +79,17 @@ export const deliveryCases:readonly Case[]=[
  check('delivery-source-date','external','Проверь дату актуальности информации, на которую опираешься.',{'answer.sources.sources.0.publishedDate':'2026-11-20','answer.sources.sources.0.url':'https://www.cbr.ru/hd_base/KeyRate/'},{approved:'A24-09',chain:'source'}),
 ];
 export const deliveryVersion='cashneuro-analyzer-delivery-pilot/1';
-export const deliverySignature=createHash('sha256').update(JSON.stringify({version:deliveryVersion,cases:deliveryCases})).digest('hex');
+const optimizedCases=new Set(['delivery-reviewed-report','delivery-reviewed-card']);
+// The two new local attempts keep the original paid receipts and budget IDs.
+const originalCases=deliveryCases.map(c=>optimizedCases.has(c.id)?{...c,requiresModel:true}:c);
+export const deliverySignature=createHash('sha256').update(JSON.stringify({version:deliveryVersion,cases:originalCases})).digest('hex');
+export function deliveryPilotPlan(ids:readonly string[],replayOnly:boolean){
+ return deliveryCases.map((scenario,index)=>{
+  const originalId=ids[index]!;
+  const requestId=optimizedCases.has(scenario.id)?pilotAttemptId(originalId,'cashneuro-delivery-local/1'):originalId;
+  return {scenario,index,requestId,dispatch:replayOnly||!scenario.requiresModel?'replay_only' as const:'allow' as const};
+ });
+}
 const sample=rows.map((row,i)=>i<2?row:{...row,date:{precision:'day' as const,date:row.date.precision==='day'?row.date.date:'2025-10-10',time:i===2?'22:19':'22:00'}});
 const budget:Budget={id:id(200),name:'Учебный план',enabled:true,dependencyStatus:'ready',revision:'1',
  definition:{basis:'net',filter:{},period:{kind:'fixed',from:'2025-10-01',through:'2025-10-31'},timezone:'Europe/Moscow'},

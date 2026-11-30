@@ -60,6 +60,17 @@ function quotedRead(phrase:string,env:Environment){
  return null;
 }
 
+function expensesAndRefunds(phrase:string,date:string){
+ const metric=/^(?:(?:мне (?:нужно|надо) увидеть|хочу увидеть|покажи|посчитай) )?(валовые расходы|расходы до возвратов|полный расход|расходы) (за .+?),? и (?:отдельно |еще )?(?:сумму )?возврат(?:ы|ов) (за .+?)(?:,? (?:отдельно|двумя (?:разными )?итогами))?$/u.exec(phrase);
+ if(!metric)return null;
+ const [,name,first,second]=metric;
+ if(!isExactPeriodLiteral(first!,date)||!isExactPeriodLiteral(second!,date))return null;
+ return report([
+  baseRead(name==='валовые расходы'||name==='расходы до возвратов'?'gross_expenses':'expenses',[setPeriod(first!)]),
+  baseRead('refunds',[setPeriod(second!)]),
+ ]);
+}
+
 function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Intent,{action:'report'}>|null{
  const days=/^(?:сколько (?:ушло денег|(?:я )?потратил[а]?)|покажи расходы) (сегодня|вчера) и (сегодня|вчера)$/u.exec(phrase);
  if(days&&days[1]!==days[2])return report(days.slice(1).map(day=>baseRead('expenses',[setPeriod(day)])));
@@ -73,6 +84,8 @@ function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Int
   const conditions=gross[1]?[setPeriod(gross[1])]:[];
   return report([baseRead('gross_expenses',conditions),baseRead('refunds',conditions)]);
  }
+ const spending=expensesAndRefunds(phrase,date);
+ if(spending)return spending;
  const purchase=/^(?:какова |покажи )?(медианная|средняя) сумма (покупки|покупок)(?: (за .+))?$/u.exec(phrase);
  if(purchase&&(!purchase[3]||isExactPeriodLiteral(purchase[3],date)))
   return baseRead('gross_expenses',[{field:'kind',op:'set',expression:purchase[2]!},...(purchase[3]?[setPeriod(purchase[3])]:[])],

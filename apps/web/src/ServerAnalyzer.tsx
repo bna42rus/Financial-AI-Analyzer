@@ -15,13 +15,14 @@ import {merchantRuleDraft} from '../../../packages/analyzer/src/merchant-rule';
 import {RuleEditor} from './SettingsRules';
 import type {Rule} from '../../../packages/finance-core/src/rules';
 import type {AnalyzerFilterQueue} from './analyzer-filter-queue';
+import {applyAnalyzerTaskReply} from './analyzer-task-reply';
 import type {PendingTask} from '../../../packages/analyzer/src/types';
 import type {ReactNode} from 'react';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {OperationDialog,OperationField} from './OperationDialog';
 import {ArrowUp,Info,List,LoaderCircle,MoreHorizontal,Plus,Search,Sparkles,Square} from 'lucide-react';
 import type {ActionTool} from '../../../packages/analyzer/src/actions';
-import type {AnalyzerState,Chat,Message} from '../../../packages/analyzer/src/types';
+import type {AnalyzerState,Answer,Chat,Message,Quota} from '../../../packages/analyzer/src/types';
 import type {OperationsFilter} from '../../../packages/finance-core/src/operations';
 import {metricNames} from '../../../packages/finance-core/src/overview';
 import {sanitizeText} from '../../../packages/privacy/src/text';
@@ -63,7 +64,40 @@ export function ServerAnalyzer({visible=true,demo=false,device,state,filter,filt
 
  async function select(id:string){if(locked)return;activeRef.current=id;const saved=chatCache.current.get(id),cached=saved&&saved.chatEpoch===book?.chats.find(c=>c.id===id)?.chatEpoch?saved:undefined;if(cached){setActive(id);setBook(b=>b?{...b,chats:b.chats.map(c=>c.id===id?{...c,messages:cached.messages}:c)}:b);setHistoryOpen(false);}else setBusy(true);setError('');try{await load(id);setHistoryOpen(false);}catch(e){report(e);}finally{if(mounted.current)setBusy(false);}}
  async function add(){if(locked)return;setBusy(true);setCreatingChat(true);setError('');const id=crypto.randomUUID();try{await api('/finance/analyzer-chat',{id,create:true});activeRef.current=id;await load(id);setHistoryOpen(false);}catch(e){report(e);}finally{if(mounted.current){setBusy(false);setCreatingChat(false);}}}
- async function execute(body:Pending){setSubmittedQuestion(body);setBusy(true);setError('');setRetry(false);const n=++execution.current;try{await api('chatEpoch'in body?'/finance/analyzer-task':'/finance/analyzer-query',body);if(!mounted.current||n!==execution.current)return;setDrafts(d=>{const draft=d[body.chatId]??'';return {...d,[body.chatId]:sanitizeText(draft).slice(0,2000)===body.text?'':draft};});activeRef.current=body.chatId;await load(body.chatId);pending.current=null;composer.current?.focus({preventScroll:true});}catch(e){if(!mounted.current||n!==execution.current)return;if(e instanceof ApiError&&e.code==='AI_REQUEST_CHANGED'&&'chatEpoch'in body){await api('/finance/analyzer-task-cancel',{id:body.id,chatId:body.chatId,chatEpoch:body.chatEpoch});pending.current=null;setRetry(false);}else if(e instanceof ApiError&&['NETWORK_ERROR','AI_REQUEST_IN_PROGRESS','AI_DELIVERY_UNKNOWN','AI_COST_RECONCILIATION_REQUIRED'].includes(e.code))setRetry(true);else pending.current=null;if(e instanceof ApiError&&e.code.startsWith('AI_')){try{await load(body.chatId);}catch{}}report(e);}finally{if(mounted.current&&n===execution.current)setBusy(false);}}
+ async function execute(body:Pending){
+  setSubmittedQuestion(body);setBusy(true);setError('');setRetry(false);
+  const n=++execution.current;
+  try{
+   const reply=await api<{id:string;answer:Answer;quota:Quota}>('chatEpoch'in body?'/finance/analyzer-task':'/finance/analyzer-query',body);
+   if(!mounted.current||n!==execution.current)return;
+   setDrafts(d=>{const draft=d[body.chatId]??'';return {...d,[body.chatId]:sanitizeText(draft).slice(0,2000)===body.text?'':draft};});
+   activeRef.current=body.chatId;
+   const ready='chatEpoch'in body&&book?applyAnalyzerTaskReply(book,body,reply):null;
+   if(ready&&'chatEpoch'in body){
+    pending.current=null;
+    setBook(current=>current===book?ready:current?applyAnalyzerTaskReply(current,body,reply)??current:current);
+    setActive(body.chatId);
+    void load(body.chatId).catch(error=>{if(n===execution.current&&activeRef.current===body.chatId)report(error);});
+   }else{
+    await load(body.chatId);
+    if(n===execution.current)pending.current=null;
+   }
+   composer.current?.focus({preventScroll:true});
+  }catch(e){
+   if(!mounted.current||n!==execution.current)return;
+   if(e instanceof ApiError&&e.code==='AI_REQUEST_CHANGED'&&'chatEpoch'in body){await api('/finance/analyzer-task-cancel',{id:body.id,chatId:body.chatId,chatEpoch:body.chatEpoch});pending.current=null;setRetry(false);}
+   else if(e instanceof ApiError&&['NETWORK_ERROR','AI_REQUEST_IN_PROGRESS','AI_DELIVERY_UNKNOWN','AI_COST_RECONCILIATION_REQUIRED'].includes(e.code))setRetry(true);
+   else {
+    pending.current=null;
+    if(e instanceof ApiError&&e.code==='AI_CONTEXT_CHANGED'&&'chatEpoch'in body){
+     filterQueue.invalidateRevision();
+     setDrafts(d=>({...d,[body.chatId]:d[body.chatId]||body.text}));
+    }
+   }
+   if(e instanceof ApiError&&e.code.startsWith('AI_')){try{await load(body.chatId);}catch{}}
+   report(e);
+  }finally{if(mounted.current&&n===execution.current)setBusy(false);}
+ }
  async function send(question=drafts[draftKey]??''){
   if(locked)return;if(pending.current){await execute(pending.current);return;}if(!question.trim())return;const text=sanitizeText(question).slice(0,2000);if(!text)return;
   const localAction=device&&interfaceAction(text);if(localAction){setDeviceAction(localAction);return;}

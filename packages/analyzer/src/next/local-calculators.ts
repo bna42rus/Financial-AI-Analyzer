@@ -237,6 +237,18 @@ function naturalRefinance(clauses:string[],quote:string):SimpleIntent|null{
     newMonths===null||newRatePercent===null||upfrontFeesRubles===null)return null;
  return calculation('refinance',{principalRubles,currentMonths,currentRatePercent,newMonths,newRatePercent,upfrontFeesRubles},quote);
 }
+function naturalCardGrace(clauses:string[],quote:string):SimpleIntent|null{
+ if(clauses.length!==4)return null;
+ const [balance,credited,deadline,request]=clauses;
+ const statement=/^по выписке (?:для|по условиям) льготного периода (?:моей )?кредитной карты (?:надо|нужно) (?:погасить|внести) (.+)$/u.exec(balance!);
+ const paid=/^банк уже (?:зачел|учел) (.+)$/u.exec(credited!);
+ const until=/^(?:последний день|окончание льготного периода) (?:[—–-] )?(\d{4}-\d{2}-\d{2})$/u.exec(deadline!);
+ const asOf=/^(?:посчитай|рассчитай|покажи) (?:остаток и (?:дни|срок)|сколько (?:осталось внести|еще нужно внести) и сколько дней осталось) (?:по состоянию на|на дату) (\d{4}-\d{2}-\d{2})$/u.exec(request!);
+ if(!statement||!paid||!until||!asOf)return null;
+ const statementRubles=money(statement[1]!),alreadyPaidRubles=money(paid[1]!),graceThrough=day(until[1]!),date=day(asOf[1]!);
+ if(statementRubles===null||alreadyPaidRubles===null||!graceThrough||!date)return null;
+ return calculation('card_grace',{statementRubles,alreadyPaidRubles,graceThrough,asOf:date},quote);
+}
 function depositCapitalization(phrase:string):boolean|null{
  const change=phrase
   .replace(/^(?:(?:оставь|возьми) (?:тот же|прежний) (?:вклад|депозит)[.!;]\s+|оставь (?:тот же|прежний) (?:вклад|депозит), (?:но )?)/u,'')
@@ -293,7 +305,7 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
  const deposit=naturalDeposit(phrase,quote);
  if(deposit)return deposit;
  const clauses=phrase.replace(/(?<=\d )(тыс|млн)\.(?= (?:руб|₽))/gu,'$1').split(/[.!?;]\s+/u);
- const loan=naturalRefinance(clauses,quote)??naturalPrepayment(clauses,quote);
+ const loan=naturalCardGrace(clauses,quote)??naturalRefinance(clauses,quote)??naturalPrepayment(clauses,quote);
  if(loan)return loan;
  if(state.pending||state.running||state.failure)return null;
  const comparison=depositComparison(phrase,state);

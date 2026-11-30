@@ -6,7 +6,12 @@ repo=$(realpath "${1:?checkout required}")
 sha=${2:?commit required}
 mode=${3:---live}
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-[[ $# -le 3 && ( "$mode" = --live || "$mode" = --replay-only ) ]]
+[[ $# -le 4 && ( "$mode" = --live || "$mode" = --replay-only ) ]]
+resume=()
+if (($# == 4)); then
+  [[ "$4" =~ ^[a-f0-9]{40}$ ]]
+  resume=(--resume "$4")
+fi
 test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
 work=$(mktemp -d /tmp/cashneuro-delivery-XXXXXXXX)
 echo "Журнал и отчёт в $work"
@@ -23,7 +28,7 @@ else
   bash "$work/scripts/prepare-staging-release.sh" "$repo" "$sha" --preserve-active-ai --analyzer-next-all
 fi
 set +e
-sudo /usr/bin/python3 -B "$work/scripts/run-analyzer-next-pilot.py" --source "$repo" --sha "$sha" --suite delivery "$mode" | tee "$work/staging.log"
+sudo /usr/bin/python3 -B "$work/scripts/run-analyzer-next-pilot.py" --source "$repo" --sha "$sha" --suite delivery "$mode" "${resume[@]}" | tee "$work/staging.log"
 statuses=("${PIPESTATUS[@]}")
 set -e
 node --experimental-transform-types "$work/scripts/analyzer-delivery-summary.mjs" "$work/staging.log" "$work/local-scopes.json" "$work/report.json"

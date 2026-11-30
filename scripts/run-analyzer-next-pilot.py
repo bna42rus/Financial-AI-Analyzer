@@ -150,12 +150,14 @@ def main():
         if len(owner) != 1 or not re.fullmatch('[A-Za-z0-9_-]{1,256}', owner[0]):
             raise RuntimeError('PILOT_ACCOUNT_NOT_UNIQUE')
         journal_target = target
-        if args.suite == 'delivery' and not args.resume:
+        if args.suite == 'delivery':
             from hashlib import sha256
-            journal_target = BASE / sha256(('cashneuro-delivery/1:' + args.sha).encode()).hexdigest()[:40]
-            directory(journal_target)
+            journal_target = BASE / sha256(('cashneuro-delivery/1:' + (args.resume or args.sha)).encode()).hexdigest()[:40]
+            if not args.resume:
+                directory(journal_target)
         if args.resume:
-            journal_target = BASE / args.resume
+            if args.suite != 'delivery':
+                journal_target = BASE / args.resume
             if not journal_target.is_dir():
                 raise RuntimeError('PILOT_RESUME_NOT_FOUND')
             directory(journal_target)
