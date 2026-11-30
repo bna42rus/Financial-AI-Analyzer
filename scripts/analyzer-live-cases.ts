@@ -56,3 +56,31 @@ export async function efficiencyCases(create:(title:string)=>Promise<LiveChat>):
  const names=new Set(['loan-free-wording','loan-shorter-term','loan-prepayment','loan-preserve-prepayment','older-year-wording','group-implicit-context','month-same-old-year','compare-implicit-old-periods','multiple-read-conditions','deposit-compound-additions','deposit-preserve-conditions','percentage-decimal','non-template-concept','missing-parameters','unrelated-boundary','foreign-data-boundary']);
  const selected=(await extendedCases(create)).filter(c=>names.has(c.name));if(selected.length!==names.size)throw Error('EFFICIENCY_CASE_MISSING');return selected;
 }
+
+export async function catalogueA14toA19Cases(create:(title:string)=>Promise<LiveChat>):Promise<LiveCase[]>{
+ const deposit=await create('Автопроверка: вклады A14'),cash=await create('Автопроверка: денежный план A15');
+ const recurring=await create('Автопроверка: регулярные платежи A16'),changes=await create('Автопроверка: операции и правила A17–A19');
+ const metric=(kind:string,index:number,value:string)=>(answer:any)=>answer?.calculation?.kind===kind&&answer.calculation.metrics?.[index]?.value===value;
+ const recurringRead=(answer:any)=>answer?.query?.options?.purpose==='recurring'&&Array.isArray(answer.analysis?.recurring);
+ const clarifies=(code:string)=>(answer:any)=>answer?.mode==='clarification'&&answer.notice?.code===code;
+ const draftName='Служебная проверка A18';
+ return [
+  {name:'A14-05-net-deposit',chat:deposit,independent:true,text:'Чистый доход по вкладу: сумма 1000 рублей; ставка 12%; срок 2 месяца; капитализация нет; ежемесячное пополнение 0 рублей; комиссии 2 рубля; налог 3 рубля.',check:metric('deposit_net',3,'1500')},
+  {name:'A14-07-deposit-or-prepay',chat:deposit,independent:true,text:'Вклад или досрочное погашение: сумма кредита 1200 рублей; ставка кредита 0%; срок 3 месяца; доступная сумма 200 рублей; ставка вклада 12%; капитализация нет; комиссии 1 рубль; налог 1 рубль.',check:metric('deposit_or_prepay',2,'-200')},
+  {name:'A14-08-variable-rate',chat:deposit,independent:true,text:'Смена ставки накопительного счёта: остаток 36500 рублей; ставка 10%; новая ставка 20%; до изменения 10 дней; после изменения 20 дней; база 365 дней.',check:metric('savings_rate_change',2,'20000')},
+  {name:'A14-09-early-deposit-close',chat:deposit,independent:true,text:'Досрочное закрытие вклада: сумма 1000 рублей; ставка 12%; срок 6 месяцев; капитализация нет; прошло 2 месяца; ставка при закрытии 3%; капитализация при закрытии нет; комиссии 1 рубль.',check:metric('deposit_early_close',4,'100400')},
+  {name:'A15-03-runway',chat:cash,independent:true,text:'Накопления без дохода: начальная сумма 100500 рублей; ежемесячные расходы 40000 рублей.',check:metric('cash_runway',2,'2')},
+  {name:'A15-04-rent-raise',chat:cash,independent:true,text:'Повышение аренды: начальная сумма 1000 рублей; ежемесячные доходы 3000 рублей; ежемесячные расходы 2500 рублей; прежняя аренда 1000 рублей; новая аренда 1200 рублей; срок 2 месяца.',check:metric('rent_increase',3,'160000')},
+  {name:'A15-06-cash-plan',chat:cash,independent:true,text:'Кассовый план: начальная сумма 1000 рублей; начиная с 2025-10-01; по дату 2025-10-10; события 2025-10-03 расход 1500 рублей / 2025-10-05 доход 2000 рублей.',check:metric('cash_schedule',2,'50000')},
+  {name:'A15-09-cancel-scenario-expense',chat:cash,text:'Отмени в расчёте расход 1500 рублей на 2025-10-03.',check:metric('cash_schedule',0,'300000')},
+  {name:'A16-03-recurring-increase',chat:recurring,independent:true,text:'Какие регулярные платежи подорожали?',check:recurringRead},
+  {name:'A16-04-close-charges',chat:recurring,independent:true,text:'Есть ли похожие повторные списания за один сервис?',check:recurringRead},
+  {name:'A16-06-next-date',chat:recurring,independent:true,text:'Когда ожидается следующий регулярный платёж?',check:recurringRead},
+  {name:'A16-08-utility-labels',chat:recurring,independent:true,text:'Отдели коммунальные платежи от подписок.',check:recurringRead},
+  {name:'A17-10-undo-with-no-change',chat:changes,independent:true,text:'Отмени последнее подтверждённое изменение в этом чате.',check:clarifies('ASSISTANT_CHAT_UNDO_UNAVAILABLE')},
+  {name:'A18-01-prepare-category',chat:changes,independent:true,text:`Создай расходную категорию «${draftName}».`,check:a=>a?.proposal?.intent?.patch?.name===draftName&&a.proposal.intent.kind==='category'},
+  {name:'A17-09-preview-without-saving',chat:changes,text:'Покажи, какие операции изменятся, прежде чем сохранять.',check:a=>/затронет 0 операций/u.test(a?.text??'')&&!a.proposal},
+  {name:'A18-04-category-overlap',chat:changes,independent:true,text:'Какие мои категории пересекаются по смыслу?',check:a=>/По названиям/u.test(a?.text??'')&&!a.proposal},
+  {name:'A19-06-rule-without-selection',chat:changes,independent:true,text:'Почему правило «Служебная проверка A19» не сработало для этой операции?',check:clarifies('TASK_CHANGE_SCOPE_REQUIRED')},
+ ];
+}

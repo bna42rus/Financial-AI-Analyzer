@@ -48,6 +48,7 @@ test('recurring estimates distinguish calendar months and weeks and exclude chan
  assert.deepEqual(a.recurringEstimate,{count:2,monthlyMinor:'18690',yearlyMinor:'224286'});
  assert.deepEqual(a.recurring?.filter(entry=>entry.estimate).map(entry=>entry.merchant),['Месячный сервис','Недельный сервис']);
  assert.deepEqual(a.recurring?.filter(entry=>entry.increase).map(entry=>[entry.merchant,entry.increase]),[['Подорожание',{previousMinor:'9000',lastMinor:'11000'}]]);
+ assert.deepEqual(a.recurring?.filter(entry=>entry.sameAmountCloseDates).map(entry=>[entry.merchant,entry.sameAmountCloseDates]),[['Два списания',['2026-03-31','2026-03-31']]]);
  assert.deepEqual(a.recurring?.filter(entry=>entry.nextDate).map(entry=>[entry.merchant,entry.nextDate]),[['Изменяемый платёж','2026-06-01'],['Подорожание','2026-05-08']]);
  const monthEnd=analyzeFinancialRows(q,monthly,catalog,result(q,monthly),'2026-04-01');
  assert.equal(monthEnd.recurring?.[0]?.nextDate,'2026-04-30');

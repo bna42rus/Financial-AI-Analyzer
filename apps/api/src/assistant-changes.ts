@@ -1,4 +1,6 @@
-import {reviewRuleConditions} from '../../../packages/finance-core/src/rules.ts';
+import {reviewRuleConditions,ruleMatches,validateRule} from '../../../packages/finance-core/src/rules.ts';
+import {effective,operationDay} from '../../../packages/finance-core/src/model.ts';
+import {reconcile} from '../../../packages/finance-core/src/graph.ts';
 import type {Rule} from '../../../packages/finance-core/src/rules.ts';
 import {loadFinance} from './finance.ts';
 import {createHash} from 'node:crypto';
@@ -9,15 +11,31 @@ import {financialTimezone} from './finance-profile.ts';
 import type {PoolClient} from 'pg';
 import {compileAssistantChange,ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {AssistantChange,ChangeCatalog} from '../../../packages/analyzer/src/assistant-changes.ts';
+import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
+import {changeNeedsSelection} from '../../../packages/analyzer/src/next/change.ts';
+import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
+import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {calculatorRublesMinor} from '../../../packages/analyzer/src/calculators.ts';
 import {queryOperations} from '../../../packages/finance-core/src/operations.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import {operationsDataset} from './operations.ts';
 import {parseIntent,prepareFinance} from './finance.ts';
 
+export async function currentAssistantAnswer(db:PoolClient,userId:string,sourceAnswerId:string|null,state:{generation:string;revision:string}){
+ if(!sourceAnswerId)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+ const row=(await db.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,sourceAnswerId])).rows[0],answer=row?.answer as Answer|undefined;
+ if(!answer?.query||answer.generation!==state.generation||answer.revision!==state.revision)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+ return answer as Answer&{query:Query};
+}
+
+export async function currentAssistantSelection(db:PoolClient,userId:string,sourceAnswerId:string|null,state:{generation:string;revision:string}){
+ const {query}=await currentAssistantAnswer(db,userId,sourceAnswerId,state),data=await operationsDataset(db,userId);
+ return queryOperations(data.operations,data.state,{filter:{...query.filter,metric:query.metric},sort:'date',direction:'asc',group:'none'}).operations.map(o=>o.id);
+}
+
 /** Read-only preparation after the positive financial gate. The result is
  * journalled with the answer; actual preview/commit use the ordinary authority. */
-export async function prepareAssistantChange(db:PoolClient,userId:string,requestId:string,change:AssistantChange,sourceAnswerId:string|null){
+export async function prepareAssistantChange(db:PoolClient,userId:string,requestId:string,change:NextChange,sourceAnswerId:string|null,chatId?:string){
  const state=await prepareFinance(db,userId),catalog:ChangeCatalog={
   accounts:(await db.query('SELECT id,display_name AS name FROM finance.account WHERE user_id=$1 AND merged_into_id IS NULL LIMIT 1001',[userId])).rows,
   categories:(await db.query('SELECT id,name,parent_id AS "parentId",role,hidden FROM finance.category WHERE user_id=$1 LIMIT 1001',[userId])).rows,
@@ -26,16 +44,80 @@ export async function prepareAssistantChange(db:PoolClient,userId:string,request
   budgets:(await db.query('SELECT id,name FROM finance.budget WHERE user_id=$1 LIMIT 1001',[userId])).rows,
  };
  if(Object.values(catalog).some(rows=>rows.length>1000))throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
- let operationIds:string[]|undefined;
- if(change.kind==='answer_operations'||change.kind==='apply_rule'||change.kind==='remember_answer'){
-  if(!sourceAnswerId)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
-  const row=(await db.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,sourceAnswerId])).rows[0],answer=row?.answer as Answer|undefined;
-  if(!answer?.query||answer.generation!==state.generation||answer.revision!==state.revision)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
-  const data=await operationsDataset(db,userId),query=answer.query;
-  operationIds=queryOperations(data.operations,data.state,{filter:{...query.filter,metric:query.metric},sort:'date',direction:'asc',group:'none'}).operations.map(o=>o.id);
- }
+ const operationIds=changeNeedsSelection(change.kind)?await currentAssistantSelection(db,userId,sourceAnswerId,state):undefined;
+ let proposal:AssistantProposal;
+ if(change.kind==='split_purchase'||change.kind==='link_refund'){
+  const count=change.kind==='split_purchase'?1:2;
+  if(operationIds?.length!==count)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+  const {graph}=await loadFinance(db,userId);
+  const selected=graph.operations.filter(op=>operationIds.includes(op.id));
+  if(selected.length!==count)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+  const purchase=selected.find(op=>op.semantics.kind.value==='purchase'&&op.semantics.role.value==='expense'&&BigInt(effective(op).amountMinor)<0n);
+  if(!purchase||purchase.decomposition)throw new ChangeError('ASSISTANT_PURCHASE_REQUIRED');
+  const amount=-BigInt(effective(purchase).amountMinor);
+  if(change.kind==='split_purchase'){
+   if(graph.links.some(link=>link.status==='confirmed'&&(link.sourceId===purchase.id||link.targetId===purchase.id)))throw new ChangeError('ASSISTANT_PURCHASE_REQUIRED');
+   if(change.parts.reduce((total,part)=>total+BigInt(part.amountMinor),0n)!==amount)throw new ChangeError('ASSISTANT_SPLIT_SUM_MISMATCH');
+   const parts=change.parts.map((part,index)=>{
+    const choices=catalog.categories.filter(category=>!category.hidden&&['expense','both'].includes(category.role)&&
+     foldSource(category.parentId?`${catalog.categories.find(parent=>parent.id===category.parentId)?.name} / ${category.name}`:category.name)===foldSource(part.category));
+    if(choices.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+    const category=choices[0]!,digest=createHash('sha256').update(requestId+':part:'+index).digest('hex');
+    return {id:digest.slice(0,8)+'-'+digest.slice(8,12)+'-4'+digest.slice(13,16)+'-8'+digest.slice(17,20)+'-'+digest.slice(20,32),
+     type:'other',role:'expense',amountMinor:'-'+part.amountMinor,categoryId:category.parentId??category.id,subcategoryId:category.parentId?category.id:null};
+   });
+   proposal={version:'cashneuro-change-proposal/1',intent:{kind:'components',id:purchase.id,parts},sourceAnswerId,title:'Разделить покупку',description:['Части будут сохранены после подтверждения. Общая сумма покупки сохраняется.']};
+  }else{
+   const refund=selected.find(op=>op.semantics.kind.value==='refund'&&!op.decomposition&&BigInt(effective(op).amountMinor)>0n);
+   if(!refund)throw new ChangeError('ASSISTANT_REFUND_PAIR_REQUIRED');
+   const refundMinor=change.amountMinor??effective(refund).amountMinor;
+   const link={kind:'refund' as const,status:'confirmed' as const,sourceId:refund.id,targetId:purchase.id,amountMinor:refundMinor,sourceComponentId:null,targetComponentId:null};
+   const candidate={...link,id:requestId,confidence:100,createdBy:'user' as const};
+   if(!reconcile({...graph,links:[...graph.links,candidate]}).links.find(item=>item.id===requestId)?.active)throw new ChangeError('ASSISTANT_REFUND_PAIR_REQUIRED');
+   proposal={version:'cashneuro-change-proposal/1',intent:{kind:'link',id:requestId,link},sourceAnswerId,title:'Связать возврат с покупкой',description:['Возврат будет связан с выбранной покупкой после подтверждения.']};
+  }
+ }else if(change.kind==='selected_shop_rule'){
+  if(!operationIds?.length||operationIds.length>1000)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+  const {graph}=await loadFinance(db,userId),ids=new Set(operationIds),rows=graph.operations.filter(op=>ids.has(op.id));
+  const shops=new Set(rows.map(op=>op.semantics.merchant.value.trim()));
+  if(rows.length!==ids.size||rows.some(op=>op.semantics.kind.value!=='purchase'||BigInt(effective(op).amountMinor)>=0n)||shops.size!==1||!shops.values().next().value)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const [shop]=shops,category=catalog.categories.find(row=>row.parentId===null&&['expense','both'].includes(row.role)&&!row.hidden&&foldSource(row.name)===foldSource(change.category));
+  if(!category||shop!.length>135)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  proposal=compileAssistantChange({kind:'create_rule',name:`Покупки в магазине «${shop}»`,conditions:{merchantEquals:shop,kind:'purchase'},assignments:{categoryName:category.name}},catalog,{newId:requestId,sourceAnswerId,parseRubles:calculatorRublesMinor});
+ }else if(change.kind==='undo_chat_change'){
+  if(!chatId)throw new ChangeError('ASSISTANT_CHAT_UNDO_UNAVAILABLE');
+  const action=(await db.query(`SELECT a.id,a.undone,a.undo_patch IS NOT NULL AS reversible
+   FROM finance.action a JOIN finance.analyzer_message m ON m.user_id=a.user_id AND m.action_id=a.id
+   WHERE a.user_id=$1 AND m.chat_id=$2 AND a.generation=$3 AND a.status='committed'
+    AND a.intent->'canonical'->>'kind' NOT IN ('undo','restore_history') ORDER BY a.committed_revision DESC LIMIT 1`,[userId,chatId,state.generation])).rows[0];
+  if(!action?.reversible||action.undone)throw new ChangeError('ASSISTANT_CHAT_UNDO_UNAVAILABLE');
+  proposal={version:'cashneuro-change-proposal/1',intent:{kind:'undo',id:requestId,value:action.id},sourceAnswerId:null,title:'Отменить последнее изменение в этом чате',description:['Прежде чем отменить изменение, проверьте предпросмотр.']};
+ }else if(change.kind==='revise_rule_merchant'){
+  const named=catalog.rules.filter(rule=>foldSource(rule.name)===foldSource(change.name));
+  if(named.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const rule=named[0]!;
+  const before=validateRule({name:rule.name,enabled:rule.enabled,priority:rule.priority,conditions:rule.conditions,assignments:rule.assignments});
+  if(before.conditions.merchantEquals===undefined||before.conditions.merchantContains!==undefined)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const patch=validateRule({...before,conditions:{...before.conditions,merchantEquals:change.merchant}});
+  const {graph}=await loadFinance(db,userId),accounts=new Map(graph.accounts.map(account=>[account.id,account]));
+  let count=0;
+  const dates:string[]=[];
+  for(const op of graph.operations){
+   const account=accounts.get(effective(op).accountId);
+   if(account&&ruleMatches(op,account,{...patch,id:rule.id})&&!ruleMatches(op,account,{...before,id:rule.id})){
+    count++;
+    if(dates.length<5)dates.push(operationDay(effective(op).operationDate));
+   }
+  }
+  proposal={version:'cashneuro-change-proposal/1',intent:{kind:'rule',id:rule.id,patch},sourceAnswerId:null,title:'Изменить условие правила «'+rule.name+'»',description:[
+   'Новое условие по магазину — «'+patch.conditions.merchantEquals+'».',
+   `Новых совпадений в сохранённых операциях — ${count}.`+(dates.length?' Даты первых совпадений — '+dates.join(', ')+'.':''),
+   ...(patch.enabled?[]:['Правило выключено.']),
+   'Сохранённые операции останутся прежними.']};
+ }else{
  const rememberConditions=change.kind==='remember_answer'?await rememberedConditions(db,userId,operationIds,change):undefined;
- const proposal=compileAssistantChange(change,catalog,{newId:requestId,sourceAnswerId,operationIds,parseRubles:calculatorRublesMinor,timezone:await financialTimezone(db,userId)??undefined,rememberConditions});
+ proposal=compileAssistantChange(change,catalog,{newId:requestId,sourceAnswerId,operationIds,parseRubles:calculatorRublesMinor,timezone:await financialTimezone(db,userId)??undefined,rememberConditions});
+ }
  parseIntent(proposal.intent);return proposal;
 }
 
@@ -51,6 +133,7 @@ async function rememberedConditions(db:PoolClient,userId:string,ids:string[]|und
  if(!ids?.length||ids.length>1000)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
  if(change.assignments.kind==='own_transfer'&&change.assignments.role!=='neutral')throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
  const {graph}=await loadFinance(db,userId),selected=graph.operations.filter(o=>ids.includes(o.id));if(selected.length!==ids.length)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+ if(change.assignments.kind==='own_transfer'&&selected.some(op=>!['transfer_in','transfer_out','own_transfer'].includes(op.semantics.kind.value)))throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
  const found=selected.map(o=>reviewRuleConditions(o,{...(change.assignments.kind?{kind:change.assignments.kind}:{})}));
  if(found.some(c=>!c)||new Set(found.map(c=>JSON.stringify(c))).size!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');return found[0]!;
 }

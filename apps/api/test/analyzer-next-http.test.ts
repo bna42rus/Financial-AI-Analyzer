@@ -426,6 +426,7 @@ test('A16 reads recurring increases and estimated dates from saved operations wi
   const state=await financeView(db,'first'),category=state.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!.id;
   for(const [offset,amountMinor] of [[-2,'-9000'],[-1,'-9000'],[0,'-11000']] as const)
    await syntheticOperations(db,'first',1,account,category,'Synthetic recurring shop',{date:month(offset),amountMinor});
+  for(const offset of [-3,-2,-1,0])await syntheticOperations(db,'first',1,account,category,'Synthetic fixed charge',{date:month(offset),amountMinor:'-5000'});
  });
  const b=await body();
  for(const text of ['Какие регулярные платежи подорожали?','Когда ожидается следующий регулярный платёж?']){
@@ -438,6 +439,18 @@ test('A16 reads recurring increases and estimated dates from saved operations wi
   assert.deepEqual(recurring.increase,{previousMinor:'9000',lastMinor:'11000'},JSON.stringify({recurring,query:reply.answer.query}));
   assert.equal(recurring.nextDate,month(1));
  }
+ const saved=await run({...b,id:randomUUID(),text:'Сколько стоят регулярные платежи в месяц и в год?'});
+ assert.equal(saved.statusCode,200,saved.body);
+ const selection=await run({...b,id:randomUUID(),text:'Сколько освободится, если я отменю платежи сервисам «Synthetic fixed charge»?'});
+ assert.equal(selection.statusCode,200,selection.body);
+ assert.equal(selection.json().result.status,'explanation',selection.body);
+ assert.match(selection.json().answer.text,/50,00\s*₽ в месяц и 600,00\s*₽ в год/u);
+ const diagnosticPath=fileURLToPath(new URL('../../../scripts/diagnose-analyzer-cost-staging.py',import.meta.url));
+ const sql=execFileSync('python3',['-B','-c',`import runpy,sys
+diagnostic=runpy.run_path(sys.argv[1]); print(diagnostic['query']({'realm':'staging/finance','monthly':{'limitRub':'100'},'allowedEmails':['first@example.test','second@example.test'],'cost':{'projectId':'test/analyzer-next-http'}}, [sys.argv[2]], account_email='first@example.test'))`,diagnosticPath,selection.json().id],{encoding:'utf8'});
+ const results=await pg.owner.query(sql) as unknown as {rows:Record<string,any>[]}[];
+ const receipt=results.flatMap(result=>result.rows).find(row=>row.json_build_object)?.json_build_object?.requests?.[0];
+ assert.deepEqual({found:receipt?.requestFound,modelCalls:receipt?.modelCalls,calls:receipt?.calls,cost:receipt?.spentAtoms},{found:true,modelCalls:0,calls:0,cost:'0'});
  assert.equal(calls,0);
 });
 
@@ -503,6 +516,85 @@ test('local A17–A19 proposals mark only the selected operations and keep categ
  const matches=await ask('Покажи, на какие из этих операций сработает правило «Будущие покупки».');
  await preview(matches);
  assert.deepEqual(await operations(),afterMarking);
+ const revise=await ask('Измени правило «Будущие покупки»: магазин равен «Другой магазин» и покажи новые совпадения.');
+ assert.equal(revise.answer.proposal.intent.patch.conditions.merchantEquals,'Другой магазин');
+ assert.ok(revise.answer.proposal.description.some((line:string)=>line.includes('Новых совпадений в сохранённых операциях — 0')));
+ const reviseAction=await preview(revise);
+ assert.deepEqual((await pg.owner.query('SELECT conditions FROM finance.rule WHERE id=$1',[rule.id])).rows[0].conditions,savedRule.conditions);
+ await commit(reviseAction);
+ assert.deepEqual(await operations(),afterMarking);
+ await ask('Покажи расходы за сентябрь 2026.');
+ const selected=await ask('Все будущие покупки в этом магазине относить к категории «Продукты».');
+ assert.deepEqual(selected.answer.proposal.intent.patch.conditions,{merchantEquals:'Synthetic paged shop',kind:'purchase'});
+ const selectedAction=await preview(selected);
+ assert.equal((await pg.owner.query('SELECT id FROM finance.rule WHERE id=$1',[selected.id])).rowCount,0);
+ await commit(selectedAction);
+ assert.deepEqual(await operations(),afterMarking);
+ assert.equal(calls,0);
+});
+
+test('A17 purchase parts, refund and chat undo use fixed selections and the normal confirmation flow',async()=>{
+ const fixtures=await within(async db=>{
+  const state=await financeView(db,'first'),category=state.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
+  const second=state.categories.find(c=>c.id!==category.id&&c.parentId===null&&c.role==='expense'&&!c.hidden)!;
+  const [purchase]=await syntheticOperations(db,'first',1,account,category.id,'Synthetic purchase',{date:'2026-03-02'});
+  const [target]=await syntheticOperations(db,'first',1,account,category.id,'Synthetic pair',{date:'2026-03-06'});
+  const [refund]=await syntheticOperations(db,'first',1,account,category.id,'Synthetic pair',{date:'2026-03-06',amountMinor:'2345',kind:'refund'});
+  return {purchase,target,refund,category,second};
+ });
+ const chat=await body();
+ const ask=async(text:string,status='completed')=>{
+  const id=randomUUID(),response=await run({...chat,id,text});
+  assert.equal(response.statusCode,200,response.body);
+  const reply=response.json();assert.equal(reply.result.status,status,response.body);assert.equal(reply.result.understandingCalls,0);
+  return {id,...reply};
+ };
+ const preview=async(turn:Awaited<ReturnType<typeof ask>>)=>{
+  const actionId=randomUUID();
+  const response=await request('/finance/analyzer-propose',{actionId,tool:{name:'finance_action',answerId:turn.id,intent:turn.answer.proposal.intent}});
+  assert.equal(response.statusCode,200,response.body);assert.equal(response.json().requiresConfirmation,true);
+  return actionId;
+ };
+ const commit=async(actionId:string)=>{const response=await request('/finance/commit',{actionId});assert.equal(response.statusCode,200,response.body);};
+ const parts=async()=>(await pg.owner.query('SELECT amount_minor::text AS amount FROM finance.component WHERE user_id=$1 AND transaction_id=$2 AND active ORDER BY amount_minor',['first',fixtures.purchase])).rows;
+ assert.equal((await ask('Покажи операции за 2026-03-02.')).answer.result.operationCount,1);
+ const invalid=await ask(`Раздели эту покупку: «${fixtures.category.name}» — 100 рублей; «${fixtures.second.name}» — 20 рублей.`, 'failed');
+ assert.equal(invalid.result.code,'ASSISTANT_SPLIT_SUM_MISMATCH');assert.deepEqual(await parts(),[]);
+ await ask('Покажи операции за 2026-03-02.');
+ const split=await ask(`Раздели эту покупку: «${fixtures.category.name}» — 100 рублей; «${fixtures.second.name}» — 23,45 рубля.`);
+ assert.equal(split.answer.proposal.intent.id,fixtures.purchase);
+ const impact=await ask('Покажи, какие операции изменятся, прежде чем сохранять.','explanation');
+ assert.match(impact.answer.text,/затронет 1 операци/u);
+ assert.deepEqual(await parts(),[]);
+ const splitAction=await preview(split);assert.deepEqual(await parts(),[]);
+ await commit(splitAction);assert.deepEqual(await parts(),[{amount:'-10000'},{amount:'-2345'}]);
+ const undo=await ask('Отмени последнее подтверждённое изменение в этом чате.');
+ assert.equal(undo.answer.proposal.intent.value,splitAction);
+ const undoAction=await preview(undo);assert.equal((await parts()).length,2);
+ await commit(undoAction);assert.deepEqual(await parts(),[]);
+ assert.equal((await ask('Покажи операции за 2026-03-06.')).answer.result.operationCount,2);
+ const pair=await ask('Свяжи этот возврат с выбранной покупкой.');
+ assert.deepEqual(pair.answer.proposal.intent.link,{kind:'refund',status:'confirmed',sourceId:fixtures.refund,targetId:fixtures.target,amountMinor:'2345',sourceComponentId:null,targetComponentId:null});
+ const pairAction=await preview(pair);
+ const link=async()=>(await pg.owner.query('SELECT status FROM finance.link WHERE user_id=$1 AND id=$2',['first',pair.id])).rows[0];
+ assert.equal(await link(),undefined);await commit(pairAction);assert.deepEqual(await link(),{status:'confirmed'});
+ const removal=await ask('Какие операции потеряют категорию при удалении категории «Продукты»?','explanation');
+ assert.match(removal.answer.text,/изменятся назначения в 4 операциях/u);
+ assert.equal((await pg.owner.query('SELECT count(*)::int AS count FROM finance.category WHERE user_id=$1 AND id=$2',['first',fixtures.category.id])).rows[0].count,1);
+ await within(async db=>{
+  for(const [name,merchant,priority] of [['Точное правило','Synthetic purchase',2],['Общее правило','Synthetic purchase',1],['Другой магазин','Synthetic other',0]] as const){
+   await db.query('INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES($1,$2,$3,true,$4,$5,$6)',
+    ['first',randomUUID(),name,priority,JSON.stringify({merchantEquals:merchant}),JSON.stringify({categoryId:fixtures.category.id})]);
+  }
+  await db.query('UPDATE finance.workspace SET revision=revision+1 WHERE user_id=$1',['first']);
+ });
+ await ask('Покажи операции за 2026-03-02.');
+ const explains=await ask('Почему одновременно подходят правила «Точное правило» и «Общее правило» для этой операции?','explanation');
+ assert.match(explains.answer.text,/Точное правило.*условия совпадают.*приоритет 2.*Общее правило.*условия совпадают.*приоритет 1/u);
+ const noMatch=await ask('Почему правило «Другой магазин» не сработало для этой операции?','explanation');
+ assert.match(noMatch.answer.text,/условия не совпадают \(магазин\)/u);
+ const historical=await ask('Покажи старые операции, к которым можно применить правило «Другой магазин».','explanation');
+ assert.match(historical.answer.text,/Изменились бы назначения в 0 операциях/u);
  assert.equal(calls,0);
 });
 

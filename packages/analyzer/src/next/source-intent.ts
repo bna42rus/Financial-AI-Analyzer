@@ -18,7 +18,7 @@ export function asksForCapitalizationComparison(question:string){
 }
 export function asksForRecentRecurringPayments(question:string){
  const text=foldSource(question).replace(/[.!?]+$/u,'');
- return /^(?:какие регулярные платежи подорожали|когда ожидается следующий регулярный платеж)$/u.test(text);
+ return /^(?:какие регулярные платежи подорожали|когда ожидается следующий регулярный платеж|есть ли похожие повторные списания за один сервис|какие подписки стоит проверить на необходимость|отдели коммунальные платежи от подписок)$/u.test(text);
 }
 export function paymentChoice(question:string):{payment:'annuity'|'differentiated';quote:string}|null{
  const quote=question.trim().replace(/[?!.]+$/u,'').trim().replace(/^(?:(?:а|тогда|теперь|выбери|у меня)\s+)+/iu,''),word=fold(quote);

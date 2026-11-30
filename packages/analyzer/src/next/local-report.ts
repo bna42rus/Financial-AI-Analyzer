@@ -110,6 +110,8 @@ function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Int
  if(/^покажи десять магазинов с самыми большими расходами$/u.test(phrase))return baseRead('expenses',[],{topN:10},'merchant');
  if(/^какие возвраты еще не связаны с покупками$/u.test(phrase))
   return baseRead('refunds',[{field:'linked',op:'set',expression:'еще не связаны с покупками'}],{},'operation');
+ const operationList=/^покажи операции (за .+)$/u.exec(phrase);
+ if(operationList&&isExactPeriodLiteral(operationList[1]!,date))return baseRead('operation_count',[setPeriod(operationList[1]!)],{},'operation');
  const duplicates=/^(?:найди|покажи) (возможные дубли|подозрительные дубли|возможные дубликаты)$/u.exec(phrase);
  if(duplicates)return baseRead('operation_count',[{field:'possibleDuplicate',op:'set',expression:duplicates[1]!}],{},'operation');
  if(/^(?:найди|покажи) расходы, у которых есть категория, но нет подкатегории$/u.test(phrase))

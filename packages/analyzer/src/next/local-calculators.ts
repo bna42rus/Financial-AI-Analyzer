@@ -87,6 +87,11 @@ const payment:Field=['monthlyPaymentRubles','ежемесячный платеж
 const principal:Field=['principalRubles','сумма',money];
 const expense:Field=['monthlyExpensesRubles','ежемесячные расходы',money];
 const available:Field=['availableRubles','доступно',money];
+const capital:Field=['capitalization','капитализация',capitalization];
+const fees:Field=['feesRubles','комиссии',money];
+const tax:Field=['taxRubles','налог',money];
+const income:Field=['monthlyIncomeRubles','ежемесячные доходы',money];
+const days=(value:string)=>/^\d{1,4} (?:день|дня|дней)$/u.test(value)?Number(value.split(' ')[0]):null;
 function day(value:string){
  if(!/^\d{4}-\d{2}-\d{2}$/u.test(value))return null;
  const date=new Date(value+'T00:00:00Z');
@@ -115,6 +120,18 @@ const calculators:readonly Calculator[]=[
   ['prepayments','досрочные взносы',prepayments],['rateChanges','изменения ставки',rateChanges],
  ]},
  {kind:'deposit',names:['вклад'],fields:[principal,annual,term,['capitalization','капитализация',capitalization],addition]},
+ {kind:'deposit_net',names:['чистый доход по вкладу'],fields:[principal,annual,term,capital,addition,fees,tax]},
+ {kind:'deposit_early_close',names:['досрочное закрытие вклада'],fields:[principal,annual,term,capital,
+  ['elapsedMonths','прошло',months],['earlyRatePercent','ставка при закрытии',localLoanRate],['earlyCapitalization','капитализация при закрытии',capitalization],fees,
+ ]},
+ {kind:'savings_rate_change',names:['смена ставки накопительного счета'],fields:[['principalRubles','остаток',money],annual,
+  ['newRatePercent','новая ставка',localLoanRate],['daysBefore','до изменения',days],['daysAfter','после изменения',days],['yearDays','база',days],
+ ]},
+ {kind:'deposit_or_prepay',names:['вклад или досрочное погашение'],fields:[['principalRubles','сумма кредита',money],['annualRatePercent','ставка кредита',localLoanRate],term,
+  ['cashRubles','доступная сумма',money],['depositRatePercent','ставка вклада',localLoanRate],capital,fees,tax,
+ ]},
+ {kind:'cash_runway',names:['накопления без дохода'],fields:[initial,expense]},
+ {kind:'rent_increase',names:['повышение аренды'],fields:[initial,income,expense,['currentRentRubles','прежняя аренда',money],['newRentRubles','новая аренда',money],term]},
  {kind:'real_return',names:['реальная доходность'],fields:[['netReturnPercent','чистая доходность',signedRate],['inflationPercent','инфляция',signedRate]]},
  {kind:'loan_capacity',names:['доступная сумма кредита'],fields:[payment,annual,term]},
  {kind:'loan_term',names:['срок погашения кредита','кредитка с фиксированным минимальным платежом'],fields:[principal,annual,payment]},
@@ -169,7 +186,7 @@ function labelled(calculator:Calculator,body:string):Values|null{
  if(clauses.length>calculator.fields.length+claims.size)return null;
  for(const clause of clauses){
   if(claims.delete(clause))continue;
-  const field=calculator.fields.find(([,label])=>clause.startsWith(label+' ')||clause.startsWith(label+':')||clause.startsWith(label+'='));
+  const field=calculator.fields.filter(([,label])=>clause.startsWith(label+' ')||clause.startsWith(label+':')||clause.startsWith(label+'=')).sort((a,b)=>b[1].length-a[1].length)[0];
   if(!field||Object.hasOwn(values,field[0]))return null;
   const literal=clause.slice(field[1].length).replace(/^\s*[:=]?\s*/u,'');
   const value=field[2](literal);
@@ -289,6 +306,16 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   const percent=localLoanRate(percentage[1]!),baseRubles=money(percentage[2]!);
   return percent!==null&&baseRubles!==null?calculation('percentage',{percent,baseRubles},quote):null;
  }
+ const affordability=/^могу ли я позволить себе покупку за (.+)$/u.exec(phrase);
+ if(affordability){
+  const priceRubles=money(affordability[1]!)??(/^сто тысяч рублей$/u.test(affordability[1]!)?'100000':null);
+  if(priceRubles!==null)return calculation('affordability',{priceRubles},quote);
+ }
+ if(/^на сколько месяцев хватит накоплений без дохода$/u.test(phrase))return calculation('cash_runway',{},quote);
+ if(/^что будет с бюджетом при увеличении аренды$/u.test(phrase))return calculation('rent_increase',{},quote);
+ if(/^составь кассовый план до следующей зарплаты$/u.test(phrase))return calculation('cash_schedule',{},quote);
+ if(/^что будет при досрочном закрытии вклада по условиям договора$/u.test(phrase))return calculation('deposit_early_close',{},quote);
+ if(/^как влияет изменение ставки накопительного счета$/u.test(phrase))return calculation('savings_rate_change',{},quote);
  const pending=state.pending;
  if(pending?.draft.kind==='calculation'&&!pending.draft.unresolvedFields?.length){
   const {draft}=pending;
@@ -298,9 +325,9 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
      phrase==='без комиссий и страховки'){
    return calculation('secured_loan',{upfrontFeesRubles:'0',monthlyInsuranceRubles:'0'},quote,binding);
   }
-  if(missing.length===1){
+  if(missing.length){
    const spec=calculators.find(c=>c.kind===draft.calculator),values=spec&&!spec.requiredPhrases?labelled(spec,phrase):null;
-   if(values&&Object.keys(values).length===1&&Object.hasOwn(values,missing[0]!))return calculation(draft.calculator,values,quote,binding);
+   if(values&&Object.keys(values).length&&Object.keys(values).every(field=>missing.includes(field)))return calculation(draft.calculator,values,quote,binding);
   }
  }
  const deposit=naturalDeposit(phrase,quote);
@@ -344,7 +371,7 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   if(capitalization!==null)return calculation('deposit',{capitalization},quote,{mode:'continue',conditions:'pin'});
  }
  if(active.result.input.kind==='cash_schedule'){
-  if(/^сколько нужно держать на счете с учетом ближайших обязательств$/u.test(phrase))
+  if(/^(?:сколько нужно держать на счете с учетом ближайших обязательств|в какие дни может не хватить денег на известные платежи)$/u.test(phrase))
    return calculation('cash_schedule',{},quote,{mode:'continue',conditions:'pin'});
   const cancel=/^отмени в расчете расход (.+?) на (\d{4}-\d{2}-\d{2})$/u.exec(phrase);
   const amount=cancel?money(cancel[1]!):null;

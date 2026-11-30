@@ -20,8 +20,8 @@ export function AnalyzerAnalysis({value,onOpen}:{value:AnalysisResult;onOpen:(fi
    <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Повторные платежи">
     <table><thead><tr><th>Получатель</th><th>Платежей</th><th>Медианная сумма</th><th>Наблюдение</th><th>Рост списания</th><th>Следующий платёж (оценка)</th></tr></thead>
      <tbody>{value.recurring.map(r=><tr key={r.merchant}>
-      <td><button className={base.linkButton} onClick={()=>onOpen(r.filter,r.merchant)}>{r.merchant}</button></td>
-      <td>{r.count}</td><td>{formatMoney(r.typicalMinor)}</td><td>{r.regular?'Похожий интервал: '+r.intervalDays+' дн.':'Регулярность не подтверждена'}</td>
+      <td><button className={base.linkButton} onClick={()=>onOpen(r.filter,r.merchant)}>{r.merchant}</button>{r.category&&<small> · {r.category==='utilities'?'Коммунальные услуги':'Категория подписок'}</small>}</td>
+      <td>{r.count}</td><td>{formatMoney(r.typicalMinor)}</td><td>{r.regular?'Похожий интервал: '+r.intervalDays+' дн.':'Регулярность не подтверждена'}{r.sameAmountCloseDates&&<div>Одинаковые суммы {r.sameAmountCloseDates.map(date=>date.split('-').reverse().join('.')).join(' и ')}</div>}</td>
       <td>{r.increase?`${formatMoney(r.increase.previousMinor)} → ${formatMoney(r.increase.lastMinor)}`:'—'}</td>
       <td>{r.nextDate?<time dateTime={r.nextDate}>{r.nextDate.split('-').reverse().join('.')}</time>:'—'}</td>
      </tr>)}</tbody>

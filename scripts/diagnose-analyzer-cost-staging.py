@@ -22,7 +22,7 @@ def query(settings, request_ids, now=None, account_email=None):
     if len(request_ids) > 128 or any(not isinstance(v, str) or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', v) for v in request_ids):
         raise ValueError('REQUEST_IDS_INVALID')
     emails, cost = settings.get('allowedEmails'), settings.get('cost', {})
-    if not isinstance(emails, list) or len(emails) != 1 or not isinstance(cost.get('projectId'), str):
+    if not isinstance(emails, list) or (account_email is None and len(emails) != 1) or not isinstance(cost.get('projectId'), str):
         raise ValueError('SINGLE_STAGING_ACCOUNT_REQUIRED')
     now = now or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3)))
     start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -58,7 +58,9 @@ SELECT json_build_object('version','analyzer-cost-diagnostic/1','paidCalls',0,'p
    'spentAtoms',(SELECT COALESCE(sum(settled_atoms),0)::text FROM project_costs WHERE request_id IN (SELECT id FROM previous))),
  'requests',COALESCE((SELECT json_agg(json_build_object('id',q.id,
    'requestFound',EXISTS(SELECT 1 FROM finance.analyzer_task_request WHERE id=q.id AND user_id IN (SELECT id FROM owners)),
-   'modelCalls',(SELECT (receipt->'result'->>'modelCalls')::int FROM finance.assistant_run WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
+   'modelCalls',(SELECT COALESCE((receipt->'result'->>'modelCalls')::int,
+    CASE WHEN jsonb_typeof(receipt->'result'->'result')='object' AND jsonb_typeof(receipt->'calls')='array' THEN jsonb_array_length(receipt->'calls') END)
+    FROM finance.assistant_run WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
    'calls',(SELECT count(*) FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
    'spentAtoms',(SELECT COALESCE(sum(settled_atoms),0)::text FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
    'heldAtoms',(SELECT COALESCE(sum(reserved_atoms) FILTER(WHERE state IN ('reserved','unknown')),0)::text FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),

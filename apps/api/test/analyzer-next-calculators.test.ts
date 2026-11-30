@@ -27,6 +27,25 @@ import {localReportIntent} from '../../../packages/analyzer/src/next/local-repor
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
+test('A14 and A15 new deposit and cash scenarios keep explicit contract terms without dispatch',async()=>{
+ const cases=[
+  ['Чистый доход по вкладу: сумма 1000 рублей; ставка 12%; срок 2 месяца; капитализация нет; ежемесячное пополнение 0 рублей; комиссии 2 рубля; налог 3 рубля.','deposit_net',['2000','200','300','1500','101500','150']],
+  ['Досрочное закрытие вклада: сумма 1000 рублей; ставка 12%; срок 6 месяцев; капитализация нет; прошло 2 месяца; ставка при закрытии 3%; капитализация при закрытии нет; комиссии 1 рубль.','deposit_early_close',['6000','2000','500','100','100400','1500']],
+  ['Смена ставки накопительного счёта: остаток 36500 рублей; ставка 10%; новая ставка 20%; до изменения 10 дней; после изменения 20 дней; база 365 дней.','savings_rate_change',['30000','50000','20000']],
+  ['Вклад или досрочное погашение: сумма кредита 1200 рублей; ставка кредита 0%; срок 3 месяца; доступная сумма 200 рублей; ставка вклада 12%; капитализация нет; комиссии 1 рубль; налог 1 рубль.','deposit_or_prepay',['200','0','-200']],
+  ['Накопления без дохода: начальная сумма 100500 рублей; ежемесячные расходы 40000 рублей.','cash_runway',['10050000','4000000','2','2050000']],
+  ['Повышение аренды: начальная сумма 1000 рублей; ежемесячные доходы 3000 рублей; ежемесячные расходы 2500 рублей; прежняя аренда 1000 рублей; новая аренда 1200 рублей; срок 2 месяца.','rent_increase',['270000','-20000','200000','160000']],
+ ] as const;
+ for(const [index,[question,kind,values]] of cases.entries()){
+  const h=journal(),reply=await executeNextTurn(new PrototypeSession(scope),environment(9970+index,question),()=>{throw Error('Unexpected model');},h.value,async()=>{},async()=>{throw Error('Unexpected read');});
+  assert.equal(reply.result.understandingCalls,0);
+  assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));
+  const calculation=reply.answer.calculation;
+  assert.equal(calculation?.kind,kind);
+  assert.deepEqual(calculation&&'metrics'in calculation?calculation.metrics.map(metric=>metric.value):null,values);
+  assert.equal(h.counts.reserves,0);
+ }
+});
 test('deposit capitalization, cash plan edits and recurring-payment questions execute without model calls',async()=>{
  const model=()=>{throw Error('Unexpected model dispatch');};
  const sessions={deposit:new PrototypeSession(scope),cash:new PrototypeSession(scope),recurring:new PrototypeSession(scope)};

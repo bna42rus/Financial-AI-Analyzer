@@ -1,23 +1,53 @@
 import {intentVersion} from './intent.ts';
 import type {Binding,SimpleIntent} from './intent.ts';
-import type {AssistantChange} from '../assistant-changes.ts';
+import type {NextChange} from './change.ts';
 import type {State} from './tasks.ts';
 import type {Catalog} from '../yandex-contract.ts';
 import {foldSource} from './source-literals.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 
-function propose(parameters:AssistantChange,binding:Binding={mode:'new'}):SimpleIntent{
+function propose(parameters:NextChange,binding:Binding={mode:'new'}):SimpleIntent{
  return {version:intentVersion,action:'propose',binding,parameters,presentation:{format:'auto',detail:'normal'}};
+}
+export type ChangeInspection={kind:'rules';names:string[]}|{kind:'category_overlap'}|{kind:'category_removal';name:string}|{kind:'recurring_selection';names:string[];estimate:boolean}|{kind:'proposal_impact'}|{kind:'transport_purchase';priceMinor:string;monthlyMinor:string;months:number}|{kind:'rule_candidates';name:string};
+export function changeInspection(question:string):ChangeInspection|null{
+ const text=question.trim().replace(/[.!?]+$/u,'').trimEnd();
+ const failure=/^почему (?:это )?правило «([^«»\r\n]{1,160})» не сработало(?: для этой операции)?$/iu.exec(text);
+ if(failure)return {kind:'rules',names:[failure[1]!]};
+ const collision=/^почему одновременно подходят (?:два )?правила «([^«»\r\n]{1,160})» и «([^«»\r\n]{1,160})»(?: для этой операции)?$/iu.exec(text);
+ if(collision)return {kind:'rules',names:[collision[1]!,collision[2]!]};
+ const history=/^покажи старые операции,? к которым можно применить правило «([^«»\r\n]{1,160})»$/iu.exec(text);
+ if(history)return {kind:'rule_candidates',name:history[1]!};
+ const recurring=/^(составь список для проверки отмены сервисов|сколько освободится,? если я отменю платежи сервисам) (.+)$/iu.exec(text);
+ if(recurring&&/^«[^«»\r\n]{1,160}»(?:(?:, | и )«[^«»\r\n]{1,160}»){0,9}$/u.test(recurring[2]!)){
+  const names=[...recurring[2]!.matchAll(/«([^«»]+)»/gu)].map(match=>match[1]!);
+  return {kind:'recurring_selection',names,estimate:foldSource(recurring[1]!).startsWith('сколько')};
+ }
+ if(/^какие мои категории пересекаются по смыслу$/iu.test(text))return {kind:'category_overlap'};
+ if(/^покажи,? какие операции изменятся,? прежде чем сохранять$/iu.test(text))return {kind:'proposal_impact'};
+ const car=/^сравни покупку машины за (.+?) и мои нынешние расходы на транспорт за (\d{1,2}) (?:месяц|месяца|месяцев)(?:,|;) расходы на машину в месяц (.+)$/iu.exec(text);
+ if(car){
+  try{
+   const priceMinor=parseMoneyLiteral(car[1]!),monthlyMinor=parseMoneyLiteral(car[3]!),months=Number(car[2]);
+   if(months>=1&&months<=60&&BigInt(priceMinor)>0n&&BigInt(monthlyMinor)>=0n)return {kind:'transport_purchase',priceMinor,monthlyMinor,months};
+  }catch{return null;}
+ }
+ const category=/^какие операции потеряют (?:категорию|подкатегорию) при удалении (?:категории|подкатегории) «([^«»\r\n]{1,160})»$/iu.exec(text);
+ return category?{kind:'category_removal',name:category[1]!}:null;
 }
 /** Only explicit, single proposals. Names and comments retain their spelling.
  * The ordinary proposal adapter still validates scope and requires confirmation. */
 export function localChangeIntent(question:string,state:State,catalog:Catalog):SimpleIntent|null{
  if(state.running||state.pending||state.failure)return null;
  const source=question.trim().replace(/[.!?]+$/u,'').trimEnd();
+ const phrase=foldSource(source);
+ if(/^отмени последнее подтвержденное изменение(?: в этом чате)?$/u.test(phrase))return propose({kind:'undo_chat_change'});
  const party=/^создай контрагента «([^«»\r\n]{1,160})»$/iu.exec(source);
  if(party)return propose({kind:'create_counterparty',name:party[1]!});
  const category=/^создай (расходную|доходную) категорию «([^«»\r\n]{1,160})»$/iu.exec(source);
  if(category)return propose({kind:'create_category',name:category[2]!,role:foldSource(category[1]!)==='расходную'?'expense':'income'});
+ const restaurants=/^привяжи (?:распознаваемые )?рестораны к (?:моей )?категории «([^«»\r\n]{1,160})»(?: после подтверждения)?$/iu.exec(source);
+ if(restaurants)return propose({kind:'category_binding',targetKey:'cafe',categoryName:restaurants[1]!});
  const child=/^(?:создай|добавь) подкатегорию «([^«»\r\n]{1,160})» в категори[ию] «([^«»\r\n]{1,160})»$/iu.exec(source);
  if(child){
   const parents=catalog.categories.filter(c=>c.parentId===null&&foldSource(c.name)===foldSource(child[2]!));
@@ -41,8 +71,12 @@ export function localChangeIntent(question:string,state:State,catalog:Catalog):S
  }
  const rule=/^(включи|отключи) правило «([^«»\r\n]{1,160})»$/iu.exec(source);
  if(rule)return propose({kind:'rule',name:rule[2]!,enabled:foldSource(rule[1]!)==='включи'});
- const futureRule=/^создай правило «([^«»\r\n]{1,160})»: все будущие покупки в магазине «([^«»\r\n]{1,160})» относить к категории «([^«»\r\n]{1,160})»$/iu.exec(source);
+ const futureRule=/^создай правило «([^«»\r\n]{1,160})»: все будущие покупки в магазине «([^«»\r\n]{1,160})» относить к категории «([^«»\r\n]{1,160})»(?:[.,] но сначала объясни его простым языком)?$/iu.exec(source);
  if(futureRule)return propose({kind:'create_rule',name:futureRule[1]!,conditions:{merchantEquals:futureRule[2]!,kind:'purchase'},assignments:{categoryName:futureRule[3]!}});
+ const rentRule=/^создай правило «([^«»\r\n]{1,160})»: исходящие переводы контрагенту «([^«»\r\n]{1,160})» с описанием,? содержащим «([^«»\r\n]{1,160})»,? относить к категории «([^«»\r\n]{1,160})»$/iu.exec(source);
+ if(rentRule)return propose({kind:'create_rule',name:rentRule[1]!,conditions:{counterpartyName:rentRule[2]!,descriptionContains:rentRule[3]!,direction:'out',kind:'transfer_out'},assignments:{categoryName:rentRule[4]!}});
+ const revise=/^измени правило «([^«»\r\n]{1,160})»: магазин равен «([^«»\r\n]{1,160})»(?: и покажи новые совпадения)?$/iu.exec(source);
+ if(revise)return propose({kind:'revise_rule_merchant',name:revise[1]!,merchant:revise[2]!});
  const budget=/^создай месячный бюджет «([^«»\r\n]{1,160})» на категорию «([^«»\r\n]{1,160})» с лимитом (.+?) со следующего месяца (с уч[её]том возвратов|без вычета возвратов)$/iu.exec(source);
  if(budget){
   try{
@@ -54,22 +88,49 @@ export function localChangeIntent(question:string,state:State,catalog:Catalog):S
   }catch{return null;}
  }
  const active=state.history.find(task=>task.handle===state.active);
+ const binding:Binding=active?.kind==='read'?{mode:'reference',handle:active.handle,conditions:'pin'}:{mode:'new'};
+ const selectedShop=/^все будущие покупки в этом магазине относить к категории «([^«»\r\n]{1,160})»$/iu.exec(source);
+ if(selectedShop)return propose({kind:'selected_shop_rule',category:selectedShop[1]!},binding);
+ const split=/^раздели (?:эту )?покупку: (.+)$/iu.exec(source);
+ if(split){
+  const parts=split[1]!.split(/\s*;\s*/u).map(part=>/^«([^«»\r\n]{1,160})»\s+[—–-]\s+(.+)$/u.exec(part));
+  if(parts.length>=2&&parts.length<=20&&parts.every(part=>part!==null)){
+   try{
+    const parsed=parts.map(part=>({category:part![1]!,amountMinor:parseMoneyLiteral(part![2]!)}));
+    if(parsed.every(part=>/^[1-9][0-9]{0,15}$/u.test(part.amountMinor)))return propose({kind:'split_purchase',parts:parsed},binding);
+   }catch{return null;}
+  }
+ }
+ const refund=/^свяжи этот возврат с выбранной покупкой(?: на сумму (.+))?$/iu.exec(source);
+ if(refund){
+  try{
+   const amountMinor=refund[1]?parseMoneyLiteral(refund[1]):null;
+   if(amountMinor===null||/^[1-9][0-9]{0,15}$/u.test(amountMinor))return propose({kind:'link_refund',amountMinor},binding);
+  }catch{return null;}
+ }
+ const own=/^запомни (?:эти )?переводы по этим собственным реквизитам в обоих направлениях(?: как правило)? «([^«»\r\n]{1,160})»$/iu.exec(source);
+ if(own)return propose({kind:'remember_answer',name:own[1]!,assignments:{kind:'own_transfer',role:'neutral'}},binding);
  if(active?.kind!=='read')return null;
- const binding={mode:'reference',handle:active.handle,conditions:'pin'} as const;
- const comment=/^добавь этим операциям комментарий «([^«»\r\n]{1,1000})»$/iu.exec(source);
+ const comment=/^добавь (?:этим|выбранным) операциям комментарий «([^«»\r\n]{1,1000})»$/iu.exec(source);
  if(comment)return propose({kind:'answer_operations',patch:{comment:comment[1]!}},binding);
  const assign=/^назначь этим операциям (категорию|контрагента) «([^«»\r\n]{1,160})»$/iu.exec(source);
  if(assign)return propose({kind:'answer_operations',patch:foldSource(assign[1]!)==='категорию'?{categoryName:assign[2]!}:{counterpartyName:assign[2]!}},binding);
+ const chosenCategory=/^этим покупкам поставь категорию (?:«([^«»\r\n]{1,160})»|([^«»\r\n]{1,160}))$/iu.exec(source);
+ if(chosenCategory){
+  const matches=catalog.categories.filter(category=>foldSource(category.name)===foldSource(chosenCategory[1]??chosenCategory[2]!));
+  if(matches.length!==1)return null;
+  const category=matches[0]!,parent=catalog.categories.find(entry=>entry.id===category.parentId);
+  return propose({kind:'answer_operations',patch:parent?{categoryName:parent.name,subcategoryName:category.name}:{categoryName:category.name}},binding);
+ }
  const apply=/^примени правило «([^«»\r\n]{1,160})» к этим операциям$/iu.exec(source)
   ?? /^покажи,? на какие из этих операций сработает правило «([^«»\r\n]{1,160})»$/iu.exec(source);
  if(apply)return propose({kind:'apply_rule',name:apply[1]!},binding);
- const phrase=foldSource(source);
  if(/^пометь (?:эти|найденные) операции для проверки$/u.test(phrase))return propose({kind:'answer_operations',patch:{reviewRequested:true}},binding);
  if(/^этот перевод был себе(?:: подготовь исправление)?$/u.test(phrase)&&active.result.operationCount===1&&
     ['transfers','transfers_in','transfers_out','own_transfers'].includes(active.node.query.metric))
   return propose({kind:'answer_operations',patch:{kind:'own_transfer',role:'neutral'}},binding);
- if(phrase==='исключи эти операции из аналитики')return propose({kind:'answer_operations',patch:{inclusion:'exclude'}},binding);
- if(phrase==='включи эти операции в аналитику')return propose({kind:'answer_operations',patch:{inclusion:'include'}},binding);
+ if(/^(?:исключи эти операции из аналитики|исключи из аналитики только операции этого ответа)$/u.test(phrase))return propose({kind:'answer_operations',patch:{inclusion:'exclude'}},binding);
+ if(/^(?:включи эти операции|верни (?:эти операции|их)) в аналитику$/u.test(phrase))return propose({kind:'answer_operations',patch:{inclusion:'include'}},binding);
  if(phrase==='сними исключение с этих операций')return propose({kind:'answer_operations',patch:{inclusion:'default'}},binding);
  return null;
 }

@@ -8,7 +8,8 @@ import {assertClosedSchema} from '../closed-schema.ts';
 import {calculatorSchema} from '../calculators.ts';
 import type {CalculatorInput} from '../calculators.ts';
 import {assistantChangeSchema} from '../assistant-changes.ts';
-import type {AssistantChange} from '../assistant-changes.ts';
+import {localChangeSchema} from './change.ts';
+import type {NextChange} from './change.ts';
 import {financialSourceSchema} from '../financial-sources.ts';
 import type {FinancialSourceRequest} from '../financial-sources.ts';
 import {queryMetrics, queryGroupings, queryComparisons} from '../registry.ts';
@@ -64,7 +65,7 @@ export type SimpleIntent =
   | Envelope<'compare',{scenarios:string[]; criterion:'interest'|'total_paid'|'payment'|'net_return'|'value'; objective:'min'|'max'}>
   | Envelope<'explain',{subject:{kind:'concept'; question:string}|{kind:'result'; handle:string}}>
   | Envelope<'advise',{goal:string; constraints:string[]; evidence:string[]}>
-  | Envelope<'propose',AssistantChange>
+  | Envelope<'propose',NextChange>
   | Envelope<'source',FinancialSourceRequest>
   | Envelope<'interface',{command:string}>
   | Envelope<'clarify',{question:string; missing:string[]}>
@@ -84,6 +85,7 @@ const simpleSchemas = [
   envelope('explain',closed({subject:{anyOf:[closed({kind:en(['concept']),question:text}),closed({kind:en(['result']),handle:alias})]}})),
   envelope('advise',closed({goal:text, constraints:list(text,20), evidence:list(alias,20)})),
   proposalIntentSchema,
+  envelope('propose',localChangeSchema),
   sourceIntentSchema,
   // command is parsed only by the existing finite interfaceAction registry.
   envelope('interface',closed({command:text})),

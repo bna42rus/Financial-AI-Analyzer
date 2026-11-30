@@ -14,6 +14,9 @@ const fields:Record<string,string>={principalRubles:'сумму кредита',
 Object.assign(fields,{principalRubles:'начальную сумму',capitalization:'нужна ли капитализация процентов',monthlyAdditionRubles:'ежемесячное пополнение',targetRubles:'целевую сумму',initialRubles:'уже накопленную сумму',availableRubles:'доступную сумму',monthlyExpensesRubles:'ежемесячные расходы',monthlyIncomeRubles:'ежемесячные доходы',reserveMonths:'на сколько месяцев нужен резерв',monthlyPaymentRubles:'допустимый ежемесячный платёж',netReturnPercent:'чистую доходность за период',inflationPercent:'инфляцию за тот же период',currentRatePercent:'текущую ставку',newRatePercent:'новую ставку',currentMonths:'оставшийся срок',newMonths:'новый срок',upfrontFeesRubles:'разовые расходы',priceRubles:'стоимость покупки',reserveRubles:'сохраняемый резерв',baseRubles:'исходную сумму',percent:'процент',incomeRubles:'расчётный доход',exemptionRubles:'заданную необлагаемую сумму',rounding:'правило округления',bands:'заданные налоговые ступени',premiumRubles:'страховую премию',insuredLimitRubles:'страховой лимит',deductibleRubles:'размер франшизы',deductibleKind:'вид франшизы',lossRubles:'размер убытка',changePercent:'изменение стоимости в процентах',feesRubles:'комиссии',additions:'график пополнений',calculation_conditions:'совместимые условия расчёта'});
 Object.assign(fields,{downPaymentRubles:'первоначальный взнос',monthlyInsuranceRubles:'ежемесячную страховку',statementRubles:'сумму к погашению по выписке',alreadyPaidRubles:'сумму уже зачтённых платежей',graceThrough:'дату окончания льготного периода',asOf:'дату, на которую считать',incomeDropPercent:'на сколько процентов снизился доход'});
 Object.assign(fields,{monthlyBudgetRubles:'общую сумму на погашение в месяц',debts:'остаток, ставку и минимальный платёж по каждому долгу',through:'дату конца плана',events:'даты, направления и суммы ожидаемых платежей'});
+Object.assign(fields,{taxRubles:'сумму налога',elapsedMonths:'сколько полных месяцев прошло',earlyRatePercent:'годовую ставку пересчёта при закрытии',earlyCapitalization:'есть ли капитализация при пересчёте',
+ daysBefore:'дни до смены ставки',daysAfter:'дни после смены ставки',yearDays:'базу начисления в днях',cashRubles:'сумму для взноса или вклада',depositRatePercent:'ставку вклада',
+ currentRentRubles:'сумму прежней аренды',newRentRubles:'сумму новой аренды'});
 export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,readAnswer?:Answer,reportAnswers?:Answer[]):Answer{
  if(result.status==='completed'){
   const out=result.outcome;
@@ -137,10 +140,18 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='TASK_DEPOSIT_COMPARISON_BASIS_MISMATCH')return unavailable('Для сопоставимого сравнения выберите вклады с одинаковой начальной суммой, сроком и пополнениями.',code,true);
  if(code==='TASK_CHANGE_SCOPE_REQUIRED'||code==='ASSISTANT_CHANGE_SCOPE_REQUIRED')return unavailable('Уточните выборку: сначала выведите нужные операции по актуальным данным.','TASK_CHANGE_SCOPE_REQUIRED',true);
  if(code==='ASSISTANT_CHANGE_NEEDS_CHOICE')return unavailable('Уточните название или условия изменения.','ASSISTANT_CHANGE_NEEDS_CHOICE',true);
+ if(code==='ASSISTANT_CHAT_UNDO_UNAVAILABLE')return unavailable('В этом чате нет последнего подтверждённого изменения, которое можно отменить.',code,true);
+ if(code==='ASSISTANT_PURCHASE_REQUIRED')return unavailable('Выберите целую расходную покупку. Операцию с частями или связями можно открыть в редакторе операций.',code,true);
+ if(code==='ASSISTANT_SPLIT_SUM_MISMATCH')return unavailable('Сумма частей должна точно совпадать с суммой покупки. Уточните суммы.',code,true);
+ if(code==='ASSISTANT_REFUND_PAIR_REQUIRED')return unavailable('Выберите одну покупку и один подходящий возврат. Проверьте доступную сумму связи.',code,true);
+ if(code==='ASSISTANT_RECURRING_SCOPE_REQUIRED')return unavailable('Сначала попросите показать регулярные платежи, затем назовите нужные сервисы.',code,true);
  if(code==='CALCULATOR_DEBT_BUDGET_INSUFFICIENT')return unavailable('Проверьте, что бюджет покрывает все минимальные платежи, а платёж по каждому долгу превышает его месячные проценты.',code,true);
  if(code==='CALCULATOR_DOWN_PAYMENT_MUST_BE_BELOW_PRICE')return unavailable('Сумма первоначального взноса должна быть меньше цены покупки для расчёта кредита.',code,true);
  if(code==='CALCULATOR_EVENT_OUTSIDE_PERIOD')return unavailable('Есть событие за пределами указанного периода. Уточните даты плана или события.',code,true);
  if(code==='CALCULATOR_INCOME_DROP_OUT_OF_RANGE')return unavailable('Укажите снижение дохода от 0% до 100%.',code,true);
+ if(code==='CALCULATOR_EARLY_CLOSE_TERM')return unavailable('Прошедший срок должен быть короче срока вклада. Уточните оба срока в полных месяцах.',code,true);
+ if(code==='CALCULATOR_PREPAY_COMPARISON_INPUT')return unavailable('Укажите кредит минимум на два месяца и сумму досрочного взноса от одной копейки до остатка после первого платежа.',code,true);
+ if(code==='CALCULATOR_RENT_INCREASE_INPUT')return unavailable('Проверьте, что прежняя аренда входит в исходные расходы, а новая сумма аренды не меньше прежней.',code,true);
  if(/DELIVERY_UNKNOWN|RECONCILIATION_REQUIRED/.test(code))return unavailable('Не удалось подтвердить расход по обращению к ИИ. Сохранённый резерв требует сверки; новая отправка заблокирована.',code);
  if(/COST_EXHAUSTED|BUDGET_EXHAUSTED/.test(code))return unavailable('Доступный лимит расходов исчерпан. Проверьте лимит Анализатора.',code);
  return unavailable(result.status==='unsupported'?'Эта просьба пока не поддерживается целиком. Уточните задачу.':'Не удалось подтвердить полный и корректный результат. Уточните условия вопроса.',code);

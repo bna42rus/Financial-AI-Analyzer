@@ -3,23 +3,37 @@ import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 import {runNextRequest} from './analyzer-next-store.ts';
 import {executeNextTurn} from './analyzer-next-turn.ts';
 import {prepareAssistantChange} from './assistant-changes.ts';
+import {inspectAnalyzerChange} from './analyzer-next-inspection.ts';
 import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
 import {operationsDataset} from './operations.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import {FinancialSourceError,readFinancialSources} from './financial-sources.ts';
 import {PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
+import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 
 /** The only HTTP engine assembly: mandatory semantic review before private read,
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
 export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>){
  return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,within})=>{
-  const read=(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,dataset?:Awaited<ReturnType<typeof operationsDataset>>)=>calculateAnalyzerQuery(db,userId,query,calendar.now,{
+  const read=async(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,dataset?:Awaited<ReturnType<typeof operationsDataset>>)=>{
+   const result=await calculateAnalyzerQuery(db,userId,query,calendar.now,{
     mode:modelVersion?'ai':'deterministic',timezone:calendar.timezone,
     periodFromQuestion:query.filter.from!==env.global.filter.from||query.filter.through!==env.global.filter.through,
     followUp,
     ...(modelVersion?{provider:{id:'cashneuro-analyzer-next/1',model:modelVersion,version:'cashneuro-next-store/1'}}:{}),
    },dataset);
+   const entries=result.answer.analysis?.recurring;
+   if(!modelVersion&&entries){
+    const question=foldSource(env.question).replace(/[.!?]+$/u,'');
+    if(question==='какие подписки стоит проверить на необходимость'){
+     const candidates=entries.filter(entry=>entry.category==='subscriptions'&&entry.regular).slice(0,8);
+     result.answer.text=candidates.length?'Проверьте, какими из этих сервисов вы пользуетесь — '+candidates.map(entry=>entry.merchant).join(', ')+'.':
+      'Среди показанных операций я не нашёл устойчивых списаний в категории подписок. Остальные повторные платежи можно проверить в таблице.';
+    }
+   }
+   return result;
+  };
   return executeNextTurn(session,env,()=>provider.forNextRequest(),journal,()=>within(async()=>{}),
    (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
     readReport:(queries,modelVersion)=>within(async db=>{
@@ -32,12 +46,13 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
      return results;
     }),
     budgets:({view,...request})=>within(db=>readAnalyzerBudgets(db,userId,request,calendar.now,view)),
+    inspect:(inspection,sourceAnswerId)=>within(db=>inspectAnalyzerChange(db,userId,inspection,sourceAnswerId,{...calendar,currentDate:env.date})),
     source:async request=>{
      try{return await readFinancialSources(request,env.date);}
      catch(error){if(error instanceof FinancialSourceError)throw new PreparationError(error.code);throw error;}
     },
     propose:(change,sourceAnswerId)=>within(async db=>{
-     const proposal=await prepareAssistantChange(db,userId,env.requestId,change,sourceAnswerId);
+     const proposal=await prepareAssistantChange(db,userId,env.requestId,change,sourceAnswerId,env.scope.chatId);
      const dependencies=sourceAnswerId?await db.query<{transaction_id:string}>(
       'SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[userId,sourceAnswerId]):null;
      return {proposal,dependencyIds:dependencies?.rows.map(row=>row.transaction_id)??[]};

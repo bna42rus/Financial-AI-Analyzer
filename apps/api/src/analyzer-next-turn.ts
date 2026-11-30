@@ -4,13 +4,16 @@ import {nextModelCall} from './analyzer-next-model-call.ts';
 import {reviewNextUnderstanding} from './analyzer-next-review.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
-import {localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
+import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
+import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
 import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localReportIntent} from '../../../packages/analyzer/src/next/local-report.ts';
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {localSourceIntent} from '../../../packages/analyzer/src/next/local-source.ts';
-import type {AssistantChange,AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
+import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
+import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
+import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
 import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/analyzer/src/budget-read.ts';
 import {localResultExplanation,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
@@ -42,7 +45,7 @@ function depositClarification(state:State,question:string):SimpleIntent|null{
 /** Same ordinary engine for HTTP and synthetic acceptance. The caller owns
  * authorization/read transactions; expectations are never execution services. */
 type ReadExecution={answer:Answer;dependencyIds?:string[]};
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:AssistantChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>}){
   const information=journal.receipt.calls.length?null:nextInformationText(env.question);
   if(information){
    await authorize();
@@ -50,6 +53,23 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const answer:Answer={registryVersion,mode:'ai',text:information};return {result,answer};
   }
   const state=journal.receipt.calls.length?null:session.snapshot();
+  const inspection=state&&additional?.inspect?changeInspection(env.question):null;
+  if(inspection){
+   await authorize();
+   const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
+   const active=state!.history.find(task=>task.handle===state!.active);
+   try{
+    const inspected=await additional!.inspect!(inspection,active?.kind==='read'||active?.kind==='proposal'&&inspection.kind==='proposal_impact'?active.requestId:null);
+    await authorize();
+    const result:TurnResult={...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
+    const answer:Answer={registryVersion,mode:'deterministic',text:inspected.text};
+    return {result,answer,dependencyIds:inspected.dependencyIds};
+   }catch(error){
+    if(!(error instanceof ChangeError))throw error;
+    const result:TurnResult={...base,status:'failed',code:error.code};
+    return {result,answer:presentNextResult(result,undefined)};
+   }
+  }
   const clarification=state?depositClarification(state,env.question):null;
   const local=clarification??(state?localSourceIntent(env.question,state)??localResultExplanation(env.question,state)??localAnalysisIntent(env.question,state,env.date)??localReportIntent(env,state)??localLoanIntent(env.question,state)??localCalculatorIntent(env.question,state)??localChangeIntent(env.question,state,env.catalog):null);
   const model=local?null:getModel();

@@ -1,8 +1,9 @@
 /** Isolated deterministic prototype. No provider, persistence, mutations or API route.
  * State/env are server-owned values, not a deserialization or authorization API.
  */
-import {parseAssistantChange} from '../assistant-changes.ts';
-import type {AssistantChange,AssistantProposal} from '../assistant-changes.ts';
+import {changeNeedsSelection,parseNextChange} from './change.ts';
+import type {NextChange} from './change.ts';
+import type {AssistantProposal} from '../assistant-changes.ts';
 import {parseIntent} from './intent.ts';
 import type {Intent,Presentation,Binding,CalculationParameters} from './intent.ts';
 import {emptyTaskBook,globalSnapshot,resolveTaskDecision,acceptTaskResult,conditionFields} from '../task-context.ts';
@@ -52,7 +53,7 @@ export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;re
 export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog};
 type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null};
 type Work=
-  {kind:'proposal';change:AssistantChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[]}|
+  {kind:'proposal';change:NextChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[]}|
   {kind:'source';request:FinancialSourceRequest}|
   {kind:'budgets';request:BudgetTaskRequest}|
   {kind:'loan';input:LoanDraft;inputs:LoanInput[]}|{kind:'calculation';input:GeneralCalculatorInput}|
@@ -284,8 +285,8 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
  if(intent.action==='propose'){
   if(intent.binding.mode==='answer')fail('TASK_CONTEXT_INCOMPATIBLE');
   const prior=selected(state,intent.binding);
-  const change=parseAssistantChange(intent.parameters);
-  const scoped=change.kind==='answer_operations'||change.kind==='apply_rule'||change.kind==='remember_answer';
+  const change=parseNextChange(intent.parameters);
+  const scoped=changeNeedsSelection(change.kind);
   if(scoped&&prior?.kind!=='read')fail('TASK_CHANGE_SCOPE_REQUIRED');
   return start(state,env,{kind:'proposal',change,sourceAnswerId:scoped?prior!.requestId:null},intent.presentation,prior?.handle??null);
  }
@@ -362,7 +363,7 @@ function canonical(value:unknown):string{
 /** Caller must authorize before exposing state/aliases; guard also checks the
  * expected access/data revisions at execution. A future DB adapter must make
  * that check and its read one consistent snapshot. No permissive default. */
-export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readReport?:(queries:ReportRead[])=>Promise<WidgetResult[]>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:AssistantChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>}):Promise<Outcome>{
+export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readReport?:(queries:ReportRead[])=>Promise<WidgetResult[]>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>}):Promise<Outcome>{
  await services.guard(clone(task));
  if(task.kind==='calculation')return {kind:'calculation',result:calculateFinancial(task.input) as GeneralCalculatorResult};
  if(task.kind==='read'){

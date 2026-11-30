@@ -23,7 +23,7 @@ export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
 }
 export type GroupChange={label:string;difference:string;filter:Query['filter']};
 type RecurringEstimate={monthlyMinor:string;yearlyMinor:string};
-type RecurringPayment={merchant:string;count:number;totalMinor:string;typicalMinor:string;firstDate:string;lastDate:string;intervalDays:number|null;regular:boolean;filter:Query['filter'];estimate?:RecurringEstimate;nextDate?:string;increase?:{previousMinor:string;lastMinor:string}};
+type RecurringPayment={merchant:string;count:number;totalMinor:string;typicalMinor:string;firstDate:string;lastDate:string;intervalDays:number|null;regular:boolean;filter:Query['filter'];estimate?:RecurringEstimate;nextDate?:string;increase?:{previousMinor:string;lastMinor:string};sameAmountCloseDates?:[string,string];category?:'utilities'|'subscriptions'};
 export type AnalysisResult={version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter'];operationCount?:number;strictSavingMinor?:string}[];recurring?:RecurringPayment[];recurringEstimate?:RecurringEstimate&{count:number}};
 const rounded=(n:bigint,d:bigint)=>n<0n?-((-n+d/2n)/d):(n+d/2n)/d;
 const median=(a:bigint[])=>a.length%2?a[(a.length-1)/2]!:rounded(a[a.length/2-1]!+a[a.length/2]!,2n);
@@ -87,9 +87,19 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
   answer.notes.push('Суммы показывают, сколько высвободится при заданном сокращении за такой же период. Проверьте состав категории: отдельные платежи могут быть обязательными. Сценарии и пересекающиеся меры нельзя складывать.');
  }
  if(options.purpose==='recurring'){
+  const categoryTypes=new Map<string,'utilities'|'subscriptions'>();
+  for(const category of catalog.categories){
+   const name=category.name.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').trim();
+   if(['коммунальные услуги','коммунальные платежи','жкх','жку'].includes(name))categoryTypes.set(category.id,'utilities');
+   if(['подписки и цифровые сервисы','прочие подписки','подписки'].includes(name))categoryTypes.set(category.id,'subscriptions');
+  }
   const groups=new Map<string,OperationRow[]>();for(const o of qualifying){const key=o.classification.merchant.value.trim();if(!key)continue;const a=groups.get(key)??[];a.push(o);groups.set(key,a);}
   answer.recurring=[...groups].filter(([,a])=>a.length>=2).map(([merchant,a]):RecurringPayment=>{
-   const charges=a.map(o=>({date:operationDay(o.date),amount:o.parts.filter(p=>operationPartMatches(p,o,filter)&&(p.included||filter.includeExcluded)&&metricMatches(metric,p,o)).reduce((n,p)=>n+metricAmount(metric,p,o),0n)})).sort((left,right)=>left.date.localeCompare(right.date));
+   const charges=a.map(o=>{
+    const parts=o.parts.filter(p=>operationPartMatches(p,o,filter)&&(p.included||filter.includeExcluded)&&metricMatches(metric,p,o));
+    return {date:operationDay(o.date),amount:parts.reduce((n,p)=>n+metricAmount(metric,p,o),0n),
+     categories:parts.map(part=>categoryTypes.get(part.subcategoryId??'')??categoryTypes.get(part.categoryId??''))};
+   }).sort((left,right)=>left.date.localeCompare(right.date));
    const dates=charges.map(charge=>charge.date),unique=[...new Set(dates)];
    const gaps=unique.slice(1).map((d,i)=>(utcDay(d).valueOf()-utcDay(unique[i]!).valueOf())/dayMillis).sort((a,b)=>a-b);
    const amounts=charges.map(charge=>charge.amount).sort((a,b)=>a<b?-1:a>b?1:0);
@@ -97,6 +107,15 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
    const regular=gaps.length>=2&&intervalDays!==null&&gaps.every(g=>Math.abs(g-intervalDays)<=Math.max(3,intervalDays*.15));
    const typical=median(amounts);
    const payment:RecurringPayment={merchant,count:a.length,totalMinor:amounts.reduce((n,v)=>n+v,0n).toString(),typicalMinor:String(typical),firstDate:dates[0]!,lastDate:dates.at(-1)!,intervalDays,regular,filter:{...query.filter,merchant,merchantExact:true}};
+   const categories=new Set(charges.flatMap(charge=>charge.categories));
+   const [category]=categories;
+   if(categories.size===1&&category)payment.category=category;
+   const lastByAmount=new Map<bigint,string>();
+   for(const charge of charges){
+    const previous=lastByAmount.get(charge.amount);
+    if(charge.amount>0n&&previous&&(utcDay(charge.date).valueOf()-utcDay(previous).valueOf())/dayMillis<=2)payment.sameAmountCloseDates=[previous,charge.date];
+    lastByAmount.set(charge.amount,charge.date);
+   }
    if(metric==='gross_expenses'&&regular&&intervalDays!==null&&intervalDays>=7&&unique.length===a.length&&amounts[0]!>0n){
     const monthly=gaps.every(gap=>gap>=28&&gap<=31)&&unique.slice(1).every((date,i)=>calendarMonthIndex(date)-calendarMonthIndex(unique[i]!)===1);
     const fixedInterval=gaps.every(gap=>gap===intervalDays);
@@ -124,6 +143,7 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
    answer.notes.push('Оценка по показанным получателям с одинаковыми суммами и устойчивым интервалом. Для ежемесячных списаний взято 12 платежей в год, для остальных использован год из 365 дней.');
   }
   answer.notes.push('Повторные платежи — кандидаты для проверки, а не подтверждённые активные подписки. Одно списание не доказывает регулярность; повторные покупки также могут не быть подпиской.');
+  if(answer.recurring.some(p=>p.sameAmountCloseDates))answer.notes.push('Близкие списания — одинаковые суммы одному получателю с разницей не более двух дней. Проверьте их перед выводом о дубле.');
  }
  return answer;
 }
