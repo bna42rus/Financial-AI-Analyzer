@@ -30,7 +30,22 @@ test('group medians and comparison statistics use the same scoped rows',()=>{
  const rows=[row('-10000'),row('-30000'),row('-50000','expense','2026-10-01'),row('-70000','expense','2026-10-02')],q=query({grouping:'merchant',comparison:'previous_month',filter:{from:'2026-11-01',through:'2026-11-30'},options:{statistic:'median'}}),r=result(q,rows),a=decorateAnalysis(q,rows,catalog,r);assert.equal(a.value,'20000');assert.equal(a.previousValue,'60000');assert.equal(r.points[0]!.values.expenses,'20000');assert.equal(r.points[0]!.previous.expenses,'60000');assert.equal(r.totals.expenses,'40000');
 });
 test('savings is explicit scenario, recurring is a candidate, single charge is not a subscription',()=>{
- const rows=[row('-10000'),row('-10000','expense','2026-10-01'),row('-10000','expense','2026-09-01')];let q=query({grouping:'category',options:{purpose:'savings',reductionPercent:20}}),a=analyzeFinancialRows(q,rows,catalog,result(q,rows));assert.equal(a.savings![0]!.savingMinor,'6000');q=query({options:{purpose:'recurring'}});a=analyzeFinancialRows(q,rows,catalog,result(q,rows));assert.equal(a.recurring![0]!.regular,true);assert.equal(a.recurring![0]!.count,3);assert.equal(analyzeFinancialRows(q,[rows[0]!],catalog,result(q,[rows[0]!])).recurring!.length,0);
+ const rows=[row('-10000'),row('-10000','expense','2026-10-01'),row('-10000','expense','2026-09-01')];let q=query({grouping:'category',filter:{categoryIds:[cat]},options:{purpose:'savings',reductionPercent:20}}),a=analyzeFinancialRows(q,rows,catalog,result(q,rows));assert.equal(a.savings![0]!.savingMinor,'6000');q=query({options:{purpose:'recurring'}});a=analyzeFinancialRows(q,rows,catalog,result(q,rows));assert.equal(a.recurring![0]!.regular,true);assert.equal(a.recurring![0]!.count,3);assert.equal(analyzeFinancialRows(q,[rows[0]!],catalog,result(q,[rows[0]!])).recurring!.length,0);
+});
+test('recurring estimates distinguish calendar months and weeks and exclude changing amounts or same-day duplicates',()=>{
+ const charges=(shop:string,value:string,dates:string[])=>dates.map(date=>{
+  const charge=row(value,'expense',date);charge.classification.merchant=facet(shop);return charge;
+ });
+ const q=query({metric:'gross_expenses',options:{purpose:'recurring'}});
+ const monthly=charges('Месячный сервис','-10000',['2026-01-31','2026-02-28','2026-03-31']);
+ const weekly=charges('Недельный сервис','-2000',['2026-03-01','2026-03-08','2026-03-15']);
+ const changing=charges('Изменяемый платёж','-30000',['2026-02-01','2026-03-01','2026-04-01']);
+ const different=row('-20000','expense','2026-05-01');different.classification.merchant=facet('Изменяемый платёж');
+ const duplicate=charges('Два списания','-10000',['2026-01-31','2026-02-28','2026-03-31','2026-03-31']);
+ const rows=[...monthly,...weekly,...changing,different,...duplicate];
+ const a=analyzeFinancialRows(q,rows,catalog,result(q,rows));
+ assert.deepEqual(a.recurringEstimate,{count:2,monthlyMinor:'18690',yearlyMinor:'224286'});
+ assert.deepEqual(a.recurring?.filter(entry=>entry.estimate).map(entry=>entry.merchant),['Месячный сервис','Недельный сервис']);
 });
 test('analysis options are closed, dates and ranges are actual calendars',()=>{
  for(const raw of [{sql:'select 1'},{topN:10000},{comparisonPeriod:{from:'2026-02-30',through:'2026-03-01'}},{reductionPercent:101}])assert.throws(()=>parseAnalysisOptions(raw));

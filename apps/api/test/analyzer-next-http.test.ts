@@ -415,6 +415,71 @@ test('new chat prepares categories, counterparties, rules and budgets through th
  assert.deepEqual(await readTransactions(),originalOperations);
 });
 
+test('local A17–A19 proposals mark only the selected operations and keep category and rule changes behind confirmation',async()=>{
+ const b=await body();
+ const ask=async(text:string)=>{
+  const turn={...b,id:randomUUID(),text},response=await run(turn);
+  assert.equal(response.statusCode,200,response.body);
+  const reply=response.json();
+  assert.equal(reply.result.status,'completed',response.body);
+  assert.equal(reply.result.understandingCalls,0);
+  return {id:turn.id,answer:reply.answer};
+ };
+ const preview=async(turn:Awaited<ReturnType<typeof ask>>)=>{
+  const actionId=randomUUID();
+  const result=await request('/finance/analyzer-propose',{actionId,tool:{name:'finance_action',answerId:turn.id,intent:turn.answer.proposal.intent}});
+  assert.equal(result.statusCode,200,result.body);
+  assert.equal(result.json().requiresConfirmation,true);
+  return actionId;
+ };
+ const commit=async(actionId:string)=>{
+  const result=await request('/finance/commit',{actionId});
+  assert.equal(result.statusCode,200,result.body);
+ };
+ const operations=async()=>(await pg.owner.query("SELECT id,semantics,review_reasons FROM finance.transaction WHERE user_id='first' ORDER BY id")).rows;
+ const original=await operations();
+ const read=await ask('Покажи расходы за сентябрь 2026.');
+ const marked=await ask('Пометь эти операции для проверки.');
+ assert.equal(marked.answer.proposal.sourceAnswerId,read.id);
+ assert.deepEqual([...marked.answer.proposal.intent.operationIds].sort(),[...operationIds].sort());
+ const marking=await preview(marked);
+ assert.deepEqual(await operations(),original);
+ await commit(marking);
+ assert.ok((await operations()).every(row=>row.review_reasons.includes('user_requested_review')));
+ const afterMarking=await operations();
+
+ const child=await ask('Добавь подкатегорию «Проверка A18» в категорию «Продукты».');
+ const parent=child.answer.proposal.intent.patch.parentId;
+ const readCategory=async(id:string)=>(await pg.owner.query("SELECT parent_id,hidden FROM finance.category WHERE user_id='first' AND id=$1",[id])).rows[0];
+ const childAction=await preview(child);
+ assert.equal(await readCategory(child.id),undefined);
+ await commit(childAction);
+ assert.deepEqual(await readCategory(child.id),{parent_id:parent,hidden:false});
+ const hide=await ask('Покажи, что изменится, если скрыть подкатегорию «Продукты / Проверка A18».');
+ await preview(hide);
+ assert.equal((await readCategory(child.id)).hidden,false);
+ const target=await ask('Создай расходную категорию «Раздел для переноса».');
+ await commit(await preview(target));
+ const move=await ask('Перенеси подкатегорию «Продукты / Проверка A18» в категорию «Раздел для переноса» и покажи последствия.');
+ const moveAction=await preview(move);
+ assert.equal((await readCategory(child.id)).parent_id,parent);
+ await commit(moveAction);
+ assert.equal((await readCategory(child.id)).parent_id,target.id);
+ const rule=await ask('Создай правило «Будущие покупки»: все будущие покупки в магазине «Synthetic paged shop» относить к категории «Раздел для переноса».');
+ const ruleAction=await preview(rule);
+ assert.equal((await pg.owner.query('SELECT id FROM finance.rule WHERE id=$1',[rule.id])).rowCount,0);
+ await commit(ruleAction);
+ const savedRule=(await pg.owner.query('SELECT conditions,assignments FROM finance.rule WHERE id=$1',[rule.id])).rows[0];
+ assert.deepEqual(savedRule.conditions,{merchantEquals:'Synthetic paged shop',kind:'purchase'});
+ assert.equal(savedRule.assignments.categoryId,target.id);
+ assert.deepEqual(await operations(),afterMarking);
+ await ask('Покажи расходы за сентябрь 2026.');
+ const matches=await ask('Покажи, на какие из этих операций сработает правило «Будущие покупки».');
+ await preview(matches);
+ assert.deepEqual(await operations(),afterMarking);
+ assert.equal(calls,0);
+});
+
 test('simple expense reports, follow-ups and two-month comparisons stay local on fresh data',async()=>{
  const b=await body();
  const ask=async(text:string,id=randomUUID())=>{

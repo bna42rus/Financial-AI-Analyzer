@@ -117,7 +117,8 @@ export function calculateExtraScenario(input:ExtraScenarioInput,tools:{money:(v:
    const amount=money(event.amountRubles),signed=event.kind==='income'?amount:-amount;
    events.set(event.date,(events.get(event.date)??0n)+signed);
   }
-  let balance=money(input.initialRubles),lowest=balance,firstShortage:string|null=null;
+  const initial=money(input.initialRubles);
+  let balance=initial,lowest=balance,firstShortage:string|null=null;
   result.days=[];
   for(const [day,net] of [...events].sort(([a],[b])=>a.localeCompare(b))){
    balance+=net;lowest=min(lowest,balance);
@@ -126,6 +127,7 @@ export function calculateExtraScenario(input:ExtraScenarioInput,tools:{money:(v:
   }
   result.title='Календарь поступлений и платежей';
   metric('Остаток на конец срока',balance);metric('Минимальный остаток на конец дня',lowest);metric('Резерв для покрытия дефицита',lowest<0n?-lowest:0n);
+  metric('Минимальный остаток на начало плана',initial-lowest);
   result.assumptions.push(firstShortage?'Первый дефицит на конец дня — '+firstShortage+'.':'На конец каждого указанного дня средств достаточно.',
    'Внутридневной порядок поступлений и списаний не задан. Учтены только указанные события.');
  }

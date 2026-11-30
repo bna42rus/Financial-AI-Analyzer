@@ -51,7 +51,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }
   const state=journal.receipt.calls.length?null:session.snapshot();
   const clarification=state?depositClarification(state,env.question):null;
-  const local=clarification??(state?localSourceIntent(env.question,state)??localResultExplanation(env.question,state)??localAnalysisIntent(env.question,state,env.date)??localReportIntent(env,state)??localLoanIntent(env.question,state)??localCalculatorIntent(env.question,state)??localChangeIntent(env.question,state):null);
+  const local=clarification??(state?localSourceIntent(env.question,state)??localResultExplanation(env.question,state)??localAnalysisIntent(env.question,state,env.date)??localReportIntent(env,state)??localLoanIntent(env.question,state)??localCalculatorIntent(env.question,state)??localChangeIntent(env.question,state,env.catalog):null);
   const model=local?null:getModel();
   let prepared:Prepared|undefined,read:ReadExecution|undefined,report:ReadExecution[]|undefined,budgets:BudgetReadExecution|undefined,proposalDependencies:string[]|undefined;
   const result=await session.run(env,{async understand(input){

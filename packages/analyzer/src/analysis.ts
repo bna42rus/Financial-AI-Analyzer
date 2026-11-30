@@ -22,9 +22,11 @@ export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
  return r;
 }
 export type GroupChange={label:string;difference:string;filter:Query['filter']};
-export type AnalysisResult={version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter'];operationCount?:number;strictSavingMinor?:string}[];recurring?:{merchant:string;count:number;totalMinor:string;typicalMinor:string;firstDate:string;lastDate:string;intervalDays:number|null;regular:boolean;filter:Query['filter']}[]};
+type RecurringEstimate={monthlyMinor:string;yearlyMinor:string};
+export type AnalysisResult={version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter'];operationCount?:number;strictSavingMinor?:string}[];recurring?:{merchant:string;count:number;totalMinor:string;typicalMinor:string;firstDate:string;lastDate:string;intervalDays:number|null;regular:boolean;filter:Query['filter'];estimate?:RecurringEstimate}[];recurringEstimate?:RecurringEstimate&{count:number}};
 const rounded=(n:bigint,d:bigint)=>n<0n?-((-n+d/2n)/d):(n+d/2n)/d;
 const median=(a:bigint[])=>a.length%2?a[(a.length-1)/2]!:rounded(a[a.length/2-1]!+a[a.length/2]!,2n);
+const calendarMonthIndex=(date:string)=>Number(date.slice(0,4))*12+Number(date.slice(5,7));
 export const countMetric=(m:Metric)=>m==='attention'||m==='operation_count';
 /** Exactly the same effective parts and metric predicates as Overview. Never
  * read parent amounts in addition to allocated components. No raw text to AI. */
@@ -72,8 +74,25 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
    const dates=a.map(o=>operationDay(o.date)).sort(),unique=[...new Set(dates)],gaps=unique.slice(1).map((d,i)=>Math.round((Date.parse(d+'T00:00:00Z')-Date.parse(unique[i]!+'T00:00:00Z'))/86400000)).sort((a,b)=>a-b);
    const amounts=a.map(o=>o.parts.filter(p=>operationPartMatches(p,o,filter)&&(p.included||filter.includeExcluded)&&metricMatches(metric,p,o)).reduce((n,p)=>n+metricAmount(metric,p,o),0n)).sort((a,b)=>a<b?-1:a>b?1:0);
    const intervalDays=gaps.length?gaps[Math.floor(gaps.length/2)]!:null;
-   return {merchant,count:a.length,totalMinor:amounts.reduce((n,v)=>n+v,0n).toString(),typicalMinor:median(amounts).toString(),firstDate:dates[0]!,lastDate:dates.at(-1)!,intervalDays,regular:gaps.length>=2&&intervalDays!==null&&gaps.every(g=>Math.abs(g-intervalDays)<=Math.max(3,intervalDays*.15)),filter:{...query.filter,merchant,merchantExact:true}};
+   const regular=gaps.length>=2&&intervalDays!==null&&gaps.every(g=>Math.abs(g-intervalDays)<=Math.max(3,intervalDays*.15));
+   const typical=median(amounts);
+   let estimate:RecurringEstimate|undefined;
+   if(metric==='gross_expenses'&&regular&&intervalDays!==null&&intervalDays>=7&&unique.length===a.length&&typical>0n&&amounts[0]===amounts.at(-1)){
+    const monthly=gaps.every(gap=>gap>=28&&gap<=31)&&unique.slice(1).every((date,i)=>calendarMonthIndex(date)-calendarMonthIndex(unique[i]!)===1);
+    if(monthly)estimate={monthlyMinor:String(typical),yearlyMinor:String(typical*12n)};
+    else if(gaps.every(gap=>gap===intervalDays)){
+     const year=typical*365n,interval=BigInt(intervalDays);
+     estimate={monthlyMinor:String(rounded(year,interval*12n)),yearlyMinor:String(rounded(year,interval))};
+    }
+   }
+   return {merchant,count:a.length,totalMinor:amounts.reduce((n,v)=>n+v,0n).toString(),typicalMinor:String(typical),firstDate:dates[0]!,lastDate:dates.at(-1)!,intervalDays,regular,filter:{...query.filter,merchant,merchantExact:true},...(estimate?{estimate}:{})};
   }).sort((a,b)=>BigInt(a.totalMinor)>BigInt(b.totalMinor)?-1:BigInt(a.totalMinor)<BigInt(b.totalMinor)?1:a.merchant.localeCompare(b.merchant,'ru')).slice(0,50);
+  const estimates=answer.recurring.flatMap(entry=>entry.estimate?[entry.estimate]:[]);
+  if(estimates.length){
+   const sumEstimate=(field:keyof RecurringEstimate)=>String(estimates.reduce((total,entry)=>total+BigInt(entry[field]),0n));
+   answer.recurringEstimate={monthlyMinor:sumEstimate('monthlyMinor'),yearlyMinor:sumEstimate('yearlyMinor'),count:estimates.length};
+   answer.notes.push('Оценка по показанным получателям с одинаковыми суммами и устойчивым интервалом. Для ежемесячных списаний взято 12 платежей в год, для остальных использован год из 365 дней.');
+  }
   answer.notes.push('Повторные платежи — кандидаты для проверки, а не подтверждённые активные подписки. Одно списание не доказывает регулярность; повторные покупки также могут не быть подпиской.');
  }
  return answer;

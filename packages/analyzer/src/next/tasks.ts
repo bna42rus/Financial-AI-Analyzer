@@ -20,7 +20,7 @@ import {matchedMonthPeriods,periodExpression,requestsMatchedMonths} from './peri
 import {sourceNameIndex,sourceOccurrences} from './source-literals.ts';
 import {normalizeReadBinding} from './read-binding.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
-import {normalizeSourceIntent,sourcePeriodEdit} from './source-intent.ts';
+import {asksForCapitalizationComparison,normalizeSourceIntent,sourcePeriodEdit} from './source-intent.ts';
 import {assistantAmountLiteral} from '../assistant-money.ts';
 import {calculateFinancial,parseCalculatorInput,calculatorRublesMinor} from '../calculators.ts';
 import type {LoanInput,CalculatorResult} from '../calculators.ts';
@@ -57,7 +57,7 @@ type Work=
   {kind:'budgets';request:BudgetTaskRequest}|
   {kind:'loan';input:LoanDraft;inputs:LoanInput[]}|{kind:'calculation';input:GeneralCalculatorInput}|
   {kind:'loan_comparison';inputs:LoanInput[];criterion:'interest'|'total_paid'|'payment';objective:'min'|'max'}|
-  {kind:'deposit_comparison';inputs:DepositInput[];scenarios:string[];criterion:'interest'|'net_return'|'value';objective:'min'|'max';differentTerms?:true}|
+  {kind:'deposit_comparison';inputs:DepositInput[];scenarios:string[];criterion:'interest'|'net_return'|'value';objective:'min'|'max';differentTerms?:true;capitalizationVariants?:true}|
   {kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]};
 export type Prepared=Header&Work;
 export type ReportRead={query:Query;presentation:Presentation};
@@ -194,6 +194,12 @@ function prepareLoan(state:State,env:Environment,intent:Extract<Intent,{action:'
  return start(state,env,{kind:'loan',input,inputs},intent.presentation,parent);
 }
 function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{action:'calculate'}>,previous:StoredTask|null):Preparation{
+ if(!state.pending&&intent.binding.mode==='continue'&&intent.binding.conditions==='pin'&&intent.parameters.calculator==='deposit'&&!intent.parameters.edits.length&&
+    previous?.kind==='calculation'&&previous.result.kind==='deposit'&&!previous.unresolvedFields?.length&&asksForCapitalizationComparison(env.question)){
+  const input=previous.result.input;
+  const inputs=[true,false].map(capitalization=>({...input,capitalization}));
+  return start(state,env,{kind:'deposit_comparison',inputs,scenarios:[previous.handle],criterion:'interest',objective:'max',capitalizationVariants:true},intent.presentation,previous.handle);
+ }
  const pending=intent.binding.mode==='answer'?state.pending?.draft:null;
  if(pending&&pending.kind!=='calculation'||previous&&previous.kind!=='calculation')fail('TASK_CONTEXT_INCOMPATIBLE');
  const prior=pending?.kind==='calculation'?pending:previous?.kind==='calculation'?previous:undefined;

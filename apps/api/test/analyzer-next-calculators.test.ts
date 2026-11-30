@@ -27,6 +27,32 @@ import {localReportIntent} from '../../../packages/analyzer/src/next/local-repor
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
+test('deposit capitalization, cash plan edits and recurring-payment questions execute without model calls',async()=>{
+ const model=()=>{throw Error('Unexpected model dispatch');};
+ const sessions={deposit:new PrototypeSession(scope),cash:new PrototypeSession(scope),recurring:new PrototypeSession(scope)};
+ const check=async(n:number,chain:keyof typeof sessions,question:string,expected:Record<string,string|number|boolean>,status:'completed'|'explanation'='completed')=>{
+  const c={id:String(n),chain,question,expected,status,block:'plans',requiresModel:false};
+  const h=journal();
+  const result=await runDeliveryTurn(c,sessions[chain],environment(n,question),model,h.value,async()=>{},'replay_only');
+  assert.equal(result.matches,true,JSON.stringify({question,answer:result.answer,expected}));
+  assert.equal(h.counts.reserves,0);
+ };
+ await check(9900,'deposit','Вклад 1000 рублей под 12% на 2 месяца с капитализацией.',{'answer.calculation.interestMinor':'2010'});
+ await check(9901,'deposit','А если пополнять вклад по 100 рублей в конце каждого месяца?',{'answer.calculation.interestMinor':'2110','answer.calculation.endingMinor':'122110'});
+ await check(9902,'deposit','Сравни проценты с капитализацией и без неё.',{
+  'answer.report.sections.0.label':'С капитализацией','answer.report.sections.0.calculation.interestMinor':'2110',
+  'answer.report.sections.1.label':'Без капитализации','answer.report.sections.1.calculation.interestMinor':'2100',
+ });
+ await check(9903,'cash','Кассовый план: начальная сумма 1000 рублей; начиная с 2025-10-01; по дату 2025-10-10; события 2025-10-03 расход 1500 рублей / 2025-10-05 доход 2000 рублей.',{
+  'answer.calculation.metrics.2.value':'50000','answer.calculation.metrics.3.value':'150000',
+ });
+ await check(9904,'cash','Сколько нужно держать на счёте с учётом ближайших обязательств?',{'answer.calculation.metrics.3.value':'150000'});
+ await check(9905,'cash','Отмени в расчёте расход 1500 рублей на 2025-10-03.',{
+  'answer.calculation.input.events.length':1,'answer.calculation.metrics.0.value':'300000','answer.calculation.metrics.3.value':'0',
+ });
+ await check(9906,'recurring','Сколько стоят регулярные платежи в месяц и в год?',{'answer.query.options.purpose':'recurring','answer.analysis.recurring.length':0});
+ await check(9907,'recurring','Что можно понять о подписке, если списание было только один раз?',{},'explanation');
+});
 test('catalogue A05–A13 fixes the six paid failures locally and replays the three verified model turns',async()=>{
  const calculate=(calculator:string,edits:Array<[string,unknown,string]>)=>({action:'calculate',
   parameters:{calculator,edits:edits.map(([field,value,quote])=>({field,op:'set',value,quote}))}});

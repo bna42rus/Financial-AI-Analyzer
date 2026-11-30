@@ -58,9 +58,12 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if(out.kind==='deposit_comparison'){
    if(prepared?.kind!=='deposit_comparison')throw new TypeError('NEXT_RESULT_INVALID');
    const metric=prepared.criterion==='value'?'сумма к концу срока':'проценты за срок';
-   const text='Сравнение вкладов по показателю «'+metric+'». '+(prepared.differentTerms?'Итоги рассчитаны к окончанию каждого срока. Сроки разные, поэтому общая сумма процентов сама по себе не показывает, какой вариант лучше.':out.winnerIndexes.length===out.results.length?
+   const text=prepared.capitalizationVariants?'Сравнение процентов по одному вкладу. Сумма, ставка, срок и пополнения одинаковые.':
+    'Сравнение вкладов по показателю «'+metric+'». '+(prepared.differentTerms?'Итоги рассчитаны к окончанию каждого срока. Сроки разные, поэтому общая сумма процентов сама по себе не показывает, какой вариант лучше.':out.winnerIndexes.length===out.results.length?
     'У вариантов одинаковый результат.':(prepared.objective==='max'?'Наибольшее':'Наименьшее')+' значение — '+out.winnerIndexes.map(i=>'вариант '+(i+1)).join(', ')+'.');
-   const sections=out.results.map((calculation,i)=>({index:i+1,label:'Вклад '+(i+1)+(prepared.differentTerms?' · '+calculation.input.months+' мес.':''),calculation:structuredClone(calculation)}));
+   const sections=out.results.map((calculation,i)=>({index:i+1,label:prepared.capitalizationVariants?
+    (calculation.input.capitalization?'С капитализацией':'Без капитализации'):
+    'Вклад '+(i+1)+(prepared.differentTerms?' · '+calculation.input.months+' мес.':''),calculation:structuredClone(calculation)}));
    const delta=out.valuesMinor.reduce((n,v)=>BigInt(v)>n?BigInt(v):n,BigInt(out.valuesMinor[0]!))-
     out.valuesMinor.reduce((n,v)=>BigInt(v)<n?BigInt(v):n,BigInt(out.valuesMinor[0]!));
    return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),

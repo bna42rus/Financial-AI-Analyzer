@@ -7,10 +7,15 @@ import type {Query} from '../registry.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {periodFacts,periodExpression,isCompletePeriodLiteral} from './period.ts';
 import {hasExplicitComparisonBase,comparisonPeriodOrder} from './comparison-periods.ts';
+import {foldSource} from './source-literals.ts';
 const fold=(v:string)=>v.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').trim();
 const same=(a:unknown,b:unknown)=>stable(a)===stable(b);
 function stable(v:unknown):string{return JSON.stringify(v,(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))):Array.isArray(value)?[...value].sort():value);}
 function fail(code:string):never{throw new TypeError(code);}
+export function asksForCapitalizationComparison(question:string){
+ const text=foldSource(question).replace(/[.!?]+$/u,'');
+ return /^(?:(?:а )?сравни (?:проценты|доход|вклад) с капитализацией и без нее|как отличается доход с капитализацией и без нее)$/u.test(text);
+}
 export function paymentChoice(question:string):{payment:'annuity'|'differentiated';quote:string}|null{
  const quote=question.trim().replace(/[?!.]+$/u,'').trim().replace(/^(?:(?:а|тогда|теперь|выбери|у меня)\s+)+/iu,''),word=fold(quote);
  if(!/^\p{L}{8,24}$/u.test(word))return null;

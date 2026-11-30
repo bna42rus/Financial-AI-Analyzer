@@ -1,4 +1,4 @@
-import {parseCalculatorInput} from '../calculators.ts';
+import {calculatorRublesMinor,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {localLoanMonths,localLoanRate,localLoanTerms} from '../local-plan.ts';
@@ -7,6 +7,7 @@ import type {Binding,CalculationParameters,SimpleIntent} from './intent.ts';
 import type {State} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
 import {resolveLexeme} from './lexicon.ts';
+import {asksForCapitalizationComparison} from './source-intent.ts';
 import {requiredCalculatorFields} from './calculation.ts';
 
 type Values=Record<string,unknown>;
@@ -335,8 +336,23 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   if(change)return calculation('secured_loan',change,quote,{mode:'continue',conditions:'pin'});
  }
  if(active.calculator==='deposit'){
+  if(asksForCapitalizationComparison(quote)&&!active.unresolvedFields?.length)return calculation('deposit',{},quote,{mode:'continue',conditions:'pin'});
+  const addition=/^(?:(?:а )?если |теперь )пополнять (?:вклад )?по (.+?) в конце каждого месяца$/u.exec(phrase);
+  const amount=addition?money(addition[1]!):null;
+  if(amount!==null)return calculation('deposit',{monthlyAdditionRubles:amount},quote,{mode:'continue',conditions:'pin'});
   const capitalization=depositCapitalization(phrase);
   if(capitalization!==null)return calculation('deposit',{capitalization},quote,{mode:'continue',conditions:'pin'});
+ }
+ if(active.result.input.kind==='cash_schedule'){
+  if(/^сколько нужно держать на счете с учетом ближайших обязательств$/u.test(phrase))
+   return calculation('cash_schedule',{},quote,{mode:'continue',conditions:'pin'});
+  const cancel=/^отмени в расчете расход (.+?) на (\d{4}-\d{2}-\d{2})$/u.exec(phrase);
+  const amount=cancel?money(cancel[1]!):null;
+  if(cancel&&amount!==null&&day(cancel[2]!)){
+   const {events}=active.result.input;
+   const kept=events.filter(event=>event.kind!=='expense'||event.date!==cancel[2]||calculatorRublesMinor(event.amountRubles)!==calculatorRublesMinor(amount));
+   if(kept.length&&events.length-kept.length===1)return calculation('cash_schedule',{events:kept},quote,{mode:'continue',conditions:'pin'});
+  }
  }
  if(active.calculator==='refinance'){
   const fees=/^(?:а если|теперь) (?:комиссия за рефинансирование|разовые расходы на рефинансирование) (.+)$/u.exec(phrase);
