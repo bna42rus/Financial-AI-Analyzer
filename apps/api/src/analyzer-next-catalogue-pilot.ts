@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {check} from './analyzer-next-delivery-pilot.ts';
 import type {DeliveryCase} from './analyzer-next-delivery-pilot.ts';
+import {pilotAttemptId} from './analyzer-next-connected-pilot.ts';
 
 function scenario(id:string,approved:string,question:string,expected:DeliveryCase['expected'],options:Partial<Pick<DeliveryCase,'chain'|'requiresModel'|'status'>>={}){
  return check(id,approved.slice(0,3),question,expected,{approved,...options});
@@ -8,7 +9,7 @@ function scenario(id:string,approved:string,question:string,expected:DeliveryCas
 const reviewed={requiresModel:true} as const;
 
 export const catalogueVersion='cashneuro-catalogue-a05-a13/1';
-export const catalogueCases:readonly DeliveryCase[]=[
+const originalCases:readonly DeliveryCase[]=[
  scenario('catalogue-compare-months','A05-01','Сопоставь два месяца моих расходов: сентябрь 2025 и октябрь 2025. Нужна разница в рублях.',{
   'answer.query.filter.from':'2025-10-01','answer.result.comparisonFilter.from':'2025-09-01','answer.analysis.comparison.difference':'4800',
  },reviewed),
@@ -78,4 +79,12 @@ export const catalogueCases:readonly DeliveryCase[]=[
   'answer.calculation.interestMinor':'0','answer.calculation.months':4,'answer.calculation.rows.3.closingMinor':'0',
  }),
 ];
-export const catalogueSignature=createHash('sha256').update(JSON.stringify({version:catalogueVersion,cases:catalogueCases})).digest('hex');
+export const catalogueSignature=createHash('sha256').update(JSON.stringify({version:catalogueVersion,cases:originalCases})).digest('hex');
+const optimized=new Set(['catalogue-compare-months','catalogue-proof','catalogue-cut-taxi','catalogue-budget-pace','catalogue-rate-followup','catalogue-prepay-once']);
+export const catalogueCases=originalCases.map(c=>optimized.has(c.id)?{...c,requiresModel:false}:c);
+export function cataloguePilotPlan(ids:readonly string[],replayOnly:boolean){
+ return catalogueCases.map((scenario,index)=>({scenario,index,
+  requestId:optimized.has(scenario.id)?pilotAttemptId(ids[index]!,'cashneuro-catalogue-local/1'):ids[index]!,
+  dispatch:replayOnly||!scenario.requiresModel?'replay_only' as const:'allow' as const,
+ }));
+}

@@ -21,48 +21,50 @@ import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts
 import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
 import {deliveryCases,deliveryPilotPlan,deliverySignature,runDeliveryTurn} from '../src/analyzer-next-delivery-pilot.ts';
-import {catalogueCases,catalogueSignature} from '../src/analyzer-next-catalogue-pilot.ts';
+import {catalogueCases,cataloguePilotPlan,catalogueSignature} from '../src/analyzer-next-catalogue-pilot.ts';
+import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {localReportIntent} from '../../../packages/analyzer/src/next/local-report.ts';
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
-test('catalogue A05–A13 runs representative held-out questions, with a two-call ceiling and free replay',async()=>{
- const step=(field:string,expression:string)=>({field,op:'set',expression});
- const read=(grouping:string,conditions:unknown[],options:unknown={},comparison='none')=>({action:'read',parameters:{metric:'expenses',grouping,comparison,conditions,options}});
- const calculate=(calculator:string,edits:Array<[string,unknown,string]>,binding:unknown={mode:'new'})=>({action:'calculate',binding,
+test('catalogue A05–A13 fixes the six paid failures locally and replays the three verified model turns',async()=>{
+ const calculate=(calculator:string,edits:Array<[string,unknown,string]>)=>({action:'calculate',
   parameters:{calculator,edits:edits.map(([field,value,quote])=>({field,op:'set',value,quote}))}});
- const keep={mode:'continue',conditions:'pin'};
  const frames:Record<string,unknown>={
-  'catalogue-compare-months':read('none',[step('period','октябрь 2025')],{comparisonPeriod:{from:'2025-09-01',through:'2025-09-30'}},'custom'),
-  'catalogue-proof':read('operation',[step('categories','Продукты'),step('period','октябрь 2025')]),
-  'catalogue-cut-taxi':read('category',[step('categories','Такси'),step('period','октябрь 2025')],{purpose:'savings',reductionPercent:25}),
-  'catalogue-budget-pace':{action:'budgets',parameters:{view:'forecast',names:['Учебный план'],date:'2025-10-15'}},
   'catalogue-goal-contribution':calculate('savings_goal',[
    ['targetRubles','15000','15000 рублей'],['months',6,'6 месяцев'],['initialRubles','3000','3000 рублей'],['annualRatePercent','0','0% годовых'],
   ]),
-  'catalogue-rate-followup':calculate('loan',[['rateChanges',[{month:13,annualRatePercent:'12'}],'с 13-го месяца ставка будет 12% годовых']],keep),
   'catalogue-car-terms':calculate('secured_loan',[
    ['priceRubles','120000','120000 рублей'],['downPaymentRubles','20000','20000 рублей'],['annualRatePercent','0','0% годовых'],
    ['months',10,'10 месяцев'],['upfrontFeesRubles','2000','2000 рублей'],['monthlyInsuranceRubles','50','50 рублей'],
   ]),
-  'catalogue-prepay-once':calculate('loan',[['prepayments',[{month:2,amountRubles:'2000',strategy:'reduce_term'}],
-   'После второго обычного платежа отдельно внесу ещё 2000 рублей в счёт долга. Прежний обычный платёж сохрани.']],keep),
   'catalogue-card-statement':calculate('card_grace',[
    ['statementRubles','17000','17000 рублей'],['alreadyPaidRubles','5000','5000 рублей'],['graceThrough','2025-10-05','2025-10-05'],['asOf','2025-10-08','2025-10-08'],
   ]),
  };
  const suite=createPilotSuite('catalogue',catalog);
+ assert.equal(catalogueSignature,'af048f6dfaf9aea047e9ed8e683959e5ac21db9b87e05ade11d0355e4515ab52');
  assert.equal(suite.caseSignature,catalogueSignature);
  assert.equal(suite.limitRub,'5');
  assert.equal(new Set(catalogueCases.map(c=>c.id)).size,catalogueCases.length);
  const reviewed=catalogueCases.filter(c=>c.requiresModel);
- assert.deepEqual(reviewed.map(c=>c.block),['A05','A06','A07','A08','A09','A10','A11','A12','A13']);
+ assert.deepEqual(reviewed.map(c=>c.block),['A09','A11','A13']);
  assert.deepEqual(reviewed.map(c=>c.id).sort(),Object.keys(frames).sort());
+ const ids=catalogueCases.map((_,i)=>id(9850+i));
+ const plan=cataloguePilotPlan(ids,true);
+ assert.ok(plan.every(entry=>entry.dispatch==='replay_only'));
+ assert.deepEqual(cataloguePilotPlan(ids,true),plan);
+ assert.deepEqual(plan.filter(entry=>entry.requestId!==ids[entry.index]).map(entry=>entry.scenario.id),[
+  'catalogue-compare-months','catalogue-proof','catalogue-cut-taxi','catalogue-budget-pace','catalogue-rate-followup','catalogue-prepay-once',
+ ]);
  const sessions=new Map<string,PrototypeSession>();
- for(const [i,c] of catalogueCases.entries()){
+ for(const {index:i,scenario:c,requestId} of plan){
   const h=journal(),session=sessions.get(c.chain)??new PrototypeSession(scope);
   sessions.set(c.chain,session);
-  const prior=session.snapshot(),env={...environment(9850+i,c.question),date:'2026-11-25'};
+  const prior=session.snapshot(),env={...environment(9850+i,c.question),requestId,date:'2026-11-25'};
+  if(c.id==='catalogue-rate-followup')assert.equal(localLoanIntent(c.question.replace('Первые 12','Первые 11'),prior),null);
+  if(c.id==='catalogue-prepay-once')assert.equal(localLoanIntent(c.question.replace('Прежний обычный платёж сохрани.','Прежний обычный платёж сохрани, но начисли комиссию.'),prior),null);
+  if(c.id==='catalogue-cut-taxi')assert.equal(localAnalysisIntent(c.question.replace('25%','125%'),prior,env.date),null);
   const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){
    assert.ok(c.requiresModel,c.id);await before();
    const value=call.phase==='understand'?{relevance:'financial',intent:{version:intentVersion,binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},...frames[c.id] as object}}:

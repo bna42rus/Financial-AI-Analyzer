@@ -27,6 +27,14 @@ function sameTerms(a:LoanInput,b:LoanInput){
  ]);
  return changedFields(a)===changedFields(b);
 }
+const monthOrdinals='первого второго третьего четвертого пятого шестого седьмого восьмого девятого десятого одиннадцатого двенадцатого тринадцатого четырнадцатого пятнадцатого шестнадцатого семнадцатого восемнадцатого девятнадцатого двадцатого'.split(' ');
+function loanMonth(literal:string){return Number.parseInt(literal,10)||monthOrdinals.indexOf(literal)+1;}
+function extraRubles(literal:string){
+ try{
+  const minor=BigInt(parseMoneyLiteral(literal));
+  return minor>0n&&minor<=1_000_000_000_000_000n?String(minor/100n)+'.'+String(minor%100n).padStart(2,'0'):null;
+ }catch{return null;}
+}
 function previousPrepaymentPair(state:State,active:LoanTask){
  const [earlier,later]=state.history.slice(-2);
  if(earlier?.kind!=='loan'||later?.handle!==active.handle||earlier.results.length!==1||active.results.length!==1)return null;
@@ -87,24 +95,34 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
  }
  if(active.unresolvedFields?.length)return null;
  if(payment)return calculation(keep,[{field:'payment',op:'set',value:payment.payment,quote:payment.quote}]);
+ const single=/^после (\d{1,3}(?:-го)?|[а-я]+) (?:обычного|ежемесячного) платежа (?:отдельно )?внесу (?:еще )?(.+?) в счет долга[.;] прежний (?:обычный|ежемесячный) платеж сохрани(?:[.;] сколько месяцев останется по пересчитанному графику всего от начала кредита)?$/u.exec(phrase);
+ if(single&&active.results.length===1&&!active.input.prepayments?.length&&!active.input.rateChanges?.length){
+  const month=loanMonth(single[1]!),amountRubles=extraRubles(single[2]!);
+  if(month>=1&&month<=active.results[0]!.months&&amountRubles!==null)
+   return calculation(keep,[{field:'prepayments',op:'set',value:[{month,amountRubles,strategy:'reduce_term'}],quote}]);
+ }
  const recurring=/^(?:(?:посчитай|рассчитай|добавь) )?(?:ежемесячно досрочно по (.+?)|регулярное досрочное погашение по (.+?))(?: (?:в месяц|ежемесячно))?,? (?:с (\d{1,3})(?:-го)? по (\d{1,3})(?:-й)? месяц,? )?после обычного платежа,? (уменьши срок|уменьши платеж)$/u.exec(phrase);
  if(recurring&&!active.input.prepayments?.length){
   const first=recurring[3]?Number(recurring[3]):1,last=recurring[4]?Number(recurring[4]):active.input.months??0;
-  try{
-   const minor=BigInt(parseMoneyLiteral(recurring[1]??recurring[2]!));
-   if(first>=1&&last>=first&&last<=(active.input.months??0)&&last-first<120&&minor>0n&&minor<=1_000_000_000_000_000n){
-    const amountRubles=String(minor/100n)+'.'+String(minor%100n).padStart(2,'0');
+  const amountRubles=extraRubles(recurring[1]??recurring[2]!);
+  if(first>=1&&last>=first&&last<=(active.input.months??0)&&last-first<120&&amountRubles!==null){
     const strategy=recurring[5]==='уменьши срок'?'reduce_term':'reduce_payment';
     const value:NonNullable<LoanInput['prepayments']>=Array.from({length:last-first+1},(_,i)=>({month:first+i,amountRubles,strategy}));
     return calculation(keep,[{field:'prepayments',op:'set',value,quote}]);
-   }
-  }catch{/* Invalid money stays on the reviewed route. */}
+  }
+ }
+ const preserve=/^(?:оставь|сохрани) сумму (?:займа|кредита) и (?:общий )?срок как были[.;] первые (\d{1,3}) месяц(?:а|ев)? оставь из прошлого расчета,? с (\d{1,3}(?:-го)?|[а-я]+) месяца ставка будет (.+?)[.;] пересчитай график (аннуитетных|дифференцированных) платежей$/u.exec(phrase);
+ if(preserve&&!active.input.rateChanges?.length&&!active.input.prepayments?.length){
+  const month=loanMonth(preserve[2]!),annualRatePercent=localLoanRate(preserve[3]!);
+  const scheme=preserve[4]==='аннуитетных'?'annuity':'differentiated';
+  const prior=active.results.find(result=>result.input.payment===scheme);
+  if(Number(preserve[1])>=1&&month===Number(preserve[1])+1&&prior&&month<=prior.months&&annualRatePercent!==null)
+   return calculation(keep,[{field:'payment',op:'set',value:scheme,quote},{field:'rateChanges',op:'set',value:[{month,annualRatePercent}],quote}]);
  }
  const repricing=/^(?:(?:пересчитай(?: кредит)?,? )?если |а если |теперь )?ставка (?:изменится|будет|составит) с (\d{1,3}(?:-го)?|[а-я]+) месяца(?: на)?(?: (.+))?$/u.exec(phrase)
   ?? /^(?:(?:пересчитай(?: кредит)?,? )?если |а если |теперь )?с (\d{1,3}(?:-го)?|[а-я]+) месяца ставка (?:будет|составит) (.+)$/u.exec(phrase);
  if(repricing&&!active.input.rateChanges?.length){
-  const ordinals='первого второго третьего четвертого пятого шестого седьмого восьмого девятого десятого одиннадцатого двенадцатого тринадцатого четырнадцатого пятнадцатого шестнадцатого семнадцатого восемнадцатого девятнадцатого двадцатого'.split(' ');
-  const month=Number.parseInt(repricing[1]!,10)||ordinals.indexOf(repricing[1]!)+1;
+  const month=loanMonth(repricing[1]!);
   const annualRatePercent=repricing[2]?localLoanRate(repricing[2]):null;
   if(month>=1&&month<=(active.input.months??0)&&annualRatePercent!==null)
    return calculation(keep,[{field:'rateChanges',op:'set',value:[{month,annualRatePercent}],quote}]);

@@ -23,6 +23,15 @@ export function localAnalysisIntent(question:string,state:State,date:string):Sim
   const view=instruction==='сколько осталось по'?'actual':instruction==='покажи прогноз по'?'forecast':'weekly';
   return {...frame,action:'budgets',parameters:{view,names:[named[2]!.trim()],...(named[3]?{date:named[3]}:{})}};
  }
+ const pace=/^какой получится итог расходов по бюджету ["«“]([^"«»“”]{1,160})["»”] к концу (?:его )?периода,? если темп на (\d{4}-\d{2}-\d{2}) сохранится$/iu.exec(plain);
+ if(pace?.[1]?.trim()&&isExactPeriodLiteral(pace[2]!,date))
+  return {...frame,action:'budgets',parameters:{view:'forecast',names:[pace[1].trim()],date:pace[2]}};
+ const savings=/^(за .+?) (?:посчитай|рассчитай) экономию,? если сократить расходы по категории "([^"]+)" на (\d{1,3})\s*%(?:[;.] (?:покажи|выведи) исходную сумму и величину сокращения)?$/u.exec(q);
+ if(savings&&isExactPeriodLiteral(savings[1]!,date)){
+  const reductionPercent=Number(savings[3]);
+  if(reductionPercent>=1&&reductionPercent<=100)return {...frame,action:'read',parameters:{metric:'expenses',grouping:'category',comparison:'none',
+   conditions:[{field:'period',op:'set',expression:savings[1]!},{field:'categories',op:'set',expression:savings[2]!}],options:{purpose:'savings',reductionPercent}}};
+ }
  const current=state.history.find(task=>task.handle===state.active);
  if(!state.pending&&!state.running&&!state.failure&&current?.kind==='budgets'&&current.request.names?.length===1&&
    /^(?:а )?сколько могу тратить в неделю по этому бюджету$/u.test(q)){

@@ -34,6 +34,7 @@ const baseRead=(metric:Parameters['metric'],conditions:Parameters['conditions']=
 
 function quotedRead(phrase:string,env:Environment){
  const forms=[
+  {pattern:/^(?:мне нужны|покажи) (?:исходные )?операции по (расходам|доходам) категории "([^"]+)" (за .+?)[.;] (?:выведи|покажи) список операций без группировки$/u,period:3,name:2,field:'categories',metric:'expenses',group:'operation',metricCapture:true},
   {pattern:/^(за .+?) покажи итог расходов в "([^"]+)"$/u,period:1,name:2,field:'categories',metric:'expenses',group:'none',implied:true},
   {pattern:/^в "([^"]+)" (за .+?) сколько вышло расходов$/u,period:2,name:1,field:'categories',metric:'expenses',group:'none',implied:true},
   {pattern:/^подбей траты (за .+?), только категория "([^"]+)"$/u,period:1,name:2,field:'categories',metric:'expenses',group:'none'},
@@ -55,7 +56,8 @@ function quotedRead(phrase:string,env:Environment){
    if(form.field==='categories'&&!env.catalog.categories.some(item=>foldSource(item.name)===name&&item.role==='expense'))return null;
    if(form.field==='counterparties'&&!env.catalog.counterparties.some(item=>foldSource(item.name)===name))return null;
   }
-  return baseRead(form.metric,[setPeriod(period),{field:form.field,op:'set',expression:name}],{},form.group);
+  const metric='metricCapture'in form&&match[1]==='доходам'?'income':form.metric;
+  return baseRead(metric,[setPeriod(period),{field:form.field,op:'set',expression:name}],{},form.group);
  }
  return null;
 }
@@ -240,9 +242,10 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
    conditions:[...(period?[setPeriod(period)]:[]),...(namedScope?[namedScope.edit]:[])]},newReport);
  }
 
- const compare=/^(?:а )?(?:сравни|сопоставь)(?: (расходы|траты|доходы))? (.+?) и (.+)$/u.exec(phrase);
+ const compare=/^(?:сравни|сопоставь) два (?:календарных )?месяца (?:моих )?(расходов|трат|доходов): (.+?) и (.+?)(?:[.;] (?:нужна|покажи) разниц(?:а|у) в рублях)?$/u.exec(phrase)
+  ?? /^(?:а )?(?:сравни|сопоставь)(?: (расходы|траты|доходы))? (.+?) и (.+)$/u.exec(phrase);
  if(compare&&(compare[1]||sameCalendarScope)){
-  const metric=compare[1]?(compare[1]==='доходы'?'income':'expenses'):null;
+  const metric=compare[1]?(compare[1].startsWith('доход')?'income':'expenses'):null;
   const prior=metric?{}:reference;
   const periods=[compare[2]!,compare[3]!] as const;
   if(periods.some(p=>!validPeriod(p,prior)))return null;

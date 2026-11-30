@@ -29,7 +29,7 @@ import {createPilotSuite,pilotIntentDiagnostic} from './analyzer-next-pilot-suit
 import {savingsPilotPlan} from './analyzer-next-savings-pilot.ts';
 import {loansPilotPlan} from './analyzer-next-loans-pilot.ts';
 import {deliveryCases,deliveryPilotPlan,runDeliveryTurn} from './analyzer-next-delivery-pilot.ts';
-import {catalogueCases} from './analyzer-next-catalogue-pilot.ts';
+import {catalogueCases,cataloguePilotPlan} from './analyzer-next-catalogue-pilot.ts';
 import {scope,catalog,rows} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
@@ -71,7 +71,8 @@ async function main(){
   budgetIds.push(...depositRepairs.map(entry=>entry.id));
   if(suite.name==='connected')budgetIds.push(connectedDepositAnswerId(manifest.ids));
   const localPlan=suite.name==='savings'?savingsPilotPlan(manifest.ids,cfg.resume===true,replayOnly):
-   suite.name==='loans'?loansPilotPlan(manifest.ids):suite.name==='delivery'?deliveryPilotPlan(manifest.ids,replayOnly):null;
+   suite.name==='loans'?loansPilotPlan(manifest.ids):suite.name==='delivery'?deliveryPilotPlan(manifest.ids,replayOnly):
+   suite.name==='catalogue'?cataloguePilotPlan(manifest.ids,replayOnly):null;
   if(localPlan)budgetIds=[...new Set([...budgetIds,...localPlan.map(entry=>entry.requestId)])];
   if(resumedModeCount&&new Set(budgetIds).size!==budgetIds.length)throw Error('PILOT_MANIFEST_INVALID');
   if(cfg.retryFirstRejected){
