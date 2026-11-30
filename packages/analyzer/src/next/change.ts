@@ -11,6 +11,7 @@ export const localChangeSchema={anyOf:[
  closed({kind:kind('split_purchase'),parts:{type:'array',minItems:2,maxItems:20,items:closed({category:name,amountMinor:minor})}}),
  closed({kind:kind('link_refund'),amountMinor:{anyOf:[minor,{type:'null'}]}}),
  closed({kind:kind('undo_chat_change')}),
+ closed({kind:kind('undo_chat_counterparty_merge')}),
  closed({kind:kind('revise_rule_merchant'),name,merchant:name}),
  closed({kind:kind('selected_shop_rule'),category:name}),
 ]};
@@ -18,12 +19,13 @@ export type LocalChange=
  |{kind:'split_purchase';parts:{category:string;amountMinor:string}[]}
  |{kind:'link_refund';amountMinor:string|null}
  |{kind:'undo_chat_change'}
+ |{kind:'undo_chat_counterparty_merge'}
  |{kind:'revise_rule_merchant';name:string;merchant:string}
  |{kind:'selected_shop_rule';category:string};
 export type NextChange=AssistantChange|LocalChange;
 
 export function parseNextChange(raw:NextChange):NextChange{
- if(!['split_purchase','link_refund','undo_chat_change','revise_rule_merchant','selected_shop_rule'].includes(raw.kind))return parseAssistantChange(raw);
+ if(!['split_purchase','link_refund','undo_chat_change','undo_chat_counterparty_merge','revise_rule_merchant','selected_shop_rule'].includes(raw.kind))return parseAssistantChange(raw);
  assertClosedSchema(raw,localChangeSchema);
  const change=structuredClone(raw);
  if(change.kind==='split_purchase')for(const part of change.parts)safeText(part.category,160);

@@ -21,7 +21,7 @@ import {nextEmailSetting,nextAllSetting} from '../src/analyzer-next-config.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
-import {catalogueA14toA19Cases} from '../../../scripts/analyzer-live-cases.ts';
+import {catalogueA14toA19Cases,catalogueA20toA24Cases} from '../../../scripts/analyzer-live-cases.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
 let cookie: string, generation: string, account: string, operationIds: string[], calls = 0, outputs: unknown[], outgoing: any[], behavior = 'normal';
@@ -548,6 +548,85 @@ test('the A14–A19 live sequence stays local after unavailable undo and preview
  }
  assert.equal(calls,0);
  assert.equal(await revision(),previousRevision);
+});
+
+test('the A20–A24 staging catalogue checks every ID through the authenticated HTTP route',async t=>{
+ resetFinancialSourceCacheForTests();t.after(resetFinancialSourceCacheForTests);
+ const date=new Date(Date.now()-86400000).toISOString().slice(0,10);
+ let sourceCalls=0;
+ t.mock.method(globalThis,'fetch',async (url:RequestInfo|URL)=>{
+  assert.equal(url,'https://www.cbr.ru/DailyInfoWebServ/DailyInfo.asmx');sourceCalls++;
+  return new Response('<Rates><KR><DT>'+date+'</DT><Rate>10.5</Rate></KR></Rates>');
+ });
+ const {revision:globalRevision}=(await request('/finance/analyzer-context',{generation})).json();
+ const cases=await catalogueA20toA24Cases(async()=>body());
+ assert.equal(new Set(cases.map(c=>/^A2[0-4]-\d\d/u.exec(c.name)?.[0]).filter(Boolean)).size,50);
+ const revision=async()=>(await pg.owner.query("SELECT revision FROM finance.workspace WHERE user_id='first'")).rows[0].revision;
+ const previousRevision=await revision(),failures:string[]=[];
+ for(const c of cases){
+  const response=await run({...c.chat,id:randomUUID(),generation,globalRevision,text:c.text});
+  const reply=response.json();
+  if(response.statusCode!==200||reply.result?.understandingCalls!==0||!c.check(reply.answer))
+   failures.push(c.name+': '+JSON.stringify({status:response.statusCode,result:reply.result?.status,code:reply.result?.code??reply.answer?.notice?.code,
+    calls:reply.result?.understandingCalls,text:reply.answer?.text,metrics:reply.answer?.calculation?.metrics,filter:reply.answer?.query?.filter}).slice(0,650));
+ }
+ assert.deepEqual(failures,[]);
+ assert.equal(calls,0);assert.equal(sourceCalls,1);assert.equal(await revision(),previousRevision);
+});
+
+test('A20 uses owned transfer evidence and requires confirmation for merge and its undo',async()=>{
+ const source=randomUUID(),target=randomUUID(),peer=randomUUID(),alias=randomUUID(),peerEvidence='a'.repeat(64);
+ const [operation,unmatched]=await within(async db=>{
+  const state=await financeView(db,'first');
+  await acceptAccount(db,'first',importEpoch(state),{id:peer,bankId:'tbank',systemName:'Учебный свой счёт',type:'bank_account'});
+  await db.query("INSERT INTO finance.counterparty(user_id,id,name,state) VALUES('first',$1,'Учебный получатель','registered'),('first',$2,'Учебная карточка','registered')",[source,target]);
+  const ids=await syntheticOperations(db,'first',2,account,state.categories[0]!.id,'Одинаковое имя',{
+   kind:'transfer_out',date:'2026-03-07',versions:{counterpartyEvidence:'counterparty-identity/1'},
+  });
+  const observation=(await db.query('SELECT source_observation_id FROM finance.transaction WHERE user_id=$1 AND id=$2',['first',ids[0]])).rows[0].source_observation_id;
+  await db.query("INSERT INTO finance.counterparty_alias(user_id,id,counterparty_id,alias_type,alias_hmac) VALUES('first',$1,$2,'bank_account',$3)",[alias,source,'b'.repeat(64)]);
+  await db.query("INSERT INTO finance.observation_counterparty(user_id,observation_id,counterparty_id,alias_id) VALUES('first',$1,$2,$3)",[observation,source,alias]);
+  await db.query("INSERT INTO finance.account_alias(user_id,id,account_id,alias_type,alias_hmac) VALUES('first',$1,$2,'bank_account',$3)",[randomUUID(),peer,peerEvidence]);
+  await db.query("INSERT INTO finance.observation_peer_account VALUES('first',$1,'tbank','bank_account',$2)",[observation,peerEvidence]);
+  await db.query("UPDATE finance.transaction SET semantics=jsonb_set(semantics,'{counterparty}',jsonb_build_object('value',$2::uuid,'source','user','confidence',100,'userVerified',true)) WHERE user_id='first' AND id=$1",[ids[0],source]);
+  return [ids[0]!,ids[1]!] as const;
+ });
+ const chat=await body();
+ const ask=async(text:string)=>{
+  const id=randomUUID(),response=await run({...chat,id,text});
+  assert.equal(response.statusCode,200,response.body);assert.equal(response.json().result.understandingCalls,0,response.body);
+  return {id,...response.json().answer};
+ };
+ const preview=async(answer:Awaited<ReturnType<typeof ask>>)=>{
+  const actionId=randomUUID(),result=await request('/finance/analyzer-propose',{actionId,tool:{name:'finance_action',answerId:answer.id,intent:answer.proposal.intent}});
+  assert.equal(result.statusCode,200,result.body);assert.equal(result.json().requiresConfirmation,true);return {actionId,impact:result.json().impact};
+ };
+ const commit=async(actionId:string)=>{const r=await request('/finance/commit',{actionId});assert.equal(r.statusCode,200,r.body);};
+ const owner=async(id:string)=>(await pg.owner.query("SELECT semantics->'counterparty'->>'value' AS id FROM finance.transaction WHERE id=$1",[id])).rows[0].id;
+ const peers=await ask('Какие переводы можно пересмотреть по моему счёту «Учебный свой счёт»?');
+ assert.match(peers.text,/по банковским соответствиям: 1\./u);
+ assert.match((await ask('Почему двум людям присвоен один контрагент «Учебный получатель»?')).text,/соответствий: 1.*ручное назначение/u);
+ await ask('Покажи исходящие переводы за март 2026.');
+ const assignment=await ask('Привяжи выбранные переводы к контрагенту «Учебная карточка».');
+ assert.deepEqual([...assignment.proposal.intent.operationIds].sort(),[operation,unmatched].sort());
+ await ask('Покажи исходящие переводы за март 2026.');
+ const remember=await ask('Запомни этого получателя как контрагента «Учебная карточка» для будущих переводов.');
+ assert.equal(remember.notice?.code,'ASSISTANT_CHANGE_NEEDS_CHOICE');
+ await ask('Какие переводы я отправлял контрагенту «Учебный получатель» за март 2026?');
+ const rule=await ask('Запомни этого получателя как контрагента «Учебная карточка» для будущих переводов.');
+ assert.equal(rule.proposal.intent.patch.conditions.bankCounterpartyId,source);
+ assert.equal(rule.proposal.intent.patch.assignments.counterpartyId,target);
+ const rename=await ask('Переименуй контрагента «Учебный получатель» в «Арендодатель».');
+ assert.equal(rename.proposal.intent.id,source);assert.equal(await owner(operation),source);
+ const merge=await ask('Подготовь объединение контрагента «Учебный получатель» с контрагентом «Учебная карточка» и покажи затронутые операции.');
+ assert.deepEqual(merge.proposal.intent,{kind:'merge_counterparties',id:target,sourceIds:[source]});
+ const staged=await preview(merge);assert.deepEqual(staged.impact.affectedOperationIds,[operation]);assert.equal(await owner(operation),source);
+ await commit(staged.actionId);assert.equal(await owner(operation),target);assert.equal(await owner(unmatched),null);
+ const undo=await ask('Раздели ошибочно объединённого контрагента.');
+ assert.equal(undo.proposal.intent.value,staged.actionId);
+ const reverse=await preview(undo);assert.equal(await owner(operation),target);
+ await commit(reverse.actionId);assert.equal(await owner(operation),source);
+ assert.equal(calls,0);
 });
 
 test('A17 purchase parts, refund and chat undo use fixed selections and the normal confirmation flow',async()=>{

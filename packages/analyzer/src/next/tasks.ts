@@ -157,7 +157,11 @@ function expressionEdit(field:Condition,expression:string,env:Environment,base:Q
   const exclusion=group==='categories'?/^(?:без|кроме|исключая)\s+(.+)$|^(.+?)\s+не трогай$/iu.exec(expression.trim()):null;
   if(exclusion)questionQuote(expression,env.question);
   const name=exclusion?(exclusion[1]??exclusion[2])!:expression;
-  try{index=sourceNameIndex(group,name,env.question,env.catalog[group].map(item=>item.name));}catch(e){if(e instanceof TypeError&&/^TASK_[A-Z_]+$/.test(e.message))fail(e.message);throw e;}
+  const names=group==='categories'&&name.includes('/')?env.catalog.categories.map(item=>{
+   const parent=env.catalog.categories.find(category=>category.id===item.parentId);
+   return parent?parent.name+' / '+item.name:item.name;
+  }):env.catalog[group].map(item=>item.name);
+  try{index=sourceNameIndex(group,name,env.question,names);}catch(e){if(e instanceof TypeError&&/^TASK_[A-Z_]+$/.test(e.message))fail(e.message);throw e;}
   const item=env.catalog[group][index]!;
   if(group==='categories'){
    const category=item as Catalog['categories'][number];

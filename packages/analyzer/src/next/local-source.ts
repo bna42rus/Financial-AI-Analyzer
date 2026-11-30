@@ -26,7 +26,8 @@ export function localSourceIntent(question:string,state:State):SimpleIntent|null
  const q=foldSource(question).replace(/[.?!]+$/u,'');
  const key=/^(?:(?:какая (?:сейчас )?|покажи )?ключевая ставка(?: (?:цб|банка россии))?(?: (?:на )?сегодня| сейчас)?|какая сейчас ключевая ставка и откуда эти сведения)$/u.test(q);
  const currency=/^(?:покажи )?курс (usd|eur|cny) на сегодня$/u.exec(q);
- const parameters:FinancialSourceRequest|null=key?{kind:'key_rate'}:currency?{kind:'currency',currency:currency[1]!.toUpperCase()}:null;
+ const deductions=/^какие (?:налоговые )?вычеты стоит проверить в моей ситуации в россии$/u.test(q);
+ const parameters:FinancialSourceRequest|null=key?{kind:'key_rate'}:currency?{kind:'currency',currency:currency[1]!.toUpperCase()}:deductions?{kind:'official_guidance',topic:'tax_deductions'}:null;
  if(asksForSourceDate(question)&&state.lastSource&&!state.running)
   return {version:intentVersion,action:'source',binding:{mode:'continue',conditions:'pin'},parameters:state.lastSource.request,presentation:{format:'auto',detail:'normal'}};
  return parameters?{version:intentVersion,action:'source',binding:{mode:'new'},parameters,presentation:{format:'auto',detail:'normal'}}:null;

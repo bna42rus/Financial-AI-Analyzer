@@ -73,6 +73,10 @@ function literal(quote:string,date:string,previous:Period,allowBareTypos=true,re
   .replace(/^(январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)(?:[её]м|ю)(?=\s|$)/u,'$1ь')
   .replace(/^(март|август)(?:ом|у)(?=\s|$)/u,'$1').replace(/^ма(?:ем|ю)(?=\s|$)/u,'май');
  if(partialMonth.test(normalized))return {from:date.slice(0,7)+'-01',through:date};
+ if(/^(?:прошлый|предыдущий) год$/u.test(normalized)){
+  const year=String(Number(date.slice(0,4))-1).padStart(4,'0');
+  return parseOperationsFilter({from:year+'-01-01',through:year+'-12-31'});
+ }
  const qualified=qualifiedYear(normalized,date,reference,strict);if(qualified)normalized=qualified.text;
  const month=/^([\p{L}]+)\.?(?:\s+(\d{4})(?: года| г\.?)?)?$/u.exec(normalized);
  if(month){const term=resolveLexeme('calendar_month',month[1]!,!strict&&(allowBareTypos||/^(?:за|в)\s/u.test(source)||!!month[2]));if(term.status==='known')normalized=term.canonical+(month[2]?' '+month[2]:'');}

@@ -9,7 +9,7 @@ import {parseMoneyLiteral} from '../money-literals.ts';
 function propose(parameters:NextChange,binding:Binding={mode:'new'}):SimpleIntent{
  return {version:intentVersion,action:'propose',binding,parameters,presentation:{format:'auto',detail:'normal'}};
 }
-export type ChangeInspection={kind:'rules';names:string[]}|{kind:'category_overlap'}|{kind:'category_removal';name:string}|{kind:'recurring_selection';names:string[];estimate:boolean}|{kind:'proposal_impact'}|{kind:'transport_purchase';priceMinor:string;monthlyMinor:string;months:number}|{kind:'rule_candidates';name:string};
+export type ChangeInspection={kind:'rules';names:string[]}|{kind:'category_overlap'}|{kind:'category_removal';name:string}|{kind:'recurring_selection';names:string[];estimate:boolean}|{kind:'proposal_impact'}|{kind:'transport_purchase';priceMinor:string;monthlyMinor:string;months:number}|{kind:'rule_candidates';name:string}|{kind:'own_account_transfers';name:string}|{kind:'counterparty_evidence';name:string};
 export function changeInspection(question:string):ChangeInspection|null{
  const text=question.trim().replace(/[.!?]+$/u,'').trimEnd();
  const failure=/^почему (?:это )?правило «([^«»\r\n]{1,160})» не сработало(?: для этой операции)?$/iu.exec(text);
@@ -25,6 +25,10 @@ export function changeInspection(question:string):ChangeInspection|null{
  }
  if(/^какие мои категории пересекаются по смыслу$/iu.test(text))return {kind:'category_overlap'};
  if(/^покажи,? какие операции изменятся,? прежде чем сохранять$/iu.test(text))return {kind:'proposal_impact'};
+ const account=/^(?:это мой сч[её]т «([^«»\r\n]{1,160})»: как это повлияет на переводы|какие переводы можно пересмотреть по моему сч[её]ту «([^«»\r\n]{1,160})»)$/iu.exec(text);
+ if(account)return {kind:'own_account_transfers',name:account[1]??account[2]!};
+ const party=/^почему двум людям присвоен один контрагент «([^«»\r\n]{1,160})»$/iu.exec(text);
+ if(party)return {kind:'counterparty_evidence',name:party[1]!};
  const car=/^сравни покупку машины за (.+?) и мои нынешние расходы на транспорт за (\d{1,2}) (?:месяц|месяца|месяцев)(?:,|;) расходы на машину в месяц (.+)$/iu.exec(text);
  if(car){
   try{
@@ -42,8 +46,12 @@ export function localChangeIntent(question:string,state:State,catalog:Catalog):S
  const source=question.trim().replace(/[.!?]+$/u,'').trimEnd();
  const phrase=foldSource(source);
  if(/^отмени последнее подтвержденное изменение(?: в этом чате)?$/u.test(phrase))return propose({kind:'undo_chat_change'});
- const party=/^создай контрагента «([^«»\r\n]{1,160})»$/iu.exec(source);
- if(party)return propose({kind:'create_counterparty',name:party[1]!});
+ if(/^(?:раздели ошибочно объединенного контрагента|отмени последнее объединение контрагентов в этом чате)$/u.test(phrase))
+  return propose({kind:'undo_chat_counterparty_merge'});
+ const party=/^создай контрагента (?:«([^«»\r\n]{1,160})»|([\p{L}][\p{L}-]{0,79}))$/iu.exec(source);
+ if(party)return propose({kind:'create_counterparty',name:party[1]??party[2]!});
+ const merge=/^(?:подготовь объединение|объедини) контрагента «([^«»\r\n]{1,160})» (?:с контрагентом|в контрагента) «([^«»\r\n]{1,160})»(?: и покажи затронутые операции)?$/iu.exec(source);
+ if(merge)return propose({kind:'manage',entity:'counterparty',action:'merge',name:merge[2]!,sourceNames:[merge[1]!]});
  const category=/^создай (расходную|доходную) категорию «([^«»\r\n]{1,160})»$/iu.exec(source);
  if(category)return propose({kind:'create_category',name:category[2]!,role:foldSource(category[1]!)==='расходную'?'expense':'income'});
  const restaurants=/^привяжи (?:распознаваемые )?рестораны к (?:моей )?категории «([^«»\r\n]{1,160})»(?: после подтверждения)?$/iu.exec(source);
@@ -92,6 +100,11 @@ export function localChangeIntent(question:string,state:State,catalog:Catalog):S
  if(state.failure)return null;
  const active=state.history.find(task=>task.handle===state.active);
  const binding:Binding=active?.kind==='read'?{mode:'reference',handle:active.handle,conditions:'pin'}:{mode:'new'};
+ const transferBinding:Binding=active?.kind==='read'&&['transfers','transfers_in','transfers_out','own_transfers'].includes(active.node.query.metric)?binding:{mode:'new'};
+ const attach=/^привяжи (?:эти|выбранные) переводы к контрагенту «([^«»\r\n]{1,160})»$/iu.exec(source);
+ if(attach)return propose({kind:'answer_operations',patch:{counterpartyName:attach[1]!}},transferBinding);
+ const remember=/^запомни этого получателя как контрагента «([^«»\r\n]{1,120})» для будущих переводов$/iu.exec(source);
+ if(remember)return propose({kind:'remember_answer',name:'Переводы: '+remember[1]!,assignments:{counterpartyName:remember[1]!}},transferBinding);
  const selectedShop=/^все будущие покупки в этом магазине относить к категории «([^«»\r\n]{1,160})»$/iu.exec(source);
  if(selectedShop)return propose({kind:'selected_shop_rule',category:selectedShop[1]!},binding);
  const split=/^раздели (?:эту )?покупку: (.+)$/iu.exec(source);

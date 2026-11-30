@@ -166,6 +166,9 @@ const calculators:readonly Calculator[]=[
  {kind:'reserve',names:['финансовая подушка','финансовый резерв'],fields:[expense,['reserveMonths','запас',months],available]},
  {kind:'percentage',names:['процент от суммы'],fields:[['baseRubles','сумма',money],['percent','процент',localLoanRate]]},
  {kind:'investment_change',names:['сценарий вложения'],fields:[initial,['changePercent','изменение стоимости',signedRate],['feesRubles','комиссии',money]]},
+ {kind:'deposit_bond',names:['вклад и облигации','сравни вклад и облигации'],fields:[principal,term,
+  ['depositPayoutRubles','выплаты по вкладу',money],['depositCostsRubles','расходы по вкладу',money],
+  ['bondPayoutRubles','выплаты по облигациям',money],['bondCostsRubles','расходы по облигациям',money]]},
  {kind:'tax_by_rules',names:['налог по заданным правилам'],fields:[
   ['incomeRubles','доход',money],['exemptionRubles','необлагаемая сумма',money],
   ['rounding','округление',v=>v==='до копеек'?'kopeck':v==='до рубля'?'ruble':null],['bands','ступени',taxBands],
@@ -347,15 +350,25 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   if(/^0(?:\.0+)?$/u.test(first)===/^0(?:\.0+)?$/u.test(second)||Object.entries(left).some(([key,value])=>value!==right[key as keyof typeof right]))return null;
   return {version:intentVersion,action:'compare',binding:{mode:'new'},parameters:{scenarios:pair.map(task=>task.handle),criterion:'value',objective:'min'},presentation:{format:'table',detail:'normal'}};
  }
- const scenarios=/^сравни (?:два последних|последние два) (?:сценария вложения|страховых сценария|варианта ипотеки|варианта автокредита|сценария снижения дохода)$/u.exec(phrase);
+ const scenarios=/^сравни (?:два последних|последние два) (?:сценария вложения|страховых сценария|варианта ипотеки|варианта автокредита|сценария снижения дохода|сценария номинальной и реальной доходности)$/u.exec(phrase);
  if(scenarios){
-  const kind=phrase.includes('вложения')?'investment_change':phrase.includes('страховых')?'insurance_case':phrase.includes('дохода')?'income_stress':'secured_loan';
+  const kind=phrase.includes('вложения')?'investment_change':phrase.includes('страховых')?'insurance_case':phrase.includes('дохода')?'income_stress':phrase.includes('доходности')?'real_return':'secured_loan';
   const pair=state.history.filter(task=>task.kind==='calculation'&&task.calculator===kind).slice(-2);
   if(pair.length===2)return {version:intentVersion,action:'compare',binding:{mode:'new'},
    parameters:{scenarios:pair.map(task=>task.handle),criterion:'value',objective:'max'},presentation:{format:'table',detail:'normal'}};
  }
  const active=state.history.find(task=>task.handle===state.active);
  if(active?.kind!=='calculation')return null;
+ if(active.calculator==='tax_by_rules'){
+  const exemption=/^(?:теперь |пересчитай,? если )необлагаемая сумма(?: будет| составит)? (.+)$/u.exec(phrase);
+  const amount=exemption?money(exemption[1]!):null;
+  if(amount!==null)return calculation('tax_by_rules',{exemptionRubles:amount},quote,{mode:'continue',conditions:'pin'});
+  const brackets=/^(?:теперь )?новые ступени налога: (.+)$/u.exec(phrase);
+  const bands=brackets?taxBands(brackets[1]!):null;
+  if(bands)return calculation('tax_by_rules',{bands},quote,{mode:'continue',conditions:'pin'});
+  const rounding=/^(?:теперь )?округляй налог до (рубля|копеек)$/u.exec(phrase);
+  if(rounding)return calculation('tax_by_rules',{rounding:rounding[1]==='рубля'?'ruble':'kopeck'},quote,{mode:'continue',conditions:'pin'});
+ }
  if(active.calculator==='secured_loan'){
   const down=/^(?:(?:а )?если |теперь )?первоначальный взнос (?:будет |составит )?(.+)$/u.exec(phrase);
   const amount=down?money(down[1]!):null;

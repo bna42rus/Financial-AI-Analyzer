@@ -65,6 +65,28 @@ export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspecti
  const selection=inspection.kind==='rules'?await currentAssistantSelection(db,userId,sourceAnswerId,state):[];
  if(inspection.kind==='rules'&&selection.length!==1)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
  const finance=await loadFinance(db,userId),{graph,rules}=finance;
+ if(inspection.kind==='own_account_transfers'){
+  const choices=graph.accounts.filter(account=>!account.mergedIntoId&&foldSource(account.name)===foldSource(inspection.name));
+  if(choices.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const account=choices[0]!;
+  const ids=graph.operations.filter(op=>op.bankOwnAccountId===account.id&&effective(op).accountId!==account.id&&
+   ['transfer_in','transfer_out'].includes(op.semantics.kind.value)).map(op=>op.id);
+  const sample=ids.length?' '+operationSample(ids,finance)+'.':'';
+  return {text:`По счёту «${account.name}» найдено переводов для проверки по банковским соответствиям: ${ids.length}.`+sample+
+   ' Подтверждённый перевод между своими счетами учитывается отдельно от доходов и расходов.',dependencyIds:ids};
+ }
+ if(inspection.kind==='counterparty_evidence'){
+  const choices=finance.parties.filter(party=>!party.mergedIntoId&&foldSource(party.name)===foldSource(inspection.name));
+  if(choices.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const party=choices[0]!,assigned=graph.operations.filter(op=>op.semantics.counterparty.value===party.id);
+  const banks=new Set(assigned.flatMap(op=>op.bankCounterpartyId?[op.bankCounterpartyId]:[]));
+  const labels={user:'ручное назначение',personal_rule:'личное правило',deterministic_system_rule:'системное назначение',global_rule:'системное правило',ai:'предложение ИИ',bank:'данные банка'};
+  const counts=new Map<string,number>();
+  for(const op of assigned){const label=labels[op.semantics.counterparty.source];counts.set(label,(counts.get(label)??0)+1);}
+  const breakdown=[...counts].map(([label,count])=>`${label} — ${count}`).join(', ');
+  return {text:`К карточке «${party.name}» отнесено операций: ${assigned.length}. Различимых банковских соответствий: ${banks.size}.`+
+   (breakdown?' Источники назначений: '+breakdown+'.':'')+' Для вывода о конкретных людях сверьте нужные операции и привязки в карточке.',dependencyIds:assigned.map(op=>op.id)};
+ }
  const path=(category:typeof graph.categories[number])=>category.parentId?(graph.categories.find(parent=>parent.id===category.parentId)?.name??'')+' / '+category.name:category.name;
  if(inspection.kind==='rule_candidates'){
   const named=rules.filter(rule=>foldSource(rule.name)===foldSource(inspection.name));

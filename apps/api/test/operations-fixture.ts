@@ -1,10 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
-export async function syntheticOperations(db:PoolClient,user:string,count:number,accountId:string,categoryId:string,merchant='Synthetic paged shop',source?:{description?:string;versions?:Record<string,string>;date?:string;amountMinor?:string;kind?:'purchase'|'refund'}){
+export async function syntheticOperations(db:PoolClient,user:string,count:number,accountId:string,categoryId:string,merchant='Synthetic paged shop',source?:{description?:string;versions?:Record<string,string>;date?:string;amountMinor?:string;kind?:'purchase'|'refund'|'transfer_out'}){
  const large=count>1000,started=performance.now();
  if(large){await db.query("SET LOCAL statement_timeout='120s'");console.log(JSON.stringify({syntheticSeed:count,phase:'start'}));}
  const kind=source?.kind??'purchase';
- const semantics={kind:{value:kind,source:'bank',confidence:100,userVerified:false},role:{value:kind==='refund'?'unresolved':'expense',source:kind==='refund'?'bank':'user',confidence:100,userVerified:kind!=='refund'},category:{value:kind==='refund'?null:categoryId,source:'user',confidence:100,userVerified:kind!=='refund'},subcategory:{value:null,source:'user',confidence:100,userVerified:true},merchant:{value:merchant,source:'bank',confidence:100,userVerified:false},counterparty:{value:null,source:'bank',confidence:100,userVerified:false}};
+ const purchase=kind==='purchase';
+ const semantics={kind:{value:kind,source:'bank',confidence:100,userVerified:false},role:{value:purchase?'expense':'unresolved',source:purchase?'user':'bank',confidence:100,userVerified:purchase},category:{value:purchase?categoryId:null,source:'user',confidence:100,userVerified:purchase},subcategory:{value:null,source:'user',confidence:100,userVerified:true},merchant:{value:merchant,source:'bank',confidence:100,userVerified:false},counterparty:{value:null,source:'bank',confidence:100,userVerified:false}};
  const pairs=Array.from({length:count},(_,i)=>({id:randomUUID(),observation:randomUUID(),ordinal:i}));
  await db.query(`INSERT INTO finance.transaction(user_id,id,source_observation_id,semantics) SELECT $1,p.id,p.observation,$3::jsonb FROM jsonb_to_recordset($2::jsonb) AS p(id uuid,observation uuid,ordinal int)`,[user,JSON.stringify(pairs),JSON.stringify(semantics)]);
  if(large)console.log(JSON.stringify({syntheticSeed:count,phase:'transactions',elapsedMs:Math.round(performance.now()-started)}));

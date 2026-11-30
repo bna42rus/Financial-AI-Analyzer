@@ -266,6 +266,12 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
 
  if(!active)return null;
  const follow=phrase.replace(/^(?:(?:а|и|теперь|тогда) )+/u,'').replace(/^возьми (последние )/u,'$1');
+ if(sameCalendarScope&&/^нет,? я имел[а]? в виду прошлый год$/u.test(follow))
+  return read({...empty,conditions:[setPeriod('прошлый год')]},continuation);
+ const exclude=/^то же самое,? (?:но )?(без (?:"[^"]{1,160}"|[\p{L}-]+))$/u.exec(follow);
+ if(exclude)return read({...empty,conditions:[{field:'categories',op:'set',expression:exclude[1]!}]},continuation);
+ const category=/^(?:возьми категорию|то же самое,? категория) ("[^"]{1,160}")$/u.exec(follow);
+ if(category)return read({...empty,conditions:[{field:'categories',op:'set',expression:category[1]!}]},continuation);
  if(/^(?:покажи список операций|покажи операции, из которых получился итог|из каких операций получились эти расходы)$/u.test(follow)&&
     (follow.startsWith('покажи')||active.node.query.metric==='expenses')){
   const pinned=read({...empty,grouping:'operation'},{mode:'continue',conditions:'pin'});

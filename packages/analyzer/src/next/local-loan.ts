@@ -52,6 +52,12 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
  const installment=/^(?:(?:посчитай|рассчитай) )?(?:беспроцентную рассрочку|беспроцентная рассрочка) (?:на )?(.+?) на (.+)$/u.exec(phrase);
  const personal=/^(?:посчитай|рассчитай) (?:график возврата )?личного долга (.+?) без процентов на (.+)$/u.exec(phrase);
  const noInterest=installment??personal;
+ const withoutRate=/^(.+?) на (\d{1,3}|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять) (лет|года?|месяц(?:а|ев)?)\s*[—–-]\s*(?:посчитай|рассчитай) кредит,? ставку (?:пока )?не знаю$/u.exec(phrase);
+ if(withoutRate){
+  const terms=localLoanTerms('кредит '+withoutRate[1]+' под 0% на '+withoutRate[2]+' '+withoutRate[3]);
+  if(terms&&terms.months>=1&&terms.months<=600&&BigInt(calculatorRublesMinor(terms.principalRubles))>0n)
+   return calculation(newLoan,[{field:'principalRubles',op:'set',value:terms.principalRubles,quote},{field:'months',op:'set',value:terms.months,quote}]);
+ }
  const terms=localLoanTerms(noInterest?'кредит '+noInterest[1]+' под 0% на '+noInterest[2]+' аннуитетный':quote,exactPayment);
  if(terms){
   try{parseCalculatorInput({kind:'loan',...terms,payment:terms.payment??'annuity'});}catch{return null;}
@@ -145,11 +151,11 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
   if(months!==null&&months>=1&&months<=600)return calculation(keep,[{field:'months',op:'set',value:months,quote}]);
  }
 
- const comparative=/^(?:а )?(?:(?:что|какой из (?:них|этих вариантов)) (?:выгоднее|дешевле)(?: по процентам)?|сравни (?:эти варианты|оба варианта))$/u.test(phrase);
+ const comparative=/^(?:а )?(?:(?:что|какой из (?:них|этих вариантов)) (?:выгоднее|дешевле)(?: по процентам)?|сравни (?:эти варианты|оба варианта|эти два варианта и объясни,? чего не хватает))$/u.test(phrase);
  const [first,second]=active.results;
  if(comparative&&active.results.length===2&&first&&second&&first.input.payment!==second.input.payment&&sameTerms(first.input,second.input)){
   return {...frame,action:'compare',binding:keep,parameters:{scenarios:[active.handle+'_v1',active.handle+'_v2'],criterion:'interest',objective:'min'},
-   presentation:{format:'auto',detail:'normal'}};
+   presentation:{format:'auto',detail:phrase.includes('чего не хватает')?'detailed':'normal'}};
  }
  return null;
 }

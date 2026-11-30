@@ -84,3 +84,88 @@ export async function catalogueA14toA19Cases(create:(title:string)=>Promise<Live
   {name:'A19-06-rule-without-selection',chat:changes,independent:true,text:'Почему правило «Служебная проверка A19» не сработало для этой операции?',check:clarifies('TASK_CHANGE_SCOPE_REQUIRED')},
  ];
 }
+
+/** The account's actual operations are read through the finance API. Cases
+ * requiring writes or missing entities verify the confirmation/choice path. */
+export async function catalogueA20toA24Cases(create:(title:string)=>Promise<LiveChat>,year=new Date().getFullYear()):Promise<LiveCase[]>{
+ const parties=await create('Автопроверка: контрагенты A20'),explain=await create('Автопроверка: объяснения A21');
+ const dialogue=await create('Автопроверка: контекст A22'),loan=await create('Автопроверка: уточнение A22');
+ const investment=await create('Автопроверка: риски A23'),tax=await create('Автопроверка: расчёты A24'),sources=await create('Автопроверка: источники A24');
+ const says=(words:RegExp)=>(a:any)=>typeof a?.text==='string'&&words.test(a.text)&&!a.notice&&!a.proposal;
+ const notice=(code:string)=>(a:any)=>a?.mode==='clarification'&&a.notice?.code===code&&!a.proposal;
+ const metric=(kind:string,index:number,value:string)=>(a:any)=>a?.calculation?.kind===kind&&a.calculation.metrics?.[index]?.value===value;
+ const compared=(kind:string,check:(first:any,second:any)=>boolean)=>(a:any)=>{
+  const [first,second]=a?.report?.sections?.map((s:any)=>s.calculation)??[];
+  return first?.kind===kind&&second?.kind===kind&&check(first,second);
+ };
+ const official=(url:string)=>(a:any)=>a?.sources?.sources?.[0]?.url===url&&/^\d{4}-\d{2}-\d{2}$/u.test(a.sources.sources[0].publishedDate??'');
+ const readPeriod=(month:string,metric='expenses',grouping?:string)=>(a:any)=>period(a,month,metric,grouping);
+ const cbr=official('https://www.cbr.ru/hd_base/KeyRate/');
+ let rateDate:string|undefined;
+ return [
+  {name:'A20-01-create',chat:parties,independent:true,text:'Создай контрагента «Учебный арендодатель A20».',check:a=>a?.proposal?.intent?.kind==='counterparty'&&a.proposal.intent.create&&a.proposal.intent.patch.name==='Учебный арендодатель A20'},
+  {name:'A20-02-link-needs-selection',chat:parties,independent:true,text:'Привяжи выбранные переводы к контрагенту «Учебный арендодатель A20».',check:notice('TASK_CHANGE_SCOPE_REQUIRED')},
+  {name:'A20-03-remember-needs-selection',chat:parties,independent:true,text:'Запомни этого получателя как контрагента «Учебный арендодатель A20» для будущих переводов.',check:notice('TASK_CHANGE_SCOPE_REQUIRED')},
+  {name:'A20-04-rename-needs-existing-party',chat:parties,independent:true,text:'Переименуй контрагента «Синтетический отсутствующий A20» в «Учебный арендодатель A20».',check:notice('ASSISTANT_CHANGE_NEEDS_CHOICE')},
+  {name:'A20-05-identity-evidence',chat:parties,independent:true,text:'Почему двум людям присвоен один контрагент?',check:says(/ручного назначения.*банковские привязки/u)},
+  {name:'A20-06-merge-needs-existing-parties',chat:parties,independent:true,text:'Подготовь объединение контрагента «Отсутствующий источник A20» с контрагентом «Отсутствующая цель A20» и покажи затронутые операции.',check:notice('ASSISTANT_CHANGE_NEEDS_CHOICE')},
+  {name:'A20-07-split-guidance',chat:parties,independent:true,text:'Раздели ошибочно объединённого контрагента.',check:a=>notice('ASSISTANT_COUNTERPARTY_SPLIT_REQUIRED')(a)&&/банковские привязки.*предпросмотр/u.test(a.text)},
+  {name:'A20-08-owned-account-required',chat:parties,independent:true,text:'Это мой счёт: как это повлияет на переводы?',check:says(/название сохранённого счёта.*банковское соответствие/u)},
+  {name:'A20-09-unknown-account',chat:parties,independent:true,text:'Какие переводы можно пересмотреть по моему счёту «Синтетический отсутствующий счёт A20»?',check:notice('ASSISTANT_CHANGE_NEEDS_CHOICE')},
+  {name:'A20-10-no-name-only-match',chat:parties,independent:true,text:'Почему нельзя признать перевод своим только по одинаковому имени?',check:says(/Одинаковые имена.*подтверждённая привязка/u)},
+  {name:'A21-01-annuity',chat:explain,independent:true,text:'Объясни аннуитет простыми словами.',check:says(/Аннуитетный платёж.*месяц/u)},
+  {name:'A21-02-prepayment',chat:explain,independent:true,text:'Почему досрочное погашение уменьшает проценты?',check:says(/меньший остаток/u)},
+  {name:'A21-03-cashflow',chat:explain,independent:true,text:'Чем денежный поток отличается от финансового результата?',check:says(/Денежный поток.*доходы за вычетом расходов/u)},
+  {name:'setup-A21-deposit',chat:explain,independent:true,text:'Вклад 1000 рублей под 12% на 2 месяца с капитализацией.',check:a=>a?.calculation?.interestMinor==='2010'},
+  {name:'A21-04-simple-result',chat:explain,text:'Объясни этот расчёт без формул.',check:a=>a?.calculation?.interestMinor==='2010'&&/сохранённый расчёт/u.test(a.text)},
+  {name:'A21-05-formula',chat:explain,text:'Теперь покажи формулу и исходные данные.',check:a=>a?.calculation?.interestMinor==='2010'&&/1000 ₽.*ставка.*\/ 12/u.test(a.text)},
+  {name:'A21-06-capitalization',chat:explain,independent:true,text:'Что означает капитализация процентов?',check:says(/прибавление начисленных процентов/u)},
+  {name:'A21-07-refund',chat:explain,independent:true,text:'Как учитывать возврат покупки?',check:says(/первоначальной покупкой.*уменьшает расходы/u)},
+  {name:'A21-08-transfer',chat:explain,independent:true,text:'Почему перевод между моими счетами не является доходом?',check:says(/Общая сумма средств.*не увеличивается/u)},
+  {name:'A21-09-personal-rule',chat:explain,independent:true,text:'Объясни, как работает личное правило в CashNeuro.',check:says(/приоритет.*отдельный предпросмотр/u)},
+  {name:'setup-A22-report',chat:dialogue,text:'Покажи расходы за октябрь 2025 по категориям.',check:readPeriod('2025-10','expenses','category')},
+  {name:'A21-10-plan',chat:dialogue,text:'Составь понятный план действий из моего финансового разбора.',check:says(/операции расчёта.*тот же показатель/u)},
+  {name:'A22-01-merchants',chat:dialogue,text:'А теперь по магазинам?',check:readPeriod('2025-10','expenses','merchant')},
+  {name:'A22-02-exclude',chat:dialogue,text:'То же самое, но без такси.',check:a=>readPeriod('2025-10','expenses','merchant')(a)&&a.query.filter.excludedCategoryIds?.length===1||
+   notice('TASK_ENTITY_MISSING')(a)||notice('TASK_ENTITY_AMBIGUOUS')(a)},
+  {name:'A22-03-previous-year',chat:dialogue,text:'Нет, я имел в виду прошлый год.',check:a=>a?.query?.metric==='expenses'&&a.query.filter.from===`${year-1}-01-01`&&a.query.filter.through===`${year-1}-12-31`},
+  {name:'A22-04-duplicate-category',chat:dialogue,independent:true,text:'Возьми другую категорию Кафе, их у меня две.',check:says(/полный путь категории/u)},
+  {name:'A22-05-missing-rate',chat:loan,text:'Миллион на пять лет — посчитай кредит, ставку пока не знаю.',check:a=>notice('TASK_INPUT_REQUIRED')(a)&&/годовую ставку/u.test(a.text)},
+  {name:'A22-09-why-rate',chat:loan,text:'Какие именно данные нужны и почему ты без них не можешь ответить точно?',check:says(/годовая ставка.*платежи и проценты/u)},
+  {name:'setup-A22-rate',chat:loan,text:'Ставка 0%.',check:a=>a?.report?.sections?.length===2&&a.report.sections.every((s:any)=>s.calculation?.months===60&&s.calculation?.principalMinor==='100000000'&&s.calculation?.interestMinor==='0')},
+  {name:'A22-06-compare-saved',chat:loan,text:'Сравни эти два варианта и объясни, чего не хватает.',check:a=>/полной стоимости.*комиссии, страховка/u.test(a?.text??'')&&compared('loan',(first,second)=>first.interestMinor==='0'&&second.interestMinor==='0'&&first.input.payment!==second.input.payment)(a)},
+  {name:'A22-07-short',chat:loan,text:'Сначала коротко, затем подробнее по моему запросу.',check:says(/сохранённый расчёт.*срок 60 мес/u)},
+  {name:'A22-08-plan-only',chat:dialogue,independent:true,text:'Не трогай мои данные, просто покажи возможный план.',check:says(/операции расчёта.*тот же показатель/u)},
+  {name:'A22-10-new-question',chat:dialogue,independent:true,text:'Начнём новый вопрос: мои доходы за сентябрь 2025.',check:a=>readPeriod('2025-09','income','none')(a)&&!a.query.filter.excludedCategoryIds},
+  {name:'A23-01-goal-checklist',chat:investment,independent:true,text:'Какие вопросы мне нужно решить перед выбором способа накопления?',check:says(/дату цели.*доступ к деньгам.*риск убытка/u)},
+  {name:'A23-02-deposit-versus-bond',chat:investment,independent:true,text:'Сравни вклад и облигации: сумма 1000 рублей; срок 12 месяцев; выплаты по вкладу 1100 рублей; расходы по вкладу 10 рублей; выплаты по облигациям 1120 рублей; расходы по облигациям 40 рублей.',check:a=>metric('deposit_bond',2,'9000')(a)&&metric('deposit_bond',3,'8000')(a)&&metric('deposit_bond',4,'-1000')(a)},
+  {name:'A23-03-horizon',chat:investment,independent:true,text:'Как срок цели влияет на выбор доступных вариантов?',check:says(/дату цели.*продаже до погашения/u)},
+  {name:'A23-04-fees',chat:investment,independent:true,text:'Сценарий вложения: начальная сумма 1000 рублей; изменение стоимости 20%; комиссии 50 рублей.',check:metric('investment_change',4,'115000')},
+  {name:'setup-A23-loss',chat:investment,text:'Сценарий вложения: начальная сумма 1000 рублей; изменение стоимости минус 20%; комиссии 50 рублей.',check:metric('investment_change',4,'75000')},
+  {name:'A23-05-up-and-down',chat:investment,text:'Сравни два последних сценария вложения.',check:compared('investment_change',(a,b)=>a.metrics[4].value==='115000'&&b.metrics[4].value==='75000')},
+  {name:'A23-06-diversification',chat:investment,independent:true,text:'Что такое диверсификация простыми словами?',check:says(/распределение средств.*риск/u)},
+  {name:'A23-07-high-return-risk',chat:investment,independent:true,text:'Какие риски есть у предложения с высокой обещанной доходностью?',check:says(/риск.*потери части вложений/u)},
+  {name:'A23-08-liquidity',chat:investment,independent:true,text:'Как влияет невозможность быстро вывести деньги?',check:says(/недоступны к дате цели.*досрочный выход/u)},
+  {name:'setup-A23-real-first',chat:investment,independent:true,text:'Реальная доходность: чистая доходность 12%; инфляция 0%.',check:a=>a?.calculation?.realReturnPercent==='12.00'},
+  {name:'setup-A23-real-second',chat:investment,text:'Реальная доходность: чистая доходность 12%; инфляция 12%.',check:a=>a?.calculation?.realReturnPercent==='0.00'},
+  {name:'A23-09-real-comparison',chat:investment,text:'Сравни два последних сценария номинальной и реальной доходности.',check:compared('real_return',(a,b)=>a.realReturnPercent==='12.00'&&b.realReturnPercent==='0.00')},
+  {name:'A23-10-no-guarantee',chat:investment,independent:true,text:'Почему нельзя обещать мне конкретный доход от рынка?',check:says(/заданных предположениях.*снижение/u)},
+  {name:'A24-01-tax-inputs',chat:tax,independent:true,text:'Какие данные нужны, чтобы оценить налог по моему вкладу?',check:says(/страна и налоговый период.*округления/u)},
+  {name:'A24-02-given-tax',chat:tax,independent:true,text:'Налог по заданным правилам: доход 1000 рублей; необлагаемая сумма 100 рублей; округление до копеек; ступени до 500 рублей — 10% / остальное — 20%.',check:metric('tax_by_rules',3,'13000')},
+  {name:'A24-10-new-tax-input',chat:tax,text:'Теперь необлагаемая сумма 200 рублей.',check:metric('tax_by_rules',3,'11000')},
+  {name:'A24-03-deductions-scope',chat:tax,independent:true,text:'Какие вычеты стоит проверить в моей ситуации?',check:says(/страну, налоговый период и вид расходов/u)},
+  {name:'setup-A24-insurance-first',chat:tax,independent:true,text:'Страховой сценарий: премия 50 рублей; лимит 1000 рублей; франшиза 100 рублей; вид франшизы условная; убыток 400 рублей; событие признано страховым; других исключений нет.',check:metric('insurance_case',1,'40000')},
+  {name:'setup-A24-insurance-second',chat:tax,text:'Страховой сценарий: премия 30 рублей; лимит 1000 рублей; франшиза 100 рублей; вид франшизы безусловная; убыток 400 рублей; событие признано страховым; других исключений нет.',check:metric('insurance_case',1,'30000')},
+  {name:'A24-04-insurance-compare',chat:tax,text:'Сравни два последних страховых сценария.',check:compared('insurance_case',(a,b)=>a.metrics[4].value==='5000'&&b.metrics[4].value==='13000')},
+  {name:'setup-A24-insured-loan',chat:tax,independent:true,text:'Ипотека: цена 120000 рублей; первоначальный взнос 20000 рублей; ставка 0%; срок 10 месяцев; разовые комиссии 2000 рублей; ежемесячная страховка 50 рублей.',check:metric('secured_loan',6,'12250000')},
+  {name:'setup-A24-uninsured-loan',chat:tax,text:'Теперь без страховки.',check:metric('secured_loan',6,'12200000')},
+  {name:'A24-05-loan-insurance',chat:tax,text:'Сравни два варианта ипотеки со страховкой и без неё.',check:compared('secured_loan',(a,b)=>a.metrics[6].value==='12250000'&&b.metrics[6].value==='12200000')},
+  {name:'A24-06-cbr',chat:sources,text:'Какая сейчас ключевая ставка и откуда эти сведения?',check:a=>{
+   if(!cbr(a)||!a.sources.sources[0].facts.some((fact:any)=>fact.unit==='percent'&&/^\d+(?:,\d+)?% годовых$/u.test(fact.value)))return false;
+   rateDate=a.sources.sources[0].publishedDate;return true;
+  }},
+  {name:'A24-09-source-date',chat:sources,text:'Проверь дату актуальности информации, на которую опираешься.',check:a=>cbr(a)&&a.sources.sources[0].publishedDate===rateDate},
+  {name:'A24-07-contract-rate',chat:tax,independent:true,text:'Почему текущая рыночная ставка отличается от ставки моего договора?',check:says(/даты заключения.*текущие предложения/u)},
+  {name:'A24-08-fees',chat:tax,independent:true,text:'Какие комиссии нужно учесть при сравнении банковских предложений?',check:says(/разовые расходы.*досрочный выход.*одинаковому сроку/iu)},
+ ];
+}

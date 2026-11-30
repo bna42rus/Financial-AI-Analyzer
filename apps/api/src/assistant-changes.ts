@@ -84,14 +84,16 @@ export async function prepareAssistantChange(db:PoolClient,userId:string,request
   const [shop]=shops,category=catalog.categories.find(row=>row.parentId===null&&['expense','both'].includes(row.role)&&!row.hidden&&foldSource(row.name)===foldSource(change.category));
   if(!category||shop!.length>135)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
   proposal=compileAssistantChange({kind:'create_rule',name:`Покупки в магазине «${shop}»`,conditions:{merchantEquals:shop,kind:'purchase'},assignments:{categoryName:category.name}},catalog,{newId:requestId,sourceAnswerId,parseRubles:calculatorRublesMinor});
- }else if(change.kind==='undo_chat_change'){
-  if(!chatId)throw new ChangeError('ASSISTANT_CHAT_UNDO_UNAVAILABLE');
-  const action=(await db.query(`SELECT a.id,a.undone,a.undo_patch IS NOT NULL AS reversible
+ }else if(change.kind==='undo_chat_change'||change.kind==='undo_chat_counterparty_merge'){
+  const mergeOnly=change.kind==='undo_chat_counterparty_merge';
+  const unavailable=mergeOnly?'ASSISTANT_COUNTERPARTY_SPLIT_REQUIRED':'ASSISTANT_CHAT_UNDO_UNAVAILABLE';
+  if(!chatId)throw new ChangeError(unavailable);
+  const action=(await db.query(`SELECT a.id,a.undone,a.undo_patch IS NOT NULL AS reversible,a.intent->'canonical'->>'kind' AS kind
    FROM finance.action a JOIN finance.analyzer_message m ON m.user_id=a.user_id AND m.action_id=a.id
    WHERE a.user_id=$1 AND m.chat_id=$2 AND a.generation=$3 AND a.status='committed'
     AND a.intent->'canonical'->>'kind' NOT IN ('undo','restore_history') ORDER BY a.committed_revision DESC LIMIT 1`,[userId,chatId,state.generation])).rows[0];
-  if(!action?.reversible||action.undone)throw new ChangeError('ASSISTANT_CHAT_UNDO_UNAVAILABLE');
-  proposal={version:'cashneuro-change-proposal/1',intent:{kind:'undo',id:requestId,value:action.id},sourceAnswerId:null,title:'Отменить последнее изменение в этом чате',description:['Прежде чем отменить изменение, проверьте предпросмотр.']};
+  if(!action?.reversible||action.undone||mergeOnly&&action.kind!=='merge_counterparties')throw new ChangeError(unavailable);
+  proposal={version:'cashneuro-change-proposal/1',intent:{kind:'undo',id:requestId,value:action.id},sourceAnswerId:null,title:mergeOnly?'Отменить объединение контрагентов':'Отменить последнее изменение в этом чате',description:['Прежде чем отменить изменение, проверьте предпросмотр.']};
  }else if(change.kind==='revise_rule_merchant'){
   const named=catalog.rules.filter(rule=>foldSource(rule.name)===foldSource(change.name));
   if(named.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');

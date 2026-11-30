@@ -4,14 +4,15 @@ import {randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {rubAmount} from '../packages/analyzer/src/cost.ts';
-import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases} from './analyzer-live-cases.ts';
+import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases} from './analyzer-live-cases.ts';
 import type {LiveCase} from './analyzer-live-cases.ts';
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
 import {performance} from 'node:perf_hooks';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
-const localOnly=focused||catalogue;
-if([extended,focused,efficiency,catalogue].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
-if(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19'].includes(v)).join(' ')!=='--live --within-server-cap-rub=100')throw Error('Use the authorized live wrapper');
+const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
+const localOnly=focused||catalogueSuite;
+if([extended,focused,efficiency,catalogue,finalCatalogue].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
+if(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24'].includes(v)).join(' ')!=='--live --within-server-cap-rub=100')throw Error('Use the authorized live wrapper');
 const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??'5',stopAtoms=rubAmount(stopRub);
 if(stopAtoms<=0n||stopAtoms>rubAmount('100'))throw Error('RUN_STOP_INVALID');
 const email=process.env.CASHNEURO_SMOKE_EMAIL,password=process.env.CASHNEURO_SMOKE_PASSWORD;
@@ -48,7 +49,7 @@ try{
  if(!state.assistantProtocol||!state.taskProtocol)throw Error('ASSISTANT_NOT_ACTIVE');
  const context=await post('/finance/analyzer-context',{generation:summary.generation});
  const create=async(title:string)=>{const id=randomUUID(),c=await post('/finance/analyzer-chat',{id,create:true});await post('/finance/analyzer-chat',{id,title});return {chatId:id,chatEpoch:c.chatEpoch};};
- const dates=catalogue?null:await create('Автопроверка: расходы и контекст'),loan=catalogue?null:await create('Автопроверка: кредит');
+ const dates=catalogueSuite?null:await create('Автопроверка: расходы и контекст'),loan=catalogueSuite?null:await create('Автопроверка: кредит');
  const query=(month:string,group?:string)=>(a:any)=>a?.query?.metric==='expenses'&&a.query.filter.from===`2026-${month}-01`&&(!group||a.query.grouping===group);
  const calc=(payment:string,rate='22')=>(a:any)=>a?.calculation?.kind==='loan'&&calculatorRublesMinor(a.calculation.input.principalRubles)==='50000000'&&a.calculation.input.months===60&&a.calculation.input.payment===payment&&calculatorRublesMinor(a.calculation.input.annualRatePercent)===calculatorRublesMinor(rate);
  const cases:LiveCase[]=dates&&loan?[
@@ -63,22 +64,33 @@ try{
   {name:'compare-loans',chat:loan,text:'Покажи аннуитетный и дифференцированный при ставке 25%, остальные условия сохрани',check:a=>a?.report?.sections.some((s:any)=>calc('annuity','25')({calculation:s.calculation}))&&a.report.sections.some((s:any)=>calc('differentiated','25')({calculation:s.calculation}))},
   {name:'which-cheaper',chat:loan,text:'Что выгоднее в итоге и на сколько рублей?',check:a=>{const sections=a?.report?.sections??[],annuity=sections.find((s:any)=>calc('annuity','25')({calculation:s.calculation}))?.calculation,differentiated=sections.find((s:any)=>calc('differentiated','25')({calculation:s.calculation}))?.calculation;return !!annuity&&!!differentiated&&sections.some((s:any)=>s.derived?.unit==='money'&&s.derived.value===(BigInt(annuity.interestMinor)-BigInt(differentiated.interestMinor)).toString());}},
   {name:'payment-chart',chat:loan,text:'У дифференцированного покажи график платежей с основным долгом и процентами, условия сохрани',check:a=>calc('differentiated','25')(a)||a?.report?.sections.some((s:any)=>calc('differentiated','25')({calculation:s.calculation}))},
- ]:await catalogueA14toA19Cases(create);
+ ]:await (finalCatalogue?catalogueA20toA24Cases(create):catalogueA14toA19Cases(create));
  const failedChats=new Set<string>();
  if(focused)cases.splice(0,cases.length,...await focusedCases(create));else if(efficiency)cases.splice(0,cases.length,...await efficiencyCases(create));else if(extended)cases.push(...await extendedCases(create));total=cases.length;
+ const checked=new Map<string,{ok:boolean;ms:number;cost:bigint}>();
  for(const c of cases){
   if(failedChats.has(c.chat.chatId)&&!c.independent){console.log(`SKIP ${c.name}: prior dependent case failed; no request sent`);continue;}
   if(runSpent(accounting)>=stopAtoms||BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms)-initialOccupied>=stopAtoms){stopped=true;console.log('STOP: RUN_COST_THRESHOLD; remaining questions were not sent.');break;}
   const id=randomUUID();requestIds.push(id);const started=performance.now(),r=await post('/finance/analyzer-task',{id,...c.chat,generation:summary.generation,globalRevision:context.revision,text:c.text});
   const ms=Math.round(performance.now()-started);accounting=cost();
   const receipt=accounting.requests.find((v:any)=>v.id===id);if(!receipt)throw Error('COST_RECEIPT_MISSING');
+  const code=r.code??r.result?.code??r.answer?.notice?.code;
   const ok=c.check(r.answer)&&(!localOnly||Number(receipt.calls)===0);failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
-  console.log(`${ok?'PASS':'FAIL'} ${c.name}: ${r.code??r.answer?.mode}, ${ms} ms, ${rub(receipt.spentAtoms)} RUB, ${receipt.calls} model calls, ${receipt.inputTokens}/${receipt.outputTokens} tokens`);
-  if(localOnly&&Number(receipt.calls)>0)throw Error('FOCUSED_UNEXPECTED_MODEL_CALL');
-  if(!ok)console.log(JSON.stringify({case:c.name,requestId:id,mode:r.answer?.mode,code:r.code,query:r.answer?.query?{metric:r.answer.query.metric,grouping:r.answer.query.grouping,from:r.answer.query.filter.from,through:r.answer.query.filter.through,comparison:r.answer.query.comparison}:undefined,calculation:r.answer?.calculation?.input,sections:r.answer?.report?.sections.map((s:any)=>({label:s.label,input:s.calculation?.input,error:s.error?.code}))}));
-  if(/COST|QUOTA|DELIVERY|PROVIDER|AUTH|ACCESS|REQUEST_FAILED/.test(r.code??''))throw Error(r.code);
+  checked.set(c.name,{ok,ms,cost:BigInt(receipt.spentAtoms)});
+  console.log(`${ok?'PASS':'FAIL'} ${c.name}: ${code??r.answer?.mode}, ${ms} ms, ${rub(receipt.spentAtoms)} RUB, ${receipt.calls} model calls, ${receipt.inputTokens}/${receipt.outputTokens} tokens`);
+  if(localOnly&&Number(receipt.calls)>0){stopped=true;console.log('STOP: FOCUSED_UNEXPECTED_MODEL_CALL');break;}
+  if(!ok)console.log(JSON.stringify({case:c.name,requestId:id,mode:r.answer?.mode,code,query:r.answer?.query?{metric:r.answer.query.metric,grouping:r.answer.query.grouping,from:r.answer.query.filter.from,through:r.answer.query.filter.through,comparison:r.answer.query.comparison}:undefined,calculation:r.answer?.calculation?.input,sections:r.answer?.report?.sections.map((s:any)=>({label:s.label,input:s.calculation?.input,error:s.error?.code}))}));
+  if(/COST|QUOTA|DELIVERY|PROVIDER|AUTH|ACCESS|REQUEST_FAILED/.test(code??''))throw Error(code);
  }
  console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}; no financial data changed; diagnostic chats retained.`);
+ if(finalCatalogue)for(const block of ['A20','A21','A22','A23','A24']){
+  const targets=cases.filter(c=>c.name.startsWith(block+'-'));
+  const results=targets.flatMap(c=>checked.has(c.name)?[checked.get(c.name)!]:[]);
+  const pass=results.filter(c=>c.ok).length,values=results.map(c=>c.ms).sort((a,b)=>a-b);
+  const blockCost=cases.filter(c=>c.name.startsWith(block+'-')||c.name.startsWith('setup-'+block+'-'))
+   .reduce((sum,c)=>sum+(checked.get(c.name)?.cost??0n),0n);
+  console.log(`BLOCK ${block} ${pass}/${targets.length}; fail=${results.length-pass}; not_run=${targets.length-results.length}; p95=${values[Math.ceil((values.length-1)*.95)]??'-'}ms; new_cost=${rub(blockCost)} RUB`);
+ }
  const sum=runSpent(accounting);console.log(`RUN_COST: ${rub(sum)} RUB; MONTH_SPENT: ${rub(accounting.spentAtoms)} RUB; MONTH_HELD: ${rub(accounting.heldAtoms)} RUB`);
  for(const kind of ['local','model'] as const){const values=measurements.filter(v=>(v.calls>0)===(kind==='model')).map(v=>v.ms).sort((a,b)=>a-b);if(values.length)console.log(`LATENCY ${kind}: n=${values.length}, p50=${values[Math.floor((values.length-1)*.5)]} ms, p95=${values[Math.ceil((values.length-1)*.95)]} ms`);}
  process.exitCode=failed||stopped?1:0;

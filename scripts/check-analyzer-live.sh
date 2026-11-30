@@ -17,7 +17,7 @@ if [[ -z "$smoke_email" ]]; then read -r -p 'Email аккаунта CashNeuro: '
 if [[ -z "$smoke_password" ]]; then read -r -s -p 'Пароль аккаунта: ' smoke_password; printf '\n'; fi
 suite=${CASHNEURO_SMOKE_SUITE:-extended}
 extra=()
-case "$suite" in focused) extra+=(--focused);; efficiency) extra+=(--efficiency);; extended) extra+=(--extended);; a14-a19) extra+=(--a14-a19);; basic) ;; *) echo 'Unknown test suite'; exit 2;; esac
+case "$suite" in focused) extra+=(--focused);; efficiency) extra+=(--efficiency);; extended) extra+=(--extended);; a14-a19|a20-a24) extra+=("--$suite");; basic) ;; *) echo 'Unknown test suite'; exit 2;; esac
 status=0
 CASHNEURO_SMOKE_EMAIL="$smoke_email" CASHNEURO_SMOKE_PASSWORD="$smoke_password" node --experimental-transform-types "$repo/scripts/check-analyzer-live.ts" --live --within-server-cap-rub=100 "${extra[@]}" || status=$?
 if ((status)); then sudo python3 "$repo/scripts/diagnose-analyzer-account-staging.py" --email "$smoke_email" || true; fi

@@ -21,6 +21,7 @@ export const extraScenarioSchemas=[
  closed({kind:kind('deposit_early_close'),principalRubles:decimal,annualRatePercent:decimal,months,capitalization:{type:'boolean'},elapsedMonths:months,earlyRatePercent:decimal,earlyCapitalization:{type:'boolean'},feesRubles:decimal}),
  closed({kind:kind('savings_rate_change'),principalRubles:decimal,annualRatePercent:decimal,newRatePercent:decimal,daysBefore:{type:'integer',minimum:0,maximum:3650},daysAfter:{type:'integer',minimum:1,maximum:3650},yearDays:{type:'integer',enum:[365,366]}}),
  closed({kind:kind('deposit_or_prepay'),principalRubles:decimal,annualRatePercent:decimal,months,cashRubles:decimal,depositRatePercent:decimal,capitalization:{type:'boolean'},feesRubles:decimal,taxRubles:decimal}),
+ closed({kind:kind('deposit_bond'),principalRubles:decimal,months,depositPayoutRubles:decimal,depositCostsRubles:decimal,bondPayoutRubles:decimal,bondCostsRubles:decimal}),
  closed({kind:kind('cash_runway'),initialRubles:decimal,monthlyExpensesRubles:decimal}),
  closed({kind:kind('rent_increase'),initialRubles:decimal,monthlyIncomeRubles:decimal,monthlyExpensesRubles:decimal,currentRentRubles:decimal,newRentRubles:decimal,months}),
 ];
@@ -36,6 +37,7 @@ export type ExtraScenarioInput=
  |{kind:'deposit_early_close';principalRubles:string;annualRatePercent:string;months:number;capitalization:boolean;elapsedMonths:number;earlyRatePercent:string;earlyCapitalization:boolean;feesRubles:string}
  |{kind:'savings_rate_change';principalRubles:string;annualRatePercent:string;newRatePercent:string;daysBefore:number;daysAfter:number;yearDays:365|366}
  |{kind:'deposit_or_prepay';principalRubles:string;annualRatePercent:string;months:number;cashRubles:string;depositRatePercent:string;capitalization:boolean;feesRubles:string;taxRubles:string}
+ |{kind:'deposit_bond';principalRubles:string;months:number;depositPayoutRubles:string;depositCostsRubles:string;bondPayoutRubles:string;bondCostsRubles:string}
  |{kind:'cash_runway';initialRubles:string;monthlyExpensesRubles:string}
  |{kind:'rent_increase';initialRubles:string;monthlyIncomeRubles:string;monthlyExpensesRubles:string;currentRentRubles:string;newRentRubles:string;months:number};
 const decimalRubles=(n:bigint)=>(n/100n)+'.'+(n%100n).toString().padStart(2,'0');
@@ -75,6 +77,19 @@ export function calculateExtraScenario(input:ExtraScenarioInput,tools:{money:(v:
  const money=(value:string)=>BigInt(tools.money(value));
  const result:ScenarioResult={version:'cashneuro-scenario/1',kind:input.kind,input,title:'Расчёт по заданным условиям',metrics:[],rows:[],assumptions:[]};
  const metric=(label:string,value:bigint,unit:'money'|'count'='money')=>result.metrics.push({label,value:String(value),unit});
+ if(input.kind==='deposit_bond'){
+  const principal=money(input.principalRubles);
+  if(!principal)fail('CALCULATOR_INPUT_INVALID');
+  const deposit=money(input.depositPayoutRubles)-money(input.depositCostsRubles);
+  const bond=money(input.bondPayoutRubles)-money(input.bondCostsRubles);
+  result.title='Вклад и облигации на одном горизонте';
+  metric('Сумма вложения',principal);metric('Горизонт, месяцев',BigInt(input.months),'count');
+  metric('Чистый результат вклада',deposit-principal);metric('Чистый результат облигаций',bond-principal);
+  metric('Разница в пользу облигаций',bond-deposit);
+  result.assumptions=['Выплаты и расходы заданы для всего срока. В них учитываются возврат вложенной суммы, проценты или купоны, цена продажи и все указанные комиссии и налоги.',
+   'Цена продажи и выплаты по облигациям — условия сценария. При досрочной продаже или проблемах у эмитента возможен убыток. Сравните доступность денег до конца срока.'];
+  return result;
+ }
  const deposit=(principalRubles:string,annualRatePercent:string,months:number,capitalization:boolean,monthlyAdditionRubles='0')=>{
   const value=tools.calculate({kind:'deposit',principalRubles,annualRatePercent,months,capitalization,monthlyAdditionRubles});
   if(value.kind!=='deposit')return fail('CALCULATOR_INPUT_INVALID');
