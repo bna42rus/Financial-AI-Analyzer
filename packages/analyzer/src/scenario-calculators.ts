@@ -2,6 +2,8 @@ import {planningSchemas,calculatePlanning} from './planning-calculators.ts';
 import type {PlanningInput} from './planning-calculators.ts';
 import {assertClosedSchema} from './closed-schema.ts';
 import type {BasicCalculatorInput,BasicCalculatorResult} from './calculators.ts';
+import {calculateExtraScenario,extraScenarioSchemas,extraCalculatorKinds} from './next/scenario-tools.ts';
+import type {ExtraScenarioInput} from './next/scenario-tools.ts';
 const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
 const k=(v:string)=>({type:'string',enum:[v]}),decimal={type:'string',minLength:1,maxLength:40,pattern:'^[0-9][0-9 \\u00a0\\u202f]*(?:[.,][0-9]{1,2})?$'},months={type:'integer',minimum:1,maximum:600};
 export const scenarioSchemas=[...planningSchemas,
@@ -13,6 +15,7 @@ export const scenarioSchemas=[...planningSchemas,
  closed({kind:k('affordability'),priceRubles:decimal,availableRubles:decimal,monthlyIncomeRubles:decimal,monthlyExpensesRubles:decimal,reserveRubles:decimal,months}),
  closed({kind:k('reserve'),monthlyExpensesRubles:decimal,reserveMonths:months,availableRubles:decimal}),
  closed({kind:k('percentage'),baseRubles:decimal,percent:decimal}),
+ ...extraScenarioSchemas,
 ];
 export type BaseScenarioInput=
  |{kind:'loan_capacity';monthlyPaymentRubles:string;annualRatePercent:string;months:number}
@@ -23,12 +26,15 @@ export type BaseScenarioInput=
  |{kind:'affordability';priceRubles:string;availableRubles:string;monthlyIncomeRubles:string;monthlyExpensesRubles:string;reserveRubles:string;months:number}
  |{kind:'reserve';monthlyExpensesRubles:string;reserveMonths:number;availableRubles:string}
  |{kind:'percentage';baseRubles:string;percent:string};
-export type ScenarioInput=BaseScenarioInput|PlanningInput;
-export type ScenarioResult={version:'cashneuro-scenario/1';kind:ScenarioInput['kind'];input:ScenarioInput;title:string;metrics:{label:string;value:string;unit:'money'|'count'|'percent'}[];rows:{month:number;amountMinor:string;closingMinor:string}[];assumptions:string[];scenarios?:BasicCalculatorResult[]};
+export type ScenarioInput=BaseScenarioInput|PlanningInput|ExtraScenarioInput;
+type ScenarioRow={month:number;amountMinor:string;closingMinor:string};
+export type ScenarioResult={version:'cashneuro-scenario/1';kind:ScenarioInput['kind'];input:ScenarioInput;title:string;metrics:{label:string;value:string;unit:'money'|'count'|'percent'}[];rows:ScenarioRow[];assumptions:string[];scenarios?:BasicCalculatorResult[];
+ debtSchedules?:{label:string;rows:ScenarioRow[]}[];days?:{date:string;amountMinor:string;closingMinor:string}[]};
 export function parseScenarioInput(raw:unknown):ScenarioInput{assertClosedSchema(raw,{anyOf:scenarioSchemas});return structuredClone(raw) as ScenarioInput;}
 const round=(a:bigint,b:bigint)=>(a+b/2n)/b,decimalRubles=(n:bigint)=>(n/100n)+'.'+(n%100n).toString().padStart(2,'0');
 const fail=(code:string):never=>{throw new TypeError(code);};
 export function calculateScenario(rawInput:ScenarioInput,tools:{money:(v:string)=>string;payment:(principal:bigint,rate:bigint,months:number)=>bigint;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
+ if(extraCalculatorKinds.includes(rawInput.kind))return calculateExtraScenario(rawInput as ExtraScenarioInput,tools);
  if(['investment_change','tax_by_rules','insurance_case','savings_schedule'].includes(rawInput.kind))return calculatePlanning(rawInput as PlanningInput,tools.money);
  const input=rawInput as BaseScenarioInput;
  const amount=(s:string)=>BigInt(tools.money(s)),rate=(s:string)=>{const n=amount(s);if(n>100000n)fail('CALCULATOR_INPUT_INVALID');return n;};

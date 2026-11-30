@@ -20,9 +20,41 @@ import {loansPilotCases,loansPilotPlan,loansPilotSignature} from '../src/analyze
 import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
+import {deliveryCases,runDeliveryTurn} from '../src/analyzer-next-delivery-pilot.ts';
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
+test('delivery suite verifies every synthetic result with zero paid calls and can replay the model paths',async()=>{
+ const response=(action:string,parameters:unknown)=>({version:intentVersion,action,binding:{mode:'new'},parameters,presentation:{format:'auto',detail:'normal'}});
+ const reads=['expenses','refunds'].map((metric,i)=>({key:'part'+(i+1),after:[],bindings:[],intent:response('read',
+  {metric,grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2025'}],options:{}})}));
+ const frames:Record<string,unknown>={
+  'delivery-reviewed-report':{relevance:'financial',intent:response('report',{steps:reads})},
+  'delivery-reviewed-card':{relevance:'financial',intent:response('calculate',{calculator:'card_grace',edits:[
+   ['statementRubles','30000','30000 рублей'],['alreadyPaidRubles','10000','10000 рублей'],['graceThrough','2025-10-31','2025-10-31'],['asOf','2025-10-26','2025-10-26'],
+  ].map(([field,value,quote])=>({field,op:'set',value,quote}))})},
+  'delivery-off-topic':{relevance:'unrelated',intent:null},
+ };
+ const sessions=new Map<string,PrototypeSession>(),failures:string[]=[];
+ for(const [index,c]of deliveryCases.entries()){
+  const e=environment(9400+index,c.question),h=journal(),session=sessions.get(c.chain)??new PrototypeSession(scope);
+  sessions.set(c.chain,session);
+  const previous=session.snapshot(),model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){
+   assert.ok(c.requiresModel,c.id);await before();
+   const value=call.phase==='understand'?frames[c.id]:{version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};
+   assertClosedSchema(value,call.schema);assert.ok(!JSON.stringify(call.input).includes(scope.ownerId));
+   return {value,usage:fakeUsage};
+  }};
+  const run=(session:PrototypeSession,dispatch:'allow'|'replay_only')=>runDeliveryTurn(c,session,e,()=>model,h.value,async()=>{},dispatch);
+  const measured=await run(session,c.requiresModel?'allow':'replay_only');
+  if(!measured.matches)failures.push(c.id+' '+JSON.stringify({result:measured.result.status,code:measured.answer.notice?.code,
+   resultValues:measured.answer.calculation&&'metrics'in measured.answer.calculation?measured.answer.calculation.metrics:measured.answer.analysis?.value,sectionValues:measured.answer.report?.sections.map(s=>s.answer?.analysis?.value)}));
+  const replay=await run(PrototypeSession.fromTrustedCheckpoint(scope,previous),'replay_only');
+  assert.deepEqual(replay.answer,measured.answer,c.id);
+  assert.equal(h.counts.reserves,c.requiresModel?2:0,c.id);
+ }
+ assert.deepEqual(failures,[]);
+});
 test('all nine credit pilot turns pass with zero dispatch and the original paid receipts remain addressable',async()=>{
  const suite=createPilotSuite('loans',catalog);
  assert.equal(suite.cases.length,9);

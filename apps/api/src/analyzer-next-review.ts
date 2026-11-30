@@ -33,14 +33,16 @@ function effect(preparation:Preparation):unknown{
   const task=preparation.task;
   if(task.kind==='calculation')return {status:'ready',kind:'calculation',input:publicFields(task.input),presentation:task.presentation};
   if(task.kind==='proposal')return {status:'ready',kind:'proposal',change:task.change,sourceAnswerId:task.sourceAnswerId,presentation:task.presentation};
-  if(task.kind==='deposit_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),criterion:task.criterion,objective:task.objective,presentation:task.presentation};
+  if(task.kind==='deposit_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),criterion:task.criterion,objective:task.objective,presentation:task.presentation,...(task.differentTerms?{differentTerms:true}:{})};
+  if(task.kind==='calculation_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),presentation:task.presentation};
   if(task.kind==='budgets')return {status:'ready',kind:'budgets',request:task.request,presentation:task.presentation};
+  if(task.kind==='source')return {status:'ready',kind:'source',request:task.request,presentation:task.presentation};
   if(task.kind==='read_report')return {status:'ready',kind:task.kind,sections:publicFields(task.queries),presentation:task.presentation};
   return task.kind==='read'?{status:'ready',kind:'read',query:publicFields(task.node.query),presentation:task.presentation}:
    {status:'ready',kind:task.kind,inputs:publicFields(task.inputs),...('criterion'in task?{criterion:task.criterion,objective:task.objective}:{}),presentation:task.presentation};
  }
  if(preparation.status==='waiting')return {status:'waiting',missing:preparation.missing,code:preparation.code};
- if(preparation.status==='explanation')return {status:'explanation',subject:preparation.subject,historicalHandle:preparation.historical?.handle??null};
+ if(preparation.status==='explanation')return {status:'explanation',subject:preparation.subject,historicalHandle:preparation.historical?.handle??null,...(preparation.detail?{detail:preparation.detail}:{})};
  return {status:'unsupported',code:preparation.code};
 }
 export function nextReviewInput(input:ProviderInput,reply:Understanding,state:State,env:Environment){
@@ -83,7 +85,8 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(request))return request;
  if(reviewInput.effect&&typeof reviewInput.effect==='object'&&'kind' in reviewInput.effect&&reviewInput.effect.kind==='deposit_comparison'){
   return {...request,prompt:request.prompt+
-   '\nДля effect.kind=deposit_comparison сценарии уже проверены сервером. interest и net_return здесь означают начисленные проценты за весь срок до налогов, value — итоговую сумму. Ответ показывает выбранные варианты и разницу между ними. Для «на сколько» достаточно правильного критерия и сравниваемых сценариев: сумму разницы вычислит калькулятор. Верни только JSON по схеме проверки.'};
+   '\nДля effect.kind=deposit_comparison сценарии уже проверены сервером. interest и net_return здесь означают начисленные проценты за весь срок до налогов, value — итоговую сумму. Ответ показывает выбранные варианты и разницу между ними. Для «на сколько» достаточно правильного критерия и сравниваемых сценариев: сумму разницы вычислит калькулятор. Верни только JSON по схеме проверки.'+
+   ('differentTerms'in reviewInput.effect?' Разные сроки сравниваются по каждому договору без общего победителя.':'')};
  }
  if(reply.intent?.action==='calculate'){
   const outputInstruction='\nДля расчёта верни ровно объект с ключами version, decision, conditions. version="cashneuro-next-review/1". decision="accept" или "reject". Каждый элемент conditions содержит только quote из question и covered (true или false). Не возвращай исправленный intent, параметры, объяснение или вычисления. Для effect.status=waiting проверь, что запрошенное уточнение соответствует missing и известные условия сохранены.';

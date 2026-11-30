@@ -9,13 +9,13 @@ const decoded=(s:string)=>s.replaceAll('&lt;','<').replaceAll('&gt;','>').replac
 const clean=(s:string)=>decoded(s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>/giu,' ').replace(/<[^>]*>/gu,' ')).replace(/\s+/gu,' ').trim();
 const publicCache=new Map<string,{expires:number;promise:Promise<VerifiedSource>}>();
 const guidance={tax_deposits:{title:'ФНС: налогообложение доходов физических лиц',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/'},tax_deductions:{title:'ФНС: налоговые вычеты',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/nalog_vichet/'},deposit_insurance:{title:'АСВ: страхование вкладов',url:'https://www.asv.org.ru/insurance/'},credit_insurance:{title:'Банк России: страхование',url:'https://www.cbr.ru/insurance/'},investment_risks:{title:'Банк России: защита инвесторов',url:'https://www.cbr.ru/protection_rights/'}} as const;
-async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={}){
+async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml'){
  const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru'].includes(u.hostname)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
  const response=await fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/xml,text/xml,text/html',...init.headers}});if(!response.ok||response.url&&response.url!==url)error();
  const reader=response.body?.getReader();if(!reader)error();const chunks:Uint8Array[]=[];let size=0;
  try{while(true){const v=await reader.read();if(v.done)break;size+=v.value.length;if(size>512000)error('FINANCIAL_SOURCE_TOO_LARGE');chunks.push(v.value);}}finally{await reader.cancel();}
  const bytes=new Uint8Array(size);let at=0;for(const b of chunks){bytes.set(b,at);at+=b.length;}const prefix=new TextDecoder().decode(bytes.slice(0,200)),text=new TextDecoder(/windows-1251/iu.test(prefix)?'windows-1251':'utf-8').decode(bytes);
- if(/<!DOCTYPE|<!ENTITY/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');return text;
+ if(/<!ENTITY/iu.test(text)||format==='xml'&&/<!DOCTYPE/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');return text;
 }
 function money(n:bigint){const a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+','+(a%100n).toString().padStart(2,'0')+' ₽';}
 export async function readFinancialSources(raw:unknown,currentDate:string,fetcher:typeof fetch=fetch,now=()=>new Date()):Promise<FinancialSourcesResult>{
@@ -26,7 +26,7 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
   const promise:Promise<VerifiedSource>=(async()=>{
    const retrievedAt=now().toISOString();
    if(request.kind==='official_guidance'){
-    const source=guidance[request.topic],html=await bounded(fetcher,source.url),title=clean(/<title[^>]*>([\s\S]*?)<\/title>/iu.exec(html)?.[1]??'');if(!title)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+    const source=guidance[request.topic],html=await bounded(fetcher,source.url,{},'html'),title=clean(/<title[^>]*>([\s\S]*?)<\/title>/iu.exec(html)?.[1]??'');if(!title)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
     return {id:'s1',title:source.title,url:source.url,retrievedAt,facts:[{label:'Проверенная официальная страница',value:title.slice(0,240),unit:'text' as const}],notice:'Проверена доступность первичного источника. Сама ссылка не подтверждает применимость конкретной нормы. Для точного налога/страхового покрытия нужны период, статус и условия; числовые правила без проверки документа не подставляются.'};
    }
    if(request.kind==='currency'){

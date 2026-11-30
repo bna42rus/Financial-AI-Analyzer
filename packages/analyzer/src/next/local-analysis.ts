@@ -32,7 +32,12 @@ export function localAnalysisIntent(question:string,state:State,date:string):Sim
   return {...frame,action:'read',parameters:{metric:'expenses',grouping:'category',comparison:'none',
    conditions:[{field:'period',op:'set',expression}],options:{purpose:'savings'}}};
  }
- if(/^(?:как (?:мне )?(?:снизить|сократить) расходы|где (?:я могу|можно) (?:сократить расходы|сэкономить))$/u.test(q)){
+ const protectedCategory=/^((?:"[^"]+"|«[^»]+»|[\p{L}][\p{L} -]{0,159}) не трогай): где (?:ещ[её] )?можно сэкономить$/iu.exec(plain);
+ if(protectedCategory&&(!current||current.kind==='read'&&current.node.query.options?.purpose==='savings')&&!state.pending&&!state.running&&!state.failure){
+  return {...frame,binding:current?{mode:'continue',conditions:'pin'}:frame.binding,action:'read',
+   parameters:{metric:'expenses',grouping:'category',comparison:'none',conditions:[{field:'categories',op:'set',expression:protectedCategory[1]!}],options:{purpose:'savings'}}};
+ }
+ if(/^(?:как (?:мне )?(?:снизить|сократить) расходы|где (?:я могу|можно) (?:сократить расходы|сэкономить)|составь мягкий и строгий варианты сокращения расходов)$/u.test(q)){
   return {...frame,action:'read',parameters:{metric:'expenses',grouping:'category',comparison:'none',conditions:[],options:{purpose:'savings'}}};
  }
  if(/^(?:какие подписки можно найти в моей истории|покажи (?:повторные|регулярные) платежи)$/u.test(q)){

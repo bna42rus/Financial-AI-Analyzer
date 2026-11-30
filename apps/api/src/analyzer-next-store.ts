@@ -123,9 +123,16 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
   const environment:Environment={scope,requestId:body.id,question:body.text,date:claim.row.input.date,global:claim.row.input.global,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,catalog:initial.catalog};
   const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,within:action=>within(async()=>{await guard();return action(db);})}));
   const checkpoint=sealNextSession(session,key),result=execution.result;
-  if(result.asOfRevision!==expected.dataRevision||result.status==='discarded'||result.status==='completed'&&session.snapshot().history.at(-1)?.requestId!==body.id)fail('AI_STATE_CHANGED');
+  if(result.asOfRevision!==expected.dataRevision||result.status==='discarded')fail('AI_STATE_CHANGED');
+  const completed=result.status==='completed'?result.outcome:null;
+  if(completed){
+   const snapshot=session.snapshot();
+   const storedId=completed.kind==='source'?snapshot.lastSource?.requestId:snapshot.history.at(-1)?.requestId;
+   if(storedId!==body.id)fail('AI_STATE_CHANGED');
+  }
   if(execution.answer.registryVersion!==registryVersion||typeof execution.answer.text!=='string'||execution.answer.text.length>100000||
-   !isDeepStrictEqual(execution.answer.proposal,result.status==='completed'&&result.outcome.kind==='proposal'?result.outcome.proposal:undefined))fail('NEXT_RESULT_INVALID');
+   !isDeepStrictEqual(execution.answer.proposal,completed?.kind==='proposal'?completed.proposal:undefined)||
+   !isDeepStrictEqual(execution.answer.sources,completed?.kind==='source'?completed.result:undefined))fail('NEXT_RESULT_INVALID');
   return await within(async()=>{
    await guard();
    const persisted=(await db.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0]?.receipt;

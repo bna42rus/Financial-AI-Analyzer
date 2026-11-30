@@ -74,6 +74,7 @@ export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[]}>;
 const envelope = (action:string, parameters:unknown) => closed({version:en([intentVersion]), action:en([action]), binding:bindingSchema, parameters, presentation:presentationSchema});
 export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,view:en(budgetViews)}});
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
+export const sourceIntentSchema=envelope('source',financialSourceSchema);
 const readSchema=envelope('read',closed({metric:nullable(en(queryMetrics)), grouping:nullable(en(queryGroupings)), comparison:nullable(en(queryComparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema}));
 const simpleSchemas = [
   readSchema,
@@ -83,7 +84,7 @@ const simpleSchemas = [
   envelope('explain',closed({subject:{anyOf:[closed({kind:en(['concept']),question:text}),closed({kind:en(['result']),handle:alias})]}})),
   envelope('advise',closed({goal:text, constraints:list(text,20), evidence:list(alias,20)})),
   proposalIntentSchema,
-  envelope('source',financialSourceSchema),
+  sourceIntentSchema,
   // command is parsed only by the existing finite interfaceAction registry.
   envelope('interface',closed({command:text})),
   envelope('clarify',closed({question:text, missing:list(text,20,1)})),

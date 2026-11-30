@@ -7,6 +7,8 @@ import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
 import {operationsDataset} from './operations.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
+import {FinancialSourceError,readFinancialSources} from './financial-sources.ts';
+import {PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
 
 /** The only HTTP engine assembly: mandatory semantic review before private read,
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
@@ -30,6 +32,10 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
      return results;
     }),
     budgets:({view,...request})=>within(db=>readAnalyzerBudgets(db,userId,request,calendar.now,view)),
+    source:async request=>{
+     try{return await readFinancialSources(request,env.date);}
+     catch(error){if(error instanceof FinancialSourceError)throw new PreparationError(error.code);throw error;}
+    },
     propose:(change,sourceAnswerId)=>within(async db=>{
      const proposal=await prepareAssistantChange(db,userId,env.requestId,change,sourceAnswerId);
      const dependencies=sourceAnswerId?await db.query<{transaction_id:string}>(

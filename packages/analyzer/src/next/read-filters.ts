@@ -1,0 +1,43 @@
+import type {OperationsFilter} from '../../../finance-core/src/operations.ts';
+import type {Condition} from '../task-context.ts';
+import {foldSource} from './source-literals.ts';
+
+const banks=[
+ {id:'tbank',name:/^(?:т[ -]?банк(?:у|а|е)?|тинькофф|t-?bank)$/u},
+ {id:'sber',name:/^(?:сбер(?:банк)?(?:у|а|е)?|sber(?:bank)?)$/u},
+ {id:'ozon',name:/^(?:ozon|озон)(?:[ -]банк(?:у|а|е)?)?$/u},
+] as const;
+
+export function literalReadFilter(field:Condition,expression:string):OperationsFilter|null{
+ const text=foldSource(expression);
+ if(field==='bank'){
+  const exclude=text.startsWith('кроме '),name=exclude?text.slice(6):text;
+  const bank=banks.find(entry=>entry.name.test(name));
+  return bank?(exclude?{excludedBank:bank.id}:{bankId:bank.id}):null;
+ }
+ if(field==='categories'&&/^(?:без подкатегории|есть категория, но нет подкатегории)$/u.test(text))
+  return {noSubcategory:true,...(text.startsWith('есть')?{uncategorized:false}:{})};
+ if(field==='counterparties'&&text==='без контрагента')return {noCounterparty:true};
+ if(field==='refund'&&/^(?:возврат|возвраты|возвраты покупок)$/u.test(text))return {refund:true};
+ if(field==='transfer'&&/^(?:перевод|переводы)$/u.test(text))return {transfer:true};
+ if(field==='linked'&&/^(?:без связи|еще не связаны с покупками|не привязанные к покупкам)$/u.test(text))return {linked:false};
+ if(field==='possibleDuplicate'&&/^(?:возможные дубли|подозрительные дубли|возможные дубликаты)$/u.test(text))return {possibleDuplicate:true};
+ if(field==='role'&&/^(?:не определен[аыо]? как доход или расход|с неопределенным финансовым смыслом)$/u.test(text))return {role:'unresolved'};
+ if(field==='inclusion'&&/^(?:исключено из аналитики|исключенные из аналитики)$/u.test(text))return {inclusion:'excluded',includeExcluded:true};
+ if(field==='kind'&&/^покуп(?:ка|ки|ок)$/u.test(text))return {kind:'purchase'};
+ if(field==='amount'&&/^(?:платежи|списания)$/u.test(text))return {amountThrough:'-1',amountBasis:'signed_operation'};
+ return null;
+}
+
+// The finance engine uses minutes. "С" includes the minute, "после" skips it.
+export function clockFromQuestion(question:string){
+ const source=foldSource(question);
+ const explicit=/(?:^|\s)(после|с) (\d{1,2}):(\d{2})(?![\d:])/u.exec(source);
+ const wholeHour=/(?:^|\s)после (\d{1,2}) часов(?![\p{L}\d])/u.exec(source);
+ if(!explicit&&!wholeHour)return null;
+ const h=Number(explicit?.[2]??wholeHour![1]),m=Number(explicit?.[3]??0);
+ if(h>23||m>59)return null;
+ const minutes=h*60+m+(explicit?.[1]==='с'?0:1);
+ if(minutes>=24*60)return null;
+ return String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
+}

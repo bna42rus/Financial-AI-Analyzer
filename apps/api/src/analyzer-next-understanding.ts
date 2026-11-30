@@ -1,9 +1,9 @@
-import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema} from '../../../packages/analyzer/src/next/intent.ts';
+import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import type {CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {understandingPrompt,understandingSchema} from '../../../packages/analyzer/src/next/understanding.ts';
-import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
+import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):CompletionInput{
  const legacy:CompletionInput={phase:'understand',prompt:understandingPrompt,input,schema:understandingSchema};
@@ -52,10 +52,33 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):C
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(loan))return loan;
  const calendar=/(?:будн|выходн)/iu.test(input.question)?{...loan,prompt:loan.prompt+
   '\nПри явном отборе расходов по будням передай options.weekdays=[1,2,3,4,5], по выходным — [0,6]. Это дни недели, без учёта праздников. Когда запрос просит оба разреза отдельно, используй две выборки с разными weekdays.'}:loan;
- if(!/\sи\s|отдельно|раздельно|по отдельности|\sа также\s|,\s+а\s/iu.test(input.question)||
-    !/расход|доход|трат|потрат|возврат|перевод|покуп|поступлен|списан|операци|заработ/iu.test(input.question))return calendar;
- const withReport=structuredClone(calendar.schema);
- withReport.anyOf[0]!.properties.intent!.anyOf.push(independentReadReportSchema);
- return {...calendar,schema:withReport,prompt:calendar.prompt+
-  '\nДля нескольких независимых выборок операций в одном вопросе есть report: от двух до пяти read в steps, у всех mode=new, after и bindings пустые. Повтори общие явно заданные фильтры в каждом шаге и дословно укажи свой период, показатель и условия каждой выборки. Для единственного сравнения периодов используй обычное read с comparison. report не выполняет правки и не выдумывает условия.'};
+ const selectsReport=/\sи\s|отдельно|раздельно|по отдельности|\sа также\s|,\s+а\s/iu.test(input.question)&&
+  /расход|доход|трат|потрат|возврат|перевод|покуп|поступлен|списан|операци|заработ/iu.test(input.question);
+ const report=selectsReport?{...calendar,schema:structuredClone(calendar.schema),prompt:calendar.prompt+
+  '\nДля нескольких независимых выборок операций в одном вопросе есть report: от двух до пяти read в steps, у всех mode=new, after и bindings пустые. Повтори общие явно заданные фильтры в каждом шаге и дословно укажи свой период, показатель и условия каждой выборки. Для единственного сравнения периодов используй обычное read с comparison. report не выполняет правки и не выдумывает условия.'}:calendar;
+ if(selectsReport)report.schema.anyOf[0]!.properties.intent!.anyOf.push(independentReadReportSchema);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(report))return report;
+ const filters=/(?:\b\d{1,2}:\d{2}|после \d{1,2} часов|т[- ]банк|тинькофф|сбер|озон банк|дубли|нет подкатегории|не связаны с покупками)/iu.test(input.question)?{...report,prompt:report.prompt+
+  '\nФильтры read: bank/set — дословное имя банка. categories/set — «есть категория, но нет подкатегории», possibleDuplicate/set — «возможные дубли», linked/set — «ещё не связаны с покупками». «Платежи» или «списания» как отрицательные движения можно передать через amount/set. Для времени HH:mm в options.clock.from указывай первую допустимую минуту: «с 22:00» — 22:00, «после 22:00» — 22:01. Используй банковское время, сервер исключает операции без времени.'}:report;
+ const recentlyActive=input.context.tasks.find(task=>task.handle===input.context.active)?.calculator;
+ const calculators=[
+  ['secured_loan',/ипотек|автокредит|первоначальн\p{L}* взнос/iu,'Ипотека и автокредит с явно указанными расходами: secured_loan, priceRubles, downPaymentRubles, annualRatePercent, months, upfrontFeesRubles, monthlyInsuranceRubles. Аннуитет.'],
+  ['card_grace',/кредитк|льготн\p{L}* (?:период|срок)|кредитн\p{L}* карт/iu,'Кредитка по выписке: card_grace, statementRubles, alreadyPaidRubles и даты graceThrough/asOf в YYYY-MM-DD. Не угадывай условия договора.'],
+  ['income_stress',/(?:доход.{0,42}сниз|снижен\p{L}* доход)/iu,'Падение дохода: income_stress, initialRubles, monthlyIncomeRubles, monthlyExpensesRubles, incomeDropPercent, months. Начальный остаток нужен явно.'],
+  ['debt_strategies',/долг|нескольк\p{L}* кредит/iu,'Очередность нескольких долгов: debt_strategies с monthlyBudgetRubles и debts [{balanceRubles,annualRatePercent,minimumRubles}]. Не теряй отдельные минимальные платежи.'],
+  ['cash_schedule',/кассов\p{L}* план|плат[её]жн\p{L}* календар|не хватит денег|известн\p{L}* платеж/iu,'Календарь до указанной даты: cash_schedule c initialRubles, asOf, through (ISO) и events [{date,kind:income либо expense,amountRubles}]. Не придумывай обязательства из истории операций.'],
+ ] as const;
+ const eligible=calculators.filter(([kind,pattern])=>pattern.test(input.question)||recentlyActive===kind||input.context.pending?.calculator===kind);
+ let selected=filters;
+ if(eligible.length){
+  const schema=structuredClone(filters.schema);
+  const branch=schema.anyOf[0]!.properties.intent!.anyOf.find((entry:any)=>entry.properties.action.enum[0]==='calculate');
+  branch.properties.parameters.anyOf.push(...additionalCalculatorBranches.filter((entry:any)=>eligible.some(([kind])=>kind===entry.properties.calculator.enum[0])));
+  selected={...filters,schema,prompt:filters.prompt+'\n'+eligible.map(([, ,guidance])=>guidance).join(' ')+' Передавай только явно заданные параметры. Для недостающего поля сервер задаст вопрос.'};
+ }
+ if(!/ключев\p{L}* ставк|курс|официальн|налогов\p{L}* вычет|страховани/iu.test(input.question))return selected;
+ const sourceSchema=structuredClone(selected.schema);
+ sourceSchema.anyOf[0]!.properties.intent!.anyOf.push({...sourceIntentSchema,properties:{...sourceIntentSchema.properties,binding:{type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}}}});
+ return {...selected,schema:sourceSchema,prompt:selected.prompt+
+  '\nДля официальных фактов используй source с binding=new. key_rate — ключевая ставка, currency — курс USD/EUR/CNY, official_guidance — официальный справочник. Дату передавай только в явно указанном YYYY-MM-DD, сумму только если просят пересчёт и она указана в вопросе. URL, курс и ставку не придумывай. Источник выбирает сервер.'};
 }

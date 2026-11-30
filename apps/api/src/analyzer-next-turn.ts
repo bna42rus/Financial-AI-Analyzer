@@ -9,9 +9,10 @@ import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-c
 import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localReportIntent} from '../../../packages/analyzer/src/next/local-report.ts';
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
+import {localSourceIntent} from '../../../packages/analyzer/src/next/local-source.ts';
 import type {AssistantChange,AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/analyzer/src/budget-read.ts';
-import {nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
+import {localResultExplanation,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import type {SimpleIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import {requiredCalculatorFields} from '../../../packages/analyzer/src/next/calculation.ts';
@@ -19,6 +20,7 @@ import type {State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {TurnResult,PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared,Environment,ReportRead} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {FinancialSourceRequest,FinancialSourcesResult} from '../../../packages/analyzer/src/financial-sources.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {AssistantModel,AssistantJournal} from './assistant-workflow.ts';
@@ -40,7 +42,7 @@ function depositClarification(state:State,question:string):SimpleIntent|null{
 /** Same ordinary engine for HTTP and synthetic acceptance. The caller owns
  * authorization/read transactions; expectations are never execution services. */
 type ReadExecution={answer:Answer;dependencyIds?:string[]};
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{budgets:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose:(change:AssistantChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:AssistantChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>}){
   const information=journal.receipt.calls.length?null:nextInformationText(env.question);
   if(information){
    await authorize();
@@ -49,7 +51,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }
   const state=journal.receipt.calls.length?null:session.snapshot();
   const clarification=state?depositClarification(state,env.question):null;
-  const local=clarification??(state?localAnalysisIntent(env.question,state,env.date)??localReportIntent(env,state)??localLoanIntent(env.question,state)??localCalculatorIntent(env.question,state)??localChangeIntent(env.question,state):null);
+  const local=clarification??(state?localSourceIntent(env.question,state)??localResultExplanation(env.question,state)??localAnalysisIntent(env.question,state,env.date)??localReportIntent(env,state)??localLoanIntent(env.question,state)??localCalculatorIntent(env.question,state)??localChangeIntent(env.question,state):null);
   const model=local?null:getModel();
   let prepared:Prepared|undefined,read:ReadExecution|undefined,report:ReadExecution[]|undefined,budgets:BudgetReadExecution|undefined,proposalDependencies:string[]|undefined;
   const result=await session.run(env,{async understand(input){
@@ -64,11 +66,11 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    },readReport:additional?.readReport?async queries=>{
     report=await additional.readReport!(queries,model?.bound.modelVersion??null);
     return report.map(entry=>entry.answer.result!);
-   }:undefined,budgets:additional?async request=>{budgets=await additional.budgets(request);return budgets.value;}:undefined,
-    propose:additional?async (change,source)=>{
-     const prepared=await additional.propose(change,source);proposalDependencies=prepared.dependencyIds;
+   }:undefined,budgets:additional?.budgets?async request=>{budgets=await additional.budgets!(request);return budgets.value;}:undefined,
+    propose:additional?.propose?async (change,source)=>{
+     const prepared=await additional.propose!(change,source);proposalDependencies=prepared.dependencyIds;
      return prepared.proposal;
-    }:undefined},
+    }:undefined,source:additional?.source},
 
   });
   const answer=presentNextResult(result,prepared,read?.answer,report?.map(entry=>entry.answer));

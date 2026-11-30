@@ -7,6 +7,7 @@ import type {Binding,CalculationParameters,SimpleIntent} from './intent.ts';
 import type {State} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
 import {resolveLexeme} from './lexicon.ts';
+import {requiredCalculatorFields} from './calculation.ts';
 
 type Values=Record<string,unknown>;
 type Parse=(literal:string)=>unknown;
@@ -85,6 +86,28 @@ const payment:Field=['monthlyPaymentRubles','ежемесячный платеж
 const principal:Field=['principalRubles','сумма',money];
 const expense:Field=['monthlyExpensesRubles','ежемесячные расходы',money];
 const available:Field=['availableRubles','доступно',money];
+function day(value:string){
+ if(!/^\d{4}-\d{2}-\d{2}$/u.test(value))return null;
+ const date=new Date(value+'T00:00:00Z');
+ return !Number.isNaN(date.valueOf())&&date.toISOString().slice(0,10)===value?value:null;
+}
+function debts(value:string){
+ const parsed=list(value,part=>{
+  const fields=/^(.+?) под (.+?) минимум (.+)$/u.exec(part);
+  if(!fields)return null;
+  const balanceRubles=money(fields[1]!),annualRatePercent=localLoanRate(fields[2]!),minimumRubles=money(fields[3]!);
+  return balanceRubles!==null&&annualRatePercent!==null&&minimumRubles!==null?{balanceRubles,annualRatePercent,minimumRubles}:null;
+ },12);
+ return parsed&&parsed.length>=2?parsed:null;
+}
+function cashEvents(value:string){
+ return list(value,part=>{
+  const fields=/^(\d{4}-\d{2}-\d{2}) (доход|расход) (.+)$/u.exec(part);
+  if(!fields)return null;
+  const date=day(fields[1]!),amountRubles=money(fields[3]!);
+  return date&&amountRubles!==null?{date,kind:fields[2]==='доход'?'income':'expense',amountRubles}:null;
+ },64);
+}
 const calculators:readonly Calculator[]=[
  {kind:'loan',names:['кредит'],fields:[principal,annual,term,
   ['payment','схема',v=>v==='аннуитетная'||v==='аннуитетный'?'annuity':v==='дифференцированная'||v==='дифференцированный'?'differentiated':null],
@@ -99,6 +122,24 @@ const calculators:readonly Calculator[]=[
  {kind:'refinance',names:['рефинансирование'],fields:[
   ['principalRubles','остаток',money],['currentRatePercent','текущая ставка',localLoanRate],['currentMonths','оставшийся срок',months],
   ['newRatePercent','новая ставка',localLoanRate],['newMonths','новый срок',months],['upfrontFeesRubles','разовые расходы',money],
+ ]},
+ {kind:'secured_loan',names:['ипотека','автокредит'],fields:[
+  ['priceRubles','цена',money],['downPaymentRubles','первоначальный взнос',money],annual,term,
+  ['upfrontFeesRubles','разовые комиссии',money],['monthlyInsuranceRubles','ежемесячная страховка',money],
+ ]},
+ {kind:'card_grace',names:['льготный период кредитки','льготный период кредитной карты'],fields:[
+  ['statementRubles','по выписке',money],['alreadyPaidRubles','уже внесено',money],
+  ['graceThrough','оплатить до',day],['asOf','на дату',day],
+ ]},
+ {kind:'income_stress',names:['сценарий снижения дохода'],fields:[
+  initial,['monthlyIncomeRubles','ежемесячные доходы',money],expense,
+  ['incomeDropPercent','снижение дохода',localLoanRate],term,
+ ]},
+ {kind:'debt_strategies',names:['очередность погашения долгов'],fields:[
+  ['monthlyBudgetRubles','бюджет на месяц',money],['debts','долги',debts],
+ ]},
+ {kind:'cash_schedule',names:['кассовый план','платежный календарь'],fields:[
+  initial,['asOf','начиная с',day],['through','по дату',day],['events','события',cashEvents],
  ]},
  {kind:'affordability',names:['доступность покупки','покупка'],fields:[
   ['priceRubles','цена',money],available,['monthlyIncomeRubles','ежемесячные доходы',money],expense,
@@ -207,7 +248,7 @@ function depositCapitalization(phrase:string):boolean|null{
  return !interest[1];
 }
 function depositComparison(phrase:string,state:State):SimpleIntent|null{
- const explicit=phrase==='сравни последние два вклада';
+ const explicit=phrase==='сравни последние два вклада'||phrase==='сравни последние два вклада с разными сроками';
  const contextual=/^(?:возьми (?:оба|два) только что рассчитанных варианта вклада[.?!;]\s+где|в каком из этих двух вкладов) (?:начислится|будет) (больше|меньше) процентов(?: за весь срок)?(?: и на сколько)?$/u.exec(phrase);
  if(!explicit&&!contextual)return null;
  const pair=explicit?state.history.filter(t=>t.kind==='calculation'&&t.calculator==='deposit').slice(-2):state.history.slice(-2);
@@ -235,6 +276,20 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   const percent=localLoanRate(percentage[1]!),baseRubles=money(percentage[2]!);
   return percent!==null&&baseRubles!==null?calculation('percentage',{percent,baseRubles},quote):null;
  }
+ const pending=state.pending;
+ if(pending?.draft.kind==='calculation'&&!pending.draft.unresolvedFields?.length){
+  const {draft}=pending;
+  const missing=requiredCalculatorFields(draft.calculator).filter(field=>draft.input[field]===undefined);
+  const binding={mode:'answer',clarification:pending.handle,option:null} as const;
+  if(draft.calculator==='secured_loan'&&missing.length===2&&missing.includes('upfrontFeesRubles')&&missing.includes('monthlyInsuranceRubles')&&
+     phrase==='без комиссий и страховки'){
+   return calculation('secured_loan',{upfrontFeesRubles:'0',monthlyInsuranceRubles:'0'},quote,binding);
+  }
+  if(missing.length===1){
+   const spec=calculators.find(c=>c.kind===draft.calculator),values=spec&&!spec.requiredPhrases?labelled(spec,phrase):null;
+   if(values&&Object.keys(values).length===1&&Object.hasOwn(values,missing[0]!))return calculation(draft.calculator,values,quote,binding);
+  }
+ }
  const deposit=naturalDeposit(phrase,quote);
  if(deposit)return deposit;
  const clauses=phrase.replace(/(?<=\d )(тыс|млн)\.(?= (?:руб|₽))/gu,'$1').split(/[.!?;]\s+/u);
@@ -243,6 +298,13 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
  if(state.pending||state.running||state.failure)return null;
  const comparison=depositComparison(phrase,state);
  if(comparison)return comparison;
+ const scenarios=/^сравни (?:два последних|последние два) (?:сценария вложения|страховых сценария|варианта ипотеки|варианта автокредита|сценария снижения дохода)$/u.exec(phrase);
+ if(scenarios){
+  const kind=phrase.includes('вложения')?'investment_change':phrase.includes('страховых')?'insurance_case':phrase.includes('дохода')?'income_stress':'secured_loan';
+  const pair=state.history.filter(task=>task.kind==='calculation'&&task.calculator===kind).slice(-2);
+  if(pair.length===2)return {version:intentVersion,action:'compare',binding:{mode:'new'},
+   parameters:{scenarios:pair.map(task=>task.handle),criterion:'value',objective:'max'},presentation:{format:'table',detail:'normal'}};
+ }
  const active=state.history.find(task=>task.handle===state.active);
  if(active?.kind!=='calculation')return null;
  if(active.calculator==='deposit'){

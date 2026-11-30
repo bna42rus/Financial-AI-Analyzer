@@ -20,6 +20,7 @@ import {nextStoreVersion} from '../src/analyzer-next-store.ts';
 import {nextEmailSetting,nextAllSetting} from '../src/analyzer-next-config.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
+import {resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
 let cookie: string, generation: string, account: string, operationIds: string[], calls = 0, outputs: unknown[], outgoing: any[], behavior = 'normal';
@@ -601,6 +602,61 @@ test('free-form independent financial reads require review and cannot execute mu
  assert.equal(mixed.json().result.status,'unsupported',mixed.body);
  assert.equal(mixed.json().answer.report,undefined);
  assert.equal((await pg.owner.query("SELECT count(*) AS n FROM finance.category WHERE name='Тестовая категория'")).rows[0].n,'0');
+});
+
+test('official facts use the fixed source without the model and preserve a pending calculation',async t=>{
+ resetFinancialSourceCacheForTests();
+ t.after(resetFinancialSourceCacheForTests);
+ let sources=0;
+ const date=new Date(Date.now()-2*86400000).toISOString().slice(0,10);
+ t.mock.method(globalThis,'fetch',async (url:RequestInfo|URL,opts:RequestInit)=>{
+  assert.equal(url,'https://www.cbr.ru/DailyInfoWebServ/DailyInfo.asmx');
+  assert.equal(opts.redirect,'error');
+  sources++;
+  return new Response('<Rates><KR><DT>'+date+'</DT><Rate>10.5</Rate></KR></Rates>');
+ });
+ const b=await body();
+ const pending=await run({...b,text:'Вклад 1000 рублей под 12% на 2 месяца.'});
+ assert.equal(pending.json().result.status,'waiting',pending.body);
+ const draft=(await saved(b)).pending;
+ const source=await run({...b,id:randomUUID(),text:'Какая сейчас ключевая ставка и откуда эти сведения?'});
+ assert.equal(source.statusCode,200,source.body);
+ assert.equal(source.json().result.understandingCalls,0);
+ assert.equal(source.json().answer.sources.sources[0].publishedDate,date);
+ assert.equal(source.json().answer.sources.sources[0].facts[0].value,'10,5% годовых');
+ assert.deepEqual((await saved(b)).pending,draft);
+ const dateCheck=await run({...b,id:randomUUID(),text:'На какую дату эта ставка?'});
+ assert.equal(dateCheck.json().answer.sources.sources[0].publishedDate,date);
+ assert.equal(sources,1);
+ const resume=await run({...b,id:randomUUID(),text:'Без капитализации.'});
+ assert.equal(resume.json().answer.calculation.interestMinor,'2000',resume.body);
+ assert.equal(calls,0);
+});
+
+test('matching bank and clock filters reach operation reads, and a compound follow-up pins its report scope',async()=>{
+ const b=await body();
+ const ask=async(text:string)=>{
+  const response=await run({...b,id:randomUUID(),text});
+  assert.equal(response.json().result.status,'completed',response.body);
+  assert.equal(response.json().result.understandingCalls,0);
+  return response.json().answer;
+ };
+ const bank=await ask('Покажи расходы только по Т-Банку за сентябрь 2026.');
+ assert.equal(bank.query.filter.bankId,'tbank');
+ assert.equal(bank.analysis.value,'24690');
+ const clock=await ask('Найди платежи после 22 часов за сентябрь 2026.');
+ assert.equal(clock.query.filter.timeFrom,'22:01');
+ assert.equal(clock.analysis.missingTemporalCount,2);
+ assert.equal(clock.analysis.value,'0');
+ const initial=await ask('Покажи доходы и расходы по счёту «Synthetic assistant account» за сентябрь 2026.');
+ assert.deepEqual(initial.report.sections.map((s:any)=>s.answer.analysis.value),['0','24690']);
+ const narrowed=await ask('А теперь только расходы');
+ assert.deepEqual(narrowed.report.sections.map((s:any)=>s.answer.query.filter.accountIds),[[account]]);
+ const grouped=await ask('А теперь по дням');
+ assert.equal(grouped.report.sections[0].answer.query.options.granularity,'day');
+ assert.equal(grouped.report.sections[0].answer.query.filter.from,'2026-09-01');
+ assert.equal(grouped.report.sections[0].answer.analysis.value,'24690');
+ assert.equal(calls,0);
 });
 
 test('explicit credit terms and ordinary loan follow-ups use the existing calculator without a provider',async()=>{

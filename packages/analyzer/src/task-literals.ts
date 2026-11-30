@@ -39,6 +39,12 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
     const d = new Date(today.slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1);
     return monthPeriod(d.getUTCFullYear(), d.getUTCMonth() + 1);
   }
+  if(/^(?:прошлый|предыдущий) (?:календарный )?год$/u.test(s))return {from:`${year-1}-01-01`,through:`${year-1}-12-31`};
+  m=/^(первый|второй|третий|четвертый|[1-4]) квартал (\d{4})(?: года)?$/u.exec(s);
+  if(m){
+    const quarter=Number(m[1])||['первый','второй','третий','четвертый'].indexOf(m[1]!)+1;
+    return {from:monthPeriod(Number(m[2]),quarter*3-2).from,through:monthPeriod(Number(m[2]),quarter*3).through};
+  }
   m = /^(?:последние|последних) (\d{1,4}) (дней|дня|день|полных месяцев|полных месяца|месяцев|месяца|месяц)$/u.exec(s);
   if (m) {
     const count = Number(m[1]); if (!count || count > 3660 || !m[2]!.startsWith('д') && count > 120) throw new TypeError('TASK_PERIOD_UNSUPPORTED');
@@ -55,6 +61,16 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
     if (m) {
       const prefix = `${m[4]}-${String(index + 1).padStart(2, '0')}-`;
       return parseOperationsFilter({ from: prefix + m[1]!.padStart(2, '0'), through: prefix + m[2]!.padStart(2, '0') });
+    }
+  }
+  const across=/^с (\d{1,2}) (\p{L}+) по (\d{1,2}) (\p{L}+)(?: (\d{4})(?: года)?)?(?: включительно)?$/u.exec(s);
+  if(across){
+    const monthNumber=(name:string)=>monthForms.findIndex(form=>new RegExp('^(?:'+form+')$','u').test(name))+1;
+    const first=monthNumber(across[2]!),last=monthNumber(across[4]!);
+    if(first&&last&&first<=last){
+      const y=Number(across[5]??year);
+      return parseOperationsFilter({from:monthPeriod(y,first).from.slice(0,8)+across[1]!.padStart(2,'0'),
+        through:monthPeriod(y,last).from.slice(0,8)+across[3]!.padStart(2,'0')});
     }
   }
   throw new TypeError('TASK_PERIOD_UNSUPPORTED');

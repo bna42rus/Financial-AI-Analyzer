@@ -12,6 +12,8 @@ import {analyzerLexicon} from '../../../packages/analyzer/src/next/lexicon.ts';
 const unavailable=(text:string,code:string,clarify=false):Answer=>({registryVersion,mode:clarify?'clarification':'unavailable',text,notice:{kind:clarify?'clarification':'error',code}});
 const fields:Record<string,string>={principalRubles:'сумму кредита',annualRatePercent:'годовую ставку',months:'срок в месяцах',metric:'что посчитать: расходы, доходы или другой показатель',loan_conditions:'совместимые условия кредита',payment:'тип платежа',prepayments:'условия досрочных платежей',rateChanges:'изменения ставки'};
 Object.assign(fields,{principalRubles:'начальную сумму',capitalization:'нужна ли капитализация процентов',monthlyAdditionRubles:'ежемесячное пополнение',targetRubles:'целевую сумму',initialRubles:'уже накопленную сумму',availableRubles:'доступную сумму',monthlyExpensesRubles:'ежемесячные расходы',monthlyIncomeRubles:'ежемесячные доходы',reserveMonths:'на сколько месяцев нужен резерв',monthlyPaymentRubles:'допустимый ежемесячный платёж',netReturnPercent:'чистую доходность за период',inflationPercent:'инфляцию за тот же период',currentRatePercent:'текущую ставку',newRatePercent:'новую ставку',currentMonths:'оставшийся срок',newMonths:'новый срок',upfrontFeesRubles:'разовые расходы',priceRubles:'стоимость покупки',reserveRubles:'сохраняемый резерв',baseRubles:'исходную сумму',percent:'процент',incomeRubles:'расчётный доход',exemptionRubles:'заданную необлагаемую сумму',rounding:'правило округления',bands:'заданные налоговые ступени',premiumRubles:'страховую премию',insuredLimitRubles:'страховой лимит',deductibleRubles:'размер франшизы',deductibleKind:'вид франшизы',lossRubles:'размер убытка',changePercent:'изменение стоимости в процентах',feesRubles:'комиссии',additions:'график пополнений',calculation_conditions:'совместимые условия расчёта'});
+Object.assign(fields,{downPaymentRubles:'первоначальный взнос',monthlyInsuranceRubles:'ежемесячную страховку',statementRubles:'сумму к погашению по выписке',alreadyPaidRubles:'сумму уже зачтённых платежей',graceThrough:'дату окончания льготного периода',asOf:'дату, на которую считать',incomeDropPercent:'на сколько процентов снизился доход'});
+Object.assign(fields,{monthlyBudgetRubles:'общую сумму на погашение в месяц',debts:'остаток, ставку и минимальный платёж по каждому долгу',through:'дату конца плана',events:'даты, направления и суммы ожидаемых платежей'});
 export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,readAnswer?:Answer,reportAnswers?:Answer[]):Answer{
  if(result.status==='completed'){
   const out=result.outcome;
@@ -26,13 +28,16 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     const metric=answer.query!.metric;
     const statistic=answer.analysis?.statistic;
     const title=(answer.query!.filter.weekdays&&weekdayLabel(answer.query!.filter.weekdays))||
-     (answer.query!.filter.kind==='purchase'?'Покупки':analyzerLexicon.find(entry=>entry.family==='metric'&&entry.key===metric)?.label??'Операции');
+     (answer.query!.filter.kind==='purchase'?(metric==='operation_count'?'Количество покупок':'Покупки'):analyzerLexicon.find(entry=>entry.family==='metric'&&entry.key===metric)?.label??'Операции');
     const label=statistic&&statistic!=='sum'?title+' · '+({mean:'среднее',median:'медиана',min:'минимум',max:'максимум'}[statistic]):title;
     const {from,through}=answer.query!.filter;
     const period=from&&through?(from===through?from:from+' — '+through):'';
     return {index:i+1,label:period?label+' · '+period:label,answer:structuredClone(answer)};
    });
    return {registryVersion,mode:'ai',text:'Расчёты по запросу.',report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),narrative:[]}};
+  }
+  if(out.kind==='source'){
+   return {registryVersion,mode:'ai',text:'Данные и справка из официального источника.',sources:structuredClone(out.result)};
   }
   if(out.kind==='proposal'){
    if(prepared?.kind!=='proposal')throw new TypeError('NEXT_RESULT_INVALID');
@@ -53,13 +58,17 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if(out.kind==='deposit_comparison'){
    if(prepared?.kind!=='deposit_comparison')throw new TypeError('NEXT_RESULT_INVALID');
    const metric=prepared.criterion==='value'?'сумма к концу срока':'проценты за срок';
-   const text='Сравнение вкладов по показателю «'+metric+'». '+(out.winnerIndexes.length===out.results.length?
+   const text='Сравнение вкладов по показателю «'+metric+'». '+(prepared.differentTerms?'Итоги рассчитаны к окончанию каждого срока. Сроки разные, поэтому общая сумма процентов сама по себе не показывает, какой вариант лучше.':out.winnerIndexes.length===out.results.length?
     'У вариантов одинаковый результат.':(prepared.objective==='max'?'Наибольшее':'Наименьшее')+' значение — '+out.winnerIndexes.map(i=>'вариант '+(i+1)).join(', ')+'.');
-   const sections=out.results.map((calculation,i)=>({index:i+1,label:'Вклад '+(i+1),calculation:structuredClone(calculation)}));
+   const sections=out.results.map((calculation,i)=>({index:i+1,label:'Вклад '+(i+1)+(prepared.differentTerms?' · '+calculation.input.months+' мес.':''),calculation:structuredClone(calculation)}));
    const delta=out.valuesMinor.reduce((n,v)=>BigInt(v)>n?BigInt(v):n,BigInt(out.valuesMinor[0]!))-
     out.valuesMinor.reduce((n,v)=>BigInt(v)<n?BigInt(v):n,BigInt(out.valuesMinor[0]!));
    return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),
     narrative:[{kind:'conclusion',text:'Разница между максимальным и минимальным результатом — '+factDisplay(delta.toString(),'money')+'.'}]}};
+  }
+  if(out.kind==='calculation_comparison'){
+   const sections=out.results.map((calculation,i)=>({index:i+1,label:'Вариант '+(i+1),calculation:structuredClone(calculation)}));
+   return {registryVersion,mode:'ai',text:'Показатели рассчитаны отдельно для условий каждого варианта.',report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),narrative:[]}};
   }
   if(out.kind==='calculation')return {registryVersion,mode:'ai',text:calculatorText(out.result),calculation:structuredClone(out.result)};
   if(!prepared||prepared.kind==='read'||!out.results.length)throw new TypeError('NEXT_RESULT_INVALID');
@@ -81,18 +90,43 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(result.status==='explanation'&&result.preparation.status==='explanation'){
   const p=result.preparation;
   if(p.subject.kind==='concept'){const local=nextInformationText(p.subject.question);if(local)return {registryVersion,mode:'ai',text:local};}
+  if(p.subject.kind==='result'&&p.detail==='detailed'){
+   const h=p.historical;
+   if(h?.kind==='loan'){
+    const sections=h.results.map((calculation,i)=>({index:i+1,label:calculation.input.payment==='annuity'?'Аннуитет':'Дифференцированный платёж',calculation}));
+    const input=h.results.map(r=>'Сумма '+factDisplay(r.principalMinor,'money')+', начальная ставка '+r.input.annualRatePercent.replace('.',',')+'% годовых, срок '+r.input.months+' мес.').join(' ');
+    return {registryVersion,mode:'ai',text:input+' За месяц проценты равны остатку долга × годовая ставка / 12. Для аннуитета без изменения условий платёж равен сумме долга × r / (1 − (1 + r)⁻ⁿ), где r — месячная ставка долей, n — число платежей. При нулевой ставке платёж равен сумме долга / n. Для дифференцированного графика платёж равен части основного долга плюс проценты. Досрочные взносы и изменения ставки видны в сохранённом графике.',report:{version:'cashneuro-report/1',sections,facts:[],narrative:[]}};
+   }
+   if(h?.kind==='calculation'&&h.result.kind==='deposit'){
+    const {input,result}=h;
+    return {registryVersion,mode:'ai',text:'Начальная сумма '+String(input.principalRubles)+' ₽, ставка '+String(input.annualRatePercent)+'% годовых, срок '+String(input.months)+' мес. Проценты за месяц равны базе × годовая ставка / 12. Пополнение учитывается после начисления. База при капитализации включает уже начисленные проценты.',calculation:structuredClone(result)};
+   }
+   if(h?.kind==='read'){
+    const {metric,filter}=h.node.query;
+    const label=analyzerLexicon.find(entry=>entry.family==='metric'&&entry.key===metric)?.label??metric;
+    const period=filter.from&&filter.through?' Период '+filter.from+' — '+filter.through+'.':'';
+    return {registryVersion,mode:'ai',text:label+'. '+h.result.analysis+period+' В расчёт вошло '+h.result.operationCount+' операций по сохранённому фильтру.'};
+   }
+  }
   if(p.subject.kind==='result'&&p.historical?.kind==='calculation')return {registryVersion,mode:'ai',text:'Это сохранённый расчёт по указанным тогда условиям. '+calculatorText(p.historical.result),calculation:structuredClone(p.historical.result)};
   if(p.subject.kind==='result'&&p.historical?.kind==='loan')return {registryVersion,mode:'ai',text:'Это сохранённый расчёт по условиям того вопроса. '+p.historical.results.map((r,i)=>'Вариант '+(i+1)+': проценты за весь срок '+factDisplay(r.interestMinor,'money')+', всего выплат '+factDisplay(r.totalPaidMinor,'money')+'.').join(' ')};
   if(p.subject.kind==='result'&&p.historical?.kind==='read')return {registryVersion,mode:'ai',text:'Это сохранённый результат по выбранным тогда условиям. '+p.historical.result.analysis+' При новом расчёте используются актуальные операции.'};
+  if(p.subject.kind==='result'&&p.historical?.kind==='read_report')return {registryVersion,mode:'ai',text:'В отчёте '+p.historical.count+' выборок. Каждая рассчитана по своему показателю и фильтрам на одном наборе операций. Условия можно открыть в «Как рассчитано» внутри нужного раздела.'};
   if(p.subject.kind==='concept'&&/аннуитет|дифференц|тип.{0,15}плат[её]ж/iu.test(p.subject.question))return {registryVersion,mode:'ai',text:'При аннуитетном кредите регулярный платёж обычно одинаковый: сначала больше процентов, затем больше погашение долга. При дифференцированном основной долг гасится равными частями, а проценты и общий платёж уменьшаются. Тип платежа указан в кредитном договоре и графике банка. Для сравнения нужны одинаковые сумма, ставка, срок и дополнительные условия.'};
   return unavailable('Уточните, какой термин или сохранённый результат нужно объяснить. Сейчас доступны объяснения типов кредитных платежей и выполненных расчётов.','NEXT_EXPLANATION_UNSUPPORTED',true);
  }
  if(result.status==='unrelated')return {registryVersion,mode:'redirect',text:'Я помогаю разбираться в финансах. Спросите о расходах, доходах или кредитном расчёте.'};
  if(result.status==='ambiguous')return unavailable('Уточните, что нужно посчитать или сравнить и за какой период.','MEANING_UNCLEAR',true);
  const code='code'in result?result.code:result.preparation.status==='unsupported'?result.preparation.code:'NEXT_RESULT_INVALID';
+ if(code==='FINANCIAL_SOURCE_FUTURE_DATE')return unavailable('Официальное значение на будущую дату ещё не опубликовано.',code,true);
+ if(code.startsWith('FINANCIAL_SOURCE_'))return unavailable('Сейчас не удалось получить подтверждение из официального источника.',code);
  if(code==='TASK_DEPOSIT_COMPARISON_BASIS_MISMATCH')return unavailable('Для сопоставимого сравнения выберите вклады с одинаковой начальной суммой, сроком и пополнениями.',code,true);
  if(code==='TASK_CHANGE_SCOPE_REQUIRED'||code==='ASSISTANT_CHANGE_SCOPE_REQUIRED')return unavailable('Уточните выборку: сначала выведите нужные операции по актуальным данным.','TASK_CHANGE_SCOPE_REQUIRED',true);
  if(code==='ASSISTANT_CHANGE_NEEDS_CHOICE')return unavailable('Уточните название или условия изменения.','ASSISTANT_CHANGE_NEEDS_CHOICE',true);
+ if(code==='CALCULATOR_DEBT_BUDGET_INSUFFICIENT')return unavailable('Проверьте, что бюджет покрывает все минимальные платежи, а платёж по каждому долгу превышает его месячные проценты.',code,true);
+ if(code==='CALCULATOR_DOWN_PAYMENT_MUST_BE_BELOW_PRICE')return unavailable('Сумма первоначального взноса должна быть меньше цены покупки для расчёта кредита.',code,true);
+ if(code==='CALCULATOR_EVENT_OUTSIDE_PERIOD')return unavailable('Есть событие за пределами указанного периода. Уточните даты плана или события.',code,true);
+ if(code==='CALCULATOR_INCOME_DROP_OUT_OF_RANGE')return unavailable('Укажите снижение дохода от 0% до 100%.',code,true);
  if(/DELIVERY_UNKNOWN|RECONCILIATION_REQUIRED/.test(code))return unavailable('Не удалось подтвердить расход по обращению к ИИ. Сохранённый резерв требует сверки; новая отправка заблокирована.',code);
  if(/COST_EXHAUSTED|BUDGET_EXHAUSTED/.test(code))return unavailable('Доступный лимит расходов исчерпан. Проверьте лимит Анализатора.',code);
  return unavailable(result.status==='unsupported'?'Эта просьба пока не поддерживается целиком. Уточните задачу.':'Не удалось подтвердить полный и корректный результат. Уточните условия вопроса.',code);
