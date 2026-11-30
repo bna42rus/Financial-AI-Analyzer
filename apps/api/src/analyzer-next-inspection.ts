@@ -17,6 +17,17 @@ import {historicalRuleCandidates} from './finance-rules.ts';
 
 const labels:Record<keyof Rule['conditions'],string>={merchantEquals:'магазин',merchantContains:'фрагмент названия магазина',descriptionContains:'описание платежа',accountId:'счёт',bankId:'банк',counterpartyId:'контрагент',bankCounterpartyId:'банковская привязка',counterpartyBankIdentity:'банковское соответствие',direction:'направление платежа',kind:'тип операции',amountFromMinor:'нижняя граница суммы',amountThroughMinor:'верхняя граница суммы',currency:'валюта'};
 
+function operationSample(ids:string[],{graph,categoryOperations}:Awaited<ReturnType<typeof loadFinance>>){
+ const byId=new Map(graph.operations.map(operation=>[operation.id,operation]));
+ const names=new Map(categoryOperations.map(op=>[op.id,op.merchant]));
+ return ids.slice(0,8).map(id=>{
+  const op=byId.get(id);
+  if(!op)return 'операция';
+  const fact=effective(op);
+  return `${operationDay(fact.operationDate)}, ${names.get(op.id)||'операция'}, ${factDisplay(fact.amountMinor,'money')}`;
+ }).join('. ');
+}
+
 export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspection:ChangeInspection,sourceAnswerId:string|null,calendar:{now:Date;timezone:string;currentDate:string}){
  const state=await prepareFinance(db,userId);
  if(inspection.kind==='recurring_selection'){
@@ -35,40 +46,32 @@ export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspecti
   const deps=await db.query<{transaction_id:string}>('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[userId,sourceAnswerId]);
   return {text:(inspection.estimate?summary+' ':'Для самостоятельной проверки — ')+list+'. Проверьте действующие условия в самом сервисе.',dependencyIds:deps.rows.map(row=>row.transaction_id)};
  }
- const selection=inspection.kind==='rules'?await currentAssistantSelection(db,userId,sourceAnswerId,state):[];
- if(inspection.kind==='rules'&&selection.length!==1)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
- const {graph,rules,categoryOperations}=await loadFinance(db,userId);
- const path=(category:typeof graph.categories[number])=>category.parentId?(graph.categories.find(parent=>parent.id===category.parentId)?.name??'')+' / '+category.name:category.name;
- const operationSample=(ids:string[])=>{
-  const byId=new Map(graph.operations.map(operation=>[operation.id,operation]));
-  const names=new Map(categoryOperations.map(op=>[op.id,op.merchant]));
-  return ids.slice(0,8).map(id=>{
-   const op=byId.get(id);
-   if(!op)return 'операция';
-   const fact=effective(op);
-   return `${operationDay(fact.operationDate)}, ${names.get(op.id)||'операция'}, ${factDisplay(fact.amountMinor,'money')}`;
-  }).join('. ');
- };
- if(inspection.kind==='rule_candidates'){
-  const named=rules.filter(rule=>foldSource(rule.name)===foldSource(inspection.name));
-  if(named.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
-  const rule=named[0]!,candidates=historicalRuleCandidates({ruleId:rule.id},graph,rules),sample=operationSample(candidates.operationIds);
-  const status=rule.enabled&&rule.dependencyStatus==='ready'?'Изменились бы назначения в '+candidates.total+' операциях.':'Правило выключено или требует настройки.';
-  return {text:status+(sample?' '+(candidates.total>8?'Первые восемь — ':'Операции — ')+sample+'.':'')+' История пока сохранена без правок.',dependencyIds:candidates.operationIds};
- }
  if(inspection.kind==='proposal_impact'){
   if(!sourceAnswerId)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
   const row=(await db.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,sourceAnswerId])).rows[0],answer=row?.answer as Answer|undefined;
   if(!answer?.proposal||answer.generation!==state.generation||answer.revision!==state.revision)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
   await db.query('SAVEPOINT analyzer_explain_impact');
+  let ids:string[];
   try{
    const preview=await previewFinance(db,userId,{actionId:randomUUID(),generation:state.generation,revision:state.revision,intent:answer.proposal.intent});
-   const ids=preview.impact.affectedOperationIds as string[];
-   return {text:`По предпросмотру изменение затронет ${ids.length} операций.`+(ids.length?' '+(ids.length>8?'Первые восемь — ':'Операции — ')+operationSample(ids)+'.':''),dependencyIds:ids};
+   ids=preview.impact.affectedOperationIds as string[];
   }finally{
    await db.query('ROLLBACK TO SAVEPOINT analyzer_explain_impact');
    await db.query('RELEASE SAVEPOINT analyzer_explain_impact');
   }
+  const sample=ids.length?' '+(ids.length>8?'Первые восемь — ':'Операции — ')+operationSample(ids,await loadFinance(db,userId))+'.':'';
+  return {text:`По предпросмотру изменение затронет ${ids.length} операций.`+sample,dependencyIds:ids};
+ }
+ const selection=inspection.kind==='rules'?await currentAssistantSelection(db,userId,sourceAnswerId,state):[];
+ if(inspection.kind==='rules'&&selection.length!==1)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+ const finance=await loadFinance(db,userId),{graph,rules}=finance;
+ const path=(category:typeof graph.categories[number])=>category.parentId?(graph.categories.find(parent=>parent.id===category.parentId)?.name??'')+' / '+category.name:category.name;
+ if(inspection.kind==='rule_candidates'){
+  const named=rules.filter(rule=>foldSource(rule.name)===foldSource(inspection.name));
+  if(named.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const rule=named[0]!,candidates=historicalRuleCandidates({ruleId:rule.id},graph,rules),sample=operationSample(candidates.operationIds,finance);
+  const status=rule.enabled&&rule.dependencyStatus==='ready'?'Изменились бы назначения в '+candidates.total+' операциях.':'Правило выключено или требует настройки.';
+  return {text:status+(sample?' '+(candidates.total>8?'Первые восемь — ':'Операции — ')+sample+'.':'')+' История пока сохранена без правок.',dependencyIds:candidates.operationIds};
  }
  if(inspection.kind==='transport_purchase'){
   const categories=graph.categories.filter(category=>category.parentId===null&&!category.hidden&&foldSource(category.name)==='транспорт');
@@ -102,7 +105,7 @@ export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspecti
   const category=candidates[0]!,isAffected=(root:string|null,leaf:string|null)=>category.parentId?leaf===category.id:root===category.id;
   const components=new Set(graph.components.filter(component=>isAffected(component.category.value,component.subcategory.value)).map(component=>component.transactionId));
   const affected=graph.operations.filter(op=>components.has(op.id)||isAffected(op.semantics.category.value,op.semantics.subcategory.value));
-  const ids=affected.map(op=>op.id),sample=operationSample(ids);
+  const ids=affected.map(op=>op.id),sample=operationSample(ids,finance);
   const text=`Если удалить «${path(category)}» без замены, изменятся назначения в ${affected.length} операциях.`+
    (sample?` ${affected.length>8?'Первые примеры':'Операции'} — ${sample}.`:'');
   return {text,dependencyIds:ids};
