@@ -30,6 +30,7 @@ import {savingsPilotPlan} from './analyzer-next-savings-pilot.ts';
 import {loansPilotPlan} from './analyzer-next-loans-pilot.ts';
 import {deliveryCases,deliveryPilotPlan,runDeliveryTurn} from './analyzer-next-delivery-pilot.ts';
 import {catalogueCases,cataloguePilotPlan} from './analyzer-next-catalogue-pilot.ts';
+import {stressPaidCases} from './analyzer-next-stress-cases.ts';
 import {scope,catalog,rows} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
@@ -41,7 +42,7 @@ async function main(){
  let input='';for await(const chunk of process.stdin){input+=chunk.toString();if(input.length>262144)throw Error('PILOT_INPUT_TOO_LARGE');}
  const cfg=JSON.parse(input),suite=createPilotSuite(cfg.suite,catalog);
  const ordinaryCases=suite.name==='connected'||suite.name==='savings'||suite.name==='loans'?suite.cases:null;
- const measuredCases=suite.name==='delivery'?deliveryCases:suite.name==='catalogue'?catalogueCases:null;
+ const measuredCases=suite.name==='delivery'?deliveryCases:suite.name==='catalogue'?catalogueCases:suite.name==='stress'?stressPaidCases:null;
  const delivery=measuredCases!==null,reviewPilot=suite.name==='review'||suite.name==='acceptance'||ordinaryCases!==null||delivery;
  const retest=cfg.retestConnected===true,complete=cfg.completeConnected===true,repair=cfg.repairConnected===true;
  const resumedModeCount=Number(retest)+Number(complete)+Number(repair);
@@ -126,10 +127,18 @@ async function main(){
     }
     repairPreflightDone=true;
    }
-   if(failedChains.has(c.chain)){skipped++;if(suite.name==='catalogue')catalogueOutcomes.set(c.id,null);continue;}
+   if(failedChains.has(c.chain)){
+    skipped++;
+    if(suite.name==='catalogue')catalogueOutcomes.set(c.id,null);
+    if(suite.name==='stress'){
+     const row=stressPaidCases[index]!;
+     console.log('DELIVERY_RESULT '+JSON.stringify({id:c.id,block:row.block,approved:row.approved,status:'SKIPPED',modelRequired:row.requiresModel}));
+    }
+    continue;
+   }
    const session=sessions.get(c.chain)!;
    const {environment,request}=runInputs(c,requestId);
-   let turnAtoms=0n;
+   let turnAtoms=0n,budgetBlocked=false;
    let reserveMs=0,settleMs=0,journalMs=0;
    const time=async<T>(action:()=>Promise<T>,record:(ms:number)=>void)=>{
     const from=performance.now();
@@ -154,10 +163,15 @@ async function main(){
      const policy=provider.policy,remaining=rubAmount(limitRub)-await runCost(db);
      const required=tokenCost(policy.price,bound.inputTokens,bound.outputTokens);
      if(required>remaining){
+      budgetBlocked=true;
       console.log(`PILOT_RUN_COST_LIMIT ${c.id} phase=${call===0?'understand':'review'} remaining=${rub(remaining)} RUB required=${rub(required)} RUB`);
       throw Error('PILOT_RUN_COST_LIMIT');
      }
-     await reserveAssistantCall(db,cfg.userId,id,call,createHash('sha256').update(suite.version+':'+id).digest('hex'),bound,{anchorExact:policy.projectPeriodStart,periodExact:policy.projectPeriodStart},provider,'cashneuro-analyzer-next/1');return;
+     try{await reserveAssistantCall(db,cfg.userId,id,call,createHash('sha256').update(suite.version+':'+id).digest('hex'),bound,{anchorExact:policy.projectPeriodStart,periodExact:policy.projectPeriodStart},provider,'cashneuro-analyzer-next/1');}
+     catch(error){
+      if(suite.name==='stress'&&/^(?:AI_.*EXHAUSTED|ASSISTANT_BUDGET_EXHAUSTED|ASSISTANT_DELIVERY_UNKNOWN|AI_COST_RECONCILIATION_REQUIRED)$/.test(String((error as {code?:unknown})?.code??(error as Error)?.message)))budgetBlocked=true;
+      throw error;
+     }return;
     }
     if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step=$3',[cfg.userId,id,'assistant_0'])).rowCount)throw Error('ASSISTANT_DELIVERY_UNKNOWN');
     const policy=provider.policy;await provider.prepareDispatch!(db,policy);
@@ -222,10 +236,12 @@ async function main(){
    if(measuredCases){
     const {block,approved}=measuredCases[index]!,ms=Math.round(performance.now()-started);
     if(suite.name==='catalogue')catalogueOutcomes.set(c.id,{ok,ms,newCostAtoms:turnAtoms});
-    console.log('DELIVERY_RESULT '+JSON.stringify({id:c.id,block,approved,status:ok?'PASS':'FAIL',ms,
+    console.log('DELIVERY_RESULT '+JSON.stringify({id:c.id,block,approved,status:suite.name==='stress'&&budgetBlocked?'BUDGET_BLOCKED':ok?'PASS':'FAIL',ms,
      calls:receipt!.calls.length,inputTokens:usage?.inputTokens??0,outputTokens:usage?.outputTokens??0,newCostAtoms:String(turnAtoms),
-     ...(suite.name==='catalogue'?{understandMs:modelMs.get('understand')??null,reviewMs:modelMs.get('check_changes')??null}:{})}));
+     ...(suite.name==='catalogue'||suite.name==='stress'?{understandMs:modelMs.get('understand')??null,reviewMs:modelMs.get('check_changes')??null}:{}),
+     ...(suite.name==='stress'?{modelRequired:measuredCases[index]!.requiresModel,newCalls:modelMs.size,replayed,reserveMs:Math.round(reserveMs),settleMs:Math.round(settleMs)}:{})}));
    }
+   if(suite.name==='stress'&&budgetBlocked){console.log('STOP: budget or unresolved reservation prevented dispatch; keep the same campaign journal.');break;}
    if((complete||repair||localPlan&&cfg.resume===true)&&!ok&&dispatch==='replay_only'){
     console.log('STOP: previously confirmed scenario could not replay; no further dispatch.');
     break;

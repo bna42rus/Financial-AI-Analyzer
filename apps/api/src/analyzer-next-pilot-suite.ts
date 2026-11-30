@@ -19,6 +19,7 @@ import {savingsPilotCases,savingsPilotVersion,savingsPilotSignature} from './ana
 import {loansPilotCases,loansPilotVersion,loansPilotSignature} from './analyzer-next-loans-pilot.ts';
 import {deliveryCases,deliveryVersion,deliverySignature} from './analyzer-next-delivery-pilot.ts';
 import {catalogueCases,catalogueVersion,catalogueSignature} from './analyzer-next-catalogue-pilot.ts';
+import {stressPaidCases,stressSignature,stressVersion} from './analyzer-next-stress-cases.ts';
 export type SuiteCase={id:string;chain:string;question:string;ui?:AdditionalCase['ui']};
 const ordinarySuites={
  connected:{version:connectedVersion,cases:connectedCases,caseSignature:connectedSignature},
@@ -28,6 +29,8 @@ const ordinarySuites={
  catalogue:{version:catalogueVersion,cases:catalogueCases,caseSignature:catalogueSignature},
 };
 export function createPilotSuite(name:unknown,catalog:Catalog){
+ if(name==='stress')return {name,version:stressVersion,cases:stressPaidCases,caseSignature:stressSignature,limitRub:'100',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),
+  preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:()=>true};
  if(name==='delivery'||name==='catalogue')return {name,...ordinarySuites[name],limitRub:'5',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:()=>true};
  if(name==='connected'||name==='savings'||name==='loans')return {name,...ordinarySuites[name],limitRub:'5',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:(_c:SuiteCase,r:TurnResult)=>['completed','waiting','explanation'].includes(r.status)};
  if(name!==undefined&&name!=='basic'&&name!=='additional'&&name!=='review'&&name!=='acceptance')throw Error('PILOT_SUITE_INVALID');
