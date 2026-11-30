@@ -38,7 +38,7 @@ export function changeInspection(question:string):ChangeInspection|null{
 /** Only explicit, single proposals. Names and comments retain their spelling.
  * The ordinary proposal adapter still validates scope and requires confirmation. */
 export function localChangeIntent(question:string,state:State,catalog:Catalog):SimpleIntent|null{
- if(state.running||state.pending||state.failure)return null;
+ if(state.running||state.pending)return null;
  const source=question.trim().replace(/[.!?]+$/u,'').trimEnd();
  const phrase=foldSource(source);
  if(/^отмени последнее подтвержденное изменение(?: в этом чате)?$/u.test(phrase))return propose({kind:'undo_chat_change'});
@@ -87,6 +87,9 @@ export function localChangeIntent(question:string,state:State,catalog:Catalog):S
     basis:foldSource(budget[4]!)==='с учетом возвратов'?'net':'gross'});
   }catch{return null;}
  }
+ // Standalone proposals can start a new task after an error. A proposal that
+ // refers to selected operations must not inherit context from a failed turn.
+ if(state.failure)return null;
  const active=state.history.find(task=>task.handle===state.active);
  const binding:Binding=active?.kind==='read'?{mode:'reference',handle:active.handle,conditions:'pin'}:{mode:'new'};
  const selectedShop=/^все будущие покупки в этом магазине относить к категории «([^«»\r\n]{1,160})»$/iu.exec(source);

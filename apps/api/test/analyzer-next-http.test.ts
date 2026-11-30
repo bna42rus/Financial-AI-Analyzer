@@ -21,6 +21,7 @@ import {nextEmailSetting,nextAllSetting} from '../src/analyzer-next-config.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
+import {catalogueA14toA19Cases} from '../../../scripts/analyzer-live-cases.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
 let cookie: string, generation: string, account: string, operationIds: string[], calls = 0, outputs: unknown[], outgoing: any[], behavior = 'normal';
@@ -531,6 +532,22 @@ test('local A17–A19 proposals mark only the selected operations and keep categ
  await commit(selectedAction);
  assert.deepEqual(await operations(),afterMarking);
  assert.equal(calls,0);
+});
+
+test('the A14–A19 live sequence stays local after unavailable undo and previews without saving',async()=>{
+ const {revision:globalRevision}=(await request('/finance/analyzer-context',{generation})).json();
+ const cases=await catalogueA14toA19Cases(async()=>body());
+ const revision=async()=>(await pg.owner.query("SELECT revision FROM finance.workspace WHERE user_id='first'")).rows[0].revision;
+ const previousRevision=await revision();
+ for(const c of cases){
+  const response=await run({...c.chat,id:randomUUID(),generation,globalRevision,text:c.text});
+  assert.equal(response.statusCode,200,`${c.name}: ${response.body}`);
+  const reply=response.json();
+  assert.equal(reply.result.understandingCalls,0,c.name);
+  assert.ok(c.check(reply.answer),`${c.name}: ${response.body}`);
+ }
+ assert.equal(calls,0);
+ assert.equal(await revision(),previousRevision);
 });
 
 test('A17 purchase parts, refund and chat undo use fixed selections and the normal confirmation flow',async()=>{
