@@ -18,9 +18,8 @@ if [[ -z "$smoke_password" ]]; then read -r -s -p 'Пароль аккаунта
 suite=${CASHNEURO_SMOKE_SUITE:-extended}
 extra=()
 case "$suite" in focused) extra+=(--focused);; efficiency) extra+=(--efficiency);; extended) extra+=(--extended);; a14-a19) extra+=(--a14-a19);; basic) ;; *) echo 'Unknown test suite'; exit 2;; esac
-cd -- "$repo/apps/api"
 status=0
-CASHNEURO_SMOKE_EMAIL="$smoke_email" CASHNEURO_SMOKE_PASSWORD="$smoke_password" node --import tsx ../../scripts/check-analyzer-live.ts --live --within-server-cap-rub=100 "${extra[@]}" || status=$?
+CASHNEURO_SMOKE_EMAIL="$smoke_email" CASHNEURO_SMOKE_PASSWORD="$smoke_password" node --experimental-transform-types "$repo/scripts/check-analyzer-live.ts" --live --within-server-cap-rub=100 "${extra[@]}" || status=$?
 if ((status)); then sudo python3 "$repo/scripts/diagnose-analyzer-account-staging.py" --email "$smoke_email" || true; fi
 unset smoke_password smoke_email
 exit "$status"
