@@ -21,10 +21,64 @@ import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts
 import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
 import {deliveryCases,deliveryPilotPlan,deliverySignature,runDeliveryTurn} from '../src/analyzer-next-delivery-pilot.ts';
+import {catalogueCases,catalogueSignature} from '../src/analyzer-next-catalogue-pilot.ts';
 import {localReportIntent} from '../../../packages/analyzer/src/next/local-report.ts';
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
+test('catalogue A05–A13 runs representative held-out questions, with a two-call ceiling and free replay',async()=>{
+ const step=(field:string,expression:string)=>({field,op:'set',expression});
+ const read=(grouping:string,conditions:unknown[],options:unknown={},comparison='none')=>({action:'read',parameters:{metric:'expenses',grouping,comparison,conditions,options}});
+ const calculate=(calculator:string,edits:Array<[string,unknown,string]>,binding:unknown={mode:'new'})=>({action:'calculate',binding,
+  parameters:{calculator,edits:edits.map(([field,value,quote])=>({field,op:'set',value,quote}))}});
+ const keep={mode:'continue',conditions:'pin'};
+ const frames:Record<string,unknown>={
+  'catalogue-compare-months':read('none',[step('period','октябрь 2025')],{comparisonPeriod:{from:'2025-09-01',through:'2025-09-30'}},'custom'),
+  'catalogue-proof':read('operation',[step('categories','Продукты'),step('period','октябрь 2025')]),
+  'catalogue-cut-taxi':read('category',[step('categories','Такси'),step('period','октябрь 2025')],{purpose:'savings',reductionPercent:25}),
+  'catalogue-budget-pace':{action:'budgets',parameters:{view:'forecast',names:['Учебный план'],date:'2025-10-15'}},
+  'catalogue-goal-contribution':calculate('savings_goal',[
+   ['targetRubles','15000','15000 рублей'],['months',6,'6 месяцев'],['initialRubles','3000','3000 рублей'],['annualRatePercent','0','0% годовых'],
+  ]),
+  'catalogue-rate-followup':calculate('loan',[['rateChanges',[{month:13,annualRatePercent:'12'}],'с 13-го месяца ставка будет 12% годовых']],keep),
+  'catalogue-car-terms':calculate('secured_loan',[
+   ['priceRubles','120000','120000 рублей'],['downPaymentRubles','20000','20000 рублей'],['annualRatePercent','0','0% годовых'],
+   ['months',10,'10 месяцев'],['upfrontFeesRubles','2000','2000 рублей'],['monthlyInsuranceRubles','50','50 рублей'],
+  ]),
+  'catalogue-prepay-once':calculate('loan',[['prepayments',[{month:2,amountRubles:'2000',strategy:'reduce_term'}],
+   'После второго обычного платежа отдельно внесу ещё 2000 рублей в счёт долга. Прежний обычный платёж сохрани.']],keep),
+  'catalogue-card-statement':calculate('card_grace',[
+   ['statementRubles','17000','17000 рублей'],['alreadyPaidRubles','5000','5000 рублей'],['graceThrough','2025-10-05','2025-10-05'],['asOf','2025-10-08','2025-10-08'],
+  ]),
+ };
+ const suite=createPilotSuite('catalogue',catalog);
+ assert.equal(suite.caseSignature,catalogueSignature);
+ assert.equal(suite.limitRub,'5');
+ assert.equal(new Set(catalogueCases.map(c=>c.id)).size,catalogueCases.length);
+ const reviewed=catalogueCases.filter(c=>c.requiresModel);
+ assert.deepEqual(reviewed.map(c=>c.block),['A05','A06','A07','A08','A09','A10','A11','A12','A13']);
+ assert.deepEqual(reviewed.map(c=>c.id).sort(),Object.keys(frames).sort());
+ const sessions=new Map<string,PrototypeSession>();
+ for(const [i,c] of catalogueCases.entries()){
+  const h=journal(),session=sessions.get(c.chain)??new PrototypeSession(scope);
+  sessions.set(c.chain,session);
+  const prior=session.snapshot(),env={...environment(9850+i,c.question),date:'2026-11-25'};
+  const model:AssistantModel={bound:{modelVersion:fakeUsage.modelVersion,inputTokens:1000,outputTokens:500},async complete(call,before){
+   assert.ok(c.requiresModel,c.id);await before();
+   const value=call.phase==='understand'?{relevance:'financial',intent:{version:intentVersion,binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},...frames[c.id] as object}}:
+    {version:nextReviewVersion,decision:'accept',conditions:[{quote:c.question,covered:true}]};
+   assertClosedSchema(value,call.schema);
+   assert.ok(!JSON.stringify(call.input).includes(scope.ownerId));
+   return {value,usage:fakeUsage};
+  }};
+  const result=await runDeliveryTurn(c,session,env,()=>model,h.value,async()=>{},c.requiresModel?'allow':'replay_only');
+  assert.equal(result.matches,true,c.id+' '+JSON.stringify(result.answer.notice??result.answer.analysis??result.answer.calculation??result.answer.report??result.answer.text));
+  assert.equal(h.counts.reserves,c.requiresModel?2:0,c.id);
+  const replay=await runDeliveryTurn(c,PrototypeSession.fromTrustedCheckpoint(scope,prior),env,()=>model,h.value,async()=>{},'replay_only');
+  assert.ok(replay.matches,c.id);assert.deepEqual(replay.answer,result.answer,c.id);
+  assert.equal(h.counts.reserves,c.requiresModel?2:0,c.id);
+ }
+});
 test('remaining catalogue cases: equal elapsed days, budget fact and a mid-loan rate change run without dispatch',async()=>{
  const session=new PrototypeSession(scope),model=()=>{throw new Error('Unexpected model dispatch');};
  const run=async(index:number,question:string,expected:Record<string,string|number|boolean>,date='2025-10-10')=>{

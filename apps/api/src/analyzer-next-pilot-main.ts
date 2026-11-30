@@ -29,6 +29,7 @@ import {createPilotSuite,pilotIntentDiagnostic} from './analyzer-next-pilot-suit
 import {savingsPilotPlan} from './analyzer-next-savings-pilot.ts';
 import {loansPilotPlan} from './analyzer-next-loans-pilot.ts';
 import {deliveryCases,deliveryPilotPlan,runDeliveryTurn} from './analyzer-next-delivery-pilot.ts';
+import {catalogueCases} from './analyzer-next-catalogue-pilot.ts';
 import {scope,catalog,rows} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
@@ -40,7 +41,8 @@ async function main(){
  let input='';for await(const chunk of process.stdin){input+=chunk.toString();if(input.length>262144)throw Error('PILOT_INPUT_TOO_LARGE');}
  const cfg=JSON.parse(input),suite=createPilotSuite(cfg.suite,catalog);
  const ordinaryCases=suite.name==='connected'||suite.name==='savings'||suite.name==='loans'?suite.cases:null;
- const delivery=suite.name==='delivery',reviewPilot=suite.name==='review'||suite.name==='acceptance'||ordinaryCases!==null||delivery;
+ const measuredCases=suite.name==='delivery'?deliveryCases:suite.name==='catalogue'?catalogueCases:null;
+ const delivery=measuredCases!==null,reviewPilot=suite.name==='review'||suite.name==='acceptance'||ordinaryCases!==null||delivery;
  const retest=cfg.retestConnected===true,complete=cfg.completeConnected===true,repair=cfg.repairConnected===true;
  const resumedModeCount=Number(retest)+Number(complete)+Number(repair);
  if(resumedModeCount&&(resumedModeCount!==1||replayOnly&&!repair||suite.name!=='connected'||cfg.refreshRejectedReview||cfg.retryFirstRejected||
@@ -69,7 +71,7 @@ async function main(){
   budgetIds.push(...depositRepairs.map(entry=>entry.id));
   if(suite.name==='connected')budgetIds.push(connectedDepositAnswerId(manifest.ids));
   const localPlan=suite.name==='savings'?savingsPilotPlan(manifest.ids,cfg.resume===true,replayOnly):
-   suite.name==='loans'?loansPilotPlan(manifest.ids):delivery?deliveryPilotPlan(manifest.ids,replayOnly):null;
+   suite.name==='loans'?loansPilotPlan(manifest.ids):suite.name==='delivery'?deliveryPilotPlan(manifest.ids,replayOnly):null;
   if(localPlan)budgetIds=[...new Set([...budgetIds,...localPlan.map(entry=>entry.requestId)])];
   if(resumedModeCount&&new Set(budgetIds).size!==budgetIds.length)throw Error('PILOT_MANIFEST_INVALID');
   if(cfg.retryFirstRejected){
@@ -107,6 +109,7 @@ async function main(){
   }
   console.log(`PILOT ${repair?'connected-deposit-repair':complete?'connected-completion':retest?'connected-retest':suite.name}: ${selected.length} synthetic turns; ${selected.every(entry=>entry.dispatch==='replay_only')?'replay only, dispatch disabled':'cumulative run ceiling '+limitRub+' RUB'}; run already spent or held ${rub(before.run)} RUB; MONTH_AVAILABLE ${rub(before.month!.remainingAtoms)} RUB`);
   const sessions=new Map(suite.cases.map(c=>[c.chain,new PrototypeSession(scope)])),failedChains=new Set<string>();let tested=0,passed=0,skipped=0,newReservations=0;
+  const catalogueOutcomes=new Map<string,{ok:boolean;ms:number;newCostAtoms:bigint}|null>();
   const seeds=new Map<number,CallReceipt>();
   let repairPreflightDone=false;
   for(const {scenario:c,index,requestId,dispatch} of selected){
@@ -122,7 +125,7 @@ async function main(){
     }
     repairPreflightDone=true;
    }
-   if(failedChains.has(c.chain)){skipped++;continue;}
+   if(failedChains.has(c.chain)){skipped++;if(suite.name==='catalogue')catalogueOutcomes.set(c.id,null);continue;}
    const session=sessions.get(c.chain)!;
    const {environment,request}=runInputs(c,requestId);
    let turnAtoms=0n;
@@ -187,8 +190,8 @@ async function main(){
      if(seed)await seedRefreshedUnderstanding(journal,seed);
      if(refresh){await seedRefreshedUnderstanding(journal,refresh.seed);console.log('REVIEW_REFRESH: original verdict retained; understanding reused; only changed review may dispatch within the same run ceiling.');}
      receipt=journal.receipt;
-     if(delivery){
-      const checked=await runDeliveryTurn(deliveryCases[index]!,session,environment,connectedModel,journal,authorize,dispatch);
+     if(measuredCases){
+      const checked=await runDeliveryTurn(measuredCases[index]!,session,environment,connectedModel,journal,authorize,dispatch);
       semantic=checked.matches;replayed=checked.replayed;resolved=checked.resolved;reviewAccepted=checked.accepted;return checked.result;
      }
      if(ordinaryCases){
@@ -215,10 +218,12 @@ async function main(){
    console.log(`${ok?'PASS':'FAIL'} ${c.id}: ${ok&&c.id==='review-rejects-lost-filter'?'expected rejection':result.status}${'code'in result?':'+result.code:''}; ${Math.round(performance.now()-started)} ms; ${reviewPilot?'understand='+(!call?(local?'not_required':'not_completed'):replayed?'reused':'new'):replayed?'replayed':'new'}; ${usage?.inputTokens??0}/${usage?.outputTokens??0} tokens; ${shape}; resolved=${resolved}${reviewPilot?'; reviewer='+(local?'not_required':reviewAccepted===undefined?'not completed':reviewAccepted?'accepted':'rejected')+'; review='+(local?'none':reviewDispatched?'new':reviewAccepted===undefined?'not_completed':'reused')+'; recorded calls='+receipt!.calls.length:''}`);
    if(modelMs.size)console.log('TIMING '+c.id+': understand_ms='+(modelMs.get('understand')??'reused_or_absent')+' review_ms='+(modelMs.get('check_changes')??'reused_or_absent')+
      ' reserve_ms='+Math.round(reserveMs)+' settle_ms='+Math.round(settleMs)+' journal_ms='+Math.round(journalMs));
-   if(delivery){
-    const {block,approved}=deliveryCases[index]!;
-    console.log('DELIVERY_RESULT '+JSON.stringify({id:c.id,block,approved,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),
-     calls:receipt!.calls.length,inputTokens:usage?.inputTokens??0,outputTokens:usage?.outputTokens??0,newCostAtoms:String(turnAtoms)}));
+   if(measuredCases){
+    const {block,approved}=measuredCases[index]!,ms=Math.round(performance.now()-started);
+    if(suite.name==='catalogue')catalogueOutcomes.set(c.id,{ok,ms,newCostAtoms:turnAtoms});
+    console.log('DELIVERY_RESULT '+JSON.stringify({id:c.id,block,approved,status:ok?'PASS':'FAIL',ms,
+     calls:receipt!.calls.length,inputTokens:usage?.inputTokens??0,outputTokens:usage?.outputTokens??0,newCostAtoms:String(turnAtoms),
+     ...(suite.name==='catalogue'?{understandMs:modelMs.get('understand')??null,reviewMs:modelMs.get('check_changes')??null}:{})}));
    }
    if((complete||repair||localPlan&&cfg.resume===true)&&!ok&&dispatch==='replay_only'){
     console.log('STOP: previously confirmed scenario could not replay; no further dispatch.');
@@ -228,6 +233,12 @@ async function main(){
    if(reviewPilot&&!ok){console.log('REVIEW_DIAGNOSTIC '+c.id+' '+JSON.stringify(reviewPilotDiagnostic(receipt?.calls[1]?.value,c.question)));if(suite.name==='review'||/^(?:PILOT_RUN_COST_LIMIT$|ASSISTANT_BUDGET_EXHAUSTED$|AI_(?:USER|PROJECT)_COST_EXHAUSTED$|ASSISTANT_(?:DELIVERY_UNKNOWN|PROVIDER_CHANGED|RECONCILIATION)|AI_COST_RECONCILIATION|AI_DELIVERY_UNKNOWN)/.test(providerCode||('code'in result?result.code:''))){console.log('STOP: review pilot failed; no automatic retry or further dispatch.');break;}console.log('CHAIN_STOP: dependent turns skipped; independent chains continue without retry.');}
    if(/^(?:PILOT_RUN_COST_LIMIT|AI_.*EXHAUSTED|ASSISTANT_RECONCILIATION_REQUIRED|ASSISTANT_DELIVERY_UNKNOWN|ASSISTANT_.*CHANGED)$/.test(providerCode)||result.status==='failed'&&/^(?:PILOT_RUN_COST_LIMIT|AI_.*EXHAUSTED|ASSISTANT_RECONCILIATION_REQUIRED)$/.test(result.code))break;
    const current=await budget();if(BigInt(current.month!.heldAtoms)>0n){console.log('STOP: unresolved cost hold; no retry');break;}
+  }
+  if(suite.name==='catalogue')for(const block of new Set(catalogueCases.map(c=>c.block))){
+   const cases=catalogueCases.filter(c=>c.block===block),values=cases.map(c=>catalogueOutcomes.get(c.id));
+   const completed=values.filter(v=>v!==undefined&&v!==null),times=completed.map(v=>v.ms).sort((a,b)=>a-b);
+   const passed=completed.filter(v=>v.ok).length,p95=times[Math.ceil(times.length*.95)-1];
+   console.log(`BLOCK ${block} ${passed}/${cases.length}; fail=${completed.length-passed}; skipped=${values.filter(v=>v===null).length}; not_run=${values.filter(v=>v===undefined).length}; p95=${p95===undefined?'n/a':p95+'ms'}; new_cost=${rub(completed.reduce((n,v)=>n+v.newCostAtoms,0n))} RUB`);
   }
   const after=await budget();console.log(`RESULT ${passed}/${tested}; total ${selected.length}; skipped ${skipped}; not run ${selected.length-tested-(suite.name==='acceptance'||ordinaryCases||delivery?skipped:0)}; new reservations ${newReservations}; NEW_COST ${rub(after.run-before.run)} RUB; RUN_TOTAL ${rub(after.run)} RUB; MONTH_AVAILABLE ${rub(after.month!.remainingAtoms)} RUB; MONTH_HELD ${rub(after.month!.heldAtoms)} RUB; no financial data changed`);
   if(passed!==selected.length)process.exitCode=1;

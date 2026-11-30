@@ -38,7 +38,7 @@ def main():
     parser.add_argument('--source', required=True)
     parser.add_argument('--sha', required=True)
     parser.add_argument('--resume', help='Reuse an existing private run and its receipts by source SHA')
-    parser.add_argument('--suite', choices=['basic', 'additional', 'review', 'acceptance', 'connected', 'savings', 'loans', 'delivery'], default='basic')
+    parser.add_argument('--suite', choices=['basic', 'additional', 'review', 'acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue'], default='basic')
     parser.add_argument('--retry-first-rejected', action='store_true', help='One explicit review retry; preserve prior receipt and cumulative cost')
     parser.add_argument('--refresh-changed-review', '--refresh-rejected-review', dest='refresh_rejected_review', action='store_true', help='Re-review changed server interpretation once, retaining the original verdict, received understanding and cumulative budget')
     connected_mode = parser.add_mutually_exclusive_group()
@@ -56,7 +56,9 @@ def main():
     for flag, selected in (('--retest-connected', args.retest_connected), ('--complete-connected', args.complete_connected), ('--repair-connected', args.repair_connected)):
         if selected and (args.suite != 'connected' or (not args.live and flag != '--repair-connected') or args.refresh_rejected_review or args.resume != 'b90a896b41061f2ddf0526f9588a37107874c1d6'):
             parser.error(f'{flag} requires --suite connected and the original --resume SHA (with --live for retest or completion)')
-    if args.replay_only and not args.resume and args.suite != 'delivery':
+    if args.suite == 'catalogue' and args.resume:
+        parser.error('catalogue resumes its own fixed manifest automatically')
+    if args.replay_only and not args.resume and args.suite not in ('delivery', 'catalogue'):
         parser.error('--replay-only requires --resume')
     if os.geteuid() != 0 or not re.fullmatch('[a-f0-9]{40}', args.sha):
         raise RuntimeError('PILOT_ROOT_SHA_REQUIRED')
@@ -69,7 +71,7 @@ def main():
     api = active.get('WorkingDirectory', '')
     if active.get('ActiveState') != 'active' or active.get('SubState') != 'running' or not re.fullmatch('/srv/cashneuro/staging/backend-releases/[a-f0-9]{40}/apps/api', api):
         raise RuntimeError('PILOT_ACTIVE_RELEASE_REQUIRED')
-    if args.suite in ('acceptance', 'connected', 'savings', 'loans', 'delivery'):
+    if args.suite in ('acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue'):
         installed_sha = Path(api).parents[1].name
         if installed_sha != args.sha:
             if not args.complete_connected:
@@ -134,7 +136,7 @@ def main():
         checked = subprocess.run(['/usr/bin/node', '--test', *[str(source / 'packages/analyzer/test' / (name+'.test.ts')) for name in checks]], cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
         if checked.returncode:
             raise RuntimeError('PILOT_OFFLINE_PRECHECK_FAILED')
-        if args.suite in ('review', 'acceptance', 'connected', 'savings', 'loans', 'delivery'):
+        if args.suite in ('review', 'acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue'):
             checked = subprocess.run(['/usr/bin/node', '--import', 'tsx', '--test', 'test/analyzer-next-calculators.test.ts', 'test/analyzer-next-review.test.ts', 'test/analyzer-next-review-pilot.test.ts', 'test/analyzer-next-review-retry.test.ts', 'test/analyzer-next-review-refresh.test.ts', 'test/analyzer-next-acceptance.test.ts'], cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
             if checked.returncode:
                 raise RuntimeError('PILOT_REVIEW_PRECHECK_FAILED')
@@ -150,6 +152,12 @@ def main():
         if len(owner) != 1 or not re.fullmatch('[A-Za-z0-9_-]{1,256}', owner[0]):
             raise RuntimeError('PILOT_ACCOUNT_NOT_UNIQUE')
         journal_target = target
+        if args.suite == 'catalogue':
+            from hashlib import sha256
+            journal_target = BASE / sha256(b'cashneuro-catalogue-a05-a13/1').hexdigest()[:40]
+            directory(journal_target)
+            if args.replay_only:
+                private(journal_target / 'run.json')
         if args.suite == 'delivery':
             from hashlib import sha256
             journal_target = BASE / sha256(('cashneuro-delivery/1:' + (args.resume or args.sha)).encode()).hexdigest()[:40]

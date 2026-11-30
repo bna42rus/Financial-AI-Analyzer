@@ -1,6 +1,7 @@
 import {calculatorRublesMinor,parseCalculatorInput,uniformPrepaymentStrategy} from '../calculators.ts';
 import type {LoanInput} from '../calculators.ts';
 import {localLoanTerms,localLoanRate,localLoanMonths} from '../local-plan.ts';
+import {parseMoneyLiteral} from '../money-literals.ts';
 import {intentVersion} from './intent.ts';
 import type {Binding,CalculationParameters,SimpleIntent} from './intent.ts';
 import type {LoanTask,State} from './tasks.ts';
@@ -39,7 +40,11 @@ function previousPrepaymentPair(state:State,active:LoanTask){
 export function localLoanIntent(question:string,state:State):SimpleIntent|null{
  const quote=question.trim();
  if(!quote||quote.length>1000)return null;
- const terms=localLoanTerms(quote,exactPayment);
+ const phrase=foldSource(quote).replace(/[?!.]+$/u,'').trimEnd();
+ const installment=/^(?:(?:посчитай|рассчитай) )?(?:беспроцентную рассрочку|беспроцентная рассрочка) (?:на )?(.+?) на (.+)$/u.exec(phrase);
+ const personal=/^(?:посчитай|рассчитай) (?:график возврата )?личного долга (.+?) без процентов на (.+)$/u.exec(phrase);
+ const noInterest=installment??personal;
+ const terms=localLoanTerms(noInterest?'кредит '+noInterest[1]+' под 0% на '+noInterest[2]+' аннуитетный':quote,exactPayment);
  if(terms){
   try{parseCalculatorInput({kind:'loan',...terms,payment:terms.payment??'annuity'});}catch{return null;}
   return calculation(newLoan,[
@@ -51,7 +56,6 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
  }
  if(state.running||state.failure)return null;
  const pending=state.pending,active=state.history.find(t=>t.handle===state.active);
- const phrase=foldSource(quote).replace(/[?!.]+$/u,'').trimEnd();
  const payment=paymentChoice(quote);
  if(pending){
   if(pending.draft.kind!=='loan')return null;
@@ -83,6 +87,19 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
  }
  if(active.unresolvedFields?.length)return null;
  if(payment)return calculation(keep,[{field:'payment',op:'set',value:payment.payment,quote:payment.quote}]);
+ const recurring=/^(?:(?:посчитай|рассчитай|добавь) )?(?:ежемесячно досрочно по (.+?)|регулярное досрочное погашение по (.+?))(?: (?:в месяц|ежемесячно))?,? (?:с (\d{1,3})(?:-го)? по (\d{1,3})(?:-й)? месяц,? )?после обычного платежа,? (уменьши срок|уменьши платеж)$/u.exec(phrase);
+ if(recurring&&!active.input.prepayments?.length){
+  const first=recurring[3]?Number(recurring[3]):1,last=recurring[4]?Number(recurring[4]):active.input.months??0;
+  try{
+   const minor=BigInt(parseMoneyLiteral(recurring[1]??recurring[2]!));
+   if(first>=1&&last>=first&&last<=(active.input.months??0)&&last-first<120&&minor>0n&&minor<=1_000_000_000_000_000n){
+    const amountRubles=String(minor/100n)+'.'+String(minor%100n).padStart(2,'0');
+    const strategy=recurring[5]==='уменьши срок'?'reduce_term':'reduce_payment';
+    const value:NonNullable<LoanInput['prepayments']>=Array.from({length:last-first+1},(_,i)=>({month:first+i,amountRubles,strategy}));
+    return calculation(keep,[{field:'prepayments',op:'set',value,quote}]);
+   }
+  }catch{/* Invalid money stays on the reviewed route. */}
+ }
  const repricing=/^(?:(?:пересчитай(?: кредит)?,? )?если |а если |теперь )?ставка (?:изменится|будет|составит) с (\d{1,3}(?:-го)?|[а-я]+) месяца(?: на)?(?: (.+))?$/u.exec(phrase)
   ?? /^(?:(?:пересчитай(?: кредит)?,? )?если |а если |теперь )?с (\d{1,3}(?:-го)?|[а-я]+) месяца ставка (?:будет|составит) (.+)$/u.exec(phrase);
  if(repricing&&!active.input.rateChanges?.length){

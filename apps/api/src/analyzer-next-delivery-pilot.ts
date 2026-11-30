@@ -20,11 +20,11 @@ import type {SuiteCase} from './analyzer-next-pilot-suite.ts';
 import {pilotAttemptId} from './analyzer-next-connected-pilot.ts';
 
 type Scalar=string|number|boolean|null;
-type Case=SuiteCase&{block:string;approved?:string;requiresModel:boolean;status:TurnResult['status'];expected:Record<string,Scalar>};
-function check(id:string,block:string,question:string,expected:Case['expected'],options:Partial<Pick<Case,'chain'|'approved'|'requiresModel'|'status'>>={}):Case{
+export type DeliveryCase=SuiteCase&{block:string;approved?:string;requiresModel:boolean;status:TurnResult['status'];expected:Record<string,Scalar>};
+export function check(id:string,block:string,question:string,expected:DeliveryCase['expected'],options:Partial<Pick<DeliveryCase,'chain'|'approved'|'requiresModel'|'status'>>={}):DeliveryCase{
  return {id,block,chain:id,question,requiresModel:false,status:'completed',expected,...options};
 }
-export const deliveryCases:readonly Case[]=[
+export const deliveryCases:readonly DeliveryCase[]=[
  check('delivery-flow','reports','Покажи валовые расходы и возвраты отдельно.',{'answer.report.sections.0.answer.analysis.value':'28800','answer.report.sections.1.answer.analysis.value':'0'},{approved:'A01-04'}),
  check('delivery-purchase-count','reports','Сколько покупок я сделал и какова средняя сумма?',{'answer.report.sections.0.answer.analysis.value':'4','answer.report.sections.1.answer.analysis.value':'7200'},{approved:'A01-05'}),
  check('delivery-median','reports','Какова медианная сумма покупки?',{'answer.analysis.value':'6000'},{approved:'A01-06'}),
@@ -98,7 +98,7 @@ const changeCatalog={...catalog,rules:[{id:id(210),name:'Учебное прав
  conditions:{merchantEquals:'Учебный магазин'},assignments:{categoryId:catalog.categories[0]!.id}}],
  budgets:[{id:budget.id,name:budget.name}]};
 
-export async function runDeliveryTurn(c:Case,session:PrototypeSession,env:Environment,model:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,dispatch:'allow'|'replay_only'){
+export async function runDeliveryTurn(c:DeliveryCase,session:PrototypeSession,env:Environment,model:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,dispatch:'allow'|'replay_only'){
  const received=journal.receipt.calls.some(call=>call.state==='received');
  const now=new Date(env.date+'T12:00:00Z');
  const read=async(query:Query)=>{

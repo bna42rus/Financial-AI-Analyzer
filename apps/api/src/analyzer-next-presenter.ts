@@ -68,7 +68,13 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   }
   if(out.kind==='calculation_comparison'){
    const sections=out.results.map((calculation,i)=>({index:i+1,label:'Вариант '+(i+1),calculation:structuredClone(calculation)}));
-   return {registryVersion,mode:'ai',text:'Показатели рассчитаны отдельно для условий каждого варианта.',report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),narrative:[]}};
+   const [first,second]=out.results;
+   const totals=out.results.length===2&&first?.kind==='secured_loan'&&second?.kind==='secured_loan'?
+    [first.metrics[6]?.value,second.metrics[6]?.value]:[];
+   const difference=totals[0]!==undefined&&totals[1]!==undefined?BigInt(totals[1])-BigInt(totals[0]):null;
+   const narrative=difference===null?[]:[{kind:'conclusion' as const,text:difference===0n?'Полная стоимость обоих вариантов одинакова.':
+    'Вариант '+(difference>0n?'1':'2')+' дешевле по полной сумме выплат на '+factDisplay((difference>0n?difference:-difference).toString(),'money')+'.'}];
+   return {registryVersion,mode:'ai',text:'Показатели рассчитаны отдельно для условий каждого варианта.',report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),narrative}};
   }
   if(out.kind==='calculation')return {registryVersion,mode:'ai',text:calculatorText(out.result),calculation:structuredClone(out.result)};
   if(!prepared||prepared.kind==='read'||!out.results.length)throw new TypeError('NEXT_RESULT_INVALID');
@@ -108,8 +114,13 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     return {registryVersion,mode:'ai',text:label+'. '+h.result.analysis+period+' В расчёт вошло '+h.result.operationCount+' операций по сохранённому фильтру.'};
    }
   }
-  if(p.subject.kind==='result'&&p.historical?.kind==='calculation')return {registryVersion,mode:'ai',text:'Это сохранённый расчёт по указанным тогда условиям. '+calculatorText(p.historical.result),calculation:structuredClone(p.historical.result)};
-  if(p.subject.kind==='result'&&p.historical?.kind==='loan')return {registryVersion,mode:'ai',text:'Это сохранённый расчёт по условиям того вопроса. '+p.historical.results.map((r,i)=>'Вариант '+(i+1)+': проценты за весь срок '+factDisplay(r.interestMinor,'money')+', всего выплат '+factDisplay(r.totalPaidMinor,'money')+'.').join(' ')};
+  if(p.subject.kind==='result'&&p.historical?.kind==='calculation'){
+   const calculation=structuredClone(p.historical.result);
+   const text=calculation.input.kind==='card_grace'?'По сохранённым условиям льготный период заканчивается '+calculation.input.graceThrough+'. '+calculatorText(calculation):
+    'Это сохранённый расчёт по указанным тогда условиям. '+calculatorText(calculation);
+   return {registryVersion,mode:'ai',text,calculation};
+  }
+  if(p.subject.kind==='result'&&p.historical?.kind==='loan')return {registryVersion,mode:'ai',text:'Это сохранённый расчёт по условиям того вопроса. '+p.historical.results.map((r,i)=>'Вариант '+(i+1)+': срок '+r.months+' мес., проценты за весь срок '+factDisplay(r.interestMinor,'money')+', всего выплат '+factDisplay(r.totalPaidMinor,'money')+'.').join(' ')};
   if(p.subject.kind==='result'&&p.historical?.kind==='read')return {registryVersion,mode:'ai',text:'Это сохранённый результат по выбранным тогда условиям. '+p.historical.result.analysis+' При новом расчёте используются актуальные операции.'};
   if(p.subject.kind==='result'&&p.historical?.kind==='read_report')return {registryVersion,mode:'ai',text:'В отчёте '+p.historical.count+' выборок. Каждая рассчитана по своему показателю и фильтрам на одном наборе операций. Условия можно открыть в «Как рассчитано» внутри нужного раздела.'};
   if(p.subject.kind==='concept'&&/аннуитет|дифференц|тип.{0,15}плат[её]ж/iu.test(p.subject.question))return {registryVersion,mode:'ai',text:'При аннуитетном кредите регулярный платёж обычно одинаковый: сначала больше процентов, затем больше погашение долга. При дифференцированном основной долг гасится равными частями, а проценты и общий платёж уменьшаются. Тип платежа указан в кредитном договоре и графике банка. Для сравнения нужны одинаковые сумма, ставка, срок и дополнительные условия.'};

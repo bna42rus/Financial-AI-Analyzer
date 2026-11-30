@@ -116,7 +116,7 @@ const calculators:readonly Calculator[]=[
  {kind:'deposit',names:['вклад'],fields:[principal,annual,term,['capitalization','капитализация',capitalization],addition]},
  {kind:'real_return',names:['реальная доходность'],fields:[['netReturnPercent','чистая доходность',signedRate],['inflationPercent','инфляция',signedRate]]},
  {kind:'loan_capacity',names:['доступная сумма кредита'],fields:[payment,annual,term]},
- {kind:'loan_term',names:['срок погашения кредита'],fields:[principal,annual,payment]},
+ {kind:'loan_term',names:['срок погашения кредита','кредитка с фиксированным минимальным платежом'],fields:[principal,annual,payment]},
  {kind:'savings_goal',names:['ежемесячный взнос на цель','накопить к сроку'],fields:[target,initial,annual,term]},
  {kind:'goal_term',names:['срок накопления'],fields:[target,initial,annual,addition]},
  {kind:'refinance',names:['рефинансирование'],fields:[
@@ -138,7 +138,7 @@ const calculators:readonly Calculator[]=[
  {kind:'debt_strategies',names:['очередность погашения долгов'],fields:[
   ['monthlyBudgetRubles','бюджет на месяц',money],['debts','долги',debts],
  ]},
- {kind:'cash_schedule',names:['кассовый план','платежный календарь'],fields:[
+ {kind:'cash_schedule',names:['кассовый план','платежный календарь','обязательные платежи по известным датам'],fields:[
   initial,['asOf','начиная с',day],['through','по дату',day],['events','события',cashEvents],
  ]},
  {kind:'affordability',names:['доступность покупки','покупка'],fields:[
@@ -310,6 +310,15 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
  if(state.pending||state.running||state.failure)return null;
  const comparison=depositComparison(phrase,state);
  if(comparison)return comparison;
+ if(/^сравни (?:эти варианты|(?:оба |два )?варианта) (?:автокредита|ипотеки) со страховкой и без нее$/u.test(phrase)){
+  const pair=state.history.slice(-2);
+  const [before,after]=pair;
+  if(before?.kind!=='calculation'||after?.kind!=='calculation'||after.handle!==state.active||
+     before.result.input.kind!=='secured_loan'||after.result.input.kind!=='secured_loan')return null;
+  const {monthlyInsuranceRubles:first,...left}=before.result.input,{monthlyInsuranceRubles:second,...right}=after.result.input;
+  if(/^0(?:\.0+)?$/u.test(first)===/^0(?:\.0+)?$/u.test(second)||Object.entries(left).some(([key,value])=>value!==right[key as keyof typeof right]))return null;
+  return {version:intentVersion,action:'compare',binding:{mode:'new'},parameters:{scenarios:pair.map(task=>task.handle),criterion:'value',objective:'min'},presentation:{format:'table',detail:'normal'}};
+ }
  const scenarios=/^сравни (?:два последних|последние два) (?:сценария вложения|страховых сценария|варианта ипотеки|варианта автокредита|сценария снижения дохода)$/u.exec(phrase);
  if(scenarios){
   const kind=phrase.includes('вложения')?'investment_change':phrase.includes('страховых')?'insurance_case':phrase.includes('дохода')?'income_stress':'secured_loan';
@@ -319,6 +328,12 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
  }
  const active=state.history.find(task=>task.handle===state.active);
  if(active?.kind!=='calculation')return null;
+ if(active.calculator==='secured_loan'){
+  const down=/^(?:(?:а )?если |теперь )?первоначальный взнос (?:будет |составит )?(.+)$/u.exec(phrase);
+  const amount=down?money(down[1]!):null;
+  const change=amount!==null?{downPaymentRubles:amount}:/^(?:(?:а )?теперь |а если )?без страховки$/u.test(phrase)?{monthlyInsuranceRubles:'0'}:null;
+  if(change)return calculation('secured_loan',change,quote,{mode:'continue',conditions:'pin'});
+ }
  if(active.calculator==='deposit'){
   const capitalization=depositCapitalization(phrase);
   if(capitalization!==null)return calculation('deposit',{capitalization},quote,{mode:'continue',conditions:'pin'});
