@@ -16,6 +16,10 @@ export function asksForCapitalizationComparison(question:string){
  const text=foldSource(question).replace(/[.!?]+$/u,'');
  return /^(?:(?:а )?сравни (?:проценты|доход|вклад) с капитализацией и без нее|как отличается доход с капитализацией и без нее)$/u.test(text);
 }
+export function asksForRecentRecurringPayments(question:string){
+ const text=foldSource(question).replace(/[.!?]+$/u,'');
+ return /^(?:какие регулярные платежи подорожали|когда ожидается следующий регулярный платеж)$/u.test(text);
+}
 export function paymentChoice(question:string):{payment:'annuity'|'differentiated';quote:string}|null{
  const quote=question.trim().replace(/[?!.]+$/u,'').trim().replace(/^(?:(?:а|тогда|теперь|выбери|у меня)\s+)+/iu,''),word=fold(quote);
  if(!/^\p{L}{8,24}$/u.test(word))return null;

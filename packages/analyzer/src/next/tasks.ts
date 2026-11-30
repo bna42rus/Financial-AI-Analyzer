@@ -20,7 +20,7 @@ import {matchedMonthPeriods,periodExpression,requestsMatchedMonths} from './peri
 import {sourceNameIndex,sourceOccurrences} from './source-literals.ts';
 import {normalizeReadBinding} from './read-binding.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
-import {asksForCapitalizationComparison,normalizeSourceIntent,sourcePeriodEdit} from './source-intent.ts';
+import {asksForCapitalizationComparison,asksForRecentRecurringPayments,normalizeSourceIntent,sourcePeriodEdit} from './source-intent.ts';
 import {assistantAmountLiteral} from '../assistant-money.ts';
 import {calculateFinancial,parseCalculatorInput,calculatorRublesMinor} from '../calculators.ts';
 import type {LoanInput,CalculatorResult} from '../calculators.ts';
@@ -346,7 +346,9 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
  if(!node.query.filter.from&&!node.query.filter.through&&
    (node.query.options?.purpose==='savings'||node.query.options?.purpose==='recurring')){
   const period='последние 3 полных месяца';
-  node.query={...node.query,filter:parseOperationsFilter({...node.query.filter,...periodLiteral(period,period,env.date)})};
+  const range=periodLiteral(period,period,env.date);
+  if(node.query.options.purpose==='recurring'&&asksForRecentRecurringPayments(env.question))range.through=env.date;
+  node.query={...node.query,filter:parseOperationsFilter({...node.query.filter,...range})};
  }
  if(node.query.comparison==='custom'&&!node.query.options?.comparisonPeriod)fail('TASK_COMPARISON_PERIOD_REQUIRED');
  if(!metric)return wait(state,env,{kind:'read',metric:null,grouping:node.query.grouping,comparison:node.query.comparison,filter:node.query.filter,options:node.query.options??{},global:clone(env.global)},null,'TASK_INPUT_REQUIRED',['metric']);

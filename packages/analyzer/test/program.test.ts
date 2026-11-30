@@ -42,10 +42,17 @@ test('recurring estimates distinguish calendar months and weeks and exclude chan
  const changing=charges('Изменяемый платёж','-30000',['2026-02-01','2026-03-01','2026-04-01']);
  const different=row('-20000','expense','2026-05-01');different.classification.merchant=facet('Изменяемый платёж');
  const duplicate=charges('Два списания','-10000',['2026-01-31','2026-02-28','2026-03-31','2026-03-31']);
- const rows=[...monthly,...weekly,...changing,different,...duplicate];
- const a=analyzeFinancialRows(q,rows,catalog,result(q,rows));
+ const increase=[...charges('Подорожание','-9000',['2026-02-08','2026-03-08']),...charges('Подорожание','-11000',['2026-04-08'])];
+ const rows=[...monthly,...weekly,...changing,different,...duplicate,...increase];
+ const a=analyzeFinancialRows(q,rows,catalog,result(q,rows),'2026-05-01');
  assert.deepEqual(a.recurringEstimate,{count:2,monthlyMinor:'18690',yearlyMinor:'224286'});
  assert.deepEqual(a.recurring?.filter(entry=>entry.estimate).map(entry=>entry.merchant),['Месячный сервис','Недельный сервис']);
+ assert.deepEqual(a.recurring?.filter(entry=>entry.increase).map(entry=>[entry.merchant,entry.increase]),[['Подорожание',{previousMinor:'9000',lastMinor:'11000'}]]);
+ assert.deepEqual(a.recurring?.filter(entry=>entry.nextDate).map(entry=>[entry.merchant,entry.nextDate]),[['Изменяемый платёж','2026-06-01'],['Подорожание','2026-05-08']]);
+ const monthEnd=analyzeFinancialRows(q,monthly,catalog,result(q,monthly),'2026-04-01');
+ assert.equal(monthEnd.recurring?.[0]?.nextDate,'2026-04-30');
+ const exactWeek=analyzeFinancialRows(q,weekly,catalog,result(q,weekly),'2026-03-22');
+ assert.equal(exactWeek.recurring?.[0]?.nextDate,'2026-03-22');
 });
 test('analysis options are closed, dates and ranges are actual calendars',()=>{
  for(const raw of [{sql:'select 1'},{topN:10000},{comparisonPeriod:{from:'2026-02-30',through:'2026-03-01'}},{reductionPercent:101}])assert.throws(()=>parseAnalysisOptions(raw));

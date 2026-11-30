@@ -415,6 +415,32 @@ test('new chat prepares categories, counterparties, rules and budgets through th
  assert.deepEqual(await readTransactions(),originalOperations);
 });
 
+test('A16 reads recurring increases and estimated dates from saved operations without model calls',async()=>{
+ const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const month=(offset:number)=>{
+  const date=new Date(today.slice(0,7)+'-01T00:00:00Z');
+  date.setUTCMonth(date.getUTCMonth()+offset);
+  return date.toISOString().slice(0,10);
+ };
+ await within(async db=>{
+  const state=await financeView(db,'first'),category=state.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!.id;
+  for(const [offset,amountMinor] of [[-2,'-9000'],[-1,'-9000'],[0,'-11000']] as const)
+   await syntheticOperations(db,'first',1,account,category,'Synthetic recurring shop',{date:month(offset),amountMinor});
+ });
+ const b=await body();
+ for(const text of ['Какие регулярные платежи подорожали?','Когда ожидается следующий регулярный платёж?']){
+  const response=await run({...b,id:randomUUID(),text});
+  assert.equal(response.statusCode,200,response.body);
+  const reply=response.json();
+  assert.equal(reply.result.status,'completed',response.body);
+  assert.equal(reply.result.understandingCalls,0);
+  const recurring=reply.answer.analysis.recurring.find((row:{merchant:string})=>row.merchant==='Synthetic recurring shop');
+  assert.deepEqual(recurring.increase,{previousMinor:'9000',lastMinor:'11000'},JSON.stringify({recurring,query:reply.answer.query}));
+  assert.equal(recurring.nextDate,month(1));
+ }
+ assert.equal(calls,0);
+});
+
 test('local A17–A19 proposals mark only the selected operations and keep category and rule changes behind confirmation',async()=>{
  const b=await body();
  const ask=async(text:string)=>{

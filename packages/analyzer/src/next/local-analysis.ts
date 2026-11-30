@@ -4,6 +4,7 @@ import type {BudgetView} from '../budget-read.ts';
 import type {State} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
 import {isExactPeriodLiteral} from './period.ts';
+import {asksForRecentRecurringPayments} from './source-intent.ts';
 
 /** Whole requests with one unambiguous read. Any additional condition goes
  * through ordinary understanding and semantic review. */
@@ -50,7 +51,7 @@ export function localAnalysisIntent(question:string,state:State,date:string):Sim
  if(/^(?:как (?:мне )?(?:снизить|сократить) расходы|где (?:я могу|можно) (?:сократить расходы|сэкономить)|составь мягкий и строгий варианты сокращения расходов)$/u.test(q)){
   return {...frame,action:'read',parameters:{metric:'expenses',grouping:'category',comparison:'none',conditions:[],options:{purpose:'savings'}}};
  }
- if(/^(?:какие подписки можно найти в моей истории|покажи (?:повторные|регулярные) платежи|сколько стоят регулярные платежи в месяц и в год)$/u.test(q)){
+ if(/^(?:какие подписки можно найти в моей истории|покажи (?:повторные|регулярные) платежи|сколько стоят регулярные платежи в месяц и в год)$/u.test(q)||asksForRecentRecurringPayments(question)){
   return {...frame,action:'read',parameters:{metric:'gross_expenses',grouping:'none',comparison:'none',conditions:[],options:{purpose:'recurring'}}};
  }
  return view?{...frame,action:'budgets',parameters:{view}}:null;

@@ -52,6 +52,11 @@ test('deposit capitalization, cash plan edits and recurring-payment questions ex
  });
  await check(9906,'recurring','Сколько стоят регулярные платежи в месяц и в год?',{'answer.query.options.purpose':'recurring','answer.analysis.recurring.length':0});
  await check(9907,'recurring','Что можно понять о подписке, если списание было только один раз?',{},'explanation');
+ await check(9908,'recurring','Какие регулярные платежи подорожали?',{'answer.query.options.purpose':'recurring','answer.analysis.recurring.length':0});
+ await check(9909,'recurring','Когда ожидается следующий регулярный платёж?',{'answer.query.options.purpose':'recurring','answer.analysis.recurring.length':0});
+ await check(9910,'deposit','Почему рекламная ставка отличается от моего фактического дохода?',{},'explanation');
+ await check(9911,'cash','Какая часть моих выводов зависит от неизвестного остатка на счёте?',{},'explanation');
+ await check(9912,'cash','Объясни простыми словами разницу между категорией и типом операции.',{},'explanation');
 });
 test('catalogue A05–A13 fixes the six paid failures locally and replays the three verified model turns',async()=>{
  const calculate=(calculator:string,edits:Array<[string,unknown,string]>)=>({action:'calculate',

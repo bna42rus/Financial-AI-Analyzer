@@ -16,7 +16,17 @@ export function AnalyzerAnalysis({value,onOpen}:{value:AnalysisResult;onOpen:(fi
     </table>
    </div>}</>}
   {value.recurringEstimate&&<p>Оценка регулярных платежей: <strong>{formatMoney(value.recurringEstimate.monthlyMinor)} в месяц</strong> и <strong>{formatMoney(value.recurringEstimate.yearlyMinor)} в год</strong>.</p>}
-  {value.recurring&&<><h3>Повторные платежи для проверки</h3>{!value.recurring.length?<p>В выбранных данных повторных платежей одному магазину не найдено.</p>:<div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Повторные платежи"><table><thead><tr><th>Получатель</th><th>Платежей</th><th>Медианная сумма</th><th>Наблюдение</th></tr></thead><tbody>{value.recurring.map(r=><tr key={r.merchant}><td><button className={base.linkButton} onClick={()=>onOpen(r.filter,r.merchant)}>{r.merchant}</button></td><td>{r.count}</td><td>{formatMoney(r.typicalMinor)}</td><td>{r.regular?'Похожий интервал: '+r.intervalDays+' дн.':'Регулярность не подтверждена'}</td></tr>)}</tbody></table></div>}</>}
+  {value.recurring&&<><h3>Повторные платежи для проверки</h3>{!value.recurring.length?<p>В выбранных данных повторных платежей одному магазину не найдено.</p>:
+   <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Повторные платежи">
+    <table><thead><tr><th>Получатель</th><th>Платежей</th><th>Медианная сумма</th><th>Наблюдение</th><th>Рост списания</th><th>Следующий платёж (оценка)</th></tr></thead>
+     <tbody>{value.recurring.map(r=><tr key={r.merchant}>
+      <td><button className={base.linkButton} onClick={()=>onOpen(r.filter,r.merchant)}>{r.merchant}</button></td>
+      <td>{r.count}</td><td>{formatMoney(r.typicalMinor)}</td><td>{r.regular?'Похожий интервал: '+r.intervalDays+' дн.':'Регулярность не подтверждена'}</td>
+      <td>{r.increase?`${formatMoney(r.increase.previousMinor)} → ${formatMoney(r.increase.lastMinor)}`:'—'}</td>
+      <td>{r.nextDate?<time dateTime={r.nextDate}>{r.nextDate.split('-').reverse().join('.')}</time>:'—'}</td>
+     </tr>)}</tbody>
+    </table>
+   </div>}</>}
   {value.notes.map((n,i)=><p key={i} className={styles.analysisNote}>{n}</p>)}
  </section>;
 }
