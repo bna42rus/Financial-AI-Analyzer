@@ -48,7 +48,8 @@ export function evaluateBudgetRead(data:Dataset,all:Budget[],request:BudgetReadR
   if((request.overrunOnly||view==='exceeded')&&!result.indicator?.exceeded)continue;
   for(const o of queryOperations(data.operations,data.state,{filter:result.filter,sort:'date',direction:'asc',group:'none'}).operations)dependencies.add(o.id);
   const upcomingLimit=[...b.limits].filter(v=>v.from>result.period.from).sort((a,b)=>a.from.localeCompare(b.from))[0];
-  items.push({id:b.id,name:b.name,enabled:b.enabled,dependencyStatus:b.dependencyStatus,...(upcomingLimit?{upcomingLimit}:{}),...result,...budgetScenario(b,data,result,date,view)});
+  items.push({id:b.id,name:b.name,enabled:b.enabled,dependencyStatus:b.dependencyStatus,basis:b.definition.basis,
+   ...(upcomingLimit?{upcomingLimit}:{}),...result,...budgetScenario(b,data,result,date,view)});
  }
  const limitation=view==='forecast'?' Оценка учитывает сохранённые операции по указанную дату включительно и предполагает тот же средний темп до конца периода. Неполная история и разовые платежи могут изменить результат.':
   view==='weekly'?' Недельный ориентир распределяет доступный остаток на дни после расчётной даты. Сумма округляется вниз.':' Показан факт из сохранённых операций.';

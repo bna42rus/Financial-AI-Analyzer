@@ -83,6 +83,15 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
  }
  if(active.unresolvedFields?.length)return null;
  if(payment)return calculation(keep,[{field:'payment',op:'set',value:payment.payment,quote:payment.quote}]);
+ const repricing=/^(?:(?:пересчитай(?: кредит)?,? )?если |а если |теперь )?ставка (?:изменится|будет|составит) с (\d{1,3}(?:-го)?|[а-я]+) месяца(?: на)?(?: (.+))?$/u.exec(phrase)
+  ?? /^(?:(?:пересчитай(?: кредит)?,? )?если |а если |теперь )?с (\d{1,3}(?:-го)?|[а-я]+) месяца ставка (?:будет|составит) (.+)$/u.exec(phrase);
+ if(repricing&&!active.input.rateChanges?.length){
+  const ordinals='первого второго третьего четвертого пятого шестого седьмого восьмого девятого десятого одиннадцатого двенадцатого тринадцатого четырнадцатого пятнадцатого шестнадцатого семнадцатого восемнадцатого девятнадцатого двадцатого'.split(' ');
+  const month=Number.parseInt(repricing[1]!,10)||ordinals.indexOf(repricing[1]!)+1;
+  const annualRatePercent=repricing[2]?localLoanRate(repricing[2]):null;
+  if(month>=1&&month<=(active.input.months??0)&&annualRatePercent!==null)
+   return calculation(keep,[{field:'rateChanges',op:'set',value:[{month,annualRatePercent}],quote}]);
+ }
  const strategy=active.input.prepayments?.length?
   /^(?:для всех досрочных взносов|с теми же досрочными взносами) (?:уменьши|сократи|снизь) (срок|платеж)$/u.exec(phrase):null;
  if(strategy){

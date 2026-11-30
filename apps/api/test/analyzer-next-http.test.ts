@@ -261,6 +261,14 @@ test('saved budgets use their own scope, forecast exact cents and replay without
  assert.equal(localWeekly.statusCode,200,localWeekly.body);
  assert.equal(localWeekly.json().result.understandingCalls,0);
  assert.equal(localWeekly.json().answer.report.sections[0].budgets.items[0].name,name);
+ await pg.owner.query("UPDATE finance.budget SET limits=$1 WHERE user_id='first' AND id=$2",[JSON.stringify([{from:'2026-09-01',limitMinor:'20000'}]),budgetId]);
+ const exceeded=await run({...b,id:randomUUID(),text:'Какие бюджеты превышены и почему?'});
+ assert.equal(exceeded.statusCode,200,exceeded.body);
+ const [over]=exceeded.json().answer.report.sections[0].budgets.items;
+ assert.equal(over.basis,'net');
+ assert.equal(over.summary.grossExpensesMinor,'24690');
+ assert.equal(over.indicator.overMinor,'4690');
+ assert.equal(calls,2);
  const budgetRows=await pg.owner.query('SELECT name FROM finance.budget WHERE user_id=$1',['first']);
  assert.deepEqual(budgetRows.rows,[{name}]);
 });

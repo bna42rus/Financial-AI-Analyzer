@@ -4,7 +4,7 @@ import type {State,Environment,ReadTask} from './tasks.ts';
 import {analyzerLexicon,resolveLexeme} from './lexicon.ts';
 import {queryMetrics} from '../registry.ts';
 import {foldSource} from './source-literals.ts';
-import {isExactPeriodLiteral,periodExpression} from './period.ts';
+import {isExactPeriodLiteral,matchedMonthPeriods,periodExpression} from './period.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
 import {weekend,workweek} from './weekdays.ts';
 import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
@@ -177,6 +177,13 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  const oldGlobal=active?.node.global;
  const sameCalendarScope=oldGlobal&&oldGlobal.filter.from===env.global.filter.from&&
   oldGlobal.filter.through===env.global.filter.through&&(oldGlobal.touched.period??0)===(env.global.touched.period??0);
+ const matched=/^(?:сравни|сопоставь) (?:(расходы|траты|доходы) за )?((?:этот|текущий) неполный месяц) с таким же (?:числом|количеством) дней (?:прошлого|предыдущего) месяца$/u.exec(phrase);
+ if(matched){
+  const followUp=!matched[1]&&!!active;
+  if(!matched[1]&&!followUp&&(state.active||state.pending||state.failure||state.running))return null;
+  return read({...empty,metric:followUp?null:matched[1]==='доходы'?'income':'expenses',grouping:followUp?null:'none',comparison:'custom',
+   conditions:[setPeriod(matched[2]!)],options:{comparisonPeriod:matchedMonthPeriods(env.date).base}},followUp?continuation:newReport);
+ }
  const extra=additionalLocalReport(phrase,env.date)??quotedRead(phrase,env);
  if(extra)return extra;
  const excludeBank=/^(?:посчитай|покажи)(?: расходы)? по всем банкам,? (кроме [\p{L} -]+?)(?: (за .+))?$/u.exec(phrase);

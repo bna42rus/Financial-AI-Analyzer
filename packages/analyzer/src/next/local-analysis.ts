@@ -13,7 +13,8 @@ export function localAnalysisIntent(question:string,state:State,date:string):Sim
  const frame={version:intentVersion,binding:{mode:'new'},presentation:{format:'auto',detail:'normal'}} as const;
  let view:BudgetView|null=null;
  if(/^(?:покажи )?(?:(?:остаток|остатки) по (?:всем бюджетам|каждому бюджету|бюджетам)|сколько осталось по (?:всем бюджетам|каждому бюджету|бюджетам))$/u.test(q))view='actual';
- if(/^(?:покажи превышенные бюджеты|какие бюджеты (?:уже )?превышены)$/u.test(q))view='exceeded';
+ if(/^(?:покажи превышенные бюджеты|какие бюджеты (?:уже )?превышены(?: и почему)?)$/u.test(q))view='exceeded';
+ if(/^(?:сравни|покажи) план бюджета с фактом и объясни отклонения$/u.test(q))view='actual';
  if(/^(?:какие бюджеты (?:я )?рискую превысить|покажи прогноз по бюджетам)$/u.test(q))view='forecast';
  if(/^(?:покажи )?недельный ориентир по (?:всем бюджетам|бюджетам)$/u.test(q))view='weekly';
  const named=/^(сколько осталось по|покажи прогноз по|покажи недельный ориентир по) бюджету ["«“]([^"«»“”]+)["»”](?: на (\d{4}-\d{2}-\d{2}))?$/iu.exec(plain);

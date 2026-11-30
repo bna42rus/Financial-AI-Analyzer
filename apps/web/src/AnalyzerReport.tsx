@@ -30,8 +30,12 @@ export function AnalyzerReport({id,value,state,onOpen,showCharts=true}:{showChar
      </tr></thead><tbody>{s.budgets.items.map(b=><tr key={b.id}>
       <td><button className={base.linkButton} onClick={()=>onOpen(b.filter,b.name)}>{b.name}</button>{!b.enabled&&<small> · выключен</small>}<small> · {b.period.from} — {b.period.through}</small></td>
       <td>{b.indicator?formatMoney(b.indicator.limitMinor):b.upcomingLimit?formatMoney(b.upcomingLimit.limitMinor)+' с '+b.upcomingLimit.from:'Не задан'}</td>
-      <td>{b.indicator?formatMoney(b.indicator.usedMinor):'—'}</td>
-      <td>{b.indicator?formatMoney(b.indicator.remainingMinor):'—'}</td>
+      <td>{b.indicator?formatMoney(b.indicator.usedMinor):'—'}
+       {b.indicator&&b.basis&&<small> · Расходы до возвратов {formatMoney(b.summary.grossExpensesMinor)}{b.basis==='net'
+        ?' − возвраты и компенсации '+formatMoney(b.summary.expenseReductionsMinor)
+        :' без вычета возвратов'}{BigInt(b.indicator.excessRefundMinor)>0n&&' · учтённые расходы ограничены нулём'}</small>}
+      </td>
+      <td>{b.indicator?(b.indicator.exceeded?'Превышение '+formatMoney(b.indicator.overMinor):formatMoney(b.indicator.remainingMinor)):'—'}</td>
       {s.budgets?.view==='forecast'&&<td>{b.projection?<>{formatMoney(b.projection.projectedMinor)}
        <small> · темп на {b.projection.asOf}</small>{BigInt(b.projection.overMinor)>0n&&<small> · на {formatMoney(b.projection.overMinor)} выше лимита</small>}</>:'Нет оценки'}</td>}
       {s.budgets?.view==='weekly'&&<td>{b.weeklyMinor===undefined?'Нет оценки':formatMoney(b.weeklyMinor)}</td>}

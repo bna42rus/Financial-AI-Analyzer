@@ -3,6 +3,7 @@ import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import type {CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {understandingPrompt,understandingSchema} from '../../../packages/analyzer/src/next/understanding.ts';
+import {requestsMatchedMonths} from '../../../packages/analyzer/src/next/period.ts';
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):CompletionInput{
@@ -76,9 +77,16 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):C
   branch.properties.parameters.anyOf.push(...additionalCalculatorBranches.filter((entry:any)=>eligible.some(([kind])=>kind===entry.properties.calculator.enum[0])));
   selected={...filters,schema,prompt:filters.prompt+'\n'+eligible.map(([, ,guidance])=>guidance).join(' ')+' Передавай только явно заданные параметры. Для недостающего поля сервер задаст вопрос.'};
  }
- if(!/ключев\p{L}* ставк|курс|официальн|налогов\p{L}* вычет|страховани/iu.test(input.question))return selected;
- const sourceSchema=structuredClone(selected.schema);
- sourceSchema.anyOf[0]!.properties.intent!.anyOf.push({...sourceIntentSchema,properties:{...sourceIntentSchema.properties,binding:{type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}}}});
- return {...selected,schema:sourceSchema,prompt:selected.prompt+
-  '\nДля официальных фактов используй source с binding=new. key_rate — ключевая ставка, currency — курс USD/EUR/CNY, official_guidance — официальный справочник. Дату передавай только в явно указанном YYYY-MM-DD, сумму только если просят пересчёт и она указана в вопросе. URL, курс и ставку не придумывай. Источник выбирает сервер.'};
+ if(/ключев\p{L}* ставк|курс|официальн|налогов\p{L}* вычет|страховани/iu.test(input.question)){
+  const sourceSchema=structuredClone(selected.schema);
+  sourceSchema.anyOf[0]!.properties.intent!.anyOf.push({...sourceIntentSchema,properties:{...sourceIntentSchema.properties,binding:{type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}}}});
+  selected={...selected,schema:sourceSchema,prompt:selected.prompt+
+   '\nДля официальных фактов используй source с binding=new. key_rate — ключевая ставка, currency — курс USD/EUR/CNY, official_guidance — официальный справочник. Дату передавай только в явно указанном YYYY-MM-DD, сумму только если просят пересчёт и она указана в вопросе. URL, курс и ставку не придумывай. Источник выбирает сервер.'};
+ }
+ const guidance=[];
+ if(requestsMatchedMonths(input.question))guidance.push('Для одинакового числа дней текущего и прошлого месяца используй read с comparison=custom и дословной фразой «этот неполный месяц» или «текущий неполный месяц» в period/set. Границы обоих периодов рассчитает сервер. Сохрани другие явно заданные условия.');
+ if(/ставк\p{L}*.{0,45}с .{1,30}месяц|с .{1,30}месяц\p{L}*.{0,25}ставк/iu.test(input.question))guidance.push('Изменение ставки с определённого месяца — loan с rateChanges [{month,annualRatePercent}], не изменение начальной ставки. Укажи явно названные месяц и новую годовую ставку. Если ставка не указана, запроси её. Не удаляй ранее заданные изменения графика без просьбы.');
+ if(/бюджет/iu.test(input.question)&&/отклонени|план\p{L}*.{0,16}факт|превышен\p{L}*.{0,22}почему/iu.test(input.question))guidance.push('Для плана и факта сохранённых бюджетов используй budgets с view=actual, для причин текущих превышений — view=exceeded. Таблица объясняет отклонение по учтённым списаниям, возвратам и лимиту. Не приписывай расходам неподтверждённые причины.');
+ return guidance.length&&(!stored||stored.fingerprint!==nextCallFingerprint(selected))
+  ?{...selected,prompt:selected.prompt+'\n'+guidance.join(' ')}:selected;
 }

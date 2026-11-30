@@ -7,7 +7,7 @@ import {nextReviewCall,nextReviewVersion} from '../src/analyzer-next-review.ts';
 import type {AssistantJournal,AssistantModel} from '../src/assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {parseUnderstanding,PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
-import {taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import {emptyState,prepareTask,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {understandingPrompt,understandingSchema} from '../../../packages/analyzer/src/next/understanding.ts';
 import {calculationUnderstandingSchema,calculationUnderstandingPrompt,groupedCalculationSchema,groupedCalculationPrompt} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
@@ -25,6 +25,56 @@ import {localReportIntent} from '../../../packages/analyzer/src/next/local-repor
 const environment=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
 const fakeUsage={modelVersion:'synthetic-connected',inputTokens:100,outputTokens:50};
 function journal(){const counts={reserves:0,settles:0};const value:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){counts.reserves++;},async settle(){counts.settles++;}};return {value,counts};}
+test('remaining catalogue cases: equal elapsed days, budget fact and a mid-loan rate change run without dispatch',async()=>{
+ const session=new PrototypeSession(scope),model=()=>{throw new Error('Unexpected model dispatch');};
+ const run=async(index:number,question:string,expected:Record<string,string|number|boolean>,date='2025-10-10')=>{
+  const receipt=journal();
+  const c={id:'catalogue-'+index,chain:'catalogue',block:'regression',question,expected,requiresModel:false,status:'completed' as const};
+  const result=await runDeliveryTurn(c,session,{...environment(index,question),date},model,receipt.value,async()=>{},'replay_only');
+  assert.equal(result.matches,true,JSON.stringify({question,answer:result.answer,expected}));
+  assert.equal(receipt.counts.reserves,0);
+ };
+ const comparison='Сравни этот неполный месяц с таким же числом дней прошлого месяца.';
+ await run(9810,comparison,{'answer.result.filter.through':'2025-10-10','answer.result.comparisonFilter.through':'2025-09-10','answer.analysis.value':'15000','answer.analysis.comparison.previousValue':'10000'});
+ await run(9811,comparison.replace('Сравни','Сравни расходы за'),{'answer.result.filter.through':'2025-03-28','answer.result.comparisonFilter.through':'2025-02-28'},'2025-03-31');
+ await run(9817,'Покажи расходы по категории «Продукты» за октябрь 2025.',{'answer.analysis.value':'15000'});
+ await run(9818,comparison,{'answer.query.filter.categoryIds.0':catalog.categories[0]!.id,'answer.analysis.comparison.previousValue':'10000'});
+ await run(9812,'Сравни план бюджета с фактом и объясни отклонения.',{
+  'answer.report.sections.0.budgets.items.0.basis':'net','answer.report.sections.0.budgets.items.0.summary.grossExpensesMinor':'16800',
+  'answer.report.sections.0.budgets.items.0.indicator.remainingMinor':'14200',
+ });
+ await run(9813,'Какие бюджеты превышены и почему?',{'answer.report.sections.0.budgets.view':'exceeded','answer.report.sections.0.budgets.items.length':0});
+ await run(9814,'Кредит 24000 рублей под 0% на 24 месяца, аннуитетный.',{'answer.calculation.kind':'loan'});
+ await run(9815,'Пересчитай, если ставка изменится с тринадцатого месяца на 12% годовых.',{
+  'answer.calculation.input.annualRatePercent':'0','answer.calculation.rows.11.interestMinor':'0',
+  'answer.calculation.rows.12.annualRateBps':1200,'answer.calculation.rows.12.interestMinor':'12000',
+  'answer.calculation.rows.23.closingMinor':'0',
+ });
+ const state=session.snapshot();
+ assert.equal(localLoanIntent('А если ставка с тринадцатого месяца?',state),null);
+ assert.equal(localLoanIntent('Если ставка изменится с 12-го месяца на 9%, а страховка вырастет.',state),null);
+});
+test('free-form matched-month comparisons keep their filters and reject a different baseline',()=>{
+ const question='Сравни расходы за этот неполный месяц с таким же числом дней прошлого месяца только по категории «Продукты».';
+ const env={...environment(9816,question),date:'2025-10-10'};
+ const state=emptyState(scope);
+ assert.equal(localReportIntent(env,state),null);
+ const raw={version:intentVersion,action:'read',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},parameters:{
+  metric:'expenses',grouping:'none',comparison:'custom',conditions:[
+   {field:'period',op:'set',expression:'этот неполный месяц'},
+   {field:'categories',op:'set',expression:'Продукты'},
+  ],options:{},
+ }} as const;
+ const intent=parseUnderstanding({relevance:'financial',intent:raw},state,question).intent!;
+ const result=prepareTask(state,env,intent);
+ assert.ok(result.status==='ready'&&result.task.kind==='read');
+ const {filter,options}=result.task.node.query;
+ assert.deepEqual(filter.categoryIds,[catalog.categories[0]!.id]);
+ assert.equal(filter.through,'2025-10-10');
+ assert.deepEqual(options?.comparisonPeriod,{from:'2025-09-01',through:'2025-09-10'});
+ const bad=parseUnderstanding({relevance:'financial',intent:{...raw,parameters:{...raw.parameters,options:{comparisonPeriod:{from:'2025-09-01',through:'2025-09-30'}}}}},state,question).intent!;
+ assert.throws(()=>prepareTask(state,env,bad),/TASK_COMPARISON_PERIOD_MISMATCH/);
+});
 test('delivery suite verifies every synthetic result with zero paid calls and can replay the model paths',async()=>{
  const response=(action:string,parameters:unknown)=>({version:intentVersion,action,binding:{mode:'new'},parameters,presentation:{format:'auto',detail:'normal'}});
  const reads=['expenses','refunds'].map((metric,i)=>({key:'part'+(i+1),after:[],bindings:[],intent:response('read',

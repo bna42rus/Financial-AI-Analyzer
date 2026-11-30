@@ -16,7 +16,7 @@ import {dateFact,uuid} from '../../../finance-core/src/model.ts';
 import type {WidgetResult} from '../../../finance-core/src/overview.ts';
 import type {Catalog} from '../yandex-contract.ts';
 import {periodLiteral,questionQuote} from '../task-literals.ts';
-import {periodExpression} from './period.ts';
+import {matchedMonthPeriods,periodExpression,requestsMatchedMonths} from './period.ts';
 import {sourceNameIndex,sourceOccurrences} from './source-literals.ts';
 import {normalizeReadBinding} from './read-binding.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
@@ -323,6 +323,12 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
  });
  node=readBase(state,env,prior,pin,metric??'expenses',grouping,comparison,edits,initial);
  node.query=parseTool({...node.query,options:{...(pending?.kind==='read'?pending.options:prior?.node.query.options),...p.options}}) as Query;
+ if(requestsMatchedMonths(env.question)){
+  const periods=matchedMonthPeriods(env.date),{from,through}=node.query.filter;
+  if(comparison!=='custom'||from!==periods.current.from||through!==env.date||node.query.options?.dateBasis==='posted')fail('TASK_COMPARISON_PERIOD_MISMATCH');
+  if(p.options.comparisonPeriod&&canonical(p.options.comparisonPeriod)!==canonical(periods.base))fail('TASK_COMPARISON_PERIOD_MISMATCH');
+  node.query={...node.query,filter:{...node.query.filter,...periods.current},options:{...node.query.options,comparisonPeriod:periods.base}};
+ }
  if(p.options.weekdays?.length){
   if(!hasWeekdaySource(p.options.weekdays,env.question))fail('TASK_EVIDENCE_MISSING');
   node.query={...node.query,filter:parseOperationsFilter({...node.query.filter,weekdays:p.options.weekdays})};

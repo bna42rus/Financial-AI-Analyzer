@@ -9,6 +9,17 @@ import {analyzerLexicon,resolveLexeme} from './lexicon.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 type Period=Pick<OperationsFilter,'from'|'through'>;
 const same=(a:Period,b:Period)=>a.from===b.from&&a.through===b.through;
+export function matchedMonthPeriods(date:string){
+ const current=new Date(date.slice(0,7)+'-01T00:00:00Z');
+ const endOfPrevious=new Date(current.getTime()-86400000);
+ const days=Math.min(Number(date.slice(8,10)),endOfPrevious.getUTCDate());
+ const range=(month:string)=>({from:month+'-01',through:month+'-'+String(days).padStart(2,'0')});
+ return {current:range(date.slice(0,7)),base:range(endOfPrevious.toISOString().slice(0,7))};
+}
+const partialMonth=/^(?:этот|текущий) неполный месяц$/u;
+export function requestsMatchedMonths(question:string){
+ return /(?:этот|текущий) неполный месяц.{0,55}так(?:им|ое) же (?:числ(?:ом|о)|количеств(?:ом|о)) дней (?:прошлого|предыдущего) месяца/iu.test(foldSource(question));
+}
 function fail(code:string):never{throw new TypeError(code);}
 const sameYearForms=analyzerLexicon.find(e=>e.family==='year_reference'&&e.key==='same')!.forms.map(foldSource).sort((a,b)=>b.length-a.length);
 function sameYearBody(value:string):string|null{
@@ -61,6 +72,7 @@ function literal(quote:string,date:string,previous:Period,allowBareTypos=true,re
  let normalized=source.replace(/^(?:за|в)\s+/u,'').replace(/[.?]$/u,'').trim().replace(/^(\p{L}+)\s*[-–—]\s*(\d{4})$/u,'$1 $2')
   .replace(/^(январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)(?:[её]м|ю)(?=\s|$)/u,'$1ь')
   .replace(/^(март|август)(?:ом|у)(?=\s|$)/u,'$1').replace(/^ма(?:ем|ю)(?=\s|$)/u,'май');
+ if(partialMonth.test(normalized))return {from:date.slice(0,7)+'-01',through:date};
  const qualified=qualifiedYear(normalized,date,reference,strict);if(qualified)normalized=qualified.text;
  const month=/^([\p{L}]+)\.?(?:\s+(\d{4})(?: года| г\.?)?)?$/u.exec(normalized);
  if(month){const term=resolveLexeme('calendar_month',month[1]!,!strict&&(allowBareTypos||/^(?:за|в)\s/u.test(source)||!!month[2]));if(term.status==='known')normalized=term.canonical+(month[2]?' '+month[2]:'');}
