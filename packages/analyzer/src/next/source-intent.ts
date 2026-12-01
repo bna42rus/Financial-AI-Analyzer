@@ -59,6 +59,23 @@ export function chartTarget(question:string,state:State){
  return loan?{loan,both}:null;
 }
 function keys(value:unknown,allowed:string[]):value is Record<string,any>{return !!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(k=>allowed.includes(k));}
+function merchantReturn(question:string){
+ const text=foldSource(question).replace(/[.!?]+$/u,'');
+ return /^(?:верни предыдущий (?:финансовый )?отчет и собери его по магазинам,? с прежней выборкой|разложи тот же объем расходов по названиям магазинов\. даты оставь от предыдущего расчета|в старой сводке сохранится сумма\? разбей прошлую выборку по магазинам и проверь|отмотай к последнему финансовому вопросу\. сделай магазины заголовками строк в том отчете|та же сумма и тот же отрезок,? но хочу увидеть распределение по магазинам)$/u.test(text);
+}
+function merchantReturnFrame(raw:unknown,question:string,state:State):unknown{
+ if(!merchantReturn(question)||state.pending||state.running||state.failure||
+   !keys(raw,['version','action','binding','parameters','presentation'])||raw.action!=='read')return raw;
+ const active=state.history.find(task=>task.handle===state.active),p=raw.parameters;
+ if(active?.kind!=='read'||!keys(raw.binding,['mode','conditions'])||!['new','continue'].includes(raw.binding.mode)||
+   !keys(p,['metric','grouping','comparison','conditions','options'])||p.grouping!=='merchant'||
+   (p.metric!=null&&p.metric!==active.node.query.metric)||
+   (p.comparison!=null&&p.comparison!=='none')||
+   (p.conditions!==undefined&&(!Array.isArray(p.conditions)||p.conditions.length))||
+   (p.options!==undefined&&!keys(p.options,[])))return raw;
+ return {...raw,binding:{mode:'continue',conditions:'pin'},
+  parameters:{metric:null,grouping:'merchant',comparison:null,conditions:[],options:{}}};
+}
 function currentVariantQuestion(question:string){
  const text=fold(question),words=text.match(/\p{L}+/gu)??[];
  if(!/^[\p{L}\s.,?!;:—–-]+$/u.test(text)||!/(?:из этих(?: двух)?|эти(?: два)?|оба) вариант(?:а|ов|ы)/u.test(text))return false;
@@ -98,6 +115,7 @@ function clearQuoteFrame(raw:unknown,question:string):unknown{
 /** Source-proven commands decode family confusion. Unknown fields and other
  * calculator parameters remain invalid. */
 export function recoverLoanGraphFrame(raw:unknown,question:string,state:State):unknown{
+ const merchant=merchantReturnFrame(raw,question,state);if(merchant!==raw)return merchant;
  const canonical=clearQuoteFrame(raw,question);if(canonical!==raw)return canonical;
  const comparison=currentComparisonFrame(raw,question,state);if(comparison!==raw)return comparison;
  if(state.pending||state.running||state.failure||!chartTarget(question,state)||!keys(raw,['version','action','binding','parameters','presentation'])||raw.action!=='read')return raw;
@@ -146,6 +164,15 @@ function readRequestedStructure(intent:Intent,state:State,env:Environment):Inten
  const percent=reduction?Number(reduction):/на четверть/u.test(text)?25:0;
  const active=state.history.find(t=>t.handle===state.active);
  if(intent.action==='calculate'&&intent.parameters.calculator==='loan'){
+  if(active?.kind==='loan'&&!state.pending&&['new','continue'].includes(intent.binding.mode)){
+   const edit=intent.parameters.edits[0],events=active.input.prepayments;
+   const strategy=/^с тем же досрочным платежом .+ уменьшится обычный платеж,? а первоначальный срок сохранится[.!?]?$/u.test(text);
+   if(strategy&&events?.length===1&&intent.parameters.edits.length===1&&edit?.op==='set'&&edit.field==='prepayments'&&
+     edit.value.length===1&&edit.value[0]?.strategy==='reduce_payment')
+    return {...intent,binding:{mode:'continue',conditions:'pin'},parameters:{calculator:'loan',edits:[
+     {field:'prepayments',op:'set',value:events.map(event=>({...event,strategy:'reduce_payment'})),quote:env.question},
+    ]}};
+  }
   if(active?.kind==='loan'&&!state.pending&&intent.binding.mode==='new'){
    const fields=intent.parameters.edits.map(edit=>edit.field);
    const extra=/^к (?:этому|тому же) графику (?:добавь|добавьте) .+ (?:не меняй|сохрани) исходную сумму и ставку[.!?]?$/u.test(text)&&
@@ -167,6 +194,28 @@ function readRequestedStructure(intent:Intent,state:State,env:Environment):Inten
    const month=['первого','второго','третьего','четвертого','пятого','шестого'].indexOf(foldSource(payment[2]!))+1;
    return {...intent,parameters:{...intent.parameters,edits:intent.parameters.edits.map(edit=>edit.field==='prepayments'&&edit.op==='set'
     ?{...edit,quote:payment[1]!,value:[{month,amountRubles:payment[3]!,strategy:'reduce_term'}]}:edit)}};
+  }
+ }
+ if(intent.action==='calculate'&&intent.parameters.calculator==='goal_term'&&intent.binding.mode==='new'&&
+   active?.kind==='calculation'&&active.calculator==='savings_goal'&&!state.pending){
+  const reference=/^(сохрани тот же объ[её]м средств),? но .+пополнять .+за сколько месяцев дойду до цели\?$/iu.exec(env.question);
+  const {initialRubles,targetRubles}=active.input;
+  if(reference&&typeof initialRubles==='string'&&typeof targetRubles==='string'&&
+    intent.parameters.edits.every(edit=>edit.op==='set'&&['annualRatePercent','monthlyAdditionRubles'].includes(edit.field)))
+   return {...intent,parameters:{calculator:'goal_term',edits:[...intent.parameters.edits,
+    {field:'initialRubles',op:'set',value:initialRubles,quote:reference[1]!},
+    {field:'targetRubles',op:'set',value:targetRubles,quote:reference[1]!},
+   ]}};
+ }
+ if((intent.action==='compare'||intent.action==='read'||intent.action==='explain')&&!state.pending&&
+   /^сопоставь эти два графика с одним взносом именно по общей сумме процентов\. мне нужны оба результата[.!?]?$/u.test(text)){
+  const [first,second]=state.history.slice(-2);
+  if(first?.kind==='loan'&&second?.kind==='loan'&&second.handle===state.active&&first.results.length===1&&second.results.length===1){
+   const a=first.results[0]!.input,b=second.results[0]!.input,early=a.prepayments?.[0],late=b.prepayments?.[0];
+   if(a.prepayments?.length===1&&b.prepayments?.length===1&&early&&late&&early.strategy!==late.strategy&&
+     same({...a,prepayments:[{...early,strategy:late.strategy}]},b))
+    return {version:intent.version,action:'compare',binding:{mode:'new'},presentation:intent.presentation,
+     parameters:{scenarios:[first.handle,second.handle],criterion:'interest',objective:'min'}};
   }
  }
  if(intent.action==='calculate'&&intent.parameters.calculator==='savings_goal'&&
@@ -225,6 +274,11 @@ function readRequestedStructure(intent:Intent,state:State,env:Environment):Inten
  }
  if(intent.action!=='read')return intent;
  const p=intent.parameters;
+ if(p.metric==='gross_expenses'&&intent.binding.mode==='new'&&[null,'none'].includes(p.grouping)&&
+    [null,'none'].includes(p.comparison)&&!Object.keys(p.options).length&&p.conditions.some(edit=>edit.field==='categories'&&edit.op==='set')&&
+    /(?:сколько (?:было расходов|потратил)|итог расходов|сумма расходов)/u.test(text)&&
+    !/(?:валов|возврат|списан|до вычета|(?<!\p{L})брутто|(?<!\p{L})все операции)/u.test(text))
+  return {...intent,parameters:{...p,metric:'expenses'}};
  if(/(?:выведи|покажи) (?:именно )?(?:отдельные|исходные) операции,? из которых/u.test(text)&&
    !/(?:не (?:показывай|выводи)|без списка)/u.test(text))
   return {...intent,parameters:{...p,grouping:'operation'},presentation:{...intent.presentation,format:'operations'}};

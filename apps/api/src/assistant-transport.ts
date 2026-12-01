@@ -10,7 +10,8 @@ export function createCloudAssistantModel(credentials: unknown, fetcher: typeof 
   const transport = createBenchmarkTransport('cloud-oss', credentials, fetcher, 'empty-tools', (_candidate, bound, prompt, input, schema) => {
     if (!expected || prompt !== expected.prompt || input !== expected.input || schema !== expected.schema) throw Error('ASSISTANT_TRANSPORT_CHANGED');
     return JSON.stringify({ model: bound.modelVersion, messages: [
-      { role: 'system', content: 'Protocol ' + (expected.protocol??experimentalProtocol??assistantVersion) + '\n' + prompt + '\n' + ('JSON Schema:\n'+JSON.stringify(compactAssistantSchema(schema))) },
+      { role: 'system', content: 'Protocol ' + (expected.protocol??experimentalProtocol??assistantVersion) + '\n' + prompt + '\nJSON Schema:\n'+JSON.stringify(
+        experimentalProtocol&&expected.phase==='understand'?compactUnderstandingWireSchema(schema):compactAssistantSchema(schema)) },
       { role: 'user', content: JSON.stringify(input) },
     ], temperature: 0, stream: false, n: 1, max_completion_tokens: bound.outputTokens, response_format: { type: 'json_object' } });
   }, 90000, purpose === 'assistant' ? 98304 : 65536);
@@ -30,9 +31,9 @@ export function createCloudAssistantModel(credentials: unknown, fetcher: typeof 
 
 /** Deduplicate identical schema nodes, including calculator continuations.
  * The server keeps the original closed schema; no constraint is removed. */
-export function compactAssistantSchema(schema: unknown): unknown {
+export function compactAssistantSchema(schema: unknown,minLength=96): unknown {
   const counts=new Map<string,number>(),nodes=new Map<string,any>();
-  const walk=(v:any)=>{if(!v||typeof v!=='object')return;if(Array.isArray(v)){v.forEach(walk);return;}if(typeof v.type==='string'||Array.isArray(v.anyOf)){const key=JSON.stringify(v);if(key.length>=96){counts.set(key,(counts.get(key)??0)+1);nodes.set(key,v);}}Object.values(v).forEach(walk);};
+  const walk=(v:any)=>{if(!v||typeof v!=='object')return;if(Array.isArray(v)){v.forEach(walk);return;}if(typeof v.type==='string'||Array.isArray(v.anyOf)||minLength<96&&Array.isArray(v.enum)){const key=JSON.stringify(v);if(key.length>=minLength){counts.set(key,(counts.get(key)??0)+1);nodes.set(key,v);}}Object.values(v).forEach(walk);};
   walk(schema);
   const names=new Map([...counts].filter(([,count])=>count>1).map(([key],i)=>[key,'d'+(i+1)]));
   const convert=(v:any,definition?:string):any=>{if(!v||typeof v!=='object')return v;if(Array.isArray(v))return v.map(x=>convert(x));const key=JSON.stringify(v),name=names.get(key);if(name&&key!==definition)return {$ref:'#/$defs/'+name};return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,convert(x)]));};
@@ -47,4 +48,17 @@ export function compactAssistantSchema(schema: unknown): unknown {
     for(const [name,node]of single){delete root.$defs[name];const ref='#/$defs/'+name;const inline=(v:any):any=>{if(!v||typeof v!=='object')return v;if(v.$ref===ref)return node;for(const [key,x]of Object.entries(v))v[key]=inline(x);return v;};inline(root);}
   }
   return root;
+}
+
+/** JSON Schema string enums imply their type. Keep every accepted value and
+ * the original journal fingerprint, which uses the server contract. */
+export function compactUnderstandingWireSchema(schema:unknown):unknown{
+ const strip=(value:unknown):unknown=>{
+  if(Array.isArray(value))return value.map(strip);
+  if(!value||typeof value!=='object')return value;
+  const object=value as Record<string,unknown>;
+  const stringEnum=object.type==='string'&&Array.isArray(object.enum)&&object.enum.every(entry=>typeof entry==='string');
+  return Object.fromEntries(Object.entries(object).filter(([key])=>!stringEnum||key!=='type').map(([key,entry])=>[key,strip(entry)]));
+ };
+ return compactAssistantSchema(strip(schema),48);
 }

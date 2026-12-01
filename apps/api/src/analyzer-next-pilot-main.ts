@@ -32,7 +32,7 @@ import {savingsPilotPlan} from './analyzer-next-savings-pilot.ts';
 import {loansPilotPlan} from './analyzer-next-loans-pilot.ts';
 import {deliveryCases,deliveryPilotPlan,runDeliveryTurn} from './analyzer-next-delivery-pilot.ts';
 import {catalogueCases,cataloguePilotPlan} from './analyzer-next-catalogue-pilot.ts';
-import {stressAmountWave,stressPaidCases,stressRepairCases} from './analyzer-next-stress-cases.ts';
+import {stressAmountWave,stressPaidCases,stressRemainingWave,stressRepairCases} from './analyzer-next-stress-cases.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {scope,catalog,rows} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
@@ -50,8 +50,9 @@ async function main(){
  const delivery=measuredCases!==null,reviewPilot=suite.name==='review'||suite.name==='acceptance'||ordinaryCases!==null||delivery;
  const stressRepair=cfg.stressRepair===true;
  if(stressRepair&&suite.name!=='stress')throw Error('PILOT_STRESS_REPAIR_REQUIRED');
- if(cfg.stressWave!=null&&(cfg.stressWave!=='amounts'||!stressRepair||replayOnly))throw Error('PILOT_STRESS_WAVE_INVALID');
+ if(cfg.stressWave!=null&&(!['amounts','remaining'].includes(cfg.stressWave)||!stressRepair||replayOnly))throw Error('PILOT_STRESS_WAVE_INVALID');
  const stressWave=cfg.stressWave==='amounts'?stressAmountWave:null;
+ const stressRemaining=cfg.stressWave==='remaining'?stressRemainingWave:null;
  const retest=cfg.retestConnected===true,complete=cfg.completeConnected===true,repair=cfg.repairConnected===true;
  const resumedModeCount=Number(retest)+Number(complete)+Number(repair);
  if(resumedModeCount&&(resumedModeCount!==1||replayOnly&&!repair||suite.name!=='connected'||cfg.refreshRejectedReview||cfg.retryFirstRejected||
@@ -79,9 +80,15 @@ async function main(){
   const depositRepairs=suite.name==='connected'?connectedDepositRepairs(manifest.ids):[];
   budgetIds.push(...depositRepairs.map(entry=>entry.id));
   const stressAttempts=new Map<number,string>();
-  if(suite.name==='stress')for(const [index,scenario] of stressPaidCases.entries())
-   if(stressRepairCases.has(scenario.id)||stressAmountWave.has(scenario.id))
-    stressAttempts.set(index,pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/1'));
+  if(suite.name==='stress')for(const [index,scenario] of stressPaidCases.entries()){
+   if(!stressRepairCases.has(scenario.id)&&!stressAmountWave.has(scenario.id)&&
+      !(stressRemaining?.has(scenario.id)&&scenario.id!=='model-dialog-D02-4'))continue;
+   const first=pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/1');
+   if(stressRemaining&&scenario.id==='model-single-bank'){
+    budgetIds.push(first);
+    stressAttempts.set(index,pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/2'));
+   }else stressAttempts.set(index,first);
+  }
   budgetIds.push(...stressAttempts.values());
   if(suite.name==='connected')budgetIds.push(connectedDepositAnswerId(manifest.ids));
   const localPlan=suite.name==='savings'?savingsPilotPlan(manifest.ids,cfg.resume===true,replayOnly):
@@ -103,9 +110,11 @@ async function main(){
   const before=await budget();
   if(stressRepair)await transaction(db=>prepareMonthlyDispatch(db,provider.policy));
   const selected=localPlan??(repair?connectedDepositRepairPlan(manifest.ids).map(entry=>replayOnly?{...entry,dispatch:'replay_only' as const}:entry):complete?connectedCompletionPlan(manifest.ids):suite.cases
-   .map((scenario,index)=>({scenario,index,requestId:retest?retestByIndex.get(index)?.id:(stressRepair?stressAttempts.get(index):undefined)??manifest.ids[index],dispatch:replayOnly||'requiresModel' in scenario&&scenario.requiresModel===false?'replay_only' as const:'allow' as const}))
+   .map((scenario,index)=>({scenario,index,requestId:retest?retestByIndex.get(index)?.id:(stressRepair?stressAttempts.get(index):undefined)??manifest.ids[index],dispatch:replayOnly||
+    stressRemaining&&!stressRemaining.has(scenario.id)||'requiresModel' in scenario&&scenario.requiresModel===false?'replay_only' as const:'allow' as const}))
    .filter(({scenario,index})=>(!retest||retestByIndex.has(index))&&(!stressWave||stressWave.has(scenario.id))));
   if(stressWave&&selected.length!==stressWave.size)throw Error('PILOT_STRESS_WAVE_INVALID');
+  if(stressRemaining&&selected.filter(entry=>stressRemaining.has(entry.scenario.id)).length!==17)throw Error('PILOT_STRESS_WAVE_INVALID');
   if((complete||repair||delivery)&&BigInt(before.month!.heldAtoms)>0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
   const authorize=async()=>{if(!provider.allowed(cfg.email))throw Error('PILOT_ACCOUNT_DENIED');};
   const runInputs=(c:typeof suite.cases[number],requestId:string)=>{
@@ -127,6 +136,9 @@ async function main(){
   console.log(`PILOT ${repair?'connected-deposit-repair':complete?'connected-completion':retest?'connected-retest':suite.name}: ${selected.length} synthetic turns; ${selected.every(entry=>entry.dispatch==='replay_only')?'replay only, dispatch disabled':'cumulative run ceiling '+limitRub+' RUB'}; run already spent or held ${rub(before.run)} RUB; MONTH_AVAILABLE ${rub(before.month!.remainingAtoms)} RUB`);
   const sessions=new Map(suite.cases.map(c=>[c.chain,new PrototypeSession(scope)])),failedChains=new Set<string>();let tested=0,passed=0,skipped=0,newReservations=0;
   const catalogueOutcomes=new Map<string,{ok:boolean;ms:number;newCostAtoms:bigint}|null>();
+  const remainingPasses=new Set<string>();
+  const newModelTimes:number[]=[],localAndReplayTimes:number[]=[];
+  let newInputTokens=0,newOutputTokens=0;
   const seeds=new Map<number,CallReceipt>();
   let repairPreflightDone=false;
   for(const {scenario:c,index,requestId,dispatch} of selected){
@@ -275,6 +287,7 @@ async function main(){
    });
    journalMs+=performance.now()-actionEndedAt;
    const ok=semantic&&suite.outcomeMatches(c,result);tested++;if(ok)passed++;else failedChains.add(c.chain);
+   if(ok&&stressRemaining?.has(c.id))remainingPasses.add(c.id);
    const call=receipt?.calls[0],usage=reviewPilot?{inputTokens:receipt!.calls.reduce((n,c)=>n+(c.usage?.inputTokens??0),0),outputTokens:receipt!.calls.reduce((n,c)=>n+(c.usage?.outputTokens??0),0)}:call?.usage;let shape=resolved==='local_clarification'?'local:clarification':resolved==='local_information'?'local:information':'invalid';try{const p=parseIntent((call?.value as any)?.intent);shape=p.action+':'+p.binding.mode+(p.action==='calculate'?':'+p.parameters.edits.map(e=>e.field).join(','):'');}catch{if(call&&ok&&(resolved==='loan'||resolved==='loan_comparison'))shape='raw:recovered';}
    const local=(ordinaryCases!==null||delivery)&&!call&&result.understandingCalls===0&&result.status!=='failed';
    if(local&&shape==='invalid')shape=resolved==='deposit_comparison'||resolved==='loan_comparison'?'local:comparison':'local:calculation';
@@ -283,11 +296,18 @@ async function main(){
      ' reserve_ms='+Math.round(reserveMs)+' settle_ms='+Math.round(settleMs)+' journal_ms='+Math.round(journalMs));
    if(measuredCases){
     const {block,approved}=measuredCases[index]!,ms=Math.round(performance.now()-started);
+    const newUsage=receipt!.calls.filter(call=>modelMs.has(call.phase)).map(call=>call.usage);
+    const turnInput=newUsage.reduce((n,value)=>n+(value?.inputTokens??0),0),turnOutput=newUsage.reduce((n,value)=>n+(value?.outputTokens??0),0);
     if(suite.name==='catalogue')catalogueOutcomes.set(c.id,{ok,ms,newCostAtoms:turnAtoms});
+    if(stressRemaining){
+     (modelMs.size?newModelTimes:localAndReplayTimes).push(ms);
+     newInputTokens+=turnInput;newOutputTokens+=turnOutput;
+    }
     console.log('DELIVERY_RESULT '+JSON.stringify({id:c.id,block,approved,status:suite.name==='stress'&&budgetBlocked?'BUDGET_BLOCKED':ok?'PASS':'FAIL',ms,
      calls:receipt!.calls.length,inputTokens:usage?.inputTokens??0,outputTokens:usage?.outputTokens??0,newCostAtoms:String(turnAtoms),
      ...(suite.name==='catalogue'||suite.name==='stress'?{understandMs:modelMs.get('understand')??null,reviewMs:modelMs.get('check_changes')??null}:{}),
-     ...(suite.name==='stress'?{modelRequired:measuredCases[index]!.requiresModel,newCalls:modelMs.size,replayed,reserveMs:Math.round(reserveMs),settleMs:Math.round(settleMs)}:{})}));
+     ...(suite.name==='stress'?{modelRequired:measuredCases[index]!.requiresModel,newCalls:modelMs.size,replayed,reserveMs:Math.round(reserveMs),settleMs:Math.round(settleMs),
+      newInputTokens:turnInput,newOutputTokens:turnOutput}: {})}));
    }
    if(suite.name==='stress'&&budgetBlocked){console.log('STOP: budget or unresolved reservation prevented dispatch; keep the same campaign journal.');break;}
    if((complete||repair||localPlan&&cfg.resume===true)&&!ok&&dispatch==='replay_only'){
@@ -306,6 +326,15 @@ async function main(){
    const completed=values.filter(v=>v!==undefined&&v!==null),times=completed.map(v=>v.ms).sort((a,b)=>a-b);
    const passed=completed.filter(v=>v.ok).length,p95=times[Math.ceil(times.length*.95)-1];
    console.log(`BLOCK ${block} ${passed}/${cases.length}; fail=${completed.length-passed}; skipped=${values.filter(v=>v===null).length}; not_run=${values.filter(v=>v===undefined).length}; p95=${p95===undefined?'n/a':p95+'ms'}; new_cost=${rub(completed.reduce((n,v)=>n+v.newCostAtoms,0n))} RUB`);
+  }
+  if(stressRemaining){
+   const latency=(values:number[])=>{
+    values.sort((a,b)=>a-b);
+    return {n:values.length,p50Ms:values[Math.ceil(values.length*.5)-1]??null,p95Ms:values[Math.ceil(values.length*.95)-1]??null};
+   };
+   console.log(`TARGET_RESULT ${remainingPasses.size}/${stressRemaining.size}; passed ${[...remainingPasses].join(',')}`);
+   console.log('TARGET_METRICS '+JSON.stringify({newCalls:newReservations,newInputTokens,newOutputTokens,
+    live:latency(newModelTimes),localOrReplay:latency(localAndReplayTimes)}));
   }
   const after=await budget();console.log(`RESULT ${passed}/${tested}; total ${selected.length}; skipped ${skipped}; not run ${selected.length-tested-(suite.name==='acceptance'||ordinaryCases||delivery?skipped:0)}; new reservations ${newReservations}; NEW_COST ${rub(after.run-before.run)} RUB; RUN_TOTAL ${rub(after.run)} RUB; MONTH_AVAILABLE ${rub(after.month!.remainingAtoms)} RUB; MONTH_HELD ${rub(after.month!.heldAtoms)} RUB; no financial data changed`);
   if(passed!==selected.length)process.exitCode=1;

@@ -7,11 +7,12 @@ import { createHash } from 'node:crypto';
 import { withAssistantJournal } from '../src/assistant-journal.ts';
 import { withAssistantBudget, assistantBudgetVersion, remainingAssistantTrialBudget, checkAssistantPermit } from '../src/assistant-budget.ts';
 import type { AssistantPermit } from '../src/assistant-budget.ts';
-import { createCloudAssistantModel, compactAssistantSchema } from '../src/assistant-transport.ts';
+import { createCloudAssistantModel, compactAssistantSchema, compactUnderstandingWireSchema } from '../src/assistant-transport.ts';
 import { runAssistant } from '../src/assistant-workflow.ts';
 import type { AssistantRequest, AssistantServices } from '../src/assistant-workflow.ts';
 import { emptyConversation } from '../../../packages/analyzer/src/assistant-conversation.ts';
 import { assistantVersion, assistantPlanSchema } from '../../../packages/analyzer/src/assistant-plan.ts';
+import { groupedCalculationSchema } from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 import { checkedTransportDiagnostic } from '../src/benchmark-transport.ts';
 import { checkedAssistantReceipt } from '../src/assistant-journal.ts';
 import { assistantWorkflowVersion } from '../src/assistant-workflow.ts';
@@ -191,17 +192,34 @@ test('explicit authorization extends cumulative ceilings without resetting old s
 });
 
 
-test('wire schema references preserve the closed validator exactly and leave the source untouched', () => {
-  const before = JSON.stringify(assistantPlanSchema), compact = compactAssistantSchema(assistantPlanSchema) as any;
+function expandWireSchema(compact: unknown) {
   const expand = (value: any): any => {
     if (!value || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map(expand);
     if (value.$ref) return expand(value.$ref.slice(2).split('/').reduce((node:any,key:string)=>node[key],compact));
     return Object.fromEntries(Object.entries(value).filter(([k])=>k!=='$defs').map(([k, v]) => [k, expand(v)]));
   };
-  assert.deepEqual(expand(compact), assistantPlanSchema);
+  return expand(compact);
+}
+
+test('wire schema references preserve the closed validator exactly and leave the source untouched', () => {
+  const before = JSON.stringify(assistantPlanSchema), compact = compactAssistantSchema(assistantPlanSchema);
+  assert.deepEqual(expandWireSchema(compact), assistantPlanSchema);
   assert.equal(JSON.stringify(assistantPlanSchema), before);
   assert.ok(Buffer.byteLength(JSON.stringify(compact)) < Buffer.byteLength(before) * 0.6);
+});
+
+test('the understanding schema is smaller and preserves every accepted value', () => {
+  const before = JSON.stringify(groupedCalculationSchema);
+  const compact = compactUnderstandingWireSchema(groupedCalculationSchema);
+  const normalize = (value: unknown) => JSON.parse(JSON.stringify(value, (_key, node) => {
+    if (node?.type !== 'string' || !Array.isArray(node.enum) || !node.enum.every((entry: unknown) => typeof entry === 'string')) return node;
+    const { type: _type, ...constraints } = node;
+    return constraints;
+  }));
+  assert.deepEqual(normalize(expandWireSchema(compact)), normalize(groupedCalculationSchema));
+  assert.equal(JSON.stringify(groupedCalculationSchema), before);
+  assert.ok(Buffer.byteLength(JSON.stringify(compact)) < Buffer.byteLength(JSON.stringify(compactAssistantSchema(groupedCalculationSchema))) * 0.9);
 });
 
 test('schema compaction keeps property maps containing a type field as maps, not schema references',()=>{
