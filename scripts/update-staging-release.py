@@ -367,6 +367,35 @@ def analyzer_all_dropin(value):
     return value.rstrip() + b'\n[Service]\nEnvironment=CASHNEURO_ANALYZER_NEXT_ALL=1\n'
 
 
+def verify_release_loader(release, expected_source_sha):
+    """Check the installed copy with the same TypeScript loader as Finance API."""
+    api = release / 'apps/api'
+    resolve = '''
+const {createRequire} = require('node:module');
+const api = createRequire(process.argv[1]);
+const tsx = createRequire(api.resolve('tsx/package.json'));
+const esbuild = createRequire(tsx.resolve('esbuild/package.json'));
+process.stdout.write(JSON.stringify([
+  api.resolve('tsx'),
+  esbuild.resolve('@esbuild/' + process.platform + '-' + process.arch + '/bin/esbuild')
+]));
+'''
+    try:
+        loader, binary = (Path(path).resolve(strict=True) for path in json.loads(
+            m.run(['/usr/bin/node', '-e', resolve, api / 'package.json'])))
+        if any(not path.is_relative_to(release) or not path.is_file() for path in (loader, binary)):
+            raise ValueError('Runtime dependency outside release')
+        # A pnpm store entry can be readable without its execute bits.
+        # Repair only the native binary in the copied, root-owned release.
+        binary.chmod(0o555)
+        identity = json.loads(m.run(['/usr/bin/node', '--import', loader.as_uri(),
+                                     api / 'src/assistant-staging-main.ts', '--prepare'], timeout=30))
+        if identity['sourceSha256'] != expected_source_sha:
+            raise ValueError('Runtime source identity changed')
+    except (OSError, ValueError, TypeError, KeyError, m.InstallationError) as error:
+        raise m.InstallationError('API_RUNTIME_PREFLIGHT_FAILED') from error
+
+
 def install(source, sha, enable_classification=False, evidence=None, tested_sha=None, keep_ai_paused=False, resume_ai=False, monthly_budget=None, preserve_active_ai=False, full_staging=False, restore_default_tariffs=False, analyzer_next_all=False):
     if analyzer_next_all and not preserve_active_ai:
         raise m.InstallationError("ANALYZER_NEXT_REQUIRES_ACTIVE_AI")
@@ -523,6 +552,8 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
                 continue
             os.chown(path, 0, 0)
             os.chmod(path, stat.S_IMODE(path.stat().st_mode) & ~0o022 | (0o555 if path.is_dir() else 0o444))
+    verify_release_loader(release, identity['sourceSha256'])
+    print('Проверен запуск TypeScript в новом релизе.', flush=True)
     new_root = release / 'apps/web/dist'
     candidate = backup / 'Caddyfile.candidate'
     next_caddy = original.replace(old_root.encode(), str(new_root).encode())

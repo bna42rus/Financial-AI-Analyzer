@@ -23,6 +23,37 @@ gate = m.load_staging_gate()
 
 
 class UpdateTests(unittest.TestCase):
+    def test_release_loader_repairs_the_copied_binary_and_runs_before_switch(self):
+        source_sha = 'd' * 64
+        with tempfile.TemporaryDirectory() as directory:
+            release = Path(directory) / 'release'
+            release.mkdir()
+            loader = release / 'loader.mjs'
+            loader.touch()
+            original = Path(directory) / 'store-esbuild'
+            original.touch(mode=0o644)
+            binary = release / 'esbuild'
+            shutil.copy2(original, binary)
+
+            def run(args, **kwargs):
+                if args[1] == '-e':
+                    return json.dumps([str(loader), str(binary)]).encode()
+                self.assertEqual(args[1:3], ['--import', loader.as_uri()])
+                self.assertEqual(stat.S_IMODE(binary.stat().st_mode), 0o555)
+                return json.dumps({'sourceSha256': source_sha}).encode()
+
+            with patch.object(m.m, 'run', side_effect=run):
+                m.verify_release_loader(release, source_sha)
+                self.assertEqual(stat.S_IMODE(original.stat().st_mode), 0o644)
+                with self.assertRaisesRegex(m.m.InstallationError, 'API_RUNTIME_PREFLIGHT_FAILED'):
+                    m.verify_release_loader(release, 'e' * 64)
+            with patch.object(m.m, 'run', return_value=json.dumps([str(loader), str(original)]).encode()):
+                with self.assertRaisesRegex(m.m.InstallationError, 'API_RUNTIME_PREFLIGHT_FAILED'):
+                    m.verify_release_loader(release, source_sha)
+            self.assertEqual(stat.S_IMODE(original.stat().st_mode), 0o644)
+        install = inspect.getsource(m.install)
+        self.assertLess(install.index('verify_release_loader('), install.index('m.atomic_replace(m.DROPIN'))
+
     def test_update_waits_for_a_contended_install_lock_without_replacing_it(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'install.lock'
@@ -235,6 +266,8 @@ class UpdateTests(unittest.TestCase):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
                 root=Path(directory);base=root/'staging';current=base/'backend-releases'/('a'*40);source=root/'build';release=base/'backend-releases'/('b'*40)
                 current.mkdir(parents=True);(source/'apps/web/dist').mkdir(parents=True);(source/'apps/api').mkdir(parents=True);(root/'backups').mkdir()
+                (source/'loader.mjs').touch()
+                (source/'esbuild').touch(mode=0o644)
                 migrations=source/'packages/database/migrations';migrations.mkdir(parents=True)
                 allowance=(Path(__file__).resolve().parent.parent/'packages/database/migrations/0041_legacy_analyzer_allowance.sql').read_text()
                 (migrations/'0041_legacy_analyzer_allowance.sql').write_text(allowance)
@@ -261,6 +294,12 @@ class UpdateTests(unittest.TestCase):
                 def run(args,**kw):
                     args=list(map(str,args));calls.append(args)
                     if args[0]=='/usr/bin/node':
+                        if args[1]=='-e':
+                            self.assertEqual(args[-1],str(release/'apps/api/package.json'))
+                            return json.dumps([str(release/'loader.mjs'),str(release/'esbuild')]).encode()
+                        if args[1]=='--import':
+                            self.assertEqual(dropin.read_bytes(),old_dropin)
+                            self.assertEqual(stat.S_IMODE((release/'esbuild').stat().st_mode),0o555)
                         if '--input-type=module' in args:return b'' # Local configuration validator; no provider POST.
                         self.assertEqual(args[-1],'--prepare','No live model command is allowed')
                         return json.dumps({'sourceSha256':'a'*64 if args[-2].startswith(str(current)) else 'b'*64}).encode()
