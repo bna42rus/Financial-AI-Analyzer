@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
-import {stressLocalCases,stressPaidCases} from '../src/analyzer-next-stress-cases.ts';
+import {stressAmountWave,stressLocalCases,stressPaidCases} from '../src/analyzer-next-stress-cases.ts';
 import {runDeliveryTurn} from '../src/analyzer-next-delivery-pilot.ts';
 import {nextReviewVersion} from '../src/analyzer-next-review.ts';
 import {PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -30,6 +30,9 @@ test('stress campaign is deterministic, covers all domains and starts with negat
  for(let i=1;i<=24;i++)assert.ok(all.some(c=>c.block==='A'+String(i).padStart(2,'0')));
  for(let i=1;i<=12;i++)assert.ok(stressPaidCases.filter(c=>c.chain==='D'+String(i).padStart(2,'0')).length>=2);
  assert.deepEqual(stressPaidCases.slice(0,3).map(c=>c.id).sort(),['irrelevant-1','model-mixed-weather','unclear-1']);
+ const amounts=stressPaidCases.filter(c=>stressAmountWave.has(c.id));
+ assert.equal(amounts.length,2);
+ assert.ok(amounts.every(c=>c.requiresModel&&c.chain===c.id));
 });
 test('new independent and first dependent model cases really reach the model route',async()=>{
  const sessions=new Map<string,PrototypeSession>(),requiresLive=new Set<string>(),sentinel=Symbol('MODEL_ROUTE');
@@ -77,6 +80,17 @@ test('retained stress replies preserve source conditions and checked outcomes th
  const expenses=read('expenses','октябрь 2025');
  const refund=read('refunds','октябрь 2025');
  const cases=[
+  {id:'model-amount-investment-0',intent:{...expenses,action:'calculate',parameters:{calculator:'percentage',edits:[
+   {field:'baseRubles',op:'set',value:'2400',quote:'Начал с 2400 рублей'},
+   {field:'percent',op:'set',value:'-10',quote:'на минус 10%'},
+   {field:'feesRubles',op:'set',value:'10',quote:'комиссия 10 рублей'},
+  ]}}},
+  {id:'model-amount-loan-4',intent:{...expenses,action:'calculate',parameters:{calculator:'loan',edits:[
+   {field:'principalRubles',op:'set',value:'24000',quote:'сумма займа 24000 рублей'},
+   {field:'annualRatePercent',op:'set',value:'0',quote:'ставка 0% годовых'},
+   {field:'months',op:'set',value:3,quote:'ровно 3 месяцев'},
+   {field:'payment',op:'set',value:'annuity',quote:'по договору платёж аннуитетный'},
+  ]}}},
   {id:'model-gross-and-refunds',intent:{...expenses,action:'report',parameters:{steps:[expenses,refund].map((intent,index)=>({key:'s'+index,intent,after:[],bindings:[]}))}}},
   {id:'model-change-across-months',intent:read('expenses','Октябрь 2025',{comparison:'previous_month',options:{statistic:'sum'}})},
   {id:'model-dialog-D09-2',intent:read('expenses','сентябрь 2025')},

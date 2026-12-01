@@ -112,6 +112,20 @@ export function recoverLoanGraphFrame(raw:unknown,question:string,state:State):u
 export function normalizeModelCalculationFrame(raw:unknown,question:string):unknown{
  if(!keys(raw,['version','action','binding','parameters','presentation'])||raw.action!=='calculate'||
    !keys(raw.parameters,['calculator','edits'])||!Array.isArray(raw.parameters.edits)||raw.parameters.edits.length>32)return raw;
+ const {calculator,edits:sourceEdits}=raw.parameters;
+ if(calculator==='percentage'&&keys(raw.binding,['mode'])&&raw.binding.mode==='new'&&sourceEdits.length===3&&
+   sourceEdits.every(edit=>keys(edit,['field','op','value','quote'])&&edit.op==='set'&&typeof edit.value==='string'&&typeof edit.quote==='string')&&
+   ['baseRubles','percent','feesRubles'].every(field=>sourceEdits.some(edit=>edit.field===field))){
+  const investment=/^начал(?:а)? с (\d{1,12}) рублей\. в этом примере стоимость меняется (на (плюс|минус) (\d{1,3}(?:[.,]\d{1,2})?)\s*%), а в конце списывается (комиссия (\d{1,12}) рублей)\. сколько оста[её]тся после комиссии\?$/iu.exec(question.trim());
+  if(investment){
+   const [,base,change,sign,percent,fees,amount]=investment;
+   return {...raw,parameters:{calculator:'investment_change',edits:[
+    {field:'initialRubles',op:'set',value:base,quote:base+' рублей'},
+    {field:'changePercent',op:'set',value:(foldSource(sign!)==='минус'?'-':'')+percent!.replace(',','.'),quote:change},
+    {field:'feesRubles',op:'set',value:amount,quote:fees},
+   ]}};
+  }
+ }
  let changed=false;
  const edits=raw.parameters.edits.map((edit:unknown)=>{
   if(!keys(edit,['field','op','value','quote'])||edit.op!=='set'||typeof edit.quote!=='string')return edit;

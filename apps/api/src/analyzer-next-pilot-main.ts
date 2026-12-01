@@ -32,7 +32,7 @@ import {savingsPilotPlan} from './analyzer-next-savings-pilot.ts';
 import {loansPilotPlan} from './analyzer-next-loans-pilot.ts';
 import {deliveryCases,deliveryPilotPlan,runDeliveryTurn} from './analyzer-next-delivery-pilot.ts';
 import {catalogueCases,cataloguePilotPlan} from './analyzer-next-catalogue-pilot.ts';
-import {stressPaidCases,stressRepairCases} from './analyzer-next-stress-cases.ts';
+import {stressAmountWave,stressPaidCases,stressRepairCases} from './analyzer-next-stress-cases.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {scope,catalog,rows} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
@@ -50,6 +50,8 @@ async function main(){
  const delivery=measuredCases!==null,reviewPilot=suite.name==='review'||suite.name==='acceptance'||ordinaryCases!==null||delivery;
  const stressRepair=cfg.stressRepair===true;
  if(stressRepair&&suite.name!=='stress')throw Error('PILOT_STRESS_REPAIR_REQUIRED');
+ if(cfg.stressWave!=null&&(cfg.stressWave!=='amounts'||!stressRepair||replayOnly))throw Error('PILOT_STRESS_WAVE_INVALID');
+ const stressWave=cfg.stressWave==='amounts'?stressAmountWave:null;
  const retest=cfg.retestConnected===true,complete=cfg.completeConnected===true,repair=cfg.repairConnected===true;
  const resumedModeCount=Number(retest)+Number(complete)+Number(repair);
  if(resumedModeCount&&(resumedModeCount!==1||replayOnly&&!repair||suite.name!=='connected'||cfg.refreshRejectedReview||cfg.retryFirstRejected||
@@ -78,7 +80,8 @@ async function main(){
   budgetIds.push(...depositRepairs.map(entry=>entry.id));
   const stressAttempts=new Map<number,string>();
   if(suite.name==='stress')for(const [index,scenario] of stressPaidCases.entries())
-   if(stressRepairCases.has(scenario.id))stressAttempts.set(index,pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/1'));
+   if(stressRepairCases.has(scenario.id)||stressAmountWave.has(scenario.id))
+    stressAttempts.set(index,pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/1'));
   budgetIds.push(...stressAttempts.values());
   if(suite.name==='connected')budgetIds.push(connectedDepositAnswerId(manifest.ids));
   const localPlan=suite.name==='savings'?savingsPilotPlan(manifest.ids,cfg.resume===true,replayOnly):
@@ -101,7 +104,8 @@ async function main(){
   if(stressRepair)await transaction(db=>prepareMonthlyDispatch(db,provider.policy));
   const selected=localPlan??(repair?connectedDepositRepairPlan(manifest.ids).map(entry=>replayOnly?{...entry,dispatch:'replay_only' as const}:entry):complete?connectedCompletionPlan(manifest.ids):suite.cases
    .map((scenario,index)=>({scenario,index,requestId:retest?retestByIndex.get(index)?.id:(stressRepair?stressAttempts.get(index):undefined)??manifest.ids[index],dispatch:replayOnly||'requiresModel' in scenario&&scenario.requiresModel===false?'replay_only' as const:'allow' as const}))
-   .filter(({index})=>!retest||retestByIndex.has(index)));
+   .filter(({scenario,index})=>(!retest||retestByIndex.has(index))&&(!stressWave||stressWave.has(scenario.id))));
+  if(stressWave&&selected.length!==stressWave.size)throw Error('PILOT_STRESS_WAVE_INVALID');
   if((complete||repair||delivery)&&BigInt(before.month!.heldAtoms)>0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
   const authorize=async()=>{if(!provider.allowed(cfg.email))throw Error('PILOT_ACCOUNT_DENIED');};
   const runInputs=(c:typeof suite.cases[number],requestId:string)=>{
@@ -171,6 +175,7 @@ async function main(){
     }
     if(stressAttempts.has(index)){
      const first=receipt?.calls[0],input:ProviderInput={version:workflowPrototypeVersion,question:environment.question,date:environment.date,context:taskProjection(session.snapshot())};
+     if(stressWave&&receipt?.calls.length!==1)throw Error('PILOT_STRESS_WAVE_ORIGINAL_REVIEW_EXISTS');
      if(first?.state!=='received'||!first.usage||first.fingerprint!==nextCallFingerprint(nextUnderstandingCall(input,first))){
       tested++;failedChains.add(c.chain);
       console.log('FAIL '+c.id+': PILOT_STRESS_REPAIR_CONTEXT_CHANGED');

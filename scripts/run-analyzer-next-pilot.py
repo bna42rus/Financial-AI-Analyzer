@@ -42,6 +42,7 @@ def main():
     parser.add_argument('--retry-first-rejected', action='store_true', help='One explicit review retry; preserve prior receipt and cumulative cost')
     parser.add_argument('--refresh-changed-review', '--refresh-rejected-review', dest='refresh_rejected_review', action='store_true', help='Re-review changed server interpretation once, retaining the original verdict, received understanding and cumulative budget')
     parser.add_argument('--stress-repair', action='store_true', help='Reuse the original stress journal and refresh the known V2 review failures once')
+    parser.add_argument('--stress-wave', choices=['amounts'], help='Review only the selected stress repair wave')
     connected_mode = parser.add_mutually_exclusive_group()
     connected_mode.add_argument('--retest-connected', action='store_true', help='Recheck four received failures once, with a 7 RUB cumulative ceiling including original spend')
     connected_mode.add_argument('--complete-connected', action='store_true', help='Replay confirmed replies and finish missing connected calls with an 8 RUB cumulative ceiling')
@@ -52,6 +53,8 @@ def main():
     args = parser.parse_args()
     if args.stress_repair and (args.suite != 'stress' or not args.live):
         parser.error('--stress-repair requires --suite stress --live')
+    if args.stress_wave and not args.stress_repair:
+        parser.error('--stress-wave requires --stress-repair')
     if args.retry_first_rejected and (args.suite != 'review' or not args.resume):
         parser.error('--retry-first-rejected requires --suite review and --resume')
     if args.refresh_rejected_review and (args.suite not in ('review', 'acceptance', 'connected') or not args.resume):
@@ -163,7 +166,7 @@ def main():
             from hashlib import sha256
             journal_target = BASE / sha256(b'cashneuro-catalogue-a05-a13/1').hexdigest()[:40]
             directory(journal_target)
-            if args.replay_only or args.stress_repair:
+            if args.replay_only:
                 private(journal_target / 'run.json')
         if args.suite == 'delivery':
             from hashlib import sha256
@@ -174,7 +177,7 @@ def main():
             from hashlib import sha256
             journal_target = BASE / sha256(b'cashneuro-analyzer-stress/2').hexdigest()[:40]
             directory(journal_target)
-            if args.replay_only:
+            if args.replay_only or args.stress_repair:
                 private(journal_target / 'run.json')
         if args.resume:
             if args.suite != 'delivery':
@@ -184,7 +187,7 @@ def main():
             directory(journal_target)
             private(journal_target / 'run.json')
             print('Reusing the existing pilot receipts; '+('model dispatch disabled.' if args.replay_only else 'only missing replies may dispatch.'), flush=True)
-        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'resume': bool(args.resume), 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected, 'repairConnected': args.repair_connected, 'stressRepair': args.stress_repair}
+        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'resume': bool(args.resume), 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected, 'repairConnected': args.repair_connected, 'stressRepair': args.stress_repair, 'stressWave': args.stress_wave}
         result = subprocess.run(['/usr/bin/node', '--import', 'tsx', 'src/analyzer-next-pilot-main.ts', '--replay-only' if args.replay_only else '--live'], cwd=source / 'apps/api', input=json.dumps(payload), text=True, env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'production'})
         return result.returncode
 

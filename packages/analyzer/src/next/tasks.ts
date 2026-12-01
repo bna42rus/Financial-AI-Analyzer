@@ -189,7 +189,10 @@ function prepareLoan(state:State,env:Environment,intent:Extract<Intent,{action:'
  const draft=input as Record<string,unknown>;
  for(const edit of params.edits){
   unresolved=unresolved.filter(field=>field!==edit.field);
-  if(edit.op==='clear')delete draft[edit.field];else {questionQuote(edit.quote,env.question);draft[edit.field]=clone(edit.value);}
+  if(edit.op==='clear')delete draft[edit.field];else {
+   if(!env.question.includes(edit.quote)&&!sourceOccurrences(edit.quote,env.question).length)fail('TASK_EVIDENCE_MISSING');
+   draft[edit.field]=clone(edit.value);
+  }
  }
  delete draft.kind;
  const parent=previous?.handle??null,missing=[...new Set([...['principalRubles','annualRatePercent','months'].filter(key=>draft[key]===undefined),...unresolved])];

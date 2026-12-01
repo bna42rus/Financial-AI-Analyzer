@@ -262,6 +262,7 @@ export const stressRepairCases=new Set([
  'model-dialog-D01-3','model-dialog-D02-2','model-dialog-D03-3','model-dialog-D06-3','model-dialog-D08-2','model-dialog-D10-2','model-dialog-D11-2',
  'irrelevant-9',
 ]);
+export const stressAmountWave=new Set(['model-amount-investment-0','model-amount-loan-4']);
 
 export function stressLocalCases():DeliveryCase[]{
  const cases:DeliveryCase[]=[];
