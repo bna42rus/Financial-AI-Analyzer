@@ -260,6 +260,7 @@ export const stressSignature=createHash('sha256').update(JSON.stringify({version
 export const stressRepairCases=new Set([
  'model-single-bank','model-proof-only','model-quarter-cut','model-identify-subscriptions','model-different-tax-brackets',
  'model-dialog-D01-3','model-dialog-D02-2','model-dialog-D03-3','model-dialog-D06-3','model-dialog-D08-2','model-dialog-D10-2','model-dialog-D11-2',
+ 'irrelevant-9',
 ]);
 
 export function stressLocalCases():DeliveryCase[]{

@@ -156,9 +156,18 @@ async function main(){
     try{receipt=checkedAssistantReceipt(await readAssistantPrivateFile(join(journalDirectory,original.requestId+'.json')),assistantRequestFingerprint(original));}
     catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT'||stressAttempts.has(index))throw error;}
     if(receipt?.calls.some(call=>call.state==='unknown'||call.state==='sent')){
-     skipped++;failedChains.add(c.chain);
-     console.log('DELIVERY_RESULT '+JSON.stringify({id:c.id,block:stressPaidCases[index]!.block,status:'SKIPPED',reason:'ORIGINAL_DELIVERY_UNKNOWN',modelRequired:true}));
-     continue;
+     // Keep the original receipt immutable. Only an accounted review can get
+     // a new attempt ID, with its already received understanding reused.
+     if(c.id!=='irrelevant-9'||receipt.calls.length!==2||receipt.calls[0]?.state!=='received'||
+        receipt.calls[1]?.state!=='unknown'||receipt.calls[1].phase!=='check_changes')
+      throw Error('AI_COST_RECONCILIATION_REQUIRED');
+     const accounted=await transaction(async db=>(await db.query(
+      `SELECT 1 FROM commerce.ai_cost_reservation c JOIN commerce.analyzer_request r USING(user_id,request_id,step)
+       WHERE c.user_id=$1 AND c.request_id=$2 AND c.step='assistant_1' AND c.project_id=$3 AND (
+        (c.state='settled' AND c.settled_atoms IS NOT NULL AND r.state IN ('completed','failed') AND r.usage_state='reported') OR
+        (c.state='released' AND c.settled_atoms=0 AND c.reported_input_tokens IS NULL AND c.reported_output_tokens IS NULL AND r.state='failed'))`,
+      [cfg.userId,original.requestId,provider.policy.projectId])).rowCount===1);
+     if(!accounted)throw Error('AI_COST_RECONCILIATION_REQUIRED');
     }
     if(stressAttempts.has(index)){
      const first=receipt?.calls[0],input:ProviderInput={version:workflowPrototypeVersion,question:environment.question,date:environment.date,context:taskProjection(session.snapshot())};
