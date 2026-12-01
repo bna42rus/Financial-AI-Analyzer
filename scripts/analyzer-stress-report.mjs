@@ -1,5 +1,5 @@
 import {readFile,writeFile} from 'node:fs/promises';
-import {stressLocalCases,stressPaidCases,stressSignature} from '../apps/api/src/analyzer-next-stress-cases.ts';
+import {stressLocalCases,stressPaidCases,stressSignature,stressVersion} from '../apps/api/src/analyzer-next-stress-cases.ts';
 import {runDeliveryTurn} from '../apps/api/src/analyzer-next-delivery-pilot.ts';
 import {PrototypeSession} from '../packages/analyzer/src/next/workflow.ts';
 import {scope,catalog,id} from '../packages/analyzer/test/fixtures/next-finances.ts';
@@ -13,7 +13,7 @@ if(new Set(all.map(c=>c.id)).size!==all.length||all.some(c=>!c.question||!Object
 
 const [mode,path,paidPath]=process.argv.slice(2);
 const write=(file,data)=>writeFile(file,JSON.stringify(data,null,2)+'\n',{mode:0o600});
-const stats={version:'cashneuro-analyzer-stress/1',signature:stressSignature,local:all.filter(c=>!c.requiresModel).length,
+const stats={version:stressVersion,signature:stressSignature,local:all.filter(c=>!c.requiresModel).length,
  model:paid.filter(c=>c.requiresModel).length,dialogues:new Set(paid.map(c=>c.chain).filter(c=>/^D\d\d$/.test(c))).size,
  catalogBlocks:coverage.groups.length,linkedIds:new Set(all.flatMap(c=>c.approved?[c.approved]:[])).size};
 

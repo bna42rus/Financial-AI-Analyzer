@@ -169,7 +169,7 @@ def main():
                 directory(journal_target)
         if args.suite == 'stress':
             from hashlib import sha256
-            journal_target = BASE / sha256(b'cashneuro-analyzer-stress/1').hexdigest()[:40]
+            journal_target = BASE / sha256(b'cashneuro-analyzer-stress/2').hexdigest()[:40]
             directory(journal_target)
             if args.replay_only:
                 private(journal_target / 'run.json')

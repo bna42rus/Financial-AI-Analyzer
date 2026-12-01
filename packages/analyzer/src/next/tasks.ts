@@ -17,7 +17,7 @@ import {dateFact,uuid} from '../../../finance-core/src/model.ts';
 import type {WidgetResult} from '../../../finance-core/src/overview.ts';
 import type {Catalog} from '../yandex-contract.ts';
 import {periodLiteral,questionQuote} from '../task-literals.ts';
-import {matchedMonthPeriods,periodExpression,requestsMatchedMonths} from './period.ts';
+import {matchedMonthPeriods,periodExpression,periodFacts,requestsMatchedMonths} from './period.ts';
 import {sourceNameIndex,sourceOccurrences} from './source-literals.ts';
 import {normalizeReadBinding} from './read-binding.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
@@ -298,9 +298,16 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
   if(intent.binding.mode==='answer')fail('TASK_CONTEXT_INCOMPATIBLE');
   const prior=selected(state,intent.binding);
   if(prior&&prior.kind!=='budgets')fail('TASK_CONTEXT_INCOMPATIBLE');
-  const request=intent.parameters;
+  const request={...intent.parameters};
   for(const name of request.names??[])questionQuote(name,env.question);
-  if(request.date){questionQuote(request.date,env.question);dateFact({precision:'day',date:request.date});}
+  if(request.date){
+   dateFact({precision:'day',date:request.date});
+   if(!env.question.includes(request.date))periodExpression(request.date,env.question,env.date);
+  }else if(/(?:на (?:дату|середину|конец)|по состоянию на) \d{1,2}\s/iu.test(env.question)){
+   const dates=[...new Set(periodFacts(env.question,env.date).filter(({period})=>period.from===period.through).map(({period})=>period.from))];
+   if(dates.length!==1||!dates[0])fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
+   request.date=dates[0];
+  }
   return start(state,env,{kind:'budgets',request:{...(prior?.request??{}),...request}},intent.presentation,prior?.handle??null);
  }
  if(intent.action==='source'){

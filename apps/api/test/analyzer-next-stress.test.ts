@@ -6,6 +6,7 @@ import {runDeliveryTurn} from '../src/analyzer-next-delivery-pilot.ts';
 import {nextReviewVersion} from '../src/analyzer-next-review.ts';
 import {PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
+import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {scope,catalog,id} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import type {AssistantJournal,AssistantModel} from '../src/assistant-workflow.ts';
 
@@ -65,4 +66,62 @@ test('off-topic case needs received understanding and review, and rejects manual
  assert.deepEqual(steps,[0,1]);
  assert.equal((await run('replay_only')).matches,true);
  assert.equal(steps.length,2);
+});
+
+test('retained stress replies keep requested dates, grouping, metric and comparison in the actual result',async()=>{
+ const output={format:'auto',detail:'normal'};
+ const read=(metric:string,expression:string,extra:Record<string,unknown>={})=>({
+  version:intentVersion,action:'read',binding:{mode:'new'},presentation:output,
+  parameters:{metric,grouping:'none',comparison:'none',conditions:expression?[{field:'period',op:'set',expression}]:[],options:{},...extra},
+ });
+ const expenses=read('expenses','октябрь 2025');
+ const refund=read('refunds','октябрь 2025');
+ const cases=[
+  {id:'model-gross-and-refunds',intent:{...expenses,action:'report',parameters:{steps:[expenses,refund].map((intent,index)=>({key:'s'+index,intent,after:[],bindings:[]}))}}},
+  {id:'model-change-across-months',intent:read('expenses','Октябрь 2025',{comparison:'previous_month',options:{statistic:'sum'}})},
+  {id:'model-dialog-D09-2',intent:read('expenses','сентябрь 2025')},
+  {id:'model-three-days',intent:read('expenses','9, 10 и 11 октября 2025 года')},
+  {id:'model-only-transport',intent:read('expenses','',{conditions:[{field:'period',op:'set',expression:'октябрь 2025'},{field:'categories',op:'set',expression:'Такси'}]})},
+  {id:'model-single-bank',intent:read('expenses','',{conditions:[{field:'period',op:'set',expression:'октябрьских списаний 2025 года'},{field:'bank',op:'set',expression:'Т-Банк'}]})},
+  {id:'model-proof-only',intent:read('expenses','',{conditions:[{field:'period',op:'set',expression:'октябрь 2025'},{field:'categories',op:'set',expression:'«Продукты»'}]})},
+  {id:'model-budget-view',intent:{...expenses,action:'budgets',parameters:{view:'forecast',names:['Учебный план']}}},
+  {id:'model-dialog-interruption-15-3',intent:read('expenses','',{grouping:'merchant'})},
+  {id:'model-dialog-interruption-9-3',intent:{...read('expenses','',{grouping:'category'}),binding:{mode:'continue',conditions:'merge_ui'}}},
+  {id:'model-dialog-D01-2',intent:{...expenses,action:'explain',parameters:{subject:{kind:'concept',question:'Что освобождает уменьшение только «Такси» на четверть за тот же октябрь 2025?'}}}},
+  {id:'model-dialog-D03-2',intent:{...expenses,action:'calculate',parameters:{calculator:'loan',edits:[
+   {field:'annualRatePercent',op:'set',value:'0',quote:'0%'},{field:'payment',op:'set',value:'annuity',quote:'аннуитет'},
+  ]}}},
+  {id:'model-party-draft',intent:{...expenses,action:'propose',parameters:{kind:'counterparty',name:'Хозяин квартиры',patch:{}}}},
+  {id:'model-extra-payment',intent:{...expenses,action:'calculate',parameters:{calculator:'loan',edits:[
+   {field:'principalRubles',op:'set',value:'24000',quote:'24000 рублей'},
+   {field:'annualRatePercent',op:'set',value:'0',quote:'нулевую ставку'},{field:'months',op:'set',value:12,quote:'12 месяцев'},
+   {field:'payment',op:'set',value:'annuity',quote:'платеж аннуитетный'},
+   {field:'prepayments',op:'set',value:[{month:4,amountRubles:'6000',strategy:'reduce_term'}],quote:'досрочно 6000 рублей и сокращу срок'},
+  ]}}},
+  {id:'model-cash-calendar',intent:{...expenses,action:'calculate',parameters:{calculator:'cash_schedule',edits:[
+   {field:'initialRubles',op:'set',value:'1200',quote:'В начале дня 2025-10-01 у меня 1200 рублей'},
+   {field:'asOf',op:'set',value:'2025-10-01',quote:'2025-10-01'},
+   {field:'through',op:'set',value:'2025-10-09',quote:'до 2025-10-09'},
+   {field:'events',op:'set',value:[{date:'2025-10-03',kind:'expense',amountRubles:'1400'},{date:'2025-10-06',kind:'income',amountRubles:'800'}],
+    quote:'расход 2025-10-03 на 1400 рублей и доход 2025-10-06 на 800 рублей'},
+  ]}}},
+  {id:'model-dialog-D10-2',intent:{...expenses,action:'calculate',binding:{mode:'continue',conditions:'pin'},parameters:{calculator:'savings_goal',
+   edits:[{field:'months',op:'set',value:'6',quote:'6 месяцев'}]}}},
+ ] as const;
+ for(const observed of cases){
+  const session=new PrototypeSession(scope),c=stressPaidCases.find(c=>c.id===observed.id)!;
+  const chain=stressPaidCases.filter(step=>step.chain===c.chain);
+  for(const [index,step] of chain.entries()){
+   const {journal}=ledger(),usage={inputTokens:110,outputTokens:20,modelVersion:'synthetic-review/1'};
+   const model:AssistantModel={bound:{inputTokens:400,outputTokens:200,modelVersion:usage.modelVersion},async complete(input,before){
+    await before();
+    return {value:input.phase==='understand'
+     ?step.id===observed.id?{relevance:'financial',intent:observed.intent}:{relevance:'unrelated',intent:null}
+     :{version:nextReviewVersion,decision:'accept',conditions:[{quote:step.question,covered:true}]},usage};
+   }};
+   const result=await runDeliveryTurn(step,session,environment(index,step.question),()=>model,journal,async()=>{},'allow');
+   assert.equal(result.matches,true,step.id+' '+JSON.stringify(result.result));
+   if(step.id===c.id)break;
+  }
+ }
 });

@@ -5,6 +5,8 @@ umask 077
 repo=$(realpath "${1:?checkout required}")
 sha=${2:?commit required}
 mode=${3:---live}
+background=false
+if [[ "$mode" == --background ]]; then background=true; mode=--live; fi
 [[ $# -le 3 && "$sha" =~ ^[0-9a-f]{40}$ && ( "$mode" = --live || "$mode" = --replay-only ) ]]
 [[ "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha" ]]
 work=$(mktemp -d "$HOME/cashneuro-stress-XXXXXXXX")
@@ -25,6 +27,15 @@ else
   if [[ "$status" != 3 || "$mode" != --live ]]; then exit "$status"; fi
   bash "$source/scripts/prepare-staging-release.sh" "$repo" "$sha" --preserve-active-ai --analyzer-next-all 2>&1 |
     tee "$work/deployment.log"
+fi
+
+if "$background"; then
+  unit="cashneuro-analyzer-stress-${sha:0:12}"
+  release="/srv/cashneuro/staging/backend-releases/$sha"
+  sudo systemd-run --unit="$unit" --collect /usr/bin/python3 -B "$release/scripts/run-analyzer-next-pilot.py" \
+    --source "$repo" --sha "$sha" --suite stress --live
+  printf 'JOURNAL_UNIT %s.service\n' "$unit"
+  exit
 fi
 
 set +e

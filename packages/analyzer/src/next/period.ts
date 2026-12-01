@@ -9,6 +9,8 @@ import {analyzerLexicon,resolveLexeme} from './lexicon.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 type Period=Pick<OperationsFilter,'from'|'through'>;
 const same=(a:Period,b:Period)=>a.from===b.from&&a.through===b.through;
+const monthAdjectives=['январский','февральский','мартовский','апрельский','майский','июньский',
+ 'июльский','августовский','сентябрьский','октябрьский','ноябрьский','декабрьский'];
 export function matchedMonthPeriods(date:string){
  const current=new Date(date.slice(0,7)+'-01T00:00:00Z');
  const endOfPrevious=new Date(current.getTime()-86400000);
@@ -63,15 +65,34 @@ function canonical(expression:string):Period|null{
   return {from,through:end.toISOString().slice(0,10)};
  }
  if(/^\d{4}-\d{2}-\d{2}$/.test(expression))return parseOperationsFilter({from:expression,through:expression});
- const range=/^(?:с\s+)?(\d{4}-\d{2}-\d{2})\s*(?:\/|по|до|—|–|-|\.\.)\s*(\d{4}-\d{2}-\d{2})(?:\s+включительно)?$/u.exec(expression);
+ const range=/^(?:(?:с|на\s+даты)\s+)?(\d{4}-\d{2}-\d{2})\s*(?:\/|по|до|—|–|-|\.\.)\s*(\d{4}-\d{2}-\d{2})(?:\s+включительно)?$/u.exec(expression);
  if(range)return parseOperationsFilter({from:range[1],through:range[2]});
  return null;
 }
 function literal(quote:string,date:string,previous:Period,allowBareTypos=true,reference:Period=previous,strict=false):Period{
  const source=quote.normalize('NFKC').toLocaleLowerCase('ru-RU').replace(/[(),]/gu,' ').replace(/\s+/gu,' ').trim();
- let normalized=source.replace(/^(?:за|в)\s+/u,'').replace(/[.?]$/u,'').trim().replace(/^(\p{L}+)\s*[-–—]\s*(\d{4})$/u,'$1 $2')
+ let normalized=source.replace(/^(?:за|в)\s+/u,'').replace(/[.?!]$/u,'').trim().replace(/^(\p{L}+)\s*[-–—]\s*(\d{4})$/u,'$1 $2')
   .replace(/^(январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)(?:[её]м|ю)(?=\s|$)/u,'$1ь')
   .replace(/^(март|август)(?:ом|у)(?=\s|$)/u,'$1').replace(/^ма(?:ем|ю)(?=\s|$)/u,'май');
+ const adjective=/^(\p{L}+ск)(?:их|ие|им|ими) (?:расход\p{L}*|трат\p{L}*|списан\p{L}*|операц\p{L}*|доход\p{L}*)(?: (?:на|по категории|в категории) [«"][^«»"]{1,160}[»"])? (?:за )?(\d{4})(?: год[ау]?| г\.?)?$/u.exec(normalized);
+ const monthIndex=adjective?monthAdjectives.indexOf(adjective[1]+'ий'):-1;
+ if(adjective&&monthIndex>=0)return canonical(adjective[2]+'-'+String(monthIndex+1).padStart(2,'0'))!;
+ const dayList=/^(?:(?:на )?даты )?(\d{1,2}(?: \d{1,2})*) и (\d{1,2}) (\p{L}+) (\d{4})(?: года| г\.?)?(?: включительно)?$/u.exec(normalized);
+ if(dayList){
+  const month=resolveLexeme('calendar_month',dayList[3]!,false);
+  const days=(dayList[1]+' '+dayList[2]).split(' ').map(Number);
+  if(month.status!=='known'||days.some((day,i)=>i>0&&day!==days[i-1]!+1))fail('TASK_PERIOD_DAY_LIST_UNSUPPORTED');
+  const range=`с ${days[0]} по ${days.at(-1)} ${month.canonical} ${dayList[4]}`;
+  return periodLiteral(range,range,date);
+ }
+ const datedDay=/^(\d{1,2}) (\p{L}+) (\d{4})(?: года| г\.?)?$/u.exec(normalized);
+ if(datedDay){
+  const month=resolveLexeme('calendar_month',datedDay[2]!,false);
+  if(month.status==='known'){
+   const range=`с ${datedDay[1]} по ${datedDay[1]} ${month.canonical} ${datedDay[3]}`;
+   return periodLiteral(range,range,date);
+  }
+ }
  if(partialMonth.test(normalized))return {from:date.slice(0,7)+'-01',through:date};
  if(/^(?:прошлый|предыдущий) год$/u.test(normalized)){
   const year=String(Number(date.slice(0,4))-1).padStart(4,'0');
@@ -110,7 +131,7 @@ export function periodFacts(question:string,date:string,previous:Period={},refer
  for(let i=0;i<tokens.length;i++)for(let j=i;j<Math.min(tokens.length,i+8);j++){
   const start=tokens[i]!.index!,end=tokens[j]!.index!+tokens[j]![0].length;
   if(end-start>200)break;
-  try{const period=literal(question.slice(start,end),date,previous,bareContext,reference);found.push({start,end,period});}catch(error){if(error instanceof TypeError&&/^TASK_PERIOD_YEAR_/u.test(error.message))blocked.push({start,end});continue;}
+  try{const period=literal(question.slice(start,end),date,previous,bareContext,reference);found.push({start,end,period});}catch(error){if(error instanceof TypeError&&/^TASK_PERIOD_(?:YEAR_|DAY_LIST_)/u.test(error.message))blocked.push({start,end});continue;}
   if(found.length>64)fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
  }
  // An unresolved qualifier must not leave a smaller bare-month interpretation.

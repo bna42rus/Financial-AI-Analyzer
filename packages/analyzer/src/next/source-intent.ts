@@ -7,7 +7,7 @@ import type {Query} from '../registry.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {periodFacts,periodExpression,isCompletePeriodLiteral} from './period.ts';
 import {hasExplicitComparisonBase,comparisonPeriodOrder} from './comparison-periods.ts';
-import {foldSource} from './source-literals.ts';
+import {foldSource,sourceOccurrences} from './source-literals.ts';
 const fold=(v:string)=>v.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').trim();
 const same=(a:unknown,b:unknown)=>stable(a)===stable(b);
 function stable(v:unknown):string{return JSON.stringify(v,(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))):Array.isArray(value)?[...value].sort():value);}
@@ -102,6 +102,95 @@ export function recoverLoanGraphFrame(raw:unknown,question:string,state:State):u
  const candidate={...raw,action:'calculate',parameters:{calculator:'loan',edits:[]}};
  try{const parsed=parseIntent(candidate);return knownBinding(parsed,state)?parsed:raw;}catch{return raw;}
 }
+/** Recover representation choices only from literal, bounded source evidence.
+ * The existing per-field validators still decide which edits are allowed. */
+export function normalizeModelCalculationFrame(raw:unknown,question:string):unknown{
+ if(!keys(raw,['version','action','binding','parameters','presentation'])||raw.action!=='calculate'||
+   !keys(raw.parameters,['calculator','edits'])||!Array.isArray(raw.parameters.edits)||raw.parameters.edits.length>32)return raw;
+ let changed=false;
+ const edits=raw.parameters.edits.map((edit:unknown)=>{
+  if(!keys(edit,['field','op','value','quote'])||edit.op!=='set'||typeof edit.quote!=='string')return edit;
+  if(!sourceOccurrences(edit.quote,question).length)return edit;
+  const duration=['months','reserveMonths','currentMonths','newMonths','elapsedMonths'].includes(edit.field)&&
+   typeof edit.value==='string'&&/^[1-9]\d{0,2}$/u.test(edit.value)&&
+   new RegExp(`(?<![\\d.,−-])${edit.value}\\s*(?:месяц(?:а|ев)?|мес\\.?)(?!\\p{L})`,'iu').test(edit.quote);
+  if(!duration)return edit;
+  changed=true;return {...edit,value:Number(edit.value)};
+ });
+ return changed?{...raw,parameters:{...raw.parameters,edits}}:raw;
+}
+
+function readRequestedStructure(intent:Intent,state:State,env:Environment):Intent{
+ const text=foldSource(env.question);
+ const category=/(?:^|\s)(?:только|только на|только по категории) "([^"]{1,160})"/u.exec(text)?.[1];
+ const reduction=/(?:^|\s)на (\d{1,3})\s*%/u.exec(text)?.[1];
+ const percent=reduction?Number(reduction):/на четверть/u.test(text)?25:0;
+ const active=state.history.find(t=>t.handle===state.active);
+ if(intent.action==='calculate'&&intent.parameters.calculator==='loan'){
+  if(intent.binding.mode==='new'&&state.pending?.draft.kind==='loan'&&
+     /^(?:для|в) (?:ожидающего|незавершенного|текущего) (?:расчета|расчете)/u.test(text)&&
+     intent.parameters.edits.length&&intent.parameters.edits.every(edit=>edit.op==='set'&&['annualRatePercent','payment'].includes(edit.field)))
+   return {...intent,binding:{mode:'answer',clarification:state.pending.handle,option:null}};
+  if(active?.kind==='loan'&&intent.binding.mode==='continue'&&
+     /(?:укороти|сократи|уменьши) срок/u.test(text)&&!/(?:удали|забудь|сбрось|очисти) (?:исходный )?срок/u.test(text)&&
+     intent.parameters.edits.some(edit=>edit.field==='prepayments'&&edit.op==='set'))
+   return {...intent,parameters:{...intent.parameters,edits:intent.parameters.edits.filter(edit=>edit.field!=='months'||edit.op!=='clear')}};
+  const payment=/(?:^|[.!?]\s+)(после (первого|второго|третьего|четвертого|пятого|шестого) платежа (?:добавлю|внесу) (\d{1,12}) рублей досрочно и (?:сокращу|уменьшу) срок)(?=[.!?]|$)/iu.exec(env.question);
+  if(payment&&intent.parameters.edits.some(edit=>edit.field==='prepayments'&&edit.op==='set'&&edit.value.length===1)){
+   const month=['первого','второго','третьего','четвертого','пятого','шестого'].indexOf(foldSource(payment[2]!))+1;
+   return {...intent,parameters:{...intent.parameters,edits:intent.parameters.edits.map(edit=>edit.field==='prepayments'&&edit.op==='set'
+    ?{...edit,quote:payment[1]!,value:[{month,amountRubles:payment[3]!,strategy:'reduce_term'}]}:edit)}};
+  }
+ }
+ if(intent.action==='propose'&&intent.binding.mode==='new'&&intent.parameters.kind==='counterparty'&&
+    !Object.keys(intent.parameters.patch).length&&/^(?:создай|добавь) .*нов\p{L}* .*карточк|^создай нов\p{L}* контрагент/u.test(text)&&
+    /контрагент/u.test(text)&&sourceOccurrences('"'+intent.parameters.name+'"',env.question).length)
+  return {...intent,parameters:{kind:'create_counterparty',name:intent.parameters.name}};
+ if((intent.action==='read'||intent.action==='explain')&&category&&percent>=1&&percent<=100&&
+   /(?:уменьшен|уреза|сократи)/u.test(text)&&/(?:сколько.*высвобод|что освобождает)/u.test(text)&&
+   !/(?:не сокращай|не уменьша\p{L}*) ".*"/u.test(text)&&
+   (intent.action==='read'||!/(?:по счету|по банку|на счете|в банке|проводк|кроме)/u.test(text))){
+  const facts=periodFacts(env.question,env.date);
+  const periods=[...new Map(facts.map(f=>[stable(f.period),f])).values()];
+  const inherited=/^из этой суммы/u.test(text);
+  if(periods.length===1&&(!inherited||active?.kind==='read'&&active.node.query.metric==='expenses'&&!state.pending))
+   return {version:intent.version,action:'read',binding:inherited?{mode:'continue',conditions:'pin'}:{mode:'new'},presentation:intent.presentation,
+   parameters:{metric:'expenses',grouping:'category',comparison:'none',conditions:[
+    ...(intent.action==='read'?intent.parameters.conditions.filter(edit=>!['period','categories'].includes(edit.field)):[]),
+    {field:'period',op:'set',expression:periods[0]!.source},{field:'categories',op:'set',expression:category}],
+    options:{purpose:'savings',reductionPercent:percent}}};
+ }
+ if(intent.action==='report'&&/(?:до (?:вычета |учета )?возвратов|валов\p{L}* расход)/u.test(text)&&
+   !/(?:не нужны|не показывай|без) валов\p{L}* расход/u.test(text)&&
+   /(?:возврат\p{L}*|пришло обратно)/u.test(text)){
+  const reads=intent.parameters.steps.filter(step=>step.intent.action==='read');
+  if(reads.length===2&&reads.some(step=>step.intent.action==='read'&&step.intent.parameters.metric==='refunds')){
+   return {...intent,parameters:{steps:intent.parameters.steps.map(step=>step.intent.action==='read'&&step.intent.parameters.metric==='expenses'
+    ?{...step,intent:{...step.intent,parameters:{...step.intent.parameters,metric:'gross_expenses'}}}:step)}};
+  }
+ }
+ if(intent.action!=='read')return intent;
+ const p=intent.parameters;
+ if(/(?:выведи|покажи) (?:именно )?(?:отдельные|исходные) операции,? из которых/u.test(text)&&
+   !/(?:не (?:показывай|выводи)|без списка)/u.test(text))
+  return {...intent,parameters:{...p,grouping:'operation'},presentation:{...intent.presentation,format:'operations'}};
+ const oldSelection=/(?:предыдущ\p{L}*|прежн\p{L}*|тот же|того же|этого же|уже подсчитан\p{L}*).{0,38}(?:отчет|расчет|дат|спис|объем|выборк|трат)|(?:даты|суммы) оставь от предыдущ|по тем же расходам|оставь все его условия/u.test(text);
+ const merchant=/(?:по (?:названиям )?магазинам|для каждого магазина|(?:итоги? |суммы )?(?:по каждому магазину|каждого магазина)|вместо категорий укажи магазины|перечисли магазины с суммами)/u.test(text);
+ if(merchant&&oldSelection&&active?.kind==='read'&&!p.conditions.length&&!state.pending&&
+   ['new','continue'].includes(intent.binding.mode)&&(!p.metric||p.metric===active.node.query.metric)&&
+   !/(?:не группируй|не разбивай|не по магазинам|без группировки|новый отчет|другой период|без такси|только магазин)/u.test(text))
+  return {...intent,binding:{mode:'continue',conditions:'pin'},parameters:{...p,metric:null,grouping:'merchant',comparison:null}};
+ if(!/(?:сопоставь два полных месяца|есть ли изменение с |сравни два (?:полных |календарных )?месяца)/u.test(text)||
+   hasExplicitComparisonBase(text)||p.options.dateBasis==='posted')return intent;
+ const facts=periodFacts(env.question,env.date,active?.kind==='read'?active.node.query.filter:{});
+ const periods=[...new Map(facts.map(f=>[stable(f.period),f])).values()];
+ if(periods.length!==2)return intent;
+ const [base,target]=comparisonPeriodOrder([periods[0]!.period,periods[1]!.period],env.question,env.date);
+ const baseline=periods[base]!.period;
+ if(!baseline.from||!baseline.through)return intent;
+ return {...intent,parameters:{...p,comparison:'custom',options:{...p.options,comparisonPeriod:{from:baseline.from,through:baseline.through}},
+  conditions:[...p.conditions.filter(edit=>edit.field!=='period'),{field:'period',op:'set',expression:periods[target]!.source}]}};
+}
 function signature(task:ReadTask){
  const q=task.node.query,filter={...q.filter},options={...q.options};delete filter.from;delete filter.through;delete options.comparisonPeriod;
  if(options.statistic==='sum')delete options.statistic;if(options.purpose==='summary')delete options.purpose;if(options.dateBasis==='operation')delete options.dateBasis;
@@ -122,6 +211,7 @@ function readReturn(intent:Intent,state:State,question:string):Intent{
 }
 export function normalizeSourceIntent(intent:Intent,state:State,env:Environment):Intent{
  if(state.running||state.failure||!knownBinding(intent,state))return intent;
+ intent=readRequestedStructure(intent,state,env);
  intent=readReturn(intent,state,env.question);
  const comparison=currentComparisonFrame(intent,env.question,state);if(comparison!==intent)return comparison as Intent;
  const previous=nearestLoan(state),choice=paymentChoice(env.question);

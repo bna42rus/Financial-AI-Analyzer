@@ -23,6 +23,11 @@ test('canonical month, day and interval are accepted only when actual question e
   ['2025-10-01 по 2025-10-31','За октябрь 2025','2025-10-01','2025-10-31'],
   ['2025-10-01 .. 2025-10-31','За октябрь 2025','2025-10-01','2025-10-31'],
   ['2025-10-01/2025-10-31','За октябрь 2025','2025-10-01','2025-10-31'],
+  ['на даты 2025-10-11 по 2025-10-12','Одна цифра для сверки: сумму доходов по операциям на даты 2025-10-11 по 2025-10-12.','2025-10-11','2025-10-12'],
+  ['2025-10-11/2025-10-12','Покажи операции на даты 2025-10-11 по 2025-10-12 включительно.','2025-10-11','2025-10-12'],
+  ['2025-10','Хочу сверить октябрьские расходы на «Продукты» за 2025.','2025-10-01','2025-10-31'],
+  ['2025-10-15','Посмотри прогноз на середину 15 октября 2025.','2025-10-15','2025-10-15'],
+  ['9, 10 и 11 октября 2025 года','Включи только 9, 10 и 11 октября 2025 года.','2025-10-09','2025-10-11'],
  ])assert.deepEqual(periodExpression(expression!,question!,date),interval(from!,through!));
 });
 test('format normalization cannot invent a month, omit an explicit year, expand a day or narrow a range',()=>{
@@ -30,10 +35,12 @@ test('format normalization cannot invent a month, omit an explicit year, expand 
   ['2026-10','октябрь 2025'],['2025-09','октябрь 2025'],['2025-10','октябрь 2024'],
   ['2025-10','2025-10-31'],['2025-10-31','с 2025-10-01 по 2025-10-31'],
   ['2025-10','Покажи мои расходы'],['2025-10','с 3 по 17 октября 2025'],
+  ['на даты 2025-10-11 по 2025-10-13','Покажи операции на даты 2025-10-11 по 2025-10-12.'],
+  ['2025-10-11','Даты 9 и 11 октября 2025.'],
  ])assert.throws(()=>periodExpression(expression!,question!,date),/TASK_(?:PERIOD|EVIDENCE)/);
 });
 test('invalid dates and ambiguous periods remain rejected',()=>{
- for(const expression of ['2025-13','2025-02-30','2025-10-31/2025-10-01'])assert.throws(()=>periodExpression(expression,expression,date));
+ for(const expression of ['2025-13','2025-02-30','2025-10-31/2025-10-01','на даты 2025-02-28 по 2025-02-30'])assert.throws(()=>periodExpression(expression,expression,date));
  assert.throws(()=>periodExpression('2025-10','Октябрь 2025 или сентябрь 2025',date),/EVIDENCE_AMBIGUOUS/);
  assert.throws(()=>periodExpression('2025-10','x'.repeat(2001),date),/UNSUPPORTED/);
 });

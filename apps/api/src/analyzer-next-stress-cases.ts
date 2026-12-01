@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {check} from './analyzer-next-delivery-pilot.ts';
 import type {DeliveryCase} from './analyzer-next-delivery-pilot.ts';
 
-export const stressVersion='cashneuro-analyzer-stress/1';
+export const stressVersion='cashneuro-analyzer-stress/2';
 const total='answer.analysis.value';
 const calc='answer.calculation.';
 const fields=(kind:string,index:number,value:string)=>({[calc+'kind']:kind,[calc+'metrics.'+index+'.value']:value});
@@ -99,7 +99,7 @@ next('D04',3,'A19-09','Сначала покажи предложение об �
  'answer.proposal.intent.kind':'rule','answer.proposal.intent.patch.enabled':false});
 
 seed('D05','A20','Создай контрагента «Учебный арендодатель».',{'answer.proposal.intent.patch.name':'Учебный арендодатель'});
-next('D05',2,'A20-02','Я ещё не сохранил карточку. Для привязки к ней выбранного перевода давай сначала уточним, какой перевод имелся в виду.',{'result.code':'TASK_CHANGE_SCOPE_REQUIRED'},'failed');
+next('D05',2,'A20-02','Я ещё не сохранил карточку. Для привязки к ней выбранного перевода давай сначала уточним, какой перевод имелся в виду.',{'result.code':'MEANING_UNCLEAR'},'ambiguous');
 seed('D06','A18','Покажи расходы по категории «Такси» за октябрь 2025.',{[total]:'1800'});
 next('D06',2,'A18-03','Подготовь изменение только названия категории «Такси»: новое имя «Учебные поездки». Назначения существующих операций оставь к той же категории.',{
  'answer.proposal.intent.kind':'category','answer.proposal.intent.id':'20000000-0000-4000-8000-000000000006','answer.proposal.intent.patch.name':'Учебные поездки'});

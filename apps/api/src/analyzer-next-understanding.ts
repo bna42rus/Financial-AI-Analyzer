@@ -93,6 +93,22 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):C
  if(requestsMatchedMonths(input.question))guidance.push('Для одинакового числа дней текущего и прошлого месяца используй read с comparison=custom и дословной фразой «этот неполный месяц» или «текущий неполный месяц» в period/set. Границы обоих периодов рассчитает сервер. Сохрани другие явно заданные условия.');
  if(/ставк\p{L}*.{0,45}с .{1,30}месяц|с .{1,30}месяц\p{L}*.{0,25}ставк/iu.test(input.question))guidance.push('Изменение ставки с определённого месяца — loan с rateChanges [{month,annualRatePercent}], не изменение начальной ставки. Укажи явно названные месяц и новую годовую ставку. Если ставка не указана, запроси её. Не удаляй ранее заданные изменения графика без просьбы.');
  if(/бюджет/iu.test(input.question)&&/отклонени|план\p{L}*.{0,16}факт|превышен\p{L}*.{0,22}почему/iu.test(input.question))guidance.push('Для плана и факта сохранённых бюджетов используй budgets с view=actual, для причин текущих превышений — view=exceeded. Таблица объясняет отклонение по учтённым списаниям, возвратам и лимиту. Не приписывай расходам неподтверждённые причины.');
- return guidance.length&&(!stored||stored.fingerprint!==nextCallFingerprint(selected))
+ const guided=guidance.length&&(!stored||stored.fingerprint!==nextCallFingerprint(selected))
   ?{...selected,prompt:selected.prompt+'\n'+guidance.join(' ')}:selected;
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(guided))return guided;
+ const checks=[
+  'Проверь перед отправкой JSON: ровно relevance и intent. У финансового intent ровно version, action, binding, parameters, presentation; version="cashneuro-intent-prototype/1". Для unrelated или ambiguous intent=null снаружи, без вложенного отказа или объяснения.',
+  'Посторонний запрос или просьба показать данные чужого аккаунта без собственной финансовой задачи — unrelated. У неясного вопроса без необходимой ссылки/суммы — ambiguous, не подставляй общий отчёт. Если независимый посторонний вопрос смешан с однозначным финансовым, выполни финансовую часть.',
+ ];
+ if(input.context.active||input.context.pending)checks.push(
+  'При просьбе оставить прежнюю выборку и только поменять разрез используй continue/pin, metric и comparison=null, меняй grouping; «для каждого магазина» означает merchant, даже если исходный отчёт сгруппирован по категориям. Явная смена темы требует new.',
+  'Если реплика заполняет недостающие поля открытого расчёта, используй answer с context.pending.handle и option=null. Не обнуляй исходную сумму и не создавай новый кредит при ответе на вопрос о ставке.');
+ if(/расход|доход|трат|возврат|списан|операци|покуп/iu.test(input.question))checks.push(
+  'Расход до вычета возвратов — gross_expenses, сумма возвратов отдельно — refunds. Перечень операций, из которых собран итог, — grouping=operation. Явное сравнение двух дат или месяцев — read с comparison=custom, period/set — точная фраза целевого периода, options.comparisonPeriod — обе границы указанной базы. Не сокращай сравнение до одного периода.',
+  'Расчёт экономии от сокращения расходов — read с metric=expenses, grouping=category, options.purpose=savings, reductionPercent целое число, например четверть = 25. Подписки и регулярные оплаты — gross_expenses и purpose=recurring; единичное списание не является подпиской.');
+ if(/правил|контрагент|комментар|карточк|привязк|исключ\p{L}* из аналитик/iu.test(input.question))checks.push(
+  'Черновик для нового контрагента — propose/create_counterparty с name; пустой patch для counterparty не создаёт карточку. Будущее правило — propose/create_rule с name, conditions и assignments. Для комментария или исключения только операций предыдущего списка — propose/answer_operations через continue или reference, patch.comment либо patch.inclusion=exclude. Не переходи к сохранению, не выдумывай выбранную операцию. Если пользователь прямо просит выяснить, какой перевод выбран, а в контексте только черновик карточки, ответ ambiguous.');
+ if(/досроч|взнос|кассов\p{L}* план/iu.test(input.question))checks.push(
+  'Цитата сложного условия должна содержать фактическое исходное предложение, включая номер месяца, сумму и порядок платежей. Досрочный взнос непосредственно после N-го регулярного платежа относится к месяцу N, если не указан другой месяц. «Укороти срок» при досрочном взносе означает reduce_term, не удаление исходных months. Все months, reserveMonths и номера месяцев в массивах — числа JSON, без кавычек.');
+ return {...guided,prompt:guided.prompt+'\n'+checks.join('\n')};
 }

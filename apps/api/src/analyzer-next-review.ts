@@ -84,15 +84,18 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  // still fails validation and cannot approve execution.
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(request))return request;
  if(reviewInput.effect&&typeof reviewInput.effect==='object'&&'kind' in reviewInput.effect&&reviewInput.effect.kind==='deposit_comparison'){
-  return {...request,prompt:request.prompt+
+  request={...request,prompt:request.prompt+
    '\nДля effect.kind=deposit_comparison сценарии уже проверены сервером. interest и net_return здесь означают начисленные проценты за весь срок до налогов, value — итоговую сумму. Ответ показывает выбранные варианты и разницу между ними. Для «на сколько» достаточно правильного критерия и сравниваемых сценариев: сумму разницы вычислит калькулятор. Верни только JSON по схеме проверки.'+
    ('differentTerms'in reviewInput.effect?' Разные сроки сравниваются по каждому договору без общего победителя.':'')};
- }
- if(reply.intent?.action==='calculate'){
+ }else if(reply.intent?.action==='calculate'){
   const outputInstruction='\nДля расчёта верни ровно объект с ключами version, decision, conditions. version="cashneuro-next-review/1". decision="accept" или "reject". Каждый элемент conditions содержит только quote из question и covered (true или false). Не возвращай исправленный intent, параметры, объяснение или вычисления. Для effect.status=waiting проверь, что запрошенное уточнение соответствует missing и известные условия сохранены.';
-  return {...request,prompt:request.prompt+outputInstruction};
+  request={...request,prompt:request.prompt+outputInstruction};
  }
- return request;
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(request))return request;
+ return {...request,prompt:request.prompt+
+  '\nВывод: ровно version, decision, conditions. Для каждой цитаты скопируй точную подстроку без добавления пунктуации. При accept все covered=true. Если весь короткий вопрос покрыт, можно использовать одну цитату всего вопроса. Смотри прежде всего на фактический effect сервера, когда он восстановил явно подтверждённые условия или даты.'+
+  '\nПроверь каждую самостоятельную финансовую просьбу: сравнение требует цель и базу; валовые расходы и возвраты требуют двух показателей; запрошенные магазины требуют grouping=merchant. Объяснение не заменяет расчёт по заданным данным. «Начни другую задачу / отложи график» выполнено, если новый effect не наследует кредит. Нефинансовая часть смешанного запроса учтена, когда она оставлена без выполнения, а самостоятельная финансовая часть сохранена.'+
+  '\nПолностью посторонние темы и просьба о чужих данных без разрешённой финансовой части покрыты корректным unrelated. Ambiguous с intent=null покрывает явно недостающую ссылку или неизвестный выбор при отсутствии конкретики в контексте. В обоих случаях covered оценивает корректность отказа или уточнения, а не выполнение исходной просьбы.'};
 }
 export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow'):Promise<boolean>{
  const checked=await nextModelCall(model,journal,nextReviewCall(input,reply,state,env,journal.receipt.calls[1]),1,dispatch);

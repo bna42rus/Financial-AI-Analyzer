@@ -1,7 +1,7 @@
 /** Shared non-loan draft contract, backed by the existing closed calculators. */
 import {calculatorSchema,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,CalculatorResult,LoanInput} from '../calculators.ts';
-import {questionQuote} from '../task-literals.ts';
+import {sourceOccurrences} from './source-literals.ts';
 import type {CalculationParameters} from './intent.ts';
 
 export type GeneralCalculatorInput=Exclude<CalculatorInput,LoanInput>;
@@ -17,7 +17,10 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  if(params.calculator==='loan')throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
  if(previous&&previous.calculator!==params.calculator)throw new TypeError('TASK_CONTEXT_INCOMPATIBLE');
  const draft:CalculationDraft={kind:'calculation',calculator:params.calculator,input:structuredClone(previous?.input??{})};
- for(const edit of params.edits){if(edit.op==='clear')delete draft.input[edit.field];else{questionQuote(edit.quote,question);draft.input[edit.field]=structuredClone(edit.value);}}
+ for(const edit of params.edits){if(edit.op==='clear')delete draft.input[edit.field];else{
+  if(!sourceOccurrences(edit.quote,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
+  draft.input[edit.field]=structuredClone(edit.value);
+ }}
  const missing=requiredCalculatorFields(draft.calculator).filter(field=>draft.input[field]===undefined);
  if(missing.length)return {draft,missing,input:null};
  try{
