@@ -31,7 +31,8 @@ class UpdateTests(unittest.TestCase):
             loader = release / 'loader.mjs'
             loader.touch()
             original = Path(directory) / 'store-esbuild'
-            original.touch(mode=0o644)
+            original.touch()
+            original.chmod(0o644)
             binary = release / 'esbuild'
             shutil.copy2(original, binary)
 
@@ -267,7 +268,8 @@ class UpdateTests(unittest.TestCase):
                 root=Path(directory);base=root/'staging';current=base/'backend-releases'/('a'*40);source=root/'build';release=base/'backend-releases'/('b'*40)
                 current.mkdir(parents=True);(source/'apps/web/dist').mkdir(parents=True);(source/'apps/api').mkdir(parents=True);(root/'backups').mkdir()
                 (source/'loader.mjs').touch()
-                (source/'esbuild').touch(mode=0o644)
+                (source/'esbuild').touch()
+                (source/'esbuild').chmod(0o644)
                 migrations=source/'packages/database/migrations';migrations.mkdir(parents=True)
                 allowance=(Path(__file__).resolve().parent.parent/'packages/database/migrations/0041_legacy_analyzer_allowance.sql').read_text()
                 (migrations/'0041_legacy_analyzer_allowance.sql').write_text(allowance)
