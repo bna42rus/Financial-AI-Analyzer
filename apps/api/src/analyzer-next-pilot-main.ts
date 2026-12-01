@@ -1,6 +1,6 @@
 /** Root-only synthetic pilot; spends only through the existing Staging ledger. */
 import {Pool} from 'pg';
-import {runConnectedTurn,connectedCases,connectedRetestCases,verifyConnectedRetest,connectedCompletionPlan,connectedDepositRepairs,connectedDepositRepairPlan,connectedDepositAnswerId} from './analyzer-next-connected-pilot.ts';
+import {runConnectedTurn,connectedCases,connectedRetestCases,verifyConnectedRetest,connectedCompletionPlan,connectedDepositRepairs,connectedDepositRepairPlan,connectedDepositAnswerId,pilotAttemptId} from './analyzer-next-connected-pilot.ts';
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -18,11 +18,13 @@ import {firstReviewRetry} from './analyzer-next-review-retry.ts';
 import {runReviewPilotTurn,reviewPilotCandidate,reviewPilotDiagnostic} from './analyzer-next-review-pilot.ts';
 import type {AdditionalCase} from '../../../packages/analyzer/src/next/additional-pilot.ts';
 import {reserveAssistantCall,settleAssistantCall} from './assistant-db-accounting.ts';
+import {prepareMonthlyDispatch} from './assistant-monthly.ts';
 import {reserveCost,settleCost} from './analyzer-cost.ts';
 import {emptyConversation} from '../../../packages/analyzer/src/assistant-conversation.ts';
 import {rubAmount,tokenCost} from '../../../packages/analyzer/src/cost.ts';
-import {PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
-import {prepareTask} from '../../../packages/analyzer/src/next/tasks.ts';
+import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
+import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
+import {prepareTask,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import {parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import {pilotSchema,pilotPrompt} from '../../../packages/analyzer/src/next/pilot.ts';
 import {createPilotSuite,pilotIntentDiagnostic} from './analyzer-next-pilot-suite.ts';
@@ -30,7 +32,9 @@ import {savingsPilotPlan} from './analyzer-next-savings-pilot.ts';
 import {loansPilotPlan} from './analyzer-next-loans-pilot.ts';
 import {deliveryCases,deliveryPilotPlan,runDeliveryTurn} from './analyzer-next-delivery-pilot.ts';
 import {catalogueCases,cataloguePilotPlan} from './analyzer-next-catalogue-pilot.ts';
-import {stressPaidCases} from './analyzer-next-stress-cases.ts';
+import {stressPaidCases,stressRepairCases} from './analyzer-next-stress-cases.ts';
+import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
+import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {scope,catalog,rows} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
@@ -44,6 +48,8 @@ async function main(){
  const ordinaryCases=suite.name==='connected'||suite.name==='savings'||suite.name==='loans'?suite.cases:null;
  const measuredCases=suite.name==='delivery'?deliveryCases:suite.name==='catalogue'?catalogueCases:suite.name==='stress'?stressPaidCases:null;
  const delivery=measuredCases!==null,reviewPilot=suite.name==='review'||suite.name==='acceptance'||ordinaryCases!==null||delivery;
+ const stressRepair=cfg.stressRepair===true;
+ if(stressRepair&&suite.name!=='stress')throw Error('PILOT_STRESS_REPAIR_REQUIRED');
  const retest=cfg.retestConnected===true,complete=cfg.completeConnected===true,repair=cfg.repairConnected===true;
  const resumedModeCount=Number(retest)+Number(complete)+Number(repair);
  if(resumedModeCount&&(resumedModeCount!==1||replayOnly&&!repair||suite.name!=='connected'||cfg.refreshRejectedReview||cfg.retryFirstRejected||
@@ -61,7 +67,7 @@ async function main(){
   console.log('MODEL_ADMISSION '+JSON.stringify((provider.binding as {modelAdmission:unknown}).modelAdmission));
   if(!provider.costPeriod||!provider.allowed(cfg.email))throw Error('PILOT_MONTHLY_ACCOUNT_DENIED');
   const manifestPath=join(cfg.directory,'run.json'),accountBinding=createHash('sha256').update(cfg.userId+':'+provider.policy.projectId).digest('hex');let manifest:any;
-  try{manifest=await readAssistantPrivateFile(manifestPath);}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT'||resumedModeCount)throw e;
+  try{manifest=await readAssistantPrivateFile(manifestPath);}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT'||resumedModeCount||stressRepair)throw e;
    const {writeFile}=await import('node:fs/promises');manifest={version:suite.version,accountBinding,ids:suite.cases.map(()=>randomUUID()),...(suite.caseSignature?{caseSignature:suite.caseSignature}:{})};await writeFile(manifestPath,JSON.stringify(manifest)+'\n',{flag:'wx',mode:0o600});}
   if(manifest.version!==suite.version||manifest.accountBinding!==accountBinding||manifest.caseSignature!==suite.caseSignature||!Array.isArray(manifest.ids)||manifest.ids.length!==suite.cases.length||new Set(manifest.ids).size!==suite.cases.length||manifest.ids.some((v:unknown)=>typeof v!=='string'||!/^[-a-f0-9]{36}$/.test(v)))throw Error('PILOT_MANIFEST_INVALID');
   let budgetIds=[...manifest.ids];
@@ -70,6 +76,10 @@ async function main(){
   budgetIds.push(...retests.map(entry=>entry.id));
   const depositRepairs=suite.name==='connected'?connectedDepositRepairs(manifest.ids):[];
   budgetIds.push(...depositRepairs.map(entry=>entry.id));
+  const stressAttempts=new Map<number,string>();
+  if(suite.name==='stress')for(const [index,scenario] of stressPaidCases.entries())
+   if(stressRepairCases.has(scenario.id))stressAttempts.set(index,pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/1'));
+  budgetIds.push(...stressAttempts.values());
   if(suite.name==='connected')budgetIds.push(connectedDepositAnswerId(manifest.ids));
   const localPlan=suite.name==='savings'?savingsPilotPlan(manifest.ids,cfg.resume===true,replayOnly):
    suite.name==='loans'?loansPilotPlan(manifest.ids):suite.name==='delivery'?deliveryPilotPlan(manifest.ids,replayOnly):
@@ -88,8 +98,9 @@ async function main(){
   const runCost=async(db:import('pg').PoolClient)=>BigInt((await db.query(`SELECT COALESCE(sum(CASE WHEN state IN ('settled','released') THEN settled_atoms ELSE reserved_atoms END),0)::text AS n FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=ANY($2::uuid[])`,[cfg.userId,budgetIds])).rows[0].n);
   const budget=()=>transaction(async db=>({month:await provider.budgetState!(db),run:await runCost(db)}));
   const before=await budget();
+  if(stressRepair)await transaction(db=>prepareMonthlyDispatch(db,provider.policy));
   const selected=localPlan??(repair?connectedDepositRepairPlan(manifest.ids).map(entry=>replayOnly?{...entry,dispatch:'replay_only' as const}:entry):complete?connectedCompletionPlan(manifest.ids):suite.cases
-   .map((scenario,index)=>({scenario,index,requestId:retest?retestByIndex.get(index)?.id:manifest.ids[index],dispatch:replayOnly||'requiresModel' in scenario&&scenario.requiresModel===false?'replay_only' as const:'allow' as const}))
+   .map((scenario,index)=>({scenario,index,requestId:retest?retestByIndex.get(index)?.id:(stressRepair?stressAttempts.get(index):undefined)??manifest.ids[index],dispatch:replayOnly||'requiresModel' in scenario&&scenario.requiresModel===false?'replay_only' as const:'allow' as const}))
    .filter(({index})=>!retest||retestByIndex.has(index)));
   if((complete||repair||delivery)&&BigInt(before.month!.heldAtoms)>0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
   const authorize=async()=>{if(!provider.allowed(cfg.email))throw Error('PILOT_ACCOUNT_DENIED');};
@@ -138,6 +149,28 @@ async function main(){
    }
    const session=sessions.get(c.chain)!;
    const {environment,request}=runInputs(c,requestId);
+   let stressSeed:CallReceipt|undefined;
+   if(stressRepair){
+    const original=runInputs(c,manifest.ids[index]).request;
+    let receipt:RunReceipt|undefined;
+    try{receipt=checkedAssistantReceipt(await readAssistantPrivateFile(join(journalDirectory,original.requestId+'.json')),assistantRequestFingerprint(original));}
+    catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT'||stressAttempts.has(index))throw error;}
+    if(receipt?.calls.some(call=>call.state==='unknown'||call.state==='sent')){
+     skipped++;failedChains.add(c.chain);
+     console.log('DELIVERY_RESULT '+JSON.stringify({id:c.id,block:stressPaidCases[index]!.block,status:'SKIPPED',reason:'ORIGINAL_DELIVERY_UNKNOWN',modelRequired:true}));
+     continue;
+    }
+    if(stressAttempts.has(index)){
+     const first=receipt?.calls[0],input:ProviderInput={version:workflowPrototypeVersion,question:environment.question,date:environment.date,context:taskProjection(session.snapshot())};
+     if(first?.state!=='received'||!first.usage||first.fingerprint!==nextCallFingerprint(nextUnderstandingCall(input,first))){
+      tested++;failedChains.add(c.chain);
+      console.log('FAIL '+c.id+': PILOT_STRESS_REPAIR_CONTEXT_CHANGED');
+      console.log('DELIVERY_RESULT '+JSON.stringify({id:c.id,block:stressPaidCases[index]!.block,status:'FAIL',reason:'PILOT_STRESS_REPAIR_CONTEXT_CHANGED',modelRequired:true}));
+      continue;
+     }
+     stressSeed=first;
+    }
+   }
    let turnAtoms=0n,budgetBlocked=false;
    let reserveMs=0,settleMs=0,journalMs=0;
    const time=async<T>(action:()=>Promise<T>,record:(ms:number)=>void)=>{
@@ -203,6 +236,7 @@ async function main(){
     try{
      const seed=seeds.get(index);
      if(seed)await seedRefreshedUnderstanding(journal,seed);
+     if(stressSeed)await seedRefreshedUnderstanding(journal,stressSeed);
      if(refresh){await seedRefreshedUnderstanding(journal,refresh.seed);console.log('REVIEW_REFRESH: original verdict retained; understanding reused; only changed review may dispatch within the same run ceiling.');}
      receipt=journal.receipt;
      if(measuredCases){
@@ -247,6 +281,8 @@ async function main(){
     break;
    }
    if(!ok){const details=pilotIntentDiagnostic(((reviewPilot?reviewPilotCandidate(c.id,call?.value):call?.value) as any)?.intent);console.log('DIAGNOSTIC '+c.id+' '+(providerCode||reviewCode||('code'in result?result.code:'PILOT_OUTCOME_MISMATCH'))+' '+sanitizeText(JSON.stringify(details)));}
+   if(!ok)for(const call of receipt?.calls??[])if(call.transport)
+    console.log('TRANSPORT_DIAGNOSTIC '+c.id+' '+JSON.stringify({phase:call.phase,...call.transport}));
    if(reviewPilot&&!ok){console.log('REVIEW_DIAGNOSTIC '+c.id+' '+JSON.stringify(reviewPilotDiagnostic(receipt?.calls[1]?.value,c.question)));if(suite.name==='review'||/^(?:PILOT_RUN_COST_LIMIT$|ASSISTANT_BUDGET_EXHAUSTED$|AI_(?:USER|PROJECT)_COST_EXHAUSTED$|ASSISTANT_(?:DELIVERY_UNKNOWN|PROVIDER_CHANGED|RECONCILIATION)|AI_COST_RECONCILIATION|AI_DELIVERY_UNKNOWN)/.test(providerCode||('code'in result?result.code:''))){console.log('STOP: review pilot failed; no automatic retry or further dispatch.');break;}console.log('CHAIN_STOP: dependent turns skipped; independent chains continue without retry.');}
    if(/^(?:PILOT_RUN_COST_LIMIT|AI_.*EXHAUSTED|ASSISTANT_RECONCILIATION_REQUIRED|ASSISTANT_DELIVERY_UNKNOWN|ASSISTANT_.*CHANGED)$/.test(providerCode)||result.status==='failed'&&/^(?:PILOT_RUN_COST_LIMIT|AI_.*EXHAUSTED|ASSISTANT_RECONCILIATION_REQUIRED)$/.test(result.code))break;
    const current=await budget();if(BigInt(current.month!.heldAtoms)>0n){console.log('STOP: unresolved cost hold; no retry');break;}

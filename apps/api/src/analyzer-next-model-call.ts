@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 import type {AssistantJournal,AssistantModel,CompletionInput} from './assistant-workflow.ts';
 import type {Usage} from '../../../packages/analyzer/src/cost.ts';
+import {transportDiagnostic} from './benchmark-transport.ts';
 export function nextCallFingerprint(input:CompletionInput){
  // PostgreSQL jsonb may reorder object keys. Array order and explicit nulls
  // retain their meaning; equivalent object key order never means a new call.
@@ -38,7 +39,9 @@ export async function nextModelCall(model:AssistantModel,journal:AssistantJourna
  }catch(error){
   if(sent&&journal.receipt.calls[index]!.state==='sent'){
    usage??=(error as {usage?:Usage})?.usage;await journal.settle(index,usage);
-   Object.assign(journal.receipt.calls[index]!,{state:usage?'failed':'unknown',...(usage?{usage:structuredClone(usage)}:{}),code:usage?'ASSISTANT_RESPONSE_INVALID':'ASSISTANT_DELIVERY_UNKNOWN'});await journal.persist();
+   const transport=transportDiagnostic(error);
+   Object.assign(journal.receipt.calls[index]!,{state:usage?'failed':'unknown',...(usage?{usage:structuredClone(usage)}:{}),
+    ...(transport?{transport}:{}),code:usage?'ASSISTANT_RESPONSE_INVALID':'ASSISTANT_DELIVERY_UNKNOWN'});await journal.persist();
   }
   throw new AssistantError(sent&&journal.receipt.calls[index]?.state==='unknown'?'ASSISTANT_DELIVERY_UNKNOWN':error instanceof AssistantError?error.code:error instanceof Error&&/^(?:AI_|ASSISTANT_|PILOT_)[A-Z0-9_]{1,70}$/.test(error.message)?error.message:'ASSISTANT_MODEL_ERROR');
  }

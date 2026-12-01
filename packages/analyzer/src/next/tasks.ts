@@ -21,7 +21,7 @@ import {matchedMonthPeriods,periodExpression,periodFacts,requestsMatchedMonths} 
 import {sourceNameIndex,sourceOccurrences} from './source-literals.ts';
 import {normalizeReadBinding} from './read-binding.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
-import {asksForCapitalizationComparison,asksForRecentRecurringPayments,normalizeSourceIntent,sourcePeriodEdit} from './source-intent.ts';
+import {asksForCapitalizationComparison,asksForRecentRecurringPayments,asksForRegularSubscriptions,normalizeSourceIntent,sourcePeriodEdit} from './source-intent.ts';
 import {assistantAmountLiteral} from '../assistant-money.ts';
 import {calculateFinancial,parseCalculatorInput,calculatorRublesMinor} from '../calculators.ts';
 import type {LoanInput,CalculatorResult} from '../calculators.ts';
@@ -340,7 +340,9 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
   const value=pick(env.global.filter,edit.field);return Object.keys(value).length?{field:edit.field,op:'set',value}:{field:edit.field,op:'clear'};
  });
  node=readBase(state,env,prior,pin,metric??'expenses',grouping,comparison,edits,initial);
- node.query=parseTool({...node.query,options:{...(pending?.kind==='read'?pending.options:prior?.node.query.options),...p.options}}) as Query;
+ const options={...(pending?.kind==='read'?pending.options:prior?.node.query.options),...p.options};
+ if(options.purpose!=='recurring')delete options.regularOnly;
+ node.query=parseTool({...node.query,options}) as Query;
  if(requestsMatchedMonths(env.question)){
   const periods=matchedMonthPeriods(env.date),{from,through}=node.query.filter;
   if(comparison!=='custom'||from!==periods.current.from||through!==env.date||node.query.options?.dateBasis==='posted')fail('TASK_COMPARISON_PERIOD_MISMATCH');
@@ -355,6 +357,8 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
   if(p.options.clock.through||!p.options.clock.from||p.options.clock.from!==clockFromQuestion(env.question))fail('TASK_EVIDENCE_MISSING');
   node.query={...node.query,filter:parseOperationsFilter({...node.query.filter,timeFrom:p.options.clock.from})};
  }
+ if(node.query.options?.purpose==='recurring'&&asksForRegularSubscriptions(env.question))
+  node.query={...node.query,options:{...node.query.options,regularOnly:true}};
  if(!node.query.filter.from&&!node.query.filter.through&&
    (node.query.options?.purpose==='savings'||node.query.options?.purpose==='recurring')){
   const period='последние 3 полных месяца';

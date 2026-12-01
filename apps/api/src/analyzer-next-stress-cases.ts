@@ -257,6 +257,10 @@ for(const [i,noise] of unrelated.entries()){
 const early=new Set(['irrelevant-1','unclear-1','model-mixed-weather']);
 export const stressPaidCases=Object.freeze([...scenarios.filter(c=>early.has(c.id)),...scenarios.filter(c=>!early.has(c.id))]);
 export const stressSignature=createHash('sha256').update(JSON.stringify({version:stressVersion,cases:stressPaidCases})).digest('hex');
+export const stressRepairCases=new Set([
+ 'model-single-bank','model-proof-only','model-quarter-cut','model-identify-subscriptions','model-different-tax-brackets',
+ 'model-dialog-D01-3','model-dialog-D02-2','model-dialog-D03-3','model-dialog-D06-3','model-dialog-D08-2','model-dialog-D10-2','model-dialog-D11-2',
+]);
 
 export function stressLocalCases():DeliveryCase[]{
  const cases:DeliveryCase[]=[];

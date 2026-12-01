@@ -1,7 +1,7 @@
 /** Shared non-loan draft contract, backed by the existing closed calculators. */
 import {calculatorSchema,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,CalculatorResult,LoanInput} from '../calculators.ts';
-import {sourceOccurrences} from './source-literals.ts';
+import {foldSource,sourceOccurrences} from './source-literals.ts';
 import type {CalculationParameters} from './intent.ts';
 
 export type GeneralCalculatorInput=Exclude<CalculatorInput,LoanInput>;
@@ -21,6 +21,11 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
   if(!sourceOccurrences(edit.quote,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
   draft.input[edit.field]=structuredClone(edit.value);
  }}
+ if(params.calculator==='tax_by_rules'&&!params.edits.some(edit=>edit.field==='rounding')){
+  const source=foldSource(question);
+  const rounding=/(?:^|[.!?] )(?:(?:итог|налог) )?округл(?:и|ите|ить|яй) до (копейки|копеек|рубля|рублей)(?=[.!?]|$)/u.exec(source);
+  if(rounding&&source.match(/округл/gu)?.length===1)draft.input.rounding=rounding[1]!.startsWith('копе')?'kopeck':'ruble';
+ }
  const missing=requiredCalculatorFields(draft.calculator).filter(field=>draft.input[field]===undefined);
  if(missing.length)return {draft,missing,input:null};
  try{

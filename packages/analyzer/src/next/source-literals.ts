@@ -14,6 +14,7 @@ type NameField='accounts'|'categories'|'counterparties';
 const prepositions={accounts:['с','со','на','по','из'],categories:['по','в','из','для'],counterparties:['у','по','для','от']};
 function rolePhrase(field:NameField,value:string){
  const words=value.split(' '),prep=prepositions[field].includes(words[0]!)?words.shift()!:null;
+ if(field==='categories'&&/^стар(?:ая|ой|ую|ые|ых)$/u.test(words[0]??''))words.shift();
  const role=resolveLexeme('entity_role',words.shift()??'',true);
  return role.status==='known'&&role.key===field&&words.length?{prep,name:unquote(words.join(' '))}:null;
 }

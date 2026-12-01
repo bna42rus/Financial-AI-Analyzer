@@ -92,10 +92,17 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
   request={...request,prompt:request.prompt+outputInstruction};
  }
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(request))return request;
- return {...request,prompt:request.prompt+
+ const standard={...request,prompt:request.prompt+
   '\nВывод: ровно version, decision, conditions. Для каждой цитаты скопируй точную подстроку без добавления пунктуации. При accept все covered=true. Если весь короткий вопрос покрыт, можно использовать одну цитату всего вопроса. Смотри прежде всего на фактический effect сервера, когда он восстановил явно подтверждённые условия или даты.'+
   '\nПроверь каждую самостоятельную финансовую просьбу: сравнение требует цель и базу; валовые расходы и возвраты требуют двух показателей; запрошенные магазины требуют grouping=merchant. Объяснение не заменяет расчёт по заданным данным. «Начни другую задачу / отложи график» выполнено, если новый effect не наследует кредит. Нефинансовая часть смешанного запроса учтена, когда она оставлена без выполнения, а самостоятельная финансовая часть сохранена.'+
   '\nПолностью посторонние темы и просьба о чужих данных без разрешённой финансовой части покрыты корректным unrelated. Ambiguous с intent=null покрывает явно недостающую ссылку или неизвестный выбор при отсутствии конкретики в контексте. В обоих случаях covered оценивает корректность отказа или уточнения, а не выполнение исходной просьбы.'};
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(standard))return standard;
+ const candidate=reply.intent;
+ if(candidate?.action==='read'&&candidate.parameters.conditions.some(change=>change.field==='bank'&&change.op==='set'))
+  return {...standard,prompt:standard.prompt+'\nbankSelection.selected=true подтверждает ровно один банк. Сверь его дословное название в candidate.parameters.conditions bank/set с question. Просьба «только этот банк, другие не нужны» выполнена таким фильтром без отдельного исключения остальных банков.'};
+ if(candidate?.action==='read'&&candidate.parameters.options.purpose==='recurring')
+  return {...standard,prompt:standard.prompt+'\nrecurring всегда исключает одиночные списания. regularOnly=true дополнительно требует устойчивый интервал. Это кандидаты для проверки подписок по фактически выбранному периоду, без обещания, что подписка активна.'};
+ return standard;
 }
 export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow'):Promise<boolean>{
  const checked=await nextModelCall(model,journal,nextReviewCall(input,reply,state,env,journal.receipt.calls[1]),1,dispatch);

@@ -9,6 +9,17 @@ import {parseMoneyLiteral} from '../money-literals.ts';
 function propose(parameters:NextChange,binding:Binding={mode:'new'}):SimpleIntent{
  return {version:intentVersion,action:'propose',binding,parameters,presentation:{format:'auto',detail:'normal'}};
 }
+export function sourceDraftProposal(question:string,state:State):SimpleIntent|null{
+ if(state.running||state.pending||state.failure)return null;
+ const source=question.trim();
+ const budget=/^подготовь черновик бюджета «([^«»\r\n]{1,160})» по категории «([^«»\r\n]{1,160})»: (\d{1,12}(?:[.,]\d{1,2})?) рубл(?:ь|я|ей) в месяц (с уч[её]том возвратов|без вычета возвратов),? начиная со следующего (?:периода|месяца)\. сохраню сам(?:а)? позже[.!]?$/iu.exec(source);
+ if(budget&&BigInt(parseMoneyLiteral(budget[3]!+' рублей'))>0n)return propose({kind:'create_budget',name:budget[1]!,categoryName:budget[2]!,
+  amountRubles:budget[3]!.replace(',','.'),period:'month',basis:foldSource(budget[4]!)==='с учетом возвратов'?'net':'gross',applyFrom:'next'});
+ const active=state.history.find(task=>task.handle===state.active);
+ if(active?.kind!=='read')return null;
+ const comment=/^в (?:том|этом|предыдущем) списке у каждой операции хочу комментарий «([^«»\r\n]{1,160})»\. пока только подготовь изменение,? без сохранения[.!]?$/iu.exec(source);
+ return comment?propose({kind:'answer_operations',patch:{comment:comment[1]!}},{mode:'continue',conditions:'pin'}):null;
+}
 export type ChangeInspection={kind:'rules';names:string[]}|{kind:'category_overlap'}|{kind:'category_removal';name:string}|{kind:'recurring_selection';names:string[];estimate:boolean}|{kind:'proposal_impact'}|{kind:'transport_purchase';priceMinor:string;monthlyMinor:string;months:number}|{kind:'rule_candidates';name:string}|{kind:'own_account_transfers';name:string}|{kind:'counterparty_evidence';name:string};
 export function changeInspection(question:string):ChangeInspection|null{
  const text=question.trim().replace(/[.!?]+$/u,'').trimEnd();

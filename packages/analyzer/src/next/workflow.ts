@@ -5,6 +5,7 @@ import {emptyState,prepareTask,executeTask,finishTask,taskProjection,Preparation
 import type {State,Environment,Prepared,Outcome,Preparation} from './tasks.ts';
 import {parseIntent} from './intent.ts';
 import {normalizeModelCalculationFrame,recoverLoanGraphFrame} from './source-intent.ts';
+import {sourceDraftProposal} from './local-change.ts';
 import type {Intent} from './intent.ts';
 import {safeText} from '../../../privacy/src/text.ts';
 import {ChangeError} from '../assistant-changes.ts';
@@ -42,7 +43,14 @@ export function parseUnderstanding(raw:unknown,state:State,question:string):Unde
  if(relevance==='ambiguous'||relevance==='unrelated'){
   if(r.intent!==null)fail('PROVIDER_REPLY_INVALID');return {relevance,intent:null};
  }
- const intent=parseIntent(recoverLoanGraphFrame(normalizeModelCalculationFrame(r.intent,question),question,state));if(intent.action==='unrelated')fail('PROVIDER_REPLY_INVALID');return {relevance,intent};
+ let intent:Intent;
+ try{intent=parseIntent(recoverLoanGraphFrame(normalizeModelCalculationFrame(r.intent,question),question,state));}
+ catch(error){
+  const proposal=relevance==='financial'?sourceDraftProposal(question,state):null;
+  if(!proposal)throw error;
+  intent=parseIntent(proposal);
+ }
+ if(intent.action==='unrelated')fail('PROVIDER_REPLY_INVALID');return {relevance,intent};
 }
 function safeCode(error:unknown,fallback:string):string{
  if(error instanceof WorkflowError||error instanceof PreparationError)return /^[A-Z][A-Z_]{0,79}$/.test(error.code)?error.code:fallback;

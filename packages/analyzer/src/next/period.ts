@@ -144,9 +144,11 @@ export function periodExpression(expression:string,question:string,date:string,p
  let proposed:Period|null;
  try{proposed=canonical(expression.trim());}catch{fail('TASK_PERIOD_UNSUPPORTED');}
  if(!proposed){
-  const value=literal(expression,date,previous,true,reference),quote=expression.replace(/[.?]$/u,'');
+  const quote=expression.replace(/[.?]$/u,'');
   const all=periodFacts(question,date,previous,reference);
   const quoted=all.filter(f=>sourceOccurrences(quote,f.source).length);
+  if(/^\p{L}+ск(?:их|ие|им|ими)$/iu.test(quote)&&quoted.length===1)return quoted[0]!.period;
+  const value=literal(expression,date,previous,true,reference);
   const facts=quoted.length?quoted:all;
   if(!quoted.length&&all.some(f=>!same(f.period,all[0]!.period)))fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
   if(!facts.length)fail('TASK_EVIDENCE_MISSING');

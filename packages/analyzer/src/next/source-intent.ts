@@ -20,6 +20,11 @@ export function asksForRecentRecurringPayments(question:string){
  const text=foldSource(question).replace(/[.!?]+$/u,'');
  return /^(?:какие регулярные платежи подорожали|когда ожидается следующий регулярный платеж|есть ли похожие повторные списания за один сервис|какие подписки стоит проверить на необходимость|отдели коммунальные платежи от подписок)$/u.test(text);
 }
+export function asksForRegularSubscriptions(question:string){
+ const text=foldSource(question);
+ return /повторя\p{L}* достаточно регулярно,? чтобы сч(?:итать|есть) их подписками/u.test(text)&&
+  !/(?:нерегулярн|не фильтруй|все списания)/u.test(text);
+}
 export function paymentChoice(question:string):{payment:'annuity'|'differentiated';quote:string}|null{
  const quote=question.trim().replace(/[?!.]+$/u,'').trim().replace(/^(?:(?:а|тогда|теперь|выбери|у меня)\s+)+/iu,''),word=fold(quote);
  if(!/^\p{L}{8,24}$/u.test(word))return null;
@@ -127,6 +132,14 @@ function readRequestedStructure(intent:Intent,state:State,env:Environment):Inten
  const percent=reduction?Number(reduction):/на четверть/u.test(text)?25:0;
  const active=state.history.find(t=>t.handle===state.active);
  if(intent.action==='calculate'&&intent.parameters.calculator==='loan'){
+  if(active?.kind==='loan'&&!state.pending&&intent.binding.mode==='new'){
+   const fields=intent.parameters.edits.map(edit=>edit.field);
+   const extra=/^к (?:этому|тому же) графику (?:добавь|добавьте) .+ (?:не меняй|сохрани) исходную сумму и ставку[.!?]?$/u.test(text)&&
+    fields.length===1&&fields[0]==='prepayments';
+   const term=/^посмотри тот же (?:заем|кредит) с той же ставкой,? только верну деньги за \d{1,3} месяцев?[.!?]/u.test(text)&&
+    fields.length>0&&fields.every(field=>['months','payment'].includes(field));
+   if((extra||term)&&intent.parameters.edits.every(edit=>edit.op==='set'))return {...intent,binding:{mode:'continue',conditions:'pin'}};
+  }
   if(intent.binding.mode==='new'&&state.pending?.draft.kind==='loan'&&
      /^(?:для|в) (?:ожидающего|незавершенного|текущего) (?:расчета|расчете)/u.test(text)&&
      intent.parameters.edits.length&&intent.parameters.edits.every(edit=>edit.op==='set'&&['annualRatePercent','payment'].includes(edit.field)))
@@ -141,6 +154,33 @@ function readRequestedStructure(intent:Intent,state:State,env:Environment):Inten
    return {...intent,parameters:{...intent.parameters,edits:intent.parameters.edits.map(edit=>edit.field==='prepayments'&&edit.op==='set'
     ?{...edit,quote:payment[1]!,value:[{month,amountRubles:payment[3]!,strategy:'reduce_term'}]}:edit)}};
   }
+ }
+ if(intent.action==='calculate'&&intent.parameters.calculator==='savings_goal'&&
+    active?.kind==='calculation'&&active.calculator==='savings_goal'&&!state.pending&&intent.binding.mode==='continue'){
+  const duration=/\b([1-9]\d{0,2})\s+месяц(?:а|ев)?(?!\p{L})/giu;
+  const spans=[...env.question.matchAll(duration)];
+  const preserved=/(?:^|[.!?] )сохрани цель (\d{1,12}) и начальную сумму (\d{1,12}) рублей[.!?]/u.exec(text);
+  if(spans.length===1&&preserved&&active.input.targetRubles===preserved[1]&&active.input.initialRubles===preserved[2]&&
+    /(?:теперь копим|новый срок)/u.test(text)&&
+    intent.parameters.edits.length===1){
+   const edit=intent.parameters.edits[0]!,span=spans[0]!;
+   if(edit.field==='months'&&edit.op==='set'&&edit.value===Number(span[1])&&
+     (!/(?:без доходности|ставка 0\s*%)/u.test(text)||Number(active.input.annualRatePercent)===0))
+    return {...intent,binding:{mode:'continue',conditions:'pin'},parameters:{...intent.parameters,edits:[{...edit,quote:span[0]}]}};
+  }
+ }
+ if(intent.action==='propose'&&intent.binding.mode==='new'&&intent.parameters.kind==='answer_operations'&&
+    Object.keys(intent.parameters.patch).length===1&&intent.parameters.patch.inclusion==='exclude'&&
+    active?.kind==='read'&&!state.pending&&
+    /^подготовь исключение из аналитики только из (?:этого|предыдущего) списка,? будущие списания не затрагивай[.!?] (?:хочу увидеть выборку перед подтверждением|пока без сохранения)[.!?]?$/u.test(text))
+  return {...intent,binding:{mode:'continue',conditions:'pin'}};
+ if(intent.action==='report'&&intent.parameters.steps.length===2&&intent.parameters.steps.every(step=>!step.after.length&&!step.bindings.length)&&
+    /^возьми (?:траты|расходы) за \p{L}+ \d{4} только на "[^"]+"\. представь,? что эту статью урезаю (?:ровно )?на \d{1,3}\s*%\. сколько исходно и сколько смогу высвободить[?]?$/u.test(text)){
+  const read=intent.parameters.steps.find(step=>step.intent.action==='read')?.intent;
+  const calculation=intent.parameters.steps.find(step=>step.intent.action==='calculate')?.intent;
+  if(read?.action==='read'&&read.binding.mode==='new'&&read.parameters.conditions.every(edit=>['period','categories'].includes(edit.field))&&
+    calculation?.action==='calculate'&&calculation.parameters.calculator==='percentage')
+   return readRequestedStructure({...read,presentation:intent.presentation},state,env);
  }
  if(intent.action==='propose'&&intent.binding.mode==='new'&&intent.parameters.kind==='counterparty'&&
     !Object.keys(intent.parameters.patch).length&&/^(?:создай|добавь) .*нов\p{L}* .*карточк|^создай нов\p{L}* контрагент/u.test(text)&&

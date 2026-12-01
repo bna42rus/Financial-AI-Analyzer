@@ -15,9 +15,11 @@ export const analysisOptionsSchema=closed({
  reductionPercent:{type:'integer',minimum:1,maximum:100},
  comparisonPeriod:closed({from:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'},through:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'}},['from','through']),
 });
-export type AnalysisOptions={weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
+export type AnalysisOptions={weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';regularOnly?:boolean;topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
+const resolvedAnalysisOptionsSchema=closed({...analysisOptionsSchema.properties,regularOnly:{type:'boolean'}});
 export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
- assertClosedSchema(raw,analysisOptionsSchema);const r=structuredClone(raw) as AnalysisOptions;
+ assertClosedSchema(raw,resolvedAnalysisOptionsSchema);const r=structuredClone(raw) as AnalysisOptions;
+ if(r.regularOnly!==undefined&&r.purpose!=='recurring')throw new TypeError('ANALYSIS_RECURRING_REQUIRED');
  if(r.comparisonPeriod){for(const date of Object.values(r.comparisonPeriod))dateFact({precision:'day',date});if(r.comparisonPeriod.from>r.comparisonPeriod.through)throw new TypeError('ANALYSIS_PERIOD_INVALID');}
  return r;
 }
@@ -135,7 +137,8 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
     }
    }
    return payment;
-  }).sort((a,b)=>BigInt(a.totalMinor)>BigInt(b.totalMinor)?-1:BigInt(a.totalMinor)<BigInt(b.totalMinor)?1:a.merchant.localeCompare(b.merchant,'ru')).slice(0,50);
+  }).filter(payment=>!options.regularOnly||payment.regular)
+   .sort((a,b)=>BigInt(a.totalMinor)>BigInt(b.totalMinor)?-1:BigInt(a.totalMinor)<BigInt(b.totalMinor)?1:a.merchant.localeCompare(b.merchant,'ru')).slice(0,50);
   const estimates=answer.recurring.flatMap(entry=>entry.estimate?[entry.estimate]:[]);
   if(estimates.length){
    const sumEstimate=(field:keyof RecurringEstimate)=>String(estimates.reduce((total,entry)=>total+BigInt(entry[field]),0n));
