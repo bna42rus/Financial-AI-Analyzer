@@ -8,7 +8,7 @@ import {rubAmount} from '../packages/analyzer/src/cost.ts';
 import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases} from './analyzer-live-cases.ts';
 import type {LiveCase} from './analyzer-live-cases.ts';
 import {novelCases} from './analyzer-live-novel-cases.ts';
-import {makeTestChatRoom,resumeTestChats} from './analyzer-live-chat-slots.ts';
+import {makeTestChatRoom,resumeFailedTestCases,resumeTestChats} from './analyzer-live-chat-slots.ts';
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
 import {performance} from 'node:perf_hooks';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
@@ -17,10 +17,12 @@ const novelRetest=process.argv.includes('--novel-retest');
 const novel=process.argv.includes('--novel')||novelRetest;
 const testChatLog=process.env.CASHNEURO_CONFIRMED_TEST_CHAT_LOG;
 const resumeRequest=process.env.CASHNEURO_RETEST_REQUEST, resumeChat=process.env.CASHNEURO_RETEST_CHAT;
+const failedLog=process.env.CASHNEURO_RETEST_RESULT_LOG;
 if(testChatLog&&!novelRetest)throw Error('TEST_CHAT_REMOVAL_SCOPE_INVALID');
 if((resumeRequest||resumeChat)&&(!novelRetest||testChatLog||!resumeRequest||!resumeChat))throw Error('RETEST_RESUME_SCOPE_INVALID');
+if(failedLog&&(!novelRetest||testChatLog||resumeRequest||resumeChat))throw Error('RETEST_TARGET_SCOPE_INVALID');
 const useStdin=process.argv.includes('--credentials-stdin');
-const localOnly=focused||catalogueSuite;
+const localOnly=focused||catalogueSuite||!!failedLog;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
 if(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin'].includes(v)).join(' ')!=='--live --within-server-cap-rub=100')throw Error('Use the authorized live wrapper');
 const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??'5',stopAtoms=rubAmount(stopRub);
@@ -77,7 +79,7 @@ try{
  await post('/auth/sign-in/email',{email,password});
  const summary=await post('/finance/summary',{compact:true}),state=await post('/finance/analyzer-state',{});
  if(!state.assistantProtocol||!state.taskProtocol)throw Error('ASSISTANT_NOT_ACTIVE');
- const resumed=resumeRequest&&resumeChat?await resumeTestChats(post,state,resumeRequest,resumeChat):null;
+ const resumed=failedLog?await resumeFailedTestCases(post,state,failedLog):resumeRequest&&resumeChat?await resumeTestChats(post,state,resumeRequest,resumeChat):null;
  if(novelRetest&&!resumed)await makeTestChatRoom(post,state,testChatLog);
  const context=await post('/finance/analyzer-context',{generation:summary.generation});
  const create=async(title:string)=>{const id=randomUUID(),c=await post('/finance/analyzer-chat',{id,create:true});await post('/finance/analyzer-chat',{id,title});return {chatId:id,chatEpoch:c.chatEpoch};};
@@ -127,6 +129,7 @@ try{
  console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}; no financial data changed; diagnostic chats retained.`);
  if(novel||finalCatalogue)for(const block of [...(novel?['A14','A15','A16','A17','A18','A19']:[]),'A20','A21','A22','A23','A24']){
   const targets=cases.filter(c=>c.name.startsWith(block+'-'));
+  if(!targets.length)continue;
   const results=targets.flatMap(c=>checked.has(c.name)?[checked.get(c.name)!]:[]);
   const pass=results.filter(c=>c.ok).length,values=results.map(c=>c.ms).sort((a,b)=>a-b);
   const blockCost=cases.filter(c=>c.name.startsWith(block+'-')||c.name.startsWith('setup-'+block+'-'))

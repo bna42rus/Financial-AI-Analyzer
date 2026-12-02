@@ -8,7 +8,12 @@ const period=(a:any,month:string,metric='expenses',group?:string)=>a?.query?.met
 export async function extendedCases(create:(title:string)=>Promise<LiveChat>):Promise<LiveCase[]>{
  const variant=await create('Автопроверка: нестандартный кредит'),early=await create('Автопроверка: досрочный платёж'),dates=await create('Автопроверка: другой год'),filters=await create('Автопроверка: составные условия'),deposit=await create('Автопроверка: вклад'),facts=await create('Автопроверка: понятия и границы');
  const cases:LiveCase[]=[
-  {name:'loan-free-wording',chat:variant,text:'Условный кредит: беру 360 тыс. рублей на 30 месяцев, ставка 17,5% годовых. Посчитай оба вида платежей и разницу переплаты.',check:a=>loan(a,'annuity','360000','17.5',30)&&loan(a,'differentiated','360000','17.5',30)},
+  {name:'loan-free-wording',chat:variant,text:'Условный кредит: беру 360 тыс. рублей на 30 месяцев, ставка 17,5% годовых. Посчитай оба вида платежей и разницу переплаты.',check:a=>{
+   if(!loan(a,'annuity','360000','17.5',30)||!loan(a,'differentiated','360000','17.5',30))return false;
+   const values=calculations(a).filter(c=>c.kind==='loan').map(c=>BigInt(c.interestMinor));
+   return values.length===2&&a.report?.sections.some((s:any)=>s.derived?.unit==='money'&&
+    s.derived.value===(values[0]!-values[1]!).toString());
+  }},
   {name:'loan-shorter-term',chat:variant,text:'Оставь дифференцированный, а срок сделай два года. Сумму и процент не трогай.',check:a=>loan(a,'differentiated','360000','17.5',24)},
   {name:'loan-zero-rate',chat:variant,text:'Теперь ставка нулевая, всё прочее то же.',check:a=>loan(a,'differentiated','360000','0',24)},
   {name:'loan-typo-and-context',chat:variant,text:'А ануитентный с теми же вводными?',check:a=>loan(a,'annuity','360000','0',24)},

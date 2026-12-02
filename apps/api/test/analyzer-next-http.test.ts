@@ -21,7 +21,7 @@ import {nextEmailSetting,nextAllSetting} from '../src/analyzer-next-config.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
-import {catalogueA14toA19Cases,catalogueA20toA24Cases} from '../../../scripts/analyzer-live-cases.ts';
+import {catalogueA14toA19Cases,catalogueA20toA24Cases,extendedCases} from '../../../scripts/analyzer-live-cases.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
 let cookie: string, generation: string, account: string, operationIds: string[], calls = 0, outputs: unknown[], outgoing: any[], behavior = 'normal';
@@ -1226,4 +1226,28 @@ test('account regression preserves loan, deposit and report conditions through t
  assert.equal(rows.query.grouping,'operation');
  assert.equal(rows.query.metric,'income');
  assert.equal(rows.presentation.format,'operations');
+});
+
+test('account retest resolves loan and report chains without model dispatch',async()=>{
+ const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
+ const cases=await extendedCases(async()=>{
+  const task=await body();chats.set(task.chatId,task);
+  return task;
+ });
+ for(const c of cases.slice(0,14)){
+  const prior=calls;
+  const seed=c.name==='multiple-read-conditions'||c.name==='clear-one-condition';
+  if(c.name==='multiple-read-conditions')outputs=[read([
+   {field:'period',op:'set',expression:'За октябрь 2026 года'},
+   {field:'amount',op:'set',expression:'крупнее 1500 рублей'},
+  ])];
+  if(c.name==='clear-one-condition')outputs=[intent('read',{
+   metric:null,grouping:null,comparison:null,conditions:[{field:'amount',op:'clear'}],options:{},
+  },{mode:'continue',conditions:'pin'})];
+  const response=await run({...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text});
+  assert.equal(response.statusCode,200,response.body);
+  const reply=response.json();
+  assert.ok(c.check(reply.answer),c.name+' '+JSON.stringify(reply.answer));
+  assert.equal(calls-prior,seed?2:0,c.name);
+ }
 });

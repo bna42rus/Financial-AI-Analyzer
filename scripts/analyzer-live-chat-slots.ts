@@ -42,6 +42,50 @@ export async function resumeTestChats(post:Post,state:ChatState,requestId:string
  return cases;
 }
 
+export async function resumeFailedTestCases(post:Post,state:ChatState,path:string){
+ const info=lstatSync(path);
+ if(!info.isFile()||info.size>2_000_000)throw Error('RETEST_RESULT_LOG_INVALID');
+ const log=readFileSync(path,'utf8');
+ if(!/^RESULT: 29\/41; tested 33, failures 4, not run 8;/mu.test(log))throw Error('RETEST_RESULT_LOG_INVALID');
+ const rows=new Map<string,{requestId:string;ok:boolean}>(),ids=new Set<string>();
+ for(const line of log.split('\n')){
+  if(!line.startsWith(recordPrefix))continue;
+  const entry=JSON.parse(line.slice(recordPrefix.length));
+  if(typeof entry.case!=='string'||typeof entry.ok!=='boolean'||typeof entry.requestId!=='string'||
+     !uuid.test(entry.requestId)||ids.has(entry.requestId)||rows.has(entry.case))throw Error('RETEST_RESULT_LOG_INVALID');
+  rows.set(entry.case,entry);ids.add(entry.requestId);
+ }
+ const planned=await novelCases(async title=>({chatId:title,chatEpoch:'plan'}),false);
+ const targets=planned.filter(c=>rows.get(c.name)?.ok!==true);
+ const failures=targets.filter(c=>rows.has(c.name));
+ if(rows.size!==33||targets.length!==12||failures.length!==4)throw Error('RETEST_TARGET_SET_INVALID');
+ const chats=new Map<string,{chatId:string;chatEpoch:string}>();
+ for(const target of failures){
+  const title=target.chat.chatId;
+  const expected=planned.filter(c=>c.chat.chatId===title&&rows.has(c.name));
+  if(chats.has(title)||expected.at(-1)?.name!==target.name)throw Error('RETEST_TARGET_SET_INVALID');
+  const candidates=state.chats.filter(chat=>chat.title===title&&!chat.pinned&&uuid.test(chat.id)&&uuid.test(chat.chatEpoch));
+  for(const candidate of candidates){
+   const reply=await post('/finance/analyzer-state',{chatId:candidate.id}) as ChatState;
+   const chat=reply.chats.find(value=>value.id===candidate.id);
+   if(!chat||chat.pinned||chat.title!==title||chat.chatEpoch!==candidate.chatEpoch||chat.modifiedAt!==candidate.modifiedAt||
+     chat.messages.length!==expected.length)continue;
+   if(!chat.messages.every((message,i)=>message.id===rows.get(expected[i]!.name)?.requestId&&
+      message.question===expected[i]!.text&&message.actionId===null))continue;
+   if(chats.has(title))throw Error('RETEST_CHAT_NOT_UNIQUE');
+   chats.set(title,{chatId:chat.id,chatEpoch:chat.chatEpoch});
+  }
+  if(!chats.has(title))throw Error('RETEST_TARGET_CHAT_CHANGED');
+ }
+ const selected=targets.map(c=>{
+  const chat=chats.get(c.chat.chatId);
+  if(!chat)throw Error('RETEST_TARGET_SET_INVALID');
+  return {...c,chat,route:'local' as const};
+ });
+ console.log('RETEST_TARGETS '+JSON.stringify({cases:selected.length,chats:chats.size,passedPreviously:rows.size-failures.length}));
+ return selected;
+}
+
 function completedIds(path:string):Set<string>{
  const info=lstatSync(path);
  if(!info.isFile()||info.size>2_000_000)throw Error('TEST_CHAT_LOG_INVALID');

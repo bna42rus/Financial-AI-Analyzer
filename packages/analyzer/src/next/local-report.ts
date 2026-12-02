@@ -257,6 +257,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  const request=/^(?:(?:покажи|посчитай|выведи|подбей) (?:мои |общие )?(расходы|траты|доходы)|(?:мои )?(расходы|траты|доходы)|сколько (?:я )?(потратил[а]?|заработал[а]?|получил[а]?)|как(?:ой|ие) (?:у меня |общий )?(доходы?))(?=$| )/u.exec(phrase);
  const named=explicitMetric(phrase);
  const grammar=[
+  [/^(?:меня интересует,? |хочу узнать,? )?сколько (?:денег|всего) ушло на расходы(?= |$)/u,'expenses'],
   [/^(?:какая сумма расходов|сколько ушло)(?= |$)/u,'expenses'],
   [/^(?:сумма доходов|покажи поступления, которые считаются доходом,?)(?= |$)/u,'income'],
   [/^(?:разница между доходами и расходами|посчитай чистый денежный результат|сколько осталось после расходов)(?= |$)/u,'difference'],
@@ -341,8 +342,13 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  }
  if(sameCalendarScope&&(hasTemporalPrefix(follow)||follow.startsWith('последние '))&&validPeriod(follow,reference))
   return read({...empty,conditions:[setPeriod(follow)]},continuation);
- const by=follow.replace(/^(?:разбей|покажи|раздели|разложи|то же, но) /u,'');
+ const by=follow.replace(/^(?:разбей|покажи|раздели|разложи) (?:ту же сумму |тот же итог )?/u,'').replace(/^то же, но /u,'');
  if(groupingOnly.test(by))return read({...empty,...grouping(by)},continuation);
+ const keepPeriod=/^(?:а |и |теперь )+(?:покажи )?(доходы|расходы)(?:[,.;] (?:прежний|тот же) период (?:оставь|сохрани))$/u.exec(phrase);
+ if(keepPeriod&&sameCalendarScope&&(reference.from||reference.through)&&!reference.kind&&!reference.kinds&&!reference.role&&!reference.roles&&
+    !reference.categoryIds&&!reference.excludedCategoryIds&&!reference.subcategoryIds&&
+    (active.node.query.metric==='expenses'||active.node.query.metric==='income'))
+  return read({...empty,metric:keepPeriod[1]==='доходы'?'income':'expenses'},continuation);
  const metric=/^(?:а |и |теперь )+(?:покажи )?(?:только )?(доходы|расходы)$/u.exec(phrase);
  return metric?read({...empty,metric:metric[1]==='доходы'?'income':'expenses'},continuation):null;
 }

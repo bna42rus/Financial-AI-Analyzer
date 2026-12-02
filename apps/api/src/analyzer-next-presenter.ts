@@ -3,8 +3,9 @@ import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
-import {factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
+import {deriveReportFact,factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
 import {weekdayLabel} from '../../../packages/analyzer/src/next/weekdays.ts';
+import {asksForLoanOverpaymentDifference} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {calculatorText,uniformPrepaymentStrategy} from '../../../packages/analyzer/src/calculators.ts';
 import {nextInformationText,reviewedLiquidityExplanation} from '../../../packages/analyzer/src/next/information.ts';
 import {analyzerLexicon} from '../../../packages/analyzer/src/next/lexicon.ts';
@@ -97,6 +98,13 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    const strategyLabel=strategy==='reduce_term'?' · уменьшение срока':strategy==='reduce_payment'?' · уменьшение платежа':'';
    return {index:i+1,label:'Вариант '+(i+1)+' · '+payment+strategyLabel,calculation:structuredClone(calculation)};
   });
+  if(out.kind==='loan'&&sections.length===2&&sourceQuestion&&asksForLoanOverpaymentDifference(sourceQuestion)){
+   const operation='difference',left='s1.interest',right='s2.interest',label='Разница в переплате';
+   const facts=sections.flatMap(sectionFacts);
+   const derived=deriveReportFact({kind:'derive',label,operation,left,right:{ref:right}},3,facts);
+   return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',facts:[...facts,derived],narrative:[],
+    sections:[...sections,{index:3,label,derived,derivation:{operation,left,right}}]}};
+  }
   return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',facts:[],narrative:[],sections}};
  }
  if(result.status==='waiting'&&result.preparation.status==='waiting')return unavailable('Для расчёта уточните: '+result.preparation.missing.map(f=>fields[f]??'условие расчёта').join(', ')+'.',result.preparation.code,true);

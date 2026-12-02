@@ -28,7 +28,10 @@ function sameTerms(a:LoanInput,b:LoanInput){
  return changedFields(a)===changedFields(b);
 }
 const monthOrdinals='первого второго третьего четвертого пятого шестого седьмого восьмого девятого десятого одиннадцатого двенадцатого тринадцатого четырнадцатого пятнадцатого шестнадцатого семнадцатого восемнадцатого девятнадцатого двадцатого'.split(' ');
-function loanMonth(literal:string){return Number.parseInt(literal,10)||monthOrdinals.indexOf(literal)+1;}
+const locativeMonths='первом втором третьем четвертом пятом шестом седьмом восьмом девятом десятом одиннадцатом двенадцатом тринадцатом четырнадцатом пятнадцатом шестнадцатом семнадцатом восемнадцатом девятнадцатом двадцатом'.split(' ');
+function loanMonth(literal:string){return Number.parseInt(literal,10)||Math.max(monthOrdinals.indexOf(literal),locativeMonths.indexOf(literal))+1;}
+export const asksForLoanOverpaymentDifference=(question:string)=>
+ /(?:^|[.;] )(?:посчитай|рассчитай|покажи) оба вида платежей и разницу (?:в )?переплат[ые]$/u.test(foldSource(question).replace(/[.!?]+$/u,''));
 function extraRubles(literal:string){
  try{
   const minor=BigInt(parseMoneyLiteral(literal));
@@ -58,19 +61,34 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
   if(terms&&terms.months>=1&&terms.months<=600&&BigInt(calculatorRublesMinor(terms.principalRubles))>0n)
    return calculation(newLoan,[{field:'principalRubles',op:'set',value:terms.principalRubles,quote},{field:'months',op:'set',value:terms.months,quote}]);
  }
- const terms=localLoanTerms(noInterest?'кредит '+noInterest[1]+' под 0% на '+noInterest[2]+' аннуитетный':quote.replace(/[?!.]\s+(?:сколько платить (?:каждый месяц|в месяц)|какой ежемесячный платеж)[?!.]*$/iu,''),exactPayment);
+ const both=asksForLoanOverpaymentDifference(quote);
+ const scheduled=/^(.+?)[.;] в(?:о)? (\d{1,3}(?:-м)?|[а-я]+) месяце (?:досрочно(?: внесу| погашу)?|внесу досрочно) (.+?) с (сокращением срока|уменьшением платежа)$/u.exec(phrase);
+ const [principal,rate,duration,...extra]=scheduled?.[1]?.split(/, +/u)??[];
+ const scheduledTerms=principal&&rate&&duration&&!extra.length&&localLoanRate(rate)!==null&&localLoanMonths(duration)!==null?
+  principal.replace(/(^| )кредит: /u,'$1кредит ')+' под '+rate+' на '+duration:scheduled?.[1];
+ const base=both?phrase.replace(/^(?:условный кредит[:,]? (?:беру )?)/u,'кредит ').replace(/[.;] (?:посчитай|рассчитай|покажи) оба вида платежей и разницу (?:в )?переплат[ые]$/u,''):
+  scheduledTerms??quote.replace(/[?!.]\s+(?:сколько платить (?:каждый месяц|в месяц)|какой ежемесячный платеж)[?!.]*$/iu,'');
+ const terms=localLoanTerms(noInterest?'кредит '+noInterest[1]+' под 0% на '+noInterest[2]+' аннуитетный':base,exactPayment);
  if(terms){
-  try{parseCalculatorInput({kind:'loan',...terms,payment:terms.payment??'annuity'});}catch{return null;}
+  let prepayments:LoanInput['prepayments'];
+  if(scheduled){
+   const month=loanMonth(scheduled[2]!),amountRubles=extraRubles(scheduled[3]!);
+   if(month<1||month>terms.months||amountRubles===null)return null;
+   prepayments=[{month,amountRubles,strategy:scheduled[4]==='сокращением срока'?'reduce_term':'reduce_payment'}];
+  }
+  try{parseCalculatorInput({kind:'loan',...terms,payment:terms.payment??'annuity',...(prepayments?{prepayments}:{})});}catch{return null;}
   return calculation(newLoan,[
    {field:'principalRubles',op:'set',value:terms.principalRubles,quote},
    {field:'annualRatePercent',op:'set',value:terms.annualRatePercent,quote},
    {field:'months',op:'set',value:terms.months,quote},
-   ...(terms.payment?[{field:'payment',op:'set',value:terms.payment,quote} as const]:[]),
+   ...(!both&&terms.payment?[{field:'payment',op:'set',value:terms.payment,quote} as const]:[]),
+   ...(prepayments?[{field:'prepayments',op:'set',value:prepayments,quote} as const]:[]),
   ]);
  }
  if(state.running||state.failure)return null;
  const pending=state.pending,active=state.history.find(t=>t.handle===state.active);
- const payment=paymentChoice(quote);
+ const pinnedChoice=/^(.+?) с теми же (?:вводными|условиями)$/u.exec(phrase);
+ const payment=paymentChoice(quote)??(pinnedChoice?paymentChoice(pinnedChoice[1]!):null);
  if(pending){
   if(pending.draft.kind!=='loan')return null;
   const {input,unresolvedFields}=pending.draft;
