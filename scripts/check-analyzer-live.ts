@@ -3,6 +3,7 @@
 import {randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {readFileSync} from 'node:fs';
 import {rubAmount} from '../packages/analyzer/src/cost.ts';
 import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases} from './analyzer-live-cases.ts';
 import type {LiveCase} from './analyzer-live-cases.ts';
@@ -12,12 +13,17 @@ import {performance} from 'node:perf_hooks';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
 const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
 const novel=process.argv.includes('--novel');
+const useStdin=process.argv.includes('--credentials-stdin');
 const localOnly=focused||catalogueSuite;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
-if(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel'].includes(v)).join(' ')!=='--live --within-server-cap-rub=100')throw Error('Use the authorized live wrapper');
+if(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--credentials-stdin'].includes(v)).join(' ')!=='--live --within-server-cap-rub=100')throw Error('Use the authorized live wrapper');
 const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??'5',stopAtoms=rubAmount(stopRub);
 if(stopAtoms<=0n||stopAtoms>rubAmount('100'))throw Error('RUN_STOP_INVALID');
-const email=process.env.CASHNEURO_SMOKE_EMAIL,password=process.env.CASHNEURO_SMOKE_PASSWORD;
+const credentials=useStdin?readFileSync(0,'utf8').split('\0'):null;
+if(credentials&&(credentials.length!==3||credentials[2]!==''))throw Error('LOGIN_INPUT_INVALID');
+const email=credentials?.[0]??process.env.CASHNEURO_SMOKE_EMAIL;
+const password=credentials?.[1]??process.env.CASHNEURO_SMOKE_PASSWORD;
+credentials?.fill('');
 delete process.env.CASHNEURO_SMOKE_EMAIL;delete process.env.CASHNEURO_SMOKE_PASSWORD;
 if(!email||!password)throw Error('LOGIN_REQUIRED');
 const origin='https://test.cashneuro.ru',base='http://127.0.0.1:3000',cookies=new Map<string,string>();
@@ -34,7 +40,15 @@ function cost(){
  const args=[fileURLToPath(new URL('./diagnose-analyzer-cost-staging.py',import.meta.url)),'--request-ids-stdin'];
  const root=process.getuid?.()===0;
  const child=spawnSync(root?'/usr/bin/python3':'/usr/bin/sudo',root?args:['-n','--','/usr/bin/python3',...args],{input:JSON.stringify({ids:requestIds,email}),encoding:'utf8',timeout:25000,maxBuffer:1048576,env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8'}});
- if(child.status!==0)throw Error('COST_DIAGNOSTIC_FAILED');
+ if(child.error&&'code' in child.error&&child.error.code==='ETIMEDOUT')throw Error('COST_DIAGNOSTIC_TIMEOUT');
+ if(child.error)throw Error('COST_DIAGNOSTIC_START_FAILED');
+ if(child.status!==0){
+  let code:unknown;
+  try{code=JSON.parse(child.stdout).code;}catch{}
+  if(typeof code==='string'&&/^[A-Z][A-Z0-9_]{1,80}$/.test(code))throw Error(code);
+  if(!root&&/sudo:.*(?:password|terminal|not allowed|not permitted)/i.test(child.stderr))throw Error('COST_SUDO_SESSION_REQUIRED');
+  throw Error('COST_DIAGNOSTIC_FAILED');
+ }
  const report=JSON.parse(child.stdout);if(report.version!=='analyzer-cost-diagnostic/1'||!report.accountFound)throw Error('COST_ACCOUNT_NOT_FOUND');
  if(report.requests.some((r:any)=>!r.requestFound||r.modelCalls===null||Number(r.modelCalls)!==Number(r.calls)))throw Error('COST_RECEIPT_INCONSISTENT');return report;
 }
