@@ -1,6 +1,6 @@
 from contextlib import redirect_stdout
 import importlib.util
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import ast
 import inspect
 import io
@@ -59,8 +59,17 @@ class UpdateTests(unittest.TestCase):
         module = runpy.run_path(str(Path(__file__).with_name('inspect-staging-predeploy.py')))
         check = module['check_staging_repositories']
         repositories = {'staging': {'test': 'database'}, 'staging-deletion-journal': {'test': 'journal'}}
-        observed = {str(i): {'state': 'foreign', 'exclusive': False, 'ageSeconds': age}
-                    for i, age in enumerate((11866, 28711, 26783))}
+        now = datetime.fromisoformat('2026-12-02T07:05:00+00:00')
+        # Restic's authenticated JSON omits uid and gid when both are zero.
+        root_locks = [{'time': (now - timedelta(seconds=age)).isoformat(), 'exclusive': False,
+                       'hostname': 'previous-host', 'username': 'root', 'pid': 381 + i}
+                      for i, age in enumerate((11866, 28711, 26783))]
+        observed = {str(i): module['lock_status'](lock, 'staging-test', now) for i, lock in enumerate(root_locks)}
+        self.assertEqual([lock['state'] for lock in observed.values()], ['foreign'] * 3)
+        with patch.object(os, 'kill', return_value=None):
+            self.assertEqual(module['lock_status'](root_locks[0], 'previous-host', now)['state'], 'running')
+        with self.assertRaisesRegex(module['RepositoryGateError'], 'RESTIC_LOCK_UID_INVALID'):
+            module['lock_status']({**root_locks[0], 'uid': None}, 'staging-test', now)
         remove = Mock()
         with redirect_stdout(io.StringIO()) as output, patch.dict(check.__globals__, {
             'inspect_locks': Mock(side_effect=[{}, observed, observed]), 'lock_ids': lambda _env: set(), 'restic': remove,

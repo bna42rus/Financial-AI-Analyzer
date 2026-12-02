@@ -156,10 +156,15 @@ def lock_status(value, host, now):
     pid = value.get('pid')
     at = timestamp(value.get('time'))
     exclusive = value.get('exclusive')
-    hostname, uid = value.get('hostname'), value.get('uid')
-    if (not at or type(pid) is not int or not 1 <= pid <= 2**31 - 1 or type(exclusive) is not bool or
-            not isinstance(hostname, str) or not hostname or type(uid) is not int or uid < 0):
-        raise RepositoryGateError('RESTIC_LOCK_METADATA_INVALID')
+    hostname = value.get('hostname')
+    # Restic marshals UID with json:"uid,omitempty". Linux root's UID is 0.
+    uid = value.get('uid', 0)
+    if not at or type(pid) is not int or not 1 <= pid <= 2**31 - 1 or type(exclusive) is not bool:
+        raise RepositoryGateError('RESTIC_LOCK_TIME_PID_OR_MODE_INVALID')
+    if not isinstance(hostname, str) or not hostname:
+        raise RepositoryGateError('RESTIC_LOCK_HOSTNAME_INVALID')
+    if type(uid) is not int or not 0 <= uid < 2**32:
+        raise RepositoryGateError('RESTIC_LOCK_UID_INVALID')
     seconds = (now - datetime.fromisoformat(at)).total_seconds()
     if hostname.lower().split('.')[0] != host.lower().split('.')[0]:
         state = 'foreign'
