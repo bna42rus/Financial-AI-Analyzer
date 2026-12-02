@@ -20,6 +20,7 @@ import {loansPilotCases,loansPilotVersion,loansPilotSignature} from './analyzer-
 import {deliveryCases,deliveryVersion,deliverySignature} from './analyzer-next-delivery-pilot.ts';
 import {catalogueCases,catalogueVersion,catalogueSignature} from './analyzer-next-catalogue-pilot.ts';
 import {stressPaidCases,stressSignature,stressVersion} from './analyzer-next-stress-cases.ts';
+import {gapCases,gapSignature,gapVersion} from './analyzer-next-gap-pilot.ts';
 export type SuiteCase={id:string;chain:string;question:string;ui?:AdditionalCase['ui']};
 const ordinarySuites={
  connected:{version:connectedVersion,cases:connectedCases,caseSignature:connectedSignature},
@@ -28,7 +29,14 @@ const ordinarySuites={
  delivery:{version:deliveryVersion,cases:deliveryCases,caseSignature:deliverySignature},
  catalogue:{version:catalogueVersion,cases:catalogueCases,caseSignature:catalogueSignature},
 };
-export function createPilotSuite(name:unknown,catalog:Catalog){
+export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown){
+ if(name==='gaps'){
+  if(typeof gapBatch!=='number'||!Number.isInteger(gapBatch)||gapBatch<1||gapBatch>9)throw Error('PILOT_GAP_BATCH_INVALID');
+  const cases=gapCases.filter(c=>c.batch===gapBatch);
+  return {name,version:gapVersion+'/batch-'+gapBatch,cases,gapCases:cases,caseSignature:gapSignature,
+   limitRub:'15',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),
+   preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:()=>true};
+ }
  if(name==='stress')return {name,version:stressVersion,cases:stressPaidCases,caseSignature:stressSignature,limitRub:'100',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),
   preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:()=>true};
  if(name==='delivery'||name==='catalogue')return {name,...ordinarySuites[name],limitRub:'5',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:()=>true};

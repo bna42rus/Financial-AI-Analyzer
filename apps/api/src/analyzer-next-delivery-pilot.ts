@@ -10,6 +10,7 @@ import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {queryOperations} from '../../../packages/finance-core/src/operations.ts';
+import type {OperationRow,OperationsCatalog} from '../../../packages/finance-core/src/operations.ts';
 import type {Budget} from '../../../packages/finance-core/src/budgets.ts';
 import {catalog,rows,scope,id} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -98,24 +99,26 @@ const changeCatalog={...catalog,rules:[{id:id(210),name:'Учебное прав
  conditions:{merchantEquals:'Учебный магазин'},assignments:{categoryId:catalog.categories[0]!.id}}],
  budgets:[{id:budget.id,name:budget.name}]};
 
-export async function runDeliveryTurn(c:DeliveryCase,session:PrototypeSession,env:Environment,model:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,dispatch:'allow'|'replay_only'){
+export type DeliveryFixture={catalog:OperationsCatalog;rows:OperationRow[]};
+export async function runDeliveryTurn(c:DeliveryCase,session:PrototypeSession,env:Environment,model:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,dispatch:'allow'|'replay_only',fixture?:DeliveryFixture){
+ const finances=fixture??{catalog,rows:sample};
  const received=journal.receipt.calls.some(call=>call.state==='received');
  const now=new Date(env.date+'T12:00:00Z');
  const read=async(query:Query)=>{
   const widget=parseWidget({id:scope.chatId,name:'Синтетическая выборка',metrics:[query.metric],grouping:query.grouping,filter:query.filter,
    comparison:query.comparison==='custom'?{kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},
    chart:query.options?.chart??'table',topN:query.options?.topN??10,direction:query.options?.direction??'desc',granularity:query.options?.granularity??'auto'});
-  const result=calculateWidget(widget,sample,catalog,{},now,'Europe/Moscow',true);
-  return {answer:{registryVersion,mode:'deterministic' as const,text:'Синтетические операции',result,query,analysis:decorateAnalysis(query,sample,catalog,result)}};
+  const result=calculateWidget(widget,finances.rows,finances.catalog,{},now,'Europe/Moscow',true);
+  return {answer:{registryVersion,mode:'deterministic' as const,text:'Синтетические операции',result,query,analysis:decorateAnalysis(query,finances.rows,finances.catalog,result)}};
  };
  const outcome=await executeNextTurn(session,env,model,journal,authorize,read,dispatch,{
   readReport:queries=>Promise.all(queries.map(({query})=>read(query))),
-  async budgets({view,...request}){return evaluateBudgetRead({state:{...catalog,generation:scope.generation,revision:'1'},operations:sample},[budget],request,now,view);},
+  async budgets({view,...request}){return evaluateBudgetRead({state:{...finances.catalog,generation:scope.generation,revision:'1'},operations:finances.rows},[budget],request,now,view);},
   async propose(change,sourceAnswerId){
    const snapshot=session.snapshot(),saved=snapshot.history.find(task=>task.requestId===sourceAnswerId);
    const query=saved?.kind==='read'?saved.node.query:null;
-   const operationIds=query?queryOperations(sample,catalog,{filter:{...query.filter,metric:query.metric},sort:'date',direction:'asc',group:'none'}).operations.map(row=>row.id):undefined;
-   return {proposal:compileAssistantChange(change,changeCatalog,{newId:env.requestId,sourceAnswerId,
+   const operationIds=query?queryOperations(finances.rows,finances.catalog,{filter:{...query.filter,metric:query.metric},sort:'date',direction:'asc',group:'none'}).operations.map(row=>row.id):undefined;
+   return {proposal:compileAssistantChange(change,{...changeCatalog,...finances.catalog},{newId:env.requestId,sourceAnswerId,
     operationIds,parseRubles:calculatorRublesMinor,timezone:'Europe/Moscow'}),dependencyIds:[]};
   },
   async source(request){

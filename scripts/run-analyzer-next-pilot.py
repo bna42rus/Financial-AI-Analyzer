@@ -39,10 +39,11 @@ def main():
     parser.add_argument('--source', required=True)
     parser.add_argument('--sha', required=True)
     parser.add_argument('--resume', help='Reuse an existing private run and its receipts by source SHA')
-    parser.add_argument('--suite', choices=['basic', 'additional', 'review', 'acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue', 'stress'], default='basic')
+    parser.add_argument('--suite', choices=['basic', 'additional', 'review', 'acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue', 'stress', 'gaps'], default='basic')
     parser.add_argument('--retry-first-rejected', action='store_true', help='One explicit review retry; preserve prior receipt and cumulative cost')
     parser.add_argument('--refresh-changed-review', '--refresh-rejected-review', dest='refresh_rejected_review', action='store_true', help='Re-review changed server interpretation once, retaining the original verdict, received understanding and cumulative budget')
     parser.add_argument('--stress-repair', action='store_true', help='Reuse the original stress journal and refresh the known V2 review failures once')
+    parser.add_argument('--gap-batch', type=int, choices=range(1, 10), help='Run one of the nine coverage-gap batches')
     parser.add_argument('--stress-wave', choices=['amounts', 'remaining', 'final'], help='Review only the selected stress repair wave')
     parser.add_argument('--attest-unbilled-bank-review', action='store_true', help='Release the confirmed unbilled 500 and resume its review once')
     connected_mode = parser.add_mutually_exclusive_group()
@@ -53,6 +54,8 @@ def main():
     mode.add_argument('--live', action='store_true')
     mode.add_argument('--replay-only', action='store_true', help='Never dispatch a model request; require all saved replies')
     args = parser.parse_args()
+    if (args.gap_batch is not None) != (args.suite == 'gaps') or args.suite == 'gaps' and args.resume:
+        parser.error('--suite gaps requires --gap-batch (1–9); it reuses its own journal')
     if args.stress_repair and (args.suite != 'stress' or args.replay_only and args.stress_wave != 'final'):
         parser.error('--stress-repair requires --suite stress and either --live or --replay-only --stress-wave final')
     if args.stress_wave and not args.stress_repair:
@@ -68,7 +71,7 @@ def main():
             parser.error(f'{flag} requires --suite connected and the original --resume SHA (with --live for retest or completion)')
     if args.suite in ('catalogue', 'stress') and args.resume:
         parser.error('this suite resumes its own fixed manifest automatically')
-    if args.replay_only and not args.resume and args.suite not in ('delivery', 'catalogue', 'stress'):
+    if args.replay_only and not args.resume and args.suite not in ('delivery', 'catalogue', 'stress', 'gaps'):
         parser.error('--replay-only requires --resume')
     if os.geteuid() != 0 or not re.fullmatch('[a-f0-9]{40}', args.sha):
         raise RuntimeError('PILOT_ROOT_SHA_REQUIRED')
@@ -81,12 +84,25 @@ def main():
     api = active.get('WorkingDirectory', '')
     if active.get('ActiveState') != 'active' or active.get('SubState') != 'running' or not re.fullmatch('/srv/cashneuro/staging/backend-releases/[a-f0-9]{40}/apps/api', api):
         raise RuntimeError('PILOT_ACTIVE_RELEASE_REQUIRED')
-    if args.suite in ('acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue', 'stress'):
+    if args.suite in ('acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue', 'stress', 'gaps'):
         installed_sha = Path(api).parents[1].name
         if installed_sha != args.sha:
             # This mode can run without rebuilding when the only differences
             # are its own harness, tests and documentation.
-            if args.complete_connected:
+            if args.suite == 'gaps':
+                if installed_sha != 'c79e55a4a004b6df82b393c40c97637fa2ce4b63':
+                    raise RuntimeError('GAP_STAGING_BASELINE_CHANGED')
+                allowed_changes = {
+                    'apps/api/src/analyzer-next-pilot-main.ts',
+                    'apps/api/src/analyzer-next-pilot-suite.ts',
+                    'apps/api/src/analyzer-next-gap-pilot.ts',
+                    'apps/api/src/analyzer-next-delivery-pilot.ts',
+                    'apps/api/test/analyzer-next-gap-pilot.test.ts',
+                    'docs/architecture/analyzer-v2/gap-cases-20261202.json',
+                    'scripts/run-analyzer-next-pilot.py',
+                    'scripts/check-analyzer-gaps-staging.sh',
+                }
+            elif args.complete_connected:
                 allowed_changes = {
                     'apps/api/src/analyzer-next-connected-pilot.ts',
                     'apps/api/src/analyzer-next-pilot-main.ts',
@@ -157,6 +173,10 @@ def main():
             checked = subprocess.run(['/usr/bin/node', '--import', 'tsx', '--test', 'test/analyzer-next-calculators.test.ts', 'test/analyzer-next-review.test.ts', 'test/analyzer-next-review-pilot.test.ts', 'test/analyzer-next-review-retry.test.ts', 'test/analyzer-next-review-refresh.test.ts', 'test/analyzer-next-acceptance.test.ts'], cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
             if checked.returncode:
                 raise RuntimeError('PILOT_REVIEW_PRECHECK_FAILED')
+        if args.suite == 'gaps':
+            checked = subprocess.run(['/usr/bin/node', '--import', 'tsx', '--test', 'test/analyzer-next-gap-pilot.test.ts'], cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
+            if checked.returncode:
+                raise RuntimeError('PILOT_GAP_PRECHECK_FAILED')
         if args.suite == 'stress':
             checked = subprocess.run(['/usr/bin/node', '--import', 'tsx', '--test', 'test/analyzer-next-stress.test.ts'], cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
             if checked.returncode:
@@ -173,6 +193,13 @@ def main():
         if len(owner) != 1 or not re.fullmatch('[A-Za-z0-9_-]{1,256}', owner[0]):
             raise RuntimeError('PILOT_ACCOUNT_NOT_UNIQUE')
         journal_target = target
+        if args.suite == 'gaps':
+            from hashlib import sha256
+            key = f'cashneuro-analyzer-gaps-20261202/1:{args.gap_batch}'
+            journal_target = BASE / sha256(key.encode()).hexdigest()[:40]
+            directory(journal_target)
+            if args.replay_only:
+                private(journal_target / 'run.json')
         if args.suite == 'catalogue':
             from hashlib import sha256
             journal_target = BASE / sha256(b'cashneuro-catalogue-a05-a13/1').hexdigest()[:40]
@@ -201,7 +228,7 @@ def main():
             directory(journal_target)
             private(journal_target / 'run.json')
             print('Reusing the existing pilot receipts; '+('model dispatch disabled.' if args.replay_only else 'only missing replies may dispatch.'), flush=True)
-        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'resume': bool(args.resume), 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected, 'repairConnected': args.repair_connected, 'stressRepair': args.stress_repair, 'stressWave': args.stress_wave, 'resumeUnbilledBankReview': args.attest_unbilled_bank_review}
+        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'resume': bool(args.resume), 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected, 'repairConnected': args.repair_connected, 'stressRepair': args.stress_repair, 'stressWave': args.stress_wave, 'gapBatch': args.gap_batch, 'resumeUnbilledBankReview': args.attest_unbilled_bank_review}
         result = subprocess.run(['/usr/bin/node', '--import', 'tsx', 'src/analyzer-next-pilot-main.ts', '--replay-only' if args.replay_only else '--live'], cwd=source / 'apps/api', input=json.dumps(payload), text=True, env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'production'})
         return result.returncode
 
