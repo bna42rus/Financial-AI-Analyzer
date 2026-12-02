@@ -269,6 +269,7 @@ export const stressRemainingWave=new Set([
  'model-dialog-interruption-1-3','model-dialog-interruption-2-3','model-dialog-interruption-3-3',
  'model-dialog-interruption-11-3','model-dialog-interruption-12-3',
 ]);
+export const stressFinalWave=new Set(['model-amount-loan-0','model-amount-loan-4','model-ordinary-5-3','model-dialog-interruption-3-3']);
 
 export function stressLocalCases():DeliveryCase[]{
  const cases:DeliveryCase[]=[];

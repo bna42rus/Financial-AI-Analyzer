@@ -1,7 +1,7 @@
 /** Ordinary turn assembly, shared by HTTP and synthetic acceptance. No DB
  * driver or acceptance oracle; callers provide guarded transaction callbacks. */
 import {nextModelCall} from './analyzer-next-model-call.ts';
-import {reviewNextUnderstanding} from './analyzer-next-review.ts';
+import {asksToCheckPreviousTotal,previousMerchantReport,reviewNextUnderstanding} from './analyzer-next-review.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
@@ -74,6 +74,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const clarification=state?depositClarification(state,env.question):null;
   const local=clarification??(state?localSourceIntent(env.question,state)??localResultExplanation(env.question,state)??localAnalysisIntent(env.question,state,env.date)??localReportIntent(env,state)??localLoanIntent(env.question,state)??localCalculatorIntent(env.question,state)??localChangeIntent(env.question,state,env.catalog):null);
   const model=local?null:getModel();
+  const previousState=asksToCheckPreviousTotal(env.question)?state??session.snapshot():null;
   let prepared:Prepared|undefined,read:ReadExecution|undefined,report:ReadExecution[]|undefined,budgets:BudgetReadExecution|undefined,proposalDependencies:string[]|undefined;
   const result=await session.run(env,{async understand(input){
    if(local)return {relevance:'financial',intent:local};
@@ -95,6 +96,11 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
 
   });
   const answer=presentNextResult(result,prepared,read?.answer,report?.map(entry=>entry.answer));
+  if(previousState&&prepared?.kind==='read'&&result.status==='completed'&&result.outcome.kind==='read'){
+   const previous=previousMerchantReport(prepared,previousState),metric=prepared.node.query.metric;
+   const before=previous?.result.totals[metric],after=result.outcome.result.totals[metric];
+   if(before!==undefined&&after!==undefined)answer.text+=' '+(before===after?'Итог совпадает с предыдущей сводкой.':'Итог отличается от сохранённой сводки.');
+  }
   if(prepared)answer.presentation=prepared.presentation;
   if(local&&answer.mode==='ai')answer.mode='deterministic';
   return {result:local?{...result,understandingCalls:0}:result,answer,

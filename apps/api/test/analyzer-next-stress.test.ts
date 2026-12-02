@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
-import {stressAmountWave,stressLocalCases,stressPaidCases,stressRemainingWave} from '../src/analyzer-next-stress-cases.ts';
+import {stressAmountWave,stressFinalWave,stressLocalCases,stressPaidCases,stressRemainingWave} from '../src/analyzer-next-stress-cases.ts';
 import {runDeliveryTurn} from '../src/analyzer-next-delivery-pilot.ts';
 import {nextReviewVersion} from '../src/analyzer-next-review.ts';
 import {PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -36,6 +36,8 @@ test('stress campaign is deterministic, covers all domains and starts with negat
  const remaining=stressPaidCases.filter(c=>stressRemainingWave.has(c.id));
  assert.equal(remaining.length,17);
  assert.ok(remaining.every(c=>c.requiresModel));
+ assert.equal(stressFinalWave.size,4);
+ assert.ok([...stressFinalWave].every(id=>stressRemainingWave.has(id)));
 });
 test('new independent and first dependent model cases really reach the model route',async()=>{
  const sessions=new Map<string,PrototypeSession>(),requiresLive=new Set<string>(),sentinel=Symbol('MODEL_ROUTE');
@@ -186,6 +188,14 @@ test('retained stress replies preserve source conditions and checked outcomes th
    const {journal}=ledger(),usage={inputTokens:110,outputTokens:20,modelVersion:'synthetic-review/1'};
    const model:AssistantModel={bound:{inputTokens:400,outputTokens:200,modelVersion:usage.modelVersion},async complete(input,before){
     await before();
+    if(input.phase==='check_changes'&&step.id===observed.id&&stressFinalWave.has(step.id)){
+     if(step.id.startsWith('model-amount-loan-'))assert.match(input.prompt,/возвращает ежемесячный платёж.*явное «комиссий нет»/u);
+     if(step.id==='model-ordinary-5-3'){
+      assert.equal((input.input as {verifiedCategoryQuote?:string}).verifiedCategoryQuote,'в категории «Такси»');
+      assert.ok(!JSON.stringify(input.input).includes('20000000-0000-4000-8000-000000000006'));
+     }
+     if(step.id==='model-dialog-interruption-3-3')assert.match(input.prompt,/сверяет общий итог новой разбивки/u);
+    }
     return {value:input.phase==='understand'
      ?step.id===observed.id?{relevance:'relevance' in observed?observed.relevance:'financial',intent:observed.intent}
        :cases.find(caseReply=>caseReply.id===step.id)?{relevance:'financial',intent:cases.find(caseReply=>caseReply.id===step.id)!.intent}:{relevance:'unrelated',intent:null}
@@ -193,6 +203,7 @@ test('retained stress replies preserve source conditions and checked outcomes th
    }};
    const result=await runDeliveryTurn(step,session,environment(index,step.question),()=>model,journal,async()=>{},'allow');
    assert.equal(result.matches,true,step.id+' '+JSON.stringify(result.result));
+   if(step.id==='model-dialog-interruption-3-3')assert.match(result.answer.text,/Итог совпадает с предыдущей сводкой\./u);
    if(step.id===c.id)break;
   }
  }

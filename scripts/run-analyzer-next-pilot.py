@@ -43,7 +43,7 @@ def main():
     parser.add_argument('--retry-first-rejected', action='store_true', help='One explicit review retry; preserve prior receipt and cumulative cost')
     parser.add_argument('--refresh-changed-review', '--refresh-rejected-review', dest='refresh_rejected_review', action='store_true', help='Re-review changed server interpretation once, retaining the original verdict, received understanding and cumulative budget')
     parser.add_argument('--stress-repair', action='store_true', help='Reuse the original stress journal and refresh the known V2 review failures once')
-    parser.add_argument('--stress-wave', choices=['amounts', 'remaining'], help='Review only the selected stress repair wave')
+    parser.add_argument('--stress-wave', choices=['amounts', 'remaining', 'final'], help='Review only the selected stress repair wave')
     parser.add_argument('--attest-unbilled-bank-review', action='store_true', help='Release the confirmed unbilled 500 and resume its review once')
     connected_mode = parser.add_mutually_exclusive_group()
     connected_mode.add_argument('--retest-connected', action='store_true', help='Recheck four received failures once, with a 7 RUB cumulative ceiling including original spend')

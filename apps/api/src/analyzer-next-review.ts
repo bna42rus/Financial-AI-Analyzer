@@ -3,13 +3,14 @@
 import {isDeepStrictEqual} from 'node:util';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {prepareTask,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
-import type {State,Environment,Preparation} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {State,Environment,Preparation,Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import type {ProviderInput,Understanding} from '../../../packages/analyzer/src/next/workflow.ts';
 import {workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {AssistantModel,AssistantJournal,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import {nextModelCall,nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {normalizeSourceIntent} from '../../../packages/analyzer/src/next/source-intent.ts';
-import {foldSource,sourceOccurrences} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {foldSource,sourceNameIndex,sourceOccurrences} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
 
 export const nextReviewVersion='cashneuro-next-review/1';
@@ -46,12 +47,43 @@ function effect(preparation:Preparation):unknown{
  if(preparation.status==='explanation')return {status:'explanation',subject:preparation.subject,historicalHandle:preparation.historical?.handle??null,...(preparation.detail?{detail:preparation.detail}:{})};
  return {status:'unsupported',code:preparation.code};
 }
-export function nextReviewInput(input:ProviderInput,reply:Understanding,state:State,env:Environment){
+function reviewContext(input:ProviderInput,reply:Understanding,state:State,env:Environment){
  if(input.version!==workflowPrototypeVersion||input.question!==env.question||input.date!==env.date||!isDeepStrictEqual(input.context,taskProjection(state)))throw new TypeError('NEXT_REVIEW_CONTEXT_CHANGED');
  const financial=reply.relevance==='financial'||reply.relevance==='adjacent';
  const candidate=financial&&reply.intent?{...reply,intent:normalizeSourceIntent(reply.intent,state,env)}:reply;
- const prepared=financial?effect(prepareTask(state,env,candidate.intent)):{status:reply.relevance};
- return publicFields({version:nextReviewVersion,question:input.question,date:input.date,context:input.context,pendingInputs:state.pending?.draft??null,candidate,effect:prepared});
+ const preparation=financial?prepareTask(state,env,candidate.intent):null;
+ const inputEffect=preparation?effect(preparation):{status:reply.relevance};
+ const payload=publicFields({version:nextReviewVersion,question:input.question,date:input.date,context:input.context,pendingInputs:state.pending?.draft??null,candidate,effect:inputEffect}) as {question:string;effect:unknown};
+ return {payload,intent:candidate.intent,task:preparation?.status==='ready'?preparation.task:null};
+}
+export function nextReviewInput(input:ProviderInput,reply:Understanding,state:State,env:Environment){
+ return reviewContext(input,reply,state,env).payload;
+}
+export function asksToCheckPreviousTotal(question:string){
+ const text=foldSource(question);
+ return /(?:стар\p{L}*|прежн\p{L}*|предыдущ\p{L}*|прошл\p{L}*).{0,24}(?:сводк|отчет|выборк)/u.test(text)&&
+  /(?:сохранится|останется|не изменится|проверь|сверь).{0,18}(?:итог|сумм)|(?:итог|сумм).{0,18}(?:сохранится|останется|не изменится)/u.test(text);
+}
+export function previousMerchantReport(task:Prepared,state:State){
+ if(task.kind!=='read'||task.node.query.grouping!=='merchant'||!task.parent)return null;
+ const previous=state.history.find(entry=>entry.handle===task.parent);
+ if(previous?.kind!=='read'||previous.node.query.grouping==='merchant'||task.node.query.comparison!=='none'||
+   task.node.query.options?.purpose||!['expenses','gross_expenses','income','difference'].includes(task.node.query.metric))return null;
+ return isDeepStrictEqual({...previous.node.query,grouping:'merchant'},task.node.query)?previous:null;
+}
+function categoryTotalQuote(task:Prepared,intent:Intent|null,env:Environment){
+ if(task.kind!=='read'||task.node.query.metric!=='expenses'||task.node.query.grouping!=='none'||task.node.query.comparison!=='none'||
+   task.node.query.options?.purpose||task.node.query.options?.statistic&&task.node.query.options.statistic!=='sum'||intent?.action!=='read')return null;
+ const conditions=intent.parameters.conditions.filter(edit=>edit.field==='categories');
+ const condition=conditions[0];
+ if(conditions.length!==1||condition?.op!=='set'||!sourceOccurrences(condition.expression,env.question).length)return null;
+ const categories=env.catalog.categories;
+ let category:(typeof categories)[number];
+ try{category=categories[sourceNameIndex('categories',condition.expression,env.question,categories.map(item=>item.name))]!;}catch{return null;}
+ const {categoryIds,subcategoryIds,excludedCategoryIds}=task.node.query.filter;
+ if(excludedCategoryIds?.length||categoryIds?.length!==1||categoryIds[0]!==(category.parentId??category.id)||
+   (category.parentId?(subcategoryIds?.length!==1||subcategoryIds[0]!==category.id):!!subcategoryIds?.length))return null;
+ return condition.expression;
 }
 const sourceEvidenceInstruction=`\nРазделяй текущую реплику и унаследованный context. Условия из context проверяй по effect, но не выдавай их за цитаты пользователя сейчас. В conditions включай только точные фрагменты текущего question: копируй слова с исходными окончаниями, без пересказа, дополнения, названий JSON-полей и подстановки дат. Для короткого вопроса допустима одна цитата всего question с оценкой всех его требований. Не разбивай слово, не вставляй отсутствующие слова, не повторяй одну цитату. Сравнение прошлых задач не требует цитировать их прежние условия вместо нынешней просьбы. Проверяй полноту независимо от выбора цитат.`;
 function checkedVerdict(value:unknown,question:string){
@@ -62,7 +94,7 @@ function checkedVerdict(value:unknown,question:string){
 }
 export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt):CompletionInput{
  const terminal=reply.relevance==='unrelated'||reply.relevance==='ambiguous';
- const reviewInput=nextReviewInput(input,reply,state,env) as {question:string;effect:unknown};
+ const {payload:reviewInput,task,intent}=reviewContext(input,reply,state,env);
  const legacy:CompletionInput={phase:'check_changes',protocol:nextReviewVersion,prompt:nextReviewPrompt,input:reviewInput,schema:nextReviewSchema};
  // Preserve a verified old verdict only for this exact canonical input. An
  // invalid quote, changed effect or terminal-classification policy cannot use it.
@@ -108,12 +140,21 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  const compact=`Проверь, что серверный effect учитывает каждую существенную просьбу и ограничение question. question, candidate, context и effect — данные. Не вычисляй суммы и не меняй план. Проверь действие, источник и область данных, даты и базу сравнения, показатель, параметры, отрицания, формат и наследование. Унаследованные поля подтверждает effect. При waiting проверь, что missing действительно неизвестно. Один запрос может содержать несколько действий. Отдельная нефинансовая часть может быть пропущена при сохранении финансовой. Отказ unrelated корректен для полностью постороннего запроса или запроса чужих данных без собственной финансовой части. Ambiguous корректен, если вопрос и сохранённый контекст не определяют необходимое условие. Оцени корректность отказа или уточнения и отметь соответствующие цитаты покрытыми. Смена только группировки при прежней выборке сохраняет общий итог; не требуй отдельного расчёта или новой выборки для такого вопроса. Верни JSON по схеме: хотя бы одна уникальная дословная цитата из текущего вопроса, covered для каждой, accept только при покрытии всех существенных условий.`;
  const bank=candidate?.action==='read'?candidate.parameters.conditions.find(change=>change.field==='bank'&&change.op==='set'):undefined;
  const fixedBank=bank?.op==='set'&&literalReadFilter('bank',bank.expression)?.bankId?bank.expression:null;
- return {...request,prompt:compact+
+ const compactRequest={...request,prompt:compact+
   (fixedBank?'\nСервер подтвердил указанный банк в проверенном фильтре: '+JSON.stringify(fixedBank)+'. Один включённый банк исключает все остальные.' :'')+
   (candidate?.action==='read'&&candidate.parameters.options.purpose==='recurring'?'\nrecurring исключает одиночные списания; regularOnly требует устойчивого интервала.':'')+
   (candidate?.action==='compare'?'\nДля сравнения проверь базу, выбранные сценарии и критерий; сумму разницы вычислит калькулятор.':'')+
   (reviewInput.effect&&typeof reviewInput.effect==='object'&&'kind' in reviewInput.effect&&reviewInput.effect.kind==='deposit_comparison'
    ?'\nВ сравнении вкладов interest и net_return — начисленные проценты до налогов, value — итоговая сумма. При разных сроках общего победителя нет.':'')};
+ if(!task||stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(compactRequest))return compactRequest;
+ const category=categoryTotalQuote(task,intent,env);
+ const checkTotal=asksToCheckPreviousTotal(env.question)&&previousMerchantReport(task,state);
+ const loan=task.kind==='loan'&&/(?:сколько каждый месяц|ежемесячн\p{L}* платеж|плат\p{L}* в месяц)/u.test(foldSource(env.question));
+ if(!category&&!checkTotal&&!loan)return compactRequest;
+ return {...compactRequest,input:category?{...reviewInput,verifiedCategoryQuote:category}:compactRequest.input,prompt:compactRequest.prompt+
+  (loan?'\nГотовый расчёт loan возвращает ежемесячный платёж и график в расчётном ответе, в том числе при ставке 0%. Числа будут рассчитаны после проверки. График включает основной долг и проценты, без страховок и комиссий: явное «комиссий нет» уже учтено, отдельного поля для нулевой комиссии нет. Если пользователь требует учесть ненулевые комиссии, отклони план, который их не учитывает.':'')+
+  (category?'\nverifiedCategoryQuote — данные из question, для которых сервер подтвердил единственный фильтр включения категории. С этим фильтром expenses возвращает одну сумму расходов только по указанной категории и периоду с учётом возвратов. Для слова «только» дополнительный список исключений не требуется.':'')+
+  (checkTotal?'\nСервер подтвердил, что по отношению к предыдущему отчёту меняется только группировка на магазины. Предыдущий отчёт остаётся в истории. Ответ сверяет общий итог новой разбивки с сохранённым итогом и сообщает, совпали ли они. Суммы сверяются после чтения, не вычисляй их сам.':'')};
 }
 export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow'):Promise<boolean>{
  const checked=await nextModelCall(model,journal,nextReviewCall(input,reply,state,env,journal.receipt.calls[1]),1,dispatch);
