@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import stat
 import subprocess
 import tarfile
@@ -43,6 +44,7 @@ def main():
     parser.add_argument('--refresh-changed-review', '--refresh-rejected-review', dest='refresh_rejected_review', action='store_true', help='Re-review changed server interpretation once, retaining the original verdict, received understanding and cumulative budget')
     parser.add_argument('--stress-repair', action='store_true', help='Reuse the original stress journal and refresh the known V2 review failures once')
     parser.add_argument('--stress-wave', choices=['amounts', 'remaining'], help='Review only the selected stress repair wave')
+    parser.add_argument('--attest-unbilled-bank-review', action='store_true', help='Release the confirmed unbilled 500 and resume its review once')
     connected_mode = parser.add_mutually_exclusive_group()
     connected_mode.add_argument('--retest-connected', action='store_true', help='Recheck four received failures once, with a 7 RUB cumulative ceiling including original spend')
     connected_mode.add_argument('--complete-connected', action='store_true', help='Replay confirmed replies and finish missing connected calls with an 8 RUB cumulative ceiling')
@@ -55,6 +57,8 @@ def main():
         parser.error('--stress-repair requires --suite stress --live')
     if args.stress_wave and not args.stress_repair:
         parser.error('--stress-wave requires --stress-repair')
+    if args.attest_unbilled_bank_review and args.stress_wave != 'remaining':
+        parser.error('--attest-unbilled-bank-review requires --stress-wave remaining')
     if args.retry_first_rejected and (args.suite != 'review' or not args.resume):
         parser.error('--retry-first-rejected requires --suite review and --resume')
     if args.refresh_rejected_review and (args.suite not in ('review', 'acceptance', 'connected') or not args.resume):
@@ -80,18 +84,25 @@ def main():
     if args.suite in ('acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue', 'stress'):
         installed_sha = Path(api).parents[1].name
         if installed_sha != args.sha:
-            if not args.complete_connected:
-                raise RuntimeError('ACCEPTANCE_INSTALLED_RELEASE_REQUIRED')
             # This mode can run without rebuilding when the only differences
             # are its own harness, tests and documentation.
-            allowed_changes = {
-                'apps/api/src/analyzer-next-connected-pilot.ts',
-                'apps/api/src/analyzer-next-pilot-main.ts',
-                'apps/api/test/analyzer-next-calculators.test.ts',
-                'docs/architecture/analyzer-v2/connected-calculators-v1.md',
-                'scripts/check-analyzer-connected-staging.sh',
-                'scripts/run-analyzer-next-pilot.py',
-            }
+            if args.complete_connected:
+                allowed_changes = {
+                    'apps/api/src/analyzer-next-connected-pilot.ts',
+                    'apps/api/src/analyzer-next-pilot-main.ts',
+                    'apps/api/test/analyzer-next-calculators.test.ts',
+                    'docs/architecture/analyzer-v2/connected-calculators-v1.md',
+                    'scripts/check-analyzer-connected-staging.sh',
+                    'scripts/run-analyzer-next-pilot.py',
+                }
+            elif args.attest_unbilled_bank_review and installed_sha == '01ea3d6c9f9f22578561edf4314133583be86aa3':
+                allowed_changes = {
+                    'apps/api/src/analyzer-next-pilot-main.ts',
+                    'scripts/reconcile-stress-bank-review-staging.py',
+                    'scripts/run-analyzer-next-pilot.py',
+                }
+            else:
+                raise RuntimeError('ACCEPTANCE_INSTALLED_RELEASE_REQUIRED')
             changed = run(['git', '-c', 'safe.directory='+str(repo), '-C', str(repo),
                            'diff', '--no-renames', '--name-only', '-z', installed_sha, args.sha, '--'], text=True)
             if set(changed.split('\x00')) - allowed_changes - {''}:
@@ -179,6 +190,9 @@ def main():
             directory(journal_target)
             if args.replay_only or args.stress_repair:
                 private(journal_target / 'run.json')
+            if args.attest_unbilled_bank_review:
+                recovery = runpy.run_path(str(source / 'scripts/reconcile-stress-bank-review-staging.py'))
+                recovery['reconcile'](module, private, directory, journal_target, owner[0], settings['cost']['projectId'])
         if args.resume:
             if args.suite != 'delivery':
                 journal_target = BASE / args.resume
@@ -187,7 +201,7 @@ def main():
             directory(journal_target)
             private(journal_target / 'run.json')
             print('Reusing the existing pilot receipts; '+('model dispatch disabled.' if args.replay_only else 'only missing replies may dispatch.'), flush=True)
-        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'resume': bool(args.resume), 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected, 'repairConnected': args.repair_connected, 'stressRepair': args.stress_repair, 'stressWave': args.stress_wave}
+        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'resume': bool(args.resume), 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected, 'repairConnected': args.repair_connected, 'stressRepair': args.stress_repair, 'stressWave': args.stress_wave, 'resumeUnbilledBankReview': args.attest_unbilled_bank_review}
         result = subprocess.run(['/usr/bin/node', '--import', 'tsx', 'src/analyzer-next-pilot-main.ts', '--replay-only' if args.replay_only else '--live'], cwd=source / 'apps/api', input=json.dumps(payload), text=True, env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'production'})
         return result.returncode
 

@@ -53,6 +53,8 @@ async function main(){
  if(cfg.stressWave!=null&&(!['amounts','remaining'].includes(cfg.stressWave)||!stressRepair||replayOnly))throw Error('PILOT_STRESS_WAVE_INVALID');
  const stressWave=cfg.stressWave==='amounts'?stressAmountWave:null;
  const stressRemaining=cfg.stressWave==='remaining'?stressRemainingWave:null;
+ const resumeUnbilledBankReview=cfg.resumeUnbilledBankReview===true;
+ if(resumeUnbilledBankReview&&!stressRemaining)throw Error('PILOT_BANK_REVIEW_RESUME_DENIED');
  const retest=cfg.retestConnected===true,complete=cfg.completeConnected===true,repair=cfg.repairConnected===true;
  const resumedModeCount=Number(retest)+Number(complete)+Number(repair);
  if(resumedModeCount&&(resumedModeCount!==1||replayOnly&&!repair||suite.name!=='connected'||cfg.refreshRejectedReview||cfg.retryFirstRejected||
@@ -80,13 +82,16 @@ async function main(){
   const depositRepairs=suite.name==='connected'?connectedDepositRepairs(manifest.ids):[];
   budgetIds.push(...depositRepairs.map(entry=>entry.id));
   const stressAttempts=new Map<number,string>();
+  let unbilledBankAttempt:string|undefined;
   if(suite.name==='stress')for(const [index,scenario] of stressPaidCases.entries()){
    if(!stressRepairCases.has(scenario.id)&&!stressAmountWave.has(scenario.id)&&
       !(stressRemaining?.has(scenario.id)&&scenario.id!=='model-dialog-D02-4'))continue;
    const first=pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/1');
    if(stressRemaining&&scenario.id==='model-single-bank'){
     budgetIds.push(first);
-    stressAttempts.set(index,pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/2'));
+    const second=pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/2');
+    if(resumeUnbilledBankReview){budgetIds.push(second);unbilledBankAttempt=second;}
+    stressAttempts.set(index,resumeUnbilledBankReview?pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/3'):second);
    }else stressAttempts.set(index,first);
   }
   budgetIds.push(...stressAttempts.values());
@@ -108,7 +113,16 @@ async function main(){
   const runCost=async(db:import('pg').PoolClient)=>BigInt((await db.query(`SELECT COALESCE(sum(CASE WHEN state IN ('settled','released') THEN settled_atoms ELSE reserved_atoms END),0)::text AS n FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=ANY($2::uuid[])`,[cfg.userId,budgetIds])).rows[0].n);
   const budget=()=>transaction(async db=>({month:await provider.budgetState!(db),run:await runCost(db)}));
   const before=await budget();
-  if(stressRepair)await transaction(db=>prepareMonthlyDispatch(db,provider.policy));
+  if(stressRepair)await transaction(async db=>{
+   await prepareMonthlyDispatch(db,provider.policy);
+   if(resumeUnbilledBankReview){
+    const released=await db.query(`SELECT 1 FROM commerce.ai_cost_reservation c JOIN commerce.analyzer_request r USING(user_id,request_id,step)
+     WHERE c.user_id=$1 AND c.request_id=$2 AND c.step='assistant_1' AND c.project_id=$3 AND c.state='released' AND c.settled_atoms=0
+     AND c.reported_input_tokens IS NULL AND c.reported_output_tokens IS NULL AND r.state='failed' AND r.usage_state='unknown'`,
+    [cfg.userId,unbilledBankAttempt,provider.policy.projectId]);
+    if(released.rowCount!==1)throw Error('PILOT_BANK_REVIEW_RESUME_DENIED');
+   }
+  });
   const selected=localPlan??(repair?connectedDepositRepairPlan(manifest.ids).map(entry=>replayOnly?{...entry,dispatch:'replay_only' as const}:entry):complete?connectedCompletionPlan(manifest.ids):suite.cases
    .map((scenario,index)=>({scenario,index,requestId:retest?retestByIndex.get(index)?.id:(stressRepair?stressAttempts.get(index):undefined)??manifest.ids[index],dispatch:replayOnly||
     stressRemaining&&!stressRemaining.has(scenario.id)||'requiresModel' in scenario&&scenario.requiresModel===false?'replay_only' as const:'allow' as const}))
