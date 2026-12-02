@@ -112,6 +112,7 @@ try{
   const ok=c.check(r.answer)&&routeOk;failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
   checked.set(c.name,{ok,ms,cost:BigInt(receipt.spentAtoms)});
   console.log(`${ok?'PASS':'FAIL'} ${c.name}: ${code??r.answer?.mode}, ${ms} ms, ${rub(receipt.spentAtoms)} RUB, ${receipt.calls} model calls, ${receipt.inputTokens}/${receipt.outputTokens} tokens`);
+  if(receipt.transport?.length)console.log('TRANSPORT_DIAGNOSTIC '+JSON.stringify({case:c.name,requestId:id,heldRub:rub(receipt.heldAtoms),calls:receipt.transport}));
   if(novel)console.log('RESULT_JSON '+JSON.stringify({case:c.name,requestId:id,
    ok,mode:r.answer?.mode,code,route:c.route,calls:receipt.calls,inputTokens:receipt.inputTokens,outputTokens:receipt.outputTokens,
    spentRub:rub(receipt.spentAtoms),timings:receipt.timings,ms,

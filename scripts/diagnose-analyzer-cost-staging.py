@@ -66,6 +66,13 @@ SELECT json_build_object('version','analyzer-cost-diagnostic/1','paidCalls',0,'p
    'heldAtoms',(SELECT COALESCE(sum(reserved_atoms) FILTER(WHERE state IN ('reserved','unknown')),0)::text FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
    'inputTokens',(SELECT COALESCE(sum(reported_input_tokens),0) FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
    'outputTokens',(SELECT COALESCE(sum(reported_output_tokens),0) FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
+   'transport',(SELECT COALESCE(json_agg(json_build_object('phase',j->>'phase','code',j->'transport'->>'code',
+    'networkCode',CASE WHEN j->'transport'->>'networkCode' ~ '^[A-Z0-9_]{1,60}$' THEN j->'transport'->>'networkCode' END)),'[]'::json)
+    FROM finance.assistant_run a CROSS JOIN LATERAL jsonb_array_elements(
+     CASE WHEN jsonb_typeof(a.receipt->'calls')='array' THEN a.receipt->'calls' ELSE '[]'::jsonb END) j
+    WHERE a.request_id=q.id AND a.user_id IN (SELECT id FROM owners)
+    AND j->>'phase' IN ('understand','check_changes')
+    AND j->'transport'->>'code' ~ '^BENCH_(DELIVERY_UNKNOWN|RESPONSE_INVALID|(IDENTITY_DENIED|PROVIDER_FAILURE)_HTTP_[45][0-9]{2})$'),
    'timings',(SELECT receipt->'result'->'timings' FROM finance.assistant_run WHERE request_id=q.id AND user_id IN (SELECT id FROM owners))
  )) FROM requested q),'[]'::json));
 ROLLBACK;

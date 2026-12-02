@@ -15,7 +15,7 @@ if systemctl is-active --quiet "$unit.service"; then
 fi
 if [[ -f "$log" ]] && grep -q '^RESULT:' "$log"; then
   printf 'Прогон завершён. Журнал %s\n' "$log"
-  grep -E '^(RECONCILIATION |RETEST_RESUME |FAIL |SKIP |RESULT:|RUN_COST:|LATENCY |ACCOUNTING:|[A-Z_]{3,80}$)' "$log"
+  grep -E '^(RECONCILIATION |RETEST_RESUME |FAIL |SKIP |TRANSPORT_DIAGNOSTIC |RESULT:|RUN_COST:|LATENCY |ACCOUNTING:|[A-Z_]{3,80}$)' "$log"
   exit 0
 fi
 
