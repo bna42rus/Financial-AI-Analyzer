@@ -121,7 +121,7 @@ def main():
         raise RuntimeError('PILOT_SCOPED_DATABASE_REQUIRED')
     settings = json.loads(private(Path('/etc/cashneuro/ai/assistant-staging.json')))
     emails = settings.get('allowedEmails', [])
-    if settings.get('realm') != 'staging/finance' or settings.get('monthly', {}).get('limitRub') != '100' or len(emails) != 1:
+    if settings.get('realm') != 'staging/finance' or settings.get('monthly', {}).get('limitRub') not in ('100', '150') or len(emails) != 1:
         raise RuntimeError('PILOT_EXISTING_MONTHLY_CAP_REQUIRED')
     directory(BASE)
     with open(BASE / 'pilot.lock', 'a', opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW, 0o600)) as lock:

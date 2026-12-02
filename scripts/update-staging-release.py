@@ -1,4 +1,4 @@
-"""Update the connected Staging UI/API without changing credentials or cost admission."""
+"""Update the connected Staging UI/API and optionally activate the approved 150 RUB period."""
 import argparse
 from datetime import datetime, timezone
 import fcntl
@@ -30,6 +30,7 @@ def load_staging_gate():
     return gate
 
 INSTALL_LOCK = Path('/run/lock/cashneuro-assistant-install.lock')
+BUDGET_RESTART = Path('/var/lib/cashneuro/staging-ai-budget-restart-150.json')
 OPERATOR_TOOL = Path('/usr/local/bin/cashneuro-ops')
 WORKER = 'cashneuro-staging-import.service'
 WORKER_UNIT = Path('/etc/systemd/system') / WORKER
@@ -234,7 +235,8 @@ def pause_expired_ai(previous, dropin, now=None):
 def require_active_monthly_ai(previous, dropin):
     """Only existing, running monthly AI can use the preservation-only update."""
     monthly = previous.get('monthly') or {}
-    if monthly.get('version') != 'cashneuro-staging-monthly/1' or monthly.get('limitRub') != '100':
+    if (monthly.get('version'), monthly.get('limitRub')) not in (
+            ('cashneuro-staging-monthly/1', '100'), ('cashneuro-staging-monthly/2', '150')):
         raise m.InstallationError('ACTIVE_MONTHLY_AI_REQUIRED')
     commands = re.findall(rb'(?m)^ExecStart=(.+)$', dropin)
     expected = rb'/usr/bin/env CREDENTIALS_DIRECTORY=\S+ ASSISTANT_ENABLED=1 AI_ENABLED=0 /usr/bin/node --import tsx src/main\.ts'
@@ -245,6 +247,32 @@ def require_active_monthly_ai(previous, dropin):
             raise m.InstallationError('ACTIVE_MONTHLY_AI_ENVIRONMENT_CHANGED')
     if not re.search(rb'(?m)^Environment=AI_ENABLED=0$', dropin):
         raise m.InstallationError('ACTIVE_MONTHLY_AI_ENVIRONMENT_CHANGED')
+
+
+def restart_monthly_budget(settings, marker=None):
+    """Use one durable cutover per project, including after a release rollback."""
+    old = settings['monthly']
+    if old['version'] == 'cashneuro-staging-monthly/2':
+        return old
+    marker = marker or BUDGET_RESTART
+    project = settings['cost']['projectId']
+    if settings.get('realm') != 'staging/finance' or not project.startswith('staging/') or (
+            old.get('version'), old.get('limitRub')) != ('cashneuro-staging-monthly/1', '100'):
+        raise m.InstallationError('ACTIVE_MONTHLY_AI_REQUIRED')
+    try:
+        info = marker.lstat()
+    except FileNotFoundError:
+        stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+        saved = {'projectId': project, 'activatedAt': old['activatedAt'], 'restartedAt': stamp}
+        m.atomic_replace(marker, json.dumps(saved).encode(), 0o600)
+    else:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > 4096:
+            raise m.InstallationError('MONTHLY_RESTART_MARKER_INVALID')
+        saved = json.loads(marker.read_text())
+        if saved.get('projectId') != project or saved.get('activatedAt') != old['activatedAt']:
+            raise m.InstallationError('MONTHLY_RESTART_MARKER_INVALID')
+    return {'version': 'cashneuro-staging-monthly/2', 'limitRub': '150',
+            'activatedAt': old['activatedAt'], 'restartedAt': saved['restartedAt']}
 
 
 def restore(backup):
@@ -403,7 +431,9 @@ process.stdout.write(JSON.stringify([
         raise m.InstallationError('API_RUNTIME_PREFLIGHT_FAILED') from error
 
 
-def install(source, sha, enable_classification=False, evidence=None, tested_sha=None, keep_ai_paused=False, resume_ai=False, monthly_budget=None, preserve_active_ai=False, full_staging=False, restore_default_tariffs=False, analyzer_next_all=False):
+def install(source, sha, enable_classification=False, evidence=None, tested_sha=None, keep_ai_paused=False, resume_ai=False, monthly_budget=None, preserve_active_ai=False, full_staging=False, restore_default_tariffs=False, analyzer_next_all=False, restart_monthly_ai_150=False):
+    if restart_monthly_ai_150 and not preserve_active_ai:
+        raise m.InstallationError('ACTIVE_MONTHLY_AI_REQUIRED')
     if analyzer_next_all and not preserve_active_ai:
         raise m.InstallationError("ANALYZER_NEXT_REQUIRES_ACTIVE_AI")
     if restore_default_tariffs and not full_staging:
@@ -594,11 +624,16 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
     try:
         new_dropin = (paused_dropin if keep_ai_paused else old_dropin).replace(str(current).encode(), str(release).encode())
         if keep_ai_paused or preserve_active_ai:
+            if restart_monthly_ai_150:
+                rebound = {**rebound, 'monthly': restart_monthly_budget(rebound)}
+                m.run(['/usr/bin/node', '--experimental-transform-types', '--input-type=module', '-e', validation], data=json.dumps(rebound).encode())
             m.atomic_replace(m.CONFIG, json.dumps(rebound).encode(), 0o600)
             if keep_ai_paused:
                 print('Срок допуска ИИ истёк. Обновляем интерфейс и расчёты с отключённой моделью; прежние квитанции, резерв и лимиты сохранены. Платных вызовов: 0.', flush=True)
             else:
-                print('Активный месячный ИИ 100 ₽ сохранён; ключи, расход, история и лимит неизменны. Платных вызовов: 0.', flush=True)
+                monthly = rebound['monthly']
+                print('STAGING_AI_BUDGET ' + json.dumps({'limitRub': monthly['limitRub'],
+                      'restartedAt': monthly.get('restartedAt'), 'paidCalls': 0}), flush=True)
         if enable_classification:
             new_dropin = activate_ai(new_dropin)
             m.atomic_replace(m.CONFIG, json.dumps(rebound).encode(), 0o600)
@@ -706,6 +741,7 @@ def main():
     parser.add_argument('--preserve-active-ai', action='store_true')
     parser.add_argument('--resume-ai', action='store_true')
     parser.add_argument('--monthly-ai-budget', choices=['100'])
+    parser.add_argument('--restart-monthly-ai-150', action='store_true')
     parser.add_argument('--classification-evidence')
     parser.add_argument('--tested-runtime-sha')
     args = parser.parse_args()
@@ -728,11 +764,11 @@ def main():
             if (waited and args.analyzer_next_all and args.preserve_active_ai and not (
                     args.full_staging or args.restore_default_tariffs or args.enable_classification
                     or args.resume_ai or args.keep_ai_paused or args.monthly_ai_budget
-                    or args.classification_evidence or args.tested_runtime_sha)
+                    or args.classification_evidence or args.tested_runtime_sha or args.restart_monthly_ai_150)
                     and inspect_next_release(args.sha)):
                 print(json.dumps({'status':'ALREADY_INSTALLED','analyzerNext':'all-staging','paidCalls':0}))
                 return
-            install(Path(args.source).resolve(), args.sha, args.enable_classification, args.classification_evidence, args.tested_runtime_sha, args.keep_ai_paused, args.resume_ai, args.monthly_ai_budget, args.preserve_active_ai, args.full_staging, args.restore_default_tariffs, args.analyzer_next_all)
+            install(Path(args.source).resolve(), args.sha, args.enable_classification, args.classification_evidence, args.tested_runtime_sha, args.keep_ai_paused, args.resume_ai, args.monthly_ai_budget, args.preserve_active_ai, args.full_staging, args.restore_default_tariffs, args.analyzer_next_all, args.restart_monthly_ai_150)
         else:
             raise m.InstallationError('ARGUMENTS_REQUIRED')
     finally:

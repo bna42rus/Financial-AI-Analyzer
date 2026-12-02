@@ -24,6 +24,29 @@ gate = m.load_staging_gate()
 
 
 class UpdateTests(unittest.TestCase):
+    def test_explicit_150_rub_restart_reuses_the_original_cutover_after_rollback(self):
+        old = {'realm': 'staging/finance', 'cost': {'projectId': 'staging/fixture'},
+               'monthly': {'version': 'cashneuro-staging-monthly/1', 'limitRub': '100', 'activatedAt': '2026-11-02T13:00:00Z'}}
+        before = json.dumps(old, sort_keys=True)
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / 'restart.json'
+            def write_private(path, data, mode):
+                path.write_bytes(data)
+                path.chmod(mode)
+            with patch.object(m.m, 'atomic_replace', side_effect=write_private) as write:
+                monthly = m.restart_monthly_budget(old, marker)
+                self.assertEqual(monthly['limitRub'], '150')
+                self.assertEqual(monthly['activatedAt'], old['monthly']['activatedAt'])
+                observed = marker.stat()
+                root_info = Mock(st_mode=observed.st_mode, st_uid=0, st_nlink=1, st_size=observed.st_size)
+                with patch.object(Path, 'lstat', return_value=root_info):
+                    self.assertEqual(m.restart_monthly_budget(old, marker), monthly)
+                    with self.assertRaisesRegex(m.m.InstallationError, 'MARKER_INVALID'):
+                        m.restart_monthly_budget({**old, 'cost': {'projectId': 'staging/else'}}, marker)
+                self.assertEqual(m.restart_monthly_budget({**old, 'monthly': monthly}, marker), monthly)
+                write.assert_called_once()
+        self.assertEqual(json.dumps(old, sort_keys=True), before)
+
     def test_predeploy_only_recovers_confirmed_local_orphaned_locks(self):
         module = runpy.run_path(str(Path(__file__).with_name('inspect-staging-predeploy.py')))
         status = module['lock_status']
@@ -352,7 +375,7 @@ class UpdateTests(unittest.TestCase):
         # and the receipt helper are substituted; snapshots, config/dropin
         # replacements, Caddy selection and release copies use real files.
         from contextlib import ExitStack, redirect_stdout
-        for mode in ['paused','blocked','renewed','preserved','all']:
+        for mode in ['paused','blocked','renewed','preserved','all','restarted']:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
                 root=Path(directory);base=root/'staging';current=base/'backend-releases'/('a'*40);source=root/'build';release=base/'backend-releases'/('b'*40)
                 current.mkdir(parents=True);(source/'apps/web/dist').mkdir(parents=True);(source/'apps/api').mkdir(parents=True);(root/'backups').mkdir()
@@ -365,7 +388,7 @@ class UpdateTests(unittest.TestCase):
                 origin='https://test.cashneuro.ru';(source/'apps/web/dist/release.json').write_text(json.dumps({'schema':'cashneuro-web-build/1','revision':'b'*40,'profile':'finance','mode':'connected','apiOrigin':origin}))
                 cfg=root/'settings';dropin=root/'dropin';caddy=root/'Caddyfile';worker=root/'worker';worker_env=root/'worker-env'
                 old={'realm':'staging/finance','apiKey':'synthetic-only','allowedEmails':['owner@example.test'],'modelMetadataSha256':'c'*64,'tariffSource':'fixed','sourceSha256':'a'*64,'expiresAt':'2000-01-01T00:00:00Z','maximumCalls':14,'admission':{'stageCapAtoms':'10000000000','stageMaximumCalls':70,'spentAtoms':'100','calls':56},'cost':{'projectId':'staging/synthetic','price':{'input':'15.86'}}}
-                if mode in ('preserved','all'):old['monthly']={'version':'cashneuro-staging-monthly/1','limitRub':'100','activatedAt':'2026-11-02T13:00:00Z'}
+                if mode in ('preserved','all','restarted'):old['monthly']={'version':'cashneuro-staging-monthly/1','limitRub':'100','activatedAt':'2026-11-02T13:00:00Z'}
                 cfg.write_text(json.dumps(old));cfg.chmod(0o600)
                 # The deployment is root-only; emulate ownership of this one
                 # synthetic file when the test runner is unprivileged.
@@ -379,7 +402,7 @@ class UpdateTests(unittest.TestCase):
                 stack.enter_context(patch.object(Path, 'lstat', config_lstat))
                 stack.enter_context(patch.object(m.os, 'chown'))
                 old_dropin=('[Service]\nWorkingDirectory='+str(current/'apps/api')+'\nExecStart=\nExecStart=/usr/bin/env CREDENTIALS_DIRECTORY=/run/private ASSISTANT_ENABLED=0 AI_ENABLED=0 /usr/bin/node --import tsx src/main.ts\nEnvironment=CLASSIFICATION_ENABLED=0\n').encode();dropin.write_bytes(old_dropin)
-                if mode in ('preserved','all'):old_dropin=m.activate_ai(old_dropin);dropin.write_bytes(old_dropin)
+                if mode in ('preserved','all','restarted'):old_dropin=m.activate_ai(old_dropin);dropin.write_bytes(old_dropin)
                 old_root=str(current/'web');old_caddy=old_root+'\ntest.cashneuro.ru {\n basic_auth {\n owner synthetic_hash\n }\n}\nadmin.test.cashneuro.ru {\n basic_auth {\n admin synthetic_admin_hash\n }\n}\n';caddy.write_text(old_caddy);worker.write_text('old worker');worker_env.write_text('old scoped env')
                 calls=[];sql_calls=[]
                 operator = MagicMock(spec=Path)
@@ -439,9 +462,9 @@ class UpdateTests(unittest.TestCase):
                     candidate=json.loads(json.dumps(old));candidate.update(sourceSha256='b'*64,maximumCalls=13,expiresAt='2099-01-01T00:00:00Z');candidate['admission'].update(calls=57,spentAtoms='200')
                     m.m.private_write(Path(args[-4]),json.dumps(candidate).encode());m.m.private_write(Path(args[-3]),json.dumps({**candidate,'sourceSha256':'a'*64}).encode())
                 original_create=m.create_backup_directory
-                for target,key,value in [(m.m,'BASE',base),(m.m,'CONFIG',cfg),(m.m,'DROPIN',dropin),(m.m,'CADDY',caddy),(m,'WORKER_UNIT',worker),(m,'WORKER_ENV',worker_env)]:stack.enter_context(patch.object(target,key,value))
+                for target,key,value in [(m.m,'BASE',base),(m.m,'CONFIG',cfg),(m.m,'DROPIN',dropin),(m.m,'CADDY',caddy),(m,'WORKER_UNIT',worker),(m,'WORKER_ENV',worker_env),(m,'BUDGET_RESTART',root/'restart.json')]:stack.enter_context(patch.object(target,key,value))
                 config={'API_BASE_URL':origin,'DATABASE_URL':'synthetic scoped database'}
-                if mode in ('preserved','all'):config['YOOKASSA_ACCESS_TEST_ENABLED']='1'
+                if mode in ('preserved','all','restarted'):config['YOOKASSA_ACCESS_TEST_ENABLED']='1'
                 stack.enter_context(patch.object(m,'load_staging_gate',return_value=gate));stack.enter_context(patch.object(gate,'install'));stack.enter_context(patch.object(m,'settings',return_value=config));stack.enter_context(patch.object(m.m,'run',side_effect=run));stack.enter_context(patch.object(m.m,'docker_database',return_value=('synthetic','owner',sql)));stack.enter_context(patch.object(m.m,'frontend_root',side_effect=lambda v:v['root']));stack.enter_context(patch.object(m,'create_backup_directory',side_effect=lambda parent,sha:original_create(root/'backups',sha)));stack.enter_context(patch.object(m,'prepare_admission',side_effect=admit));stack.enter_context(patch.object(m.time,'sleep'))
                 def health_response(*a,**kw):
                     value={'status':'ok','profile':'finance'}
@@ -450,10 +473,10 @@ class UpdateTests(unittest.TestCase):
                     return io.BytesIO(json.dumps(value).encode())
                 stack.enter_context(patch.object(m.m.urllib.request,'urlopen',side_effect=health_response))
                 output=io.StringIO()
-                with redirect_stdout(output):m.install(source,'b'*40,evidence='synthetic-archive' if mode in ('blocked','renewed') else None,tested_sha='b'*64 if mode in ('blocked','renewed') else None,keep_ai_paused=mode=='paused',resume_ai=mode in ('blocked','renewed'),preserve_active_ai=mode in ('preserved','all'),analyzer_next_all=mode=='all')
+                with redirect_stdout(output):m.install(source,'b'*40,evidence='synthetic-archive' if mode in ('blocked','renewed') else None,tested_sha='b'*64 if mode in ('blocked','renewed') else None,keep_ai_paused=mode=='paused',resume_ai=mode in ('blocked','renewed'),preserve_active_ai=mode in ('preserved','all','restarted'),analyzer_next_all=mode in ('all','restarted'),restart_monthly_ai_150=mode=='restarted')
                 result=json.loads(output.getvalue().splitlines()[-1]);self.assertEqual(result['status'],'UPDATED');self.assertEqual(result['paidCalls'],0)
                 self.assertEqual(calls.count(backup_command), 1)
-                if mode=='all':
+                if mode in ('all','restarted'):
                     self.assertEqual(result['analyzerNextAudience'],'all-staging')
                     self.assertEqual(dropin.read_bytes().count(b'Environment=CASHNEURO_ANALYZER_NEXT_ALL=1'),1)
                 self.assertEqual(sql_calls.count('BEGIN;\n' + allowance + '\nCOMMIT;'),1)
@@ -465,8 +488,13 @@ class UpdateTests(unittest.TestCase):
                 if mode=='renewed':
                     self.assertEqual(settings['admission']['calls'],57)
                     self.assertNotIn('ASSISTANT_ENABLED=0',dropin.read_text())
-                elif mode in ('preserved','all'):
-                    self.assertEqual(settings, {**old,'sourceSha256':'b'*64})
+                elif mode in ('preserved','all','restarted'):
+                    expected = {**old, 'sourceSha256': 'b'*64}
+                    if mode == 'restarted':
+                        marker = json.loads((root/'restart.json').read_text())
+                        expected['monthly'] = {**old['monthly'], 'version': 'cashneuro-staging-monthly/2',
+                                               'limitRub': '150', 'restartedAt': marker['restartedAt']}
+                    self.assertEqual(settings, expected)
                     self.assertNotIn('ASSISTANT_ENABLED=0',dropin.read_text())
                     self.assertEqual(result['assistantAdmission'],'monthly_active_preserved')
                 else:
@@ -475,7 +503,7 @@ class UpdateTests(unittest.TestCase):
                 backup=next((root/'backups').iterdir())
                 if mode in ('blocked','renewed'):
                     self.assertEqual(json.loads((backup/'assistantConfig.original').read_text()),old)
-                if mode in ('preserved','all'):
+                if mode in ('preserved','all','restarted'):
                     self.assertEqual(json.loads((backup/'assistantConfig').read_text()),old)
                     self.assertEqual((backup/'dropin').read_bytes(),old_dropin)
                 self.assertFalse(any('classification-smoke-main.ts' in ' '.join(c) for c in calls))

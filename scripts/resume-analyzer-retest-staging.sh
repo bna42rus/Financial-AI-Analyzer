@@ -74,8 +74,9 @@ sudo -n systemd-run --collect --service-type=exec --expand-environment=no --unit
       chat=$(/usr/bin/python3 -c "import json,sys,uuid; print(uuid.UUID(json.load(sys.stdin)[\"chatId\"]))" <<<"$receipt")
       export CASHNEURO_RETEST_REQUEST="$request" CASHNEURO_RETEST_CHAT="$chat"
     fi
+    limit=$(/usr/bin/python3 -B "$src/scripts/diagnose-analyzer-cost-staging.py" --server-limit)
     /usr/bin/node --disable-warning=ExperimentalWarning --experimental-transform-types \
-      "$src/scripts/check-analyzer-live.ts" --live --within-server-cap-rub=100 --novel-retest --credentials-stdin \
+      "$src/scripts/check-analyzer-live.ts" --live "--within-server-cap-rub=$limit" --novel-retest --credentials-stdin \
       <"$CREDENTIALS_DIRECTORY/account"
   ' cashneuro-retest "$source_dir" "$request" "$email"
 started=true

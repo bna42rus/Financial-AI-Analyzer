@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { monthlyPeriod, monthlyPolicy, monthlyTariffGuard, prepareMonthlyDispatch } from '../src/assistant-monthly.ts';
+import { authorizeMonthlyDispatch, monthlyBudgetState, monthlyPeriod, monthlyPolicy, monthlyTariffGuard, prepareMonthlyDispatch } from '../src/assistant-monthly.ts';
 import { checkAssistantStagingSettings, assistantTariffSource } from '../src/analyzer-assistant-settings.ts';
 import { monthlyClassificationAdmission } from '../src/classification-admission.ts';
 import { createStagingAssistantProvider,AssistantModelAdmissionError } from '../src/analyzer-assistant-provider.ts';
@@ -55,6 +55,37 @@ test('operating periods change exactly at Moscow midnight including December and
   const settings = monthlyClassificationAdmission(legacy(), totals, 'd'.repeat(64), at);
   assert.equal(monthlyPolicy(settings.cost, settings.monthly!, at).projectLimitRub, '100');
   assert.equal(settings.cost.projectLimitRub, '9');
+});
+
+test('the 150 RUB Staging period starts once and keeps the Moscow month boundary', async () => {
+  const settings = monthlyClassificationAdmission(legacy(), totals, 'd'.repeat(64), at);
+  const restartedAt = '2026-12-02T15:00:00.123Z';
+  const now = new Date(restartedAt);
+  const monthly = { version: 'cashneuro-staging-monthly/2', limitRub: '150', activatedAt: at.toISOString(), restartedAt } as const;
+  const candidate = { ...settings, monthly };
+  assert.deepEqual(checkAssistantStagingSettings(candidate, now).monthly, monthly);
+  for (const change of [{limitRub:'151'}, {restartedAt:at.toISOString()}, {restartedAt:'2026-12-02T15:00:00.124Z'}]) {
+    assert.throws(() => checkAssistantStagingSettings({ ...candidate, monthly: { ...monthly, ...change } }, now), /MONTHLY_CONFIGURATION_DENIED/);
+  }
+  const first = monthlyPolicy(settings.cost, monthly, now);
+  assert.equal(first.projectPeriodStart, restartedAt);
+  assert.equal(first.projectPeriodEnd, '2026-12-31T21:00:00.000Z');
+  assert.equal(first.projectLimitRub, '150');
+  assert.equal(first.projectId, settings.cost.projectId);
+  const january = monthlyPolicy(settings.cost, monthly, new Date(first.projectPeriodEnd));
+  assert.equal(january.projectPeriodStart, first.projectPeriodEnd);
+  assert.equal(january.projectLimitRub, '150');
+  let total = '0';
+  const db = { async query(sql:string, args:string[]) {
+    assert.ok(sql.startsWith('SELECT '));
+    assert.deepEqual(args,[first.projectId,restartedAt,first.projectPeriodEnd]);
+    return { rows: [{total,invalid:0,spent:total,held:'0'}] };
+  } } as unknown as PoolClient;
+  assert.equal((await monthlyBudgetState(db, first)).remainingAtoms, '150000000000');
+  total = '149999999999';
+  await authorizeMonthlyDispatch(db,first,now);
+  total = '150000000001';
+  await assert.rejects(authorizeMonthlyDispatch(db,first,now), /BUDGET_EXHAUSTED/);
 });
 
 test('tariff freshness refreshes automatically once for concurrent calls, retains failures and retries a GET only', async () => {

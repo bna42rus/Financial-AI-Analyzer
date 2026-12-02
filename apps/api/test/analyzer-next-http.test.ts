@@ -823,6 +823,12 @@ test('financial flow reports use a consistent data snapshot and retain whole-res
  const week=await ask('Разбей расходы по выходным и будням за сентябрь 2026');
  assert.deepEqual(week.answer.report.sections.map((s:any)=>[s.label.split(' · ')[0],s.answer.analysis.value]),
   [['Выходные','0'],['Будни','24690']]);
+ const countAndMean=await ask('Сколько покупок я сделал и какова средняя сумма за сентябрь 2026?');
+ assert.deepEqual(countAndMean.answer.report.sections.map((s:any)=>[s.answer.query.metric,s.answer.query.filter.kind,s.answer.analysis.value]),
+  [['operation_count','purchase','2'],['gross_expenses','purchase','12345']]);
+ const difference=await ask('Разница между доходами и расходами за сентябрь 2026?');
+ assert.equal(difference.answer.query.metric,'difference');
+ assert.equal(difference.answer.analysis.value,'-24690');
  const median=await ask('Какова медианная сумма покупки за сентябрь 2026?');
  assert.equal(median.answer.query.filter.kind,'purchase');
  assert.equal(median.answer.analysis.value,'12345');
@@ -842,6 +848,17 @@ test('financial flow reports use a consistent data snapshot and retain whole-res
  assert.equal(explanation.answer.query.grouping,'operation');
  assert.deepEqual(explanation.answer.query.filter,named.answer.query.filter);
  assert.equal(explanation.answer.presentation.format,'operations');
+ await within(async db=>{
+  await db.query("UPDATE finance.transaction SET analytics_override='exclude' WHERE user_id='first' AND id=$1",[operationIds[0]]);
+  await db.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ });
+ const excluded=await ask('Сколько расходов исключено из аналитики?');
+ assert.equal(excluded.answer.query.filter.inclusion,'excluded');
+ assert.equal(excluded.answer.analysis.value,'12345');
+ const shops=await ask('Покажи десять магазинов с самыми большими расходами.');
+ assert.equal(shops.answer.query.grouping,'merchant');
+ assert.equal(shops.answer.query.options.topN,10);
+ assert.equal(shops.answer.analysis.value,'12345');
  assert.equal(calls,0);
  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
 });

@@ -32,9 +32,13 @@ def command(args, *, data=None, timeout=6):
 def receipt_query(settings):
     emails = settings.get('allowedEmails')
     cost = settings.get('cost', {})
-    if settings.get('monthly'):
+    monthly = settings.get('monthly') or {}
+    if monthly:
         now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3)))
-        cost = {**cost, 'projectPeriodStart': now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(datetime.timezone.utc).isoformat()}
+        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        if monthly.get('version') == 'cashneuro-staging-monthly/2':
+            start = max(start, datetime.datetime.fromisoformat(monthly['restartedAt']))
+        cost = {**cost, 'projectPeriodStart': start.astimezone(datetime.timezone.utc).isoformat()}
     if (not isinstance(emails, list) or not 1 <= len(emails) <= 100
             or any(not isinstance(v, str) or not 1 <= len(v) <= 254 for v in emails)
             or not isinstance(cost, dict)):
@@ -139,10 +143,11 @@ def inspect():
         if parsed.tzinfo is None:
             raise InspectionError('CONFIGURATION_TIMESTAMP_INVALID')
         return parsed
-    monthly = settings.get('monthly', {}).get('version') == 'cashneuro-staging-monthly/1'
+    monthly_limit = (settings.get('monthly') or {}).get('limitRub')
+    monthly = monthly_limit in ('100', '150')
     emit('2/4', status='OK', admissionExpired=False if monthly else stamp('expiresAt') <= now,
          tariffOlderThan24Hours=None if monthly else (now - stamp('tariffCheckedAt')).total_seconds() > 86400,
-         operatingMode='monthly' if monthly else 'trial', monthlyLimitRub='100' if monthly else None,
+         operatingMode='monthly' if monthly else 'trial', monthlyLimitRub=monthly_limit if monthly else None,
          tariffRefresh='manual; configured prices' if monthly else 'manual admission')
 
     emit('3/4', status='START')

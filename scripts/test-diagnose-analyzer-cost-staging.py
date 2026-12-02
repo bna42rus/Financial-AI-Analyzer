@@ -3,6 +3,7 @@ import datetime
 import importlib.util
 import io
 import json
+import re
 from pathlib import Path
 import stat
 import types
@@ -51,6 +52,20 @@ class CostTests(unittest.TestCase):
         self.assertNotIn('SYNTHETIC_SECRET', sql)
         with self.assertRaisesRegex(ValueError, 'SINGLE_STAGING_ACCOUNT_REQUIRED'):
             m.reservation_benchmark({**self.settings(), 'realm': 'production/finance'})
+
+    def test_restarted_window_and_next_calendar_month_match_the_runtime(self):
+        settings = self.settings()
+        settings['monthly'] = {'version':'cashneuro-staging-monthly/2','limitRub':'150','restartedAt':'2026-12-02T15:00:00.123Z'}
+        def period(now):
+            sql = m.query(settings, [], datetime.datetime.fromisoformat(now))
+            return json.loads(bytes.fromhex(re.search(r"decode\('([a-f0-9]+)','hex'", sql)[1]))
+        first = period('2026-12-02T15:01:00Z')
+        self.assertEqual(first['limitAtoms'], '150000000000')
+        self.assertEqual(first['from'], '2026-12-02T15:00:00.123000+00:00')
+        self.assertEqual(first['through'], '2027-01-01T00:00:00+03:00')
+        self.assertEqual(period('2026-12-31T21:00:00Z')['from'], first['through'])
+        with self.assertRaisesRegex(ValueError, 'EXPECTED_MONTHLY_STAGING_CAP'):
+            period('2026-12-02T14:59:59Z')
 
     def test_invalid_scope_or_ids_cannot_be_interpolated(self):
         for ids in [["';DROP TABLE example"], ['a']*129]:

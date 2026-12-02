@@ -34,7 +34,7 @@ echo "Полный журнал: $log"
 temporary=$(mktemp -d /tmp/cashneuro-next-rollout-XXXXXXXX)
 trap 'rm -rf -- "$temporary"' EXIT
 git -C "$repo" archive "$sha" scripts | tar --no-same-owner -x -C "$temporary"
-echo 'STAGING: обновляем сайт и API; новый анализатор для всех аккаунтов. Месячный лимит 100 ₽ и прежний расход сохраняются.'
+echo 'STAGING: обновляем сайт и API; новый анализатор для всех аккаунтов. Действующий месячный лимит и прежний расход сохраняются.'
 if sudo /usr/bin/python3 -B "$temporary/scripts/update-staging-release.py" --inspect-next-release "$sha"; then
   echo "STAGING: эта сборка сайта и API уже включена; повторного обновления нет."
 else

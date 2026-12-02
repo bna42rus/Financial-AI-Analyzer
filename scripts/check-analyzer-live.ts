@@ -24,9 +24,10 @@ if(failedLog&&(!novelRetest||testChatLog||resumeRequest||resumeChat))throw Error
 const useStdin=process.argv.includes('--credentials-stdin');
 const localOnly=focused||catalogueSuite||!!failedLog;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
-if(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin'].includes(v)).join(' ')!=='--live --within-server-cap-rub=100')throw Error('Use the authorized live wrapper');
+const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin'].includes(v)).join(' '))?.[1];
+if(!serverCap)throw Error('Use the authorized live wrapper');
 const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??'5',stopAtoms=rubAmount(stopRub);
-if(stopAtoms<=0n||stopAtoms>rubAmount('100'))throw Error('RUN_STOP_INVALID');
+if(stopAtoms<=0n||stopAtoms>rubAmount(serverCap))throw Error('RUN_STOP_INVALID');
 const credentials=useStdin?readFileSync(0,'utf8').split('\0'):null;
 if(credentials&&(credentials.length!==3||credentials[2]!==''))throw Error('LOGIN_INPUT_INVALID');
 const email=credentials?.[0]??process.env.CASHNEURO_SMOKE_EMAIL;
@@ -72,9 +73,10 @@ let completedSummary=false;
 
 try{
  let accounting=cost();const initialOccupied=BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms);
+ if(BigInt(accounting.limitAtoms)!==rubAmount(serverCap))throw Error('SERVER_CAP_CHANGED');
  console.log(`MONTH: spent ${rub(accounting.spentAtoms)} RUB, held ${rub(accounting.heldAtoms)} RUB; configured price ${JSON.stringify(accounting.price)}`);
  console.log(`PREVIOUS_DIAGNOSTIC: ${accounting.previousDiagnostic.requests} requests, ${accounting.previousDiagnostic.calls} model calls, ${rub(accounting.previousDiagnostic.spentAtoms)} RUB; separate from the monthly total.`);
- console.log(`RUN_STOP: ${stopRub} RUB; checked before the next question. An in-flight question still settles under the existing 100 RUB server cap.`);
+ console.log(`RUN_STOP: ${stopRub} RUB; checked before the next question. An in-flight question settles under the ${serverCap} RUB server cap.`);
  checkNovelBudget(accounting);
  await post('/auth/sign-in/email',{email,password});
  const summary=await post('/finance/summary',{compact:true}),state=await post('/finance/analyzer-state',{});

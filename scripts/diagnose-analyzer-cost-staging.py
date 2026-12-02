@@ -17,21 +17,34 @@ spec.loader.exec_module(account)
 
 
 def query(settings, request_ids, now=None, account_email=None):
-    if settings.get('realm') != 'staging/finance' or settings.get('monthly', {}).get('limitRub') != '100':
+    monthly = settings.get('monthly', {})
+    limit = monthly.get('limitRub')
+    if settings.get('realm') != 'staging/finance' or limit not in ('100', '150'):
         raise ValueError('EXPECTED_MONTHLY_STAGING_CAP')
     if len(request_ids) > 128 or any(not isinstance(v, str) or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', v) for v in request_ids):
         raise ValueError('REQUEST_IDS_INVALID')
     emails, cost = settings.get('allowedEmails'), settings.get('cost', {})
     if not isinstance(emails, list) or (account_email is None and len(emails) != 1) or not isinstance(cost.get('projectId'), str):
         raise ValueError('SINGLE_STAGING_ACCOUNT_REQUIRED')
-    now = now or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3)))
+    moscow = datetime.timezone(datetime.timedelta(hours=3))
+    now = now.astimezone(moscow) if now is not None else datetime.datetime.now(moscow)
     start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     end = (start.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
+    if limit == '150':
+        if monthly.get('version') != 'cashneuro-staging-monthly/2':
+            raise ValueError('EXPECTED_MONTHLY_STAGING_CAP')
+        stamp = monthly.get('restartedAt')
+        if not isinstance(stamp, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z', stamp):
+            raise ValueError('EXPECTED_MONTHLY_STAGING_CAP')
+        restarted = datetime.datetime.fromisoformat(stamp)
+        if restarted > now:
+            raise ValueError('EXPECTED_MONTHLY_STAGING_CAP')
+        start = max(start, restarted)
     if account_email is not None:
         if not isinstance(account_email,str) or not re.fullmatch(r'[^\s@\x00-\x1f]{1,250}@[^\s@\x00-\x1f]{1,65}',account_email):
             raise ValueError('EMAIL_INVALID')
         emails=[account_email.lower()]
-    config = {'emails': emails, 'project': cost['projectId'], 'from': start.isoformat(), 'through': end.isoformat(), 'ids': request_ids}
+    config = {'emails': emails, 'project': cost['projectId'], 'from': start.isoformat(), 'through': end.isoformat(), 'ids': request_ids, 'limitAtoms': limit + '000000000'}
     encoded = json.dumps(config).encode().hex()
     return """BEGIN READ ONLY;
 SET LOCAL statement_timeout='10s';
@@ -47,7 +60,8 @@ last_chats AS (SELECT id FROM finance.analyzer_chat,run_start WHERE user_id IN (
 previous AS (SELECT id FROM finance.analyzer_task_request WHERE user_id IN (SELECT id FROM owners) AND chat_id IN (SELECT id FROM last_chats))
 SELECT json_build_object('version','analyzer-cost-diagnostic/1','paidCalls',0,'pricing','configured',
  'accountFound',(SELECT count(*)=1 FROM owners),
- 'limitAtoms','100000000000',
+ 'limitAtoms',(SELECT v->>'limitAtoms' FROM config),
+ 'periodStart',(SELECT v->>'from' FROM config),'resetAt',(SELECT v->>'through' FROM config),
  'spentAtoms',(SELECT COALESCE(sum(settled_atoms) FILTER(WHERE state IN ('settled','released')),0)::text FROM costs),
  'heldAtoms',(SELECT COALESCE(sum(reserved_atoms) FILTER(WHERE state IN ('reserved','unknown')),0)::text FROM costs),
  'components',COALESCE((SELECT json_agg(t) FROM (SELECT COALESCE(r.provider,'other') AS provider,
@@ -82,7 +96,7 @@ ROLLBACK;
 
 def reservation_benchmark(settings):
     emails = settings.get('allowedEmails')
-    if (settings.get('realm') != 'staging/finance' or settings.get('monthly', {}).get('limitRub') != '100'
+    if (settings.get('realm') != 'staging/finance' or settings.get('monthly', {}).get('limitRub') not in ('100', '150')
             or not isinstance(emails, list) or len(emails) != 1 or not isinstance(emails[0], str)
             or not re.fullmatch(r'[^\s@\x00-\x1f]{1,250}@[^\s@\x00-\x1f]{1,65}', emails[0])):
         raise ValueError('SINGLE_STAGING_ACCOUNT_REQUIRED')
@@ -141,6 +155,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--request-ids-stdin', action='store_true')
     mode.add_argument('--benchmark-reservation', action='store_true')
+    mode.add_argument('--server-limit', action='store_true')
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise ValueError('ROOT_REQUIRED')
@@ -154,6 +169,10 @@ def main():
     if not isinstance(request_ids, list):
         raise ValueError('REQUEST_IDS_INVALID')
     settings = json.loads(path.read_text())
+    if args.server_limit:
+        query(settings, [])
+        print(settings['monthly']['limitRub'])
+        return
     output = account.run(['docker', 'exec', '-i', account.database(), 'sh', '-c',
         'exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'],
         reservation_benchmark(settings) if args.benchmark_reservation else query(settings, request_ids,account_email=account_email))

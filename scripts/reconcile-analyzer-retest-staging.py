@@ -139,7 +139,7 @@ def main():
         raise RuntimeError('PRIVATE_CONFIGURATION_REQUIRED')
     settings = json.loads(settings_path.read_text())
     project = settings['cost']['projectId']
-    if (settings.get('realm') != 'staging/finance' or settings.get('monthly', {}).get('limitRub') != '100'
+    if (settings.get('realm') != 'staging/finance' or settings.get('monthly', {}).get('limitRub') not in ('100', '150')
             or not re.fullmatch(r'staging/[a-z0-9._/-]{1,72}', project)):
         raise RuntimeError('EXPECTED_MONTHLY_STAGING_CAP')
     request = str(args.request)
