@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ import stat
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location('update', Path(__file__).with_name('update-staging-release.py'))
 m = importlib.util.module_from_spec(spec)
@@ -23,6 +24,29 @@ gate = m.load_staging_gate()
 
 
 class UpdateTests(unittest.TestCase):
+    def test_predeploy_failure_keeps_safe_operator_details_and_stops_before_release(self):
+        path = Path(__file__).with_name('inspect-staging-predeploy.py')
+        diagnostics = runpy.run_path(str(path))
+        stdout = b'{"step":"backup-upload","archiveBytes":100,"private":"SECRET_STDOUT"}\n{"step":"STOP","code":"COMMAND_FAILED_1"}\n'
+        result = subprocess.CompletedProcess([], 1, stdout, b'SECRET_STDERR')
+        op = Mock(spec=Path)
+        op.stat.return_value = os.stat_result((0o100755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        with patch.object(subprocess, 'run', return_value=result) as backup:
+            data = diagnostics['run_backup'](Path('/usr/local/bin/cashneuro-ops'))
+            backup.assert_called_once_with(['/usr/local/bin/cashneuro-ops', 'backup', 'staging', '--kind', 'predeploy', '--deployment-lock-held'],
+                                          capture_output=True, timeout=3600)
+        self.assertEqual(data, {'code': 'COMMAND_FAILED_1', 'exit': 1, 'lastStep': 'backup-upload', 'repositoryPurpose': None})
+        output = io.StringIO()
+        with patch.object(m, 'OPERATOR_TOOL', op), patch.object(m.runpy, 'run_path', return_value={
+            'run_backup': lambda _op: data, 'report': lambda: {'paidCalls': 0}}), redirect_stdout(output):
+            with self.assertRaisesRegex(m.m.InstallationError, 'STAGING_PREDEPLOY_BACKUP_FAILED:COMMAND_FAILED_1'):
+                m.operator_maintenance('backup')
+        self.assertIn('PREDEPLOY_BACKUP_FAILURE', output.getvalue())
+        self.assertIn('PREDEPLOY_DIAGNOSTIC', output.getvalue())
+        self.assertNotIn('SECRET_', output.getvalue())
+        self.assertEqual(diagnostics['backup_failure'](None, b'error: unrecognized arguments: --deployment-lock-held', 2)['code'],
+                         'OPERATOR_CLI_ARGUMENT_UNSUPPORTED')
+
     def test_release_loader_repairs_the_copied_binary_and_runs_before_switch(self):
         source_sha = 'd' * 64
         with tempfile.TemporaryDirectory() as directory:

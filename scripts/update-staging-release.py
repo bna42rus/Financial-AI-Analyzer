@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shlex
 import shutil
 import stat
@@ -29,6 +30,7 @@ def load_staging_gate():
     return gate
 
 INSTALL_LOCK = Path('/run/lock/cashneuro-assistant-install.lock')
+OPERATOR_TOOL = Path('/usr/local/bin/cashneuro-ops')
 WORKER = 'cashneuro-staging-import.service'
 WORKER_UNIT = Path('/etc/systemd/system') / WORKER
 WORKER_ENV = Path('/etc/cashneuro/staging/finance-import.env')
@@ -38,7 +40,7 @@ AUX_UNITS = ('cashneuro-staging-api@control.service', 'cashneuro-staging-mail@fi
 
 def operator_maintenance(action):
     """Use the independently installed operator tool under the existing install lock."""
-    executable = Path('/usr/local/bin/cashneuro-ops')
+    executable = OPERATOR_TOOL
     if not executable.exists():
         return
     info = executable.stat()
@@ -46,7 +48,12 @@ def operator_maintenance(action):
         raise m.InstallationError('OPERATOR_TOOL_NOT_TRUSTED')
     if action == 'backup':
         print('Внешняя зашифрованная копия Staging перед изменениями.', flush=True)
-        m.run([executable, 'backup', 'staging', '--kind', 'predeploy', '--deployment-lock-held'], timeout=3600)
+        diagnostics = runpy.run_path(str(Path(__file__).with_name('inspect-staging-predeploy.py')))
+        failure = diagnostics['run_backup'](executable)
+        if failure is not None:
+            print('PREDEPLOY_BACKUP_FAILURE ' + json.dumps(failure), flush=True)
+            print('PREDEPLOY_DIAGNOSTIC ' + json.dumps(diagnostics['report']()), flush=True)
+            raise m.InstallationError('STAGING_PREDEPLOY_BACKUP_FAILED:' + failure['code'])
     elif action == 'prune':
         try:
             m.run([executable, 'prune', '--apply', '--deployment-lock-held'], timeout=1800)
