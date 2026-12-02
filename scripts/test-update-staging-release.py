@@ -15,7 +15,7 @@ import stat
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 spec = importlib.util.spec_from_file_location('update', Path(__file__).with_name('update-staging-release.py'))
 m = importlib.util.module_from_spec(spec)
@@ -382,6 +382,25 @@ class UpdateTests(unittest.TestCase):
                 if mode in ('preserved','all'):old_dropin=m.activate_ai(old_dropin);dropin.write_bytes(old_dropin)
                 old_root=str(current/'web');old_caddy=old_root+'\ntest.cashneuro.ru {\n basic_auth {\n owner synthetic_hash\n }\n}\nadmin.test.cashneuro.ru {\n basic_auth {\n admin synthetic_admin_hash\n }\n}\n';caddy.write_text(old_caddy);worker.write_text('old worker');worker_env.write_text('old scoped env')
                 calls=[];sql_calls=[]
+                operator = MagicMock(spec=Path)
+                operator.__str__.return_value = str(root / 'cashneuro-ops')
+                operator.exists.return_value = True
+                operator.is_file.return_value = True
+                operator.stat.return_value = os.stat_result((0o100755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+                backup_command = [str(operator), 'backup', 'staging', '--kind', 'predeploy', '--deployment-lock-held']
+
+                def operator_subprocess(args, **kwargs):
+                    self.assertEqual(args, backup_command)
+                    self.assertEqual(kwargs, {'capture_output': True, 'timeout': 3600})
+                    self.assertEqual(caddy.read_text(), old_caddy)
+                    self.assertEqual(dropin.read_bytes(), old_dropin)
+                    self.assertFalse(release.exists())
+                    calls.append(args)
+                    return subprocess.CompletedProcess(args, 0, b'{"step":"backup-complete"}\n', b'')
+
+                stack.enter_context(patch.object(m, 'OPERATOR_TOOL', operator))
+                stack.enter_context(patch.object(subprocess, 'run', side_effect=operator_subprocess))
+
                 def run(args,**kw):
                     args=list(map(str,args));calls.append(args)
                     if args[0]=='/usr/bin/node':
@@ -433,6 +452,7 @@ class UpdateTests(unittest.TestCase):
                 output=io.StringIO()
                 with redirect_stdout(output):m.install(source,'b'*40,evidence='synthetic-archive' if mode in ('blocked','renewed') else None,tested_sha='b'*64 if mode in ('blocked','renewed') else None,keep_ai_paused=mode=='paused',resume_ai=mode in ('blocked','renewed'),preserve_active_ai=mode in ('preserved','all'),analyzer_next_all=mode=='all')
                 result=json.loads(output.getvalue().splitlines()[-1]);self.assertEqual(result['status'],'UPDATED');self.assertEqual(result['paidCalls'],0)
+                self.assertEqual(calls.count(backup_command), 1)
                 if mode=='all':
                     self.assertEqual(result['analyzerNextAudience'],'all-staging')
                     self.assertEqual(dropin.read_bytes().count(b'Environment=CASHNEURO_ANALYZER_NEXT_ALL=1'),1)
