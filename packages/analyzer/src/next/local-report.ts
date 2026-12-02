@@ -9,6 +9,7 @@ import {comparisonPeriodOrder} from './comparison-periods.ts';
 import {weekend,workweek} from './weekdays.ts';
 import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
 import {reportFollowUp} from './report-followup.ts';
+import {readScopeWithoutPeriod} from './source-intent.ts';
 
 type ReadIntent=Extract<SimpleIntent,{action:'read'}>;
 type Parameters=ReadIntent['parameters'];
@@ -198,6 +199,31 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
   return read({...empty,metric:followUp?null:matched[1]==='доходы'?'income':'expenses',grouping:followUp?null:'none',comparison:'custom',
    conditions:[setPeriod(matched[2]!)],options:{comparisonPeriod:matchedMonthPeriods(env.date).base}},followUp?continuation:newReport);
  }
+ const chart=/^(?:покажи|построй) (?:(линейный|столбчатый) график (расходов|доходов) (.+)|(расходы|доходы) (.+?) (линейным|столбчатым) графиком)$/u.exec(phrase);
+ if(chart){
+  const clause=chart[3]??chart[5]!;
+  const groupFirst=new RegExp('^('+groupingPhrase+') (.+)$','u').exec(clause);
+  const groupLast=groupingTail.exec(clause);
+  const display=grouping(groupFirst?.[1]??groupLast?.[1]);
+  const period=groupFirst?.[2]??(groupLast?clause.slice(0,groupLast.index):clause);
+  if(display.grouping&&isExactPeriodLiteral(period,env.date)){
+   const family=(chart[1]??chart[6]!).startsWith('линей')?'line':'bar';
+   if(family!=='line'||display.grouping==='time'){
+    const intent=baseRead((chart[2]??chart[4]!).startsWith('доход')?'income':'expenses',[setPeriod(period)],{...display.options,chart:family},display.grouping);
+    return {...intent,presentation:{format:'chart',detail:'normal'}};
+   }
+  }
+ }
+ const number=/^(сколько (?:я )?(?:потратил[а]?|заработал[а]?)) (за .+?)[.;?] (?:ответь|покажи) одним числом$/u.exec(phrase);
+ if(number&&isExactPeriodLiteral(number[2]!,env.date)){
+  const intent=baseRead(number[1]!.includes('заработал')?'income':'expenses',[setPeriod(number[2]!)]);
+  return {...intent,presentation:{format:'number',detail:'normal'}};
+ }
+ const threshold=/^за (.+?) (?:меня интересуют только|покажи только|посчитай) (покупки),? (?:которые )?(строго (?:дороже|больше) [\d \u00a0\u202f]+(?:[.,]\d{1,2})? (?:рублей|рубля|рубль|₽))(?:[.;] (?:чтобы не потеряться, )?(?:собери итог|разбей|покажи) (?:отдельно )?по категориям)?$/u.exec(phrase);
+ if(threshold&&isExactPeriodLiteral(threshold[1]!,env.date)){
+  return baseRead('expenses',[setPeriod(threshold[1]!),{field:'kind',op:'set',expression:threshold[2]!},
+   {field:'amount',op:'set',expression:threshold[3]!}],{},phrase.endsWith('по категориям')?'category':'none');
+ }
  const extra=additionalLocalReport(phrase,env.date)??quotedRead(phrase,env);
  if(extra)return extra;
  const excludeBank=/^(?:посчитай|покажи)(?: расходы)? по всем банкам,? (кроме [\p{L} -]+?)(?: (за .+))?$/u.exec(phrase);
@@ -274,16 +300,42 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
   }catch(error){if(!(error instanceof TypeError))throw error;return null;}
  }
 
+ if(active&&sameCalendarScope&&/^(?:сравни|сопоставь) два последних месяца из (?:нашего )?(?:разговора|диалога)[.;] (?:по каким категориям рост|где выросли расходы)$/u.test(phrase)&&
+    active.node.query.metric==='expenses'&&active.node.query.grouping==='category'){
+  const history=state.history.at(-2);
+  if(history?.kind==='read'&&history.node.query.comparison==='none'&&readScopeWithoutPeriod(history)===readScopeWithoutPeriod(active)){
+   const current=active.node.query.filter,prior=history.node.query.filter;
+   if(current.from&&current.through&&prior.from&&prior.through&&current.from!==prior.from&&
+      current.from.endsWith('-01')&&prior.from.endsWith('-01')&&
+      [current,prior].every(({from,through})=>through===new Date(Date.UTC(Number(from!.slice(0,4)),Number(from!.slice(5,7)),0)).toISOString().slice(0,10))){
+    const [base,target]=current.from<prior.from?[active,history]:[history,active];
+    const {from,through}=base.node.query.filter;
+    return read({...empty,comparison:'custom',options:{comparisonPeriod:{from:from!,through:through!}}},{mode:'reference',handle:target.handle,conditions:'pin'});
+   }
+  }
+ }
  if(!active)return null;
  const follow=phrase.replace(/^(?:(?:а|и|теперь|тогда) )+/u,'').replace(/^возьми (последние )/u,'$1');
+ const keepAmount=/^(?:и )?(за .+?)[.;] (?:группировка и порог прежние|группировку и порог сохрани)$/u.exec(phrase);
+ if(keepAmount&&sameCalendarScope&&reference.amountFrom!==undefined){
+  const period=keepAmount[1]!;
+  if(period&&validPeriod(period,reference))return read({...empty,conditions:[setPeriod(period)]},{mode:'continue',conditions:'pin'});
+ }
+ if(/^(?:возвращаюсь к расходам: )?(?:возьми (?:ровно )?тот же (?:[а-я]+) и )?(?:только )?сними порог (?:по сумме|в рублях)[.;] категории оставь$/u.test(phrase)&&
+    active.node.query.metric==='expenses'&&active.node.query.grouping==='category'&&reference.amountFrom!==undefined){
+  const period=/тот же ([а-я]+)/u.exec(phrase)?.[1];
+  if(!period||validPeriod(period,reference)&&periodExpression(period,env.question,env.date,reference).from===reference.from)
+   return read({...empty,conditions:[{field:'amount',op:'clear'}]},{mode:'continue',conditions:'pin'});
+ }
+
  if(sameCalendarScope&&/^нет,? я имел[а]? в виду прошлый год$/u.test(follow))
   return read({...empty,conditions:[setPeriod('прошлый год')]},continuation);
  const exclude=/^то же самое,? (?:но )?(без (?:"[^"]{1,160}"|[\p{L}-]+))$/u.exec(follow);
  if(exclude)return read({...empty,conditions:[{field:'categories',op:'set',expression:exclude[1]!}]},continuation);
  const category=/^(?:возьми категорию|то же самое,? категория) ("[^"]{1,160}")$/u.exec(follow);
  if(category)return read({...empty,conditions:[{field:'categories',op:'set',expression:category[1]!}]},continuation);
- if(/^(?:покажи список операций|покажи операции, из которых получился итог|из каких операций получились эти расходы)$/u.test(follow)&&
-    (follow.startsWith('покажи')||active.node.query.metric==='expenses')){
+ if(/^(?:покажи список операций|покажи операции, из которых получился итог|из каких операций получились эти расходы|(?:не категории: )?перечисли каждую операцию отдельно)$/u.test(follow)&&
+    (!follow.startsWith('из каких')||active.node.query.metric==='expenses')){
   const pinned=read({...empty,grouping:'operation'},{mode:'continue',conditions:'pin'});
   return {...pinned,presentation:{format:'operations',detail:'normal'}};
  }

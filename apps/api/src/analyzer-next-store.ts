@@ -26,7 +26,8 @@ import {HttpError} from './types.ts';
 
 export const nextStoreVersion='cashneuro-next-store/1';
 export type NextReply={id:string;answer:Answer;result:TurnResult;quota:Quota};
-export type NextExecution={answer:Answer;result:TurnResult;dependencyIds?:string[]};
+export type NextTimings={understandMs:number;reviewMs:number;readMs:number};
+export type NextExecution={answer:Answer;result:TurnResult;dependencyIds?:string[];timings?:NextTimings};
 export type NextStoreContext={session:PrototypeSession;environment:Environment;calendar:{now:Date;timezone:string};journal:AssistantJournal;
  within<T>(action:(db:PoolClient)=>Promise<T>):Promise<T>};
 type Expected={checkpointMac:string|null;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
@@ -43,7 +44,9 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
  const fingerprint=createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(request)).digest('hex');
  const db=await pool.connect(),lockKey='assistant-run:'+userId+':'+body.id;let held=false,destroyed=false;
  const within=async<T>(action:(connection:PoolClient)=>Promise<T>):Promise<T>=>{
-  await db.query('BEGIN');try{await db.query("SELECT set_config('app.user_id',$1,true)",[userId]);const result=await action(db);await db.query('COMMIT');return result;}
+  await db.query('BEGIN');try{// These short, per-owner transactions use prepared filters and graph joins.
+   // Avoid paying compilation cost on each independent read/reservation.
+   await db.query("SELECT set_config('app.user_id',$1,true),set_config('jit','off',true)",[userId]);const result=await action(db);await db.query('COMMIT');return result;}
   catch(error){try{await db.query('ROLLBACK');}catch{/* Retain the original error. */}throw error;}
  };
  const own=()=>db.query('SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact" FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 FOR UPDATE',[userId,body.id]);
@@ -153,7 +156,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    }
    await db.query("UPDATE commerce.analyzer_request SET state='completed',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=$2 AND state='received'",[userId,body.id]);
    const reply:NextReply={id:body.id,answer,result,quota:await analyzerQuota(db,userId,true)};
-   const completeReceipt={...receipt,result:reply,conversation:{version:nextCheckpointVersion,mac:checkpoint.mac}};
+   const completeReceipt={...receipt,result:{...reply,...(execution.timings?{timings:execution.timings}:{})},conversation:{version:nextCheckpointVersion,mac:checkpoint.mac}};
    if(Buffer.byteLength(JSON.stringify(completeReceipt))>2097152)fail('ASSISTANT_JOURNAL_TOO_LARGE');
    await db.query('UPDATE finance.assistant_run SET receipt=$3 WHERE user_id=$1 AND request_id=$2',[userId,body.id,JSON.stringify(completeReceipt)]);
    await db.query("UPDATE finance.analyzer_task_request SET state='completed',reply=$3 WHERE user_id=$1 AND id=$2 AND state='pending'",[userId,body.id,JSON.stringify(reply)]);

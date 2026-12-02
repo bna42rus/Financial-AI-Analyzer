@@ -15,7 +15,7 @@ import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-c
 import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
 import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/analyzer/src/budget-read.ts';
-import {localContextInformation,localResultExplanation,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
+import {localContextInformation,localResultExplanation,needsDailyDepositTerms,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import type {SimpleIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import {requiredCalculatorFields} from '../../../packages/analyzer/src/next/calculation.ts';
@@ -46,6 +46,13 @@ function depositClarification(state:State,question:string):SimpleIntent|null{
  * authorization/read transactions; expectations are never execution services. */
 type ReadExecution={answer:Answer;dependencyIds?:string[]};
 export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>}){
+  if(!journal.receipt.calls.length&&needsDailyDepositTerms(env.question)){
+   await authorize();
+   const code='TASK_DEPOSIT_DAILY_INPUT_REQUIRED';
+   const result:TurnResult={status:'ambiguous',code,replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
+   const answer:Answer={registryVersion,mode:'clarification',notice:{kind:'clarification',code},text:'Для точного расчёта нужны даты открытия и закрытия, даты пополнений и правила банка для ежедневного начисления, капитализации и округления. Укажите эти условия. По месячной модели можно дать только отдельную оценку.'};
+   return {result,answer};
+  }
   const independent=journal.receipt.calls.length?null:nextInformationText(env.question);
   const state=independent||journal.receipt.calls.length?null:session.snapshot();
   const information=independent??(state?localContextInformation(env.question,state):null);
@@ -95,7 +102,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     }:undefined,source:additional?.source},
 
   });
-  const answer=presentNextResult(result,prepared,read?.answer,report?.map(entry=>entry.answer));
+  const answer=presentNextResult(result,prepared,read?.answer,report?.map(entry=>entry.answer),env.question);
   if(previousState&&prepared?.kind==='read'&&result.status==='completed'&&result.outcome.kind==='read'){
    const previous=previousMerchantReport(prepared,previousState),metric=prepared.node.query.metric;
    const before=previous?.result.totals[metric],after=result.outcome.result.totals[metric];

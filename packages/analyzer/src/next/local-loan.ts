@@ -58,7 +58,7 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
   if(terms&&terms.months>=1&&terms.months<=600&&BigInt(calculatorRublesMinor(terms.principalRubles))>0n)
    return calculation(newLoan,[{field:'principalRubles',op:'set',value:terms.principalRubles,quote},{field:'months',op:'set',value:terms.months,quote}]);
  }
- const terms=localLoanTerms(noInterest?'кредит '+noInterest[1]+' под 0% на '+noInterest[2]+' аннуитетный':quote,exactPayment);
+ const terms=localLoanTerms(noInterest?'кредит '+noInterest[1]+' под 0% на '+noInterest[2]+' аннуитетный':quote.replace(/[?!.]\s+(?:сколько платить (?:каждый месяц|в месяц)|какой ежемесячный платеж)[?!.]*$/iu,''),exactPayment);
  if(terms){
   try{parseCalculatorInput({kind:'loan',...terms,payment:terms.payment??'annuity'});}catch{return null;}
   return calculation(newLoan,[
@@ -100,7 +100,9 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
   return null;
  }
  if(active.unresolvedFields?.length)return null;
- if(payment)return calculation(keep,[{field:'payment',op:'set',value:payment.payment,quote:payment.quote}]);
+ const pinnedPayment=/^(?:сделай|оставь|выбери|переключи на) (аннуитетный|дифференцированный)(?: платеж)?(?: и|[.,]) (?:больше ничего не меняй|остальные условия сохрани)$/u.exec(phrase);
+ const scheme=pinnedPayment?exactPayment(pinnedPayment[1]!):payment?.payment;
+ if(scheme)return calculation(keep,[{field:'payment',op:'set',value:scheme,quote:payment?.quote??quote}]);
  const single=/^после (\d{1,3}(?:-го)?|[а-я]+) (?:обычного|ежемесячного) платежа (?:отдельно )?внесу (?:еще )?(.+?) в счет долга[.;] прежний (?:обычный|ежемесячный) платеж сохрани(?:[.;] сколько месяцев останется по пересчитанному графику всего от начала кредита)?$/u.exec(phrase);
  if(single&&active.results.length===1&&!active.input.prepayments?.length&&!active.input.rateChanges?.length){
   const month=loanMonth(single[1]!),amountRubles=extraRubles(single[2]!);
@@ -143,11 +145,15 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
  const unchangedSchedule=!active.input.prepayments?.length&&!active.input.rateChanges?.length;
  if(unchangedSchedule){
   const change=phrase.replace(/^(?:а если|теперь|тогда) /u,'');
-  const rate=/^(?:ставка|ставку на|со ставкой) (.+)$/u.exec(change);
-  const annual=rate?localLoanRate(rate[1]!):null;
+  const rate=/^(?:ставка|ставку на|со ставкой) (.+?)(?:, (?:все прочее то же|остальное без изменений))?$/u.exec(change);
+  const annual=!rate?null:/^нулев(?:ая|ой|ую)(?: ставка)?$/u.test(rate[1]!)?'0':localLoanRate(rate[1]!);
   if(annual!==null)return calculation(keep,[{field:'annualRatePercent',op:'set',value:annual,quote}]);
   const term=/^(?:срок|на) (.+)$/u.exec(change);
-  const months=term?localLoanMonths(term[1]!):null;
+  const schemeAndTerm=/^(?:оставь|выбери) (аннуитетный|дифференцированный)(?: платеж)?,? а срок (?:сделай |установи |поставь )?(.+?)(?:[.;] (?:сумму и (?:процент|ставку) не трогай|остальное сохрани))?$/u.exec(phrase);
+  const months=term||schemeAndTerm?localLoanMonths(term?.[1]??schemeAndTerm![2]!):null;
+  const nextPayment=schemeAndTerm?exactPayment(schemeAndTerm[1]!):null;
+  if(months!==null&&months>=1&&months<=600&&nextPayment)
+   return calculation(keep,[{field:'payment',op:'set',value:nextPayment,quote},{field:'months',op:'set',value:months,quote}]);
   if(months!==null&&months>=1&&months<=600)return calculation(keep,[{field:'months',op:'set',value:months,quote}]);
  }
 

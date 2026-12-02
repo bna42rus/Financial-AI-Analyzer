@@ -1,6 +1,7 @@
 import type {Pool,PoolClient} from 'pg';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 import {runNextRequest} from './analyzer-next-store.ts';
+import type {NextTimings} from './analyzer-next-store.ts';
 import {executeNextTurn} from './analyzer-next-turn.ts';
 import {prepareAssistantChange} from './assistant-changes.ts';
 import {inspectAnalyzerChange} from './analyzer-next-inspection.ts';
@@ -16,13 +17,18 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
 export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>){
  return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,within})=>{
+  const timings:NextTimings={understandMs:0,reviewMs:0,readMs:0};
+  const timed=async<T>(stage:keyof NextTimings,action:()=>Promise<T>)=>{
+   const start=performance.now();
+   try{return await action();}finally{timings[stage]+=Math.round(performance.now()-start);}
+  };
   const read=async(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,dataset?:Awaited<ReturnType<typeof operationsDataset>>)=>{
-   const result=await calculateAnalyzerQuery(db,userId,query,calendar.now,{
+   const result=await timed('readMs',()=>calculateAnalyzerQuery(db,userId,query,calendar.now,{
     mode:modelVersion?'ai':'deterministic',timezone:calendar.timezone,
     periodFromQuestion:query.filter.from!==env.global.filter.from||query.filter.through!==env.global.filter.through,
     followUp,
     ...(modelVersion?{provider:{id:'cashneuro-analyzer-next/1',model:modelVersion,version:'cashneuro-next-store/1'}}:{}),
-   },dataset);
+   },dataset));
    const entries=result.answer.analysis?.recurring;
    if(!modelVersion&&entries){
     const question=foldSource(env.question).replace(/[.!?]+$/u,'');
@@ -34,10 +40,14 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    }
    return result;
   };
-  return executeNextTurn(session,env,()=>provider.forNextRequest(),journal,()=>within(async()=>{}),
+  const execution=await executeNextTurn(session,env,()=>{
+   const model=provider.forNextRequest();
+   return {bound:model.bound,complete:(input,beforeDispatch)=>
+    timed(input.phase==='understand'?'understandMs':'reviewMs',()=>model.complete(input,beforeDispatch))};
+  },journal,()=>within(async()=>{}),
    (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
     readReport:(queries,modelVersion)=>within(async db=>{
-     const dataset=await operationsDataset(db,userId);
+     const dataset=await timed('readMs',()=>operationsDataset(db,userId));
      const results=[];
      for(const {query,presentation} of queries){
       const result=await read(db,query,modelVersion,false,dataset);
@@ -58,5 +68,6 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
      return {proposal,dependencyIds:dependencies?.rows.map(row=>row.transaction_id)??[]};
     }),
    });
+  return {...execution,timings};
  });
 }

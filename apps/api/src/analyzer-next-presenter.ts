@@ -6,7 +6,7 @@ import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
 import {weekdayLabel} from '../../../packages/analyzer/src/next/weekdays.ts';
 import {calculatorText,uniformPrepaymentStrategy} from '../../../packages/analyzer/src/calculators.ts';
-import {nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
+import {nextInformationText,reviewedLiquidityExplanation} from '../../../packages/analyzer/src/next/information.ts';
 import {analyzerLexicon} from '../../../packages/analyzer/src/next/lexicon.ts';
 
 const unavailable=(text:string,code:string,clarify=false):Answer=>({registryVersion,mode:clarify?'clarification':'unavailable',text,notice:{kind:clarify?'clarification':'error',code}});
@@ -17,7 +17,7 @@ Object.assign(fields,{monthlyBudgetRubles:'общую сумму на погаш
 Object.assign(fields,{taxRubles:'сумму налога',elapsedMonths:'сколько полных месяцев прошло',earlyRatePercent:'годовую ставку пересчёта при закрытии',earlyCapitalization:'есть ли капитализация при пересчёте',
  daysBefore:'дни до смены ставки',daysAfter:'дни после смены ставки',yearDays:'базу начисления в днях',cashRubles:'сумму для взноса или вклада',depositRatePercent:'ставку вклада',
  currentRentRubles:'сумму прежней аренды',newRentRubles:'сумму новой аренды'});
-export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,readAnswer?:Answer,reportAnswers?:Answer[]):Answer{
+export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,readAnswer?:Answer,reportAnswers?:Answer[],sourceQuestion?:string):Answer{
  if(result.status==='completed'){
   const out=result.outcome;
   if(out.kind==='read'){
@@ -102,7 +102,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(result.status==='waiting'&&result.preparation.status==='waiting')return unavailable('Для расчёта уточните: '+result.preparation.missing.map(f=>fields[f]??'условие расчёта').join(', ')+'.',result.preparation.code,true);
  if(result.status==='explanation'&&result.preparation.status==='explanation'){
   const p=result.preparation;
-  if(p.subject.kind==='concept'){const local=nextInformationText(p.subject.question);if(local)return {registryVersion,mode:'ai',text:local};}
+  if(p.subject.kind==='concept'){const local=nextInformationText(p.subject.question)??reviewedLiquidityExplanation(sourceQuestion??p.subject.question);if(local)return {registryVersion,mode:'ai',text:local};}
   if(p.subject.kind==='result'&&p.detail==='detailed'){
    const h=p.historical;
    if(h?.kind==='loan'){

@@ -78,7 +78,8 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
 /** A threshold tests the whole effective operation, not a component or the
  * final metric total. Inclusive and strict bounds use exact integer cents. */
 export function amountLiteral(literal: unknown, question: string, basis: unknown): OperationsFilter {
-  const s = normalized(questionQuote(literal, question)).replace(/[.?]$/u, '');
+  const s = normalized(questionQuote(literal, question)).replace(/[.?]$/u, '')
+    .replace(/^строго (?:дороже|больше) (?=\d)/u,'больше ');
   if (basis !== 'signed_operation' && basis !== 'absolute_operation') throw new TypeError('TASK_AMOUNT_BASIS_UNSUPPORTED');
   let from: bigint | undefined, through: bigint | undefined;
   const between = /^от (.+) до (.+) включительно$/u.exec(s);

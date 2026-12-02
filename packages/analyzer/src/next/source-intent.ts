@@ -40,7 +40,7 @@ function knownBinding(intent:Intent,state:State){
 }
 function chartWords(question:string):string[]|false{
  let text=fold(question).replace(/(?:,?\s+не\s+(?:меняя|изменяя)\s+(?:условий|параметров))[.!?]*$/u,'');
- const keep=/(?:[.;]\s*|,\s*)([\p{L}\s,]+?)\s+не (?:меняй|меняйте|изменяй|изменяйте)[.!?]*$/u.exec(text);
+ const keep=/(?:[.;]\s*|,\s*)([\p{L}\s,]+?)\s+не (?:меняй|меняйте|изменяй|изменяйте|трогай|трогайте)[.!?]*$/u.exec(text);
  if(keep){const fields=keep[1]!.match(/\p{L}+/gu)??[];if(fields.filter(w=>w!=='и').length&&fields.filter(w=>w!=='и').every(w=>resolveLexeme('loan_keep_field',w).status==='known'))text=text.slice(0,keep.index);}
  const words=text.match(/\p{L}+/gu)??[];
  if(!words.length||!/^[\p{L}\s.,?!;:—–-]+$/u.test(text))return false;
@@ -299,7 +299,7 @@ function readRequestedStructure(intent:Intent,state:State,env:Environment):Inten
  return {...intent,parameters:{...p,comparison:'custom',options:{...p.options,comparisonPeriod:{from:baseline.from,through:baseline.through}},
   conditions:[...p.conditions.filter(edit=>edit.field!=='period'),{field:'period',op:'set',expression:periods[target]!.source}]}};
 }
-function signature(task:ReadTask){
+export function readScopeWithoutPeriod(task:ReadTask){
  const q=task.node.query,filter={...q.filter},options={...q.options};delete filter.from;delete filter.through;delete options.comparisonPeriod;
  if(options.statistic==='sum')delete options.statistic;if(options.purpose==='summary')delete options.purpose;if(options.dateBasis==='operation')delete options.dateBasis;
  return stable({metric:q.metric,grouping:q.grouping,filter,options});
@@ -338,7 +338,7 @@ export function normalizeSourceIntent(intent:Intent,state:State,env:Environment)
  for(const t of state.history){
   if(t.kind!=='read'||intent.parameters.metric&&t.node.query.metric!==intent.parameters.metric||intent.parameters.grouping&&t.node.query.grouping!==intent.parameters.grouping)continue;
   const index=periods.findIndex(p=>same(p,{from:t.node.query.filter.from,through:t.node.query.filter.through}));if(index<0)continue;
-  const key=signature(t),group=groups.get(key)??new Map<number,ReadTask>();group.set(index,t);groups.set(key,group);
+  const key=readScopeWithoutPeriod(t),group=groups.get(key)??new Map<number,ReadTask>();group.set(index,t);groups.set(key,group);
  }
  const pairs=[...groups.values()].filter(g=>g.size===2);if(pairs.length!==1)fail('TASK_COMPARISON_CONTEXT_AMBIGUOUS');
  const order=comparisonPeriodOrder([periods[0]!,periods[1]!],env.question,env.date); // Prove the baseline, including conflicts/negation.

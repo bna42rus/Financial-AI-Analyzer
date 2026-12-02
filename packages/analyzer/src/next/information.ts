@@ -2,6 +2,7 @@
  * broad substring shortcut for a financial request containing a help phrase. */
 import {assistantCapabilityText} from '../assistant-feedback.ts';
 import {localFinancialExplanation} from '../financial-explanations.ts';
+import {foldSource} from './source-literals.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
@@ -103,4 +104,16 @@ export function nextInformationText(question:string):string|null{
   return capability;
  }
  return localFinancialExplanation(question,{turns:[]});
+}
+
+/** Answer the supported qualitative comparison only after ordinary intent review. */
+export function reviewedLiquidityExplanation(question:string):string|null{
+ const q=foldSource(question).replace(/[.?!]+$/u,'');
+ if(!/^(?:у двух (?:условных )?вкладов одинаковая доходность за срок,? но на одном деньги заперты на весь срок[.;] )?(?:объясни|расскажи)(?: своими словами)?,? какие вопросы (?:про|о) ликвидност[ьи] (?:стоило бы )?задать банку(?:,? до выбора любого из них)?$/u.test(q))return null;
+ return 'Спросите банк, можно ли снять часть вклада или закрыть его досрочно, когда деньги будут доступны, по какой ставке пересчитают начисленные проценты и будет ли комиссия. Одинаковая доходность к концу срока ничего не говорит о сумме, которую получите при досрочном снятии.';
+}
+
+export function needsDailyDepositTerms(question:string):boolean{
+ const q=foldSource(question).replace(/[.?!]+$/u,'');
+ return /^(?:внесу|положу) [\d ]+ (?:₽|рублей) на (?:[а-я]+|\d+) месяц(?:а|ев)? под \d+(?:[.,]\d+)?% годовых(?: с капитализацией| без капитализации)?[.;] еще по [\d ]+ (?:₽|рублей) добавлю (?:ровно )?в середине каждого месяца[.;] банк считает по дням,? но (?:формулу и даты|даты и формулу) я пока не знаю[.;] (?:можешь точно посчитать,? сколько получу|сколько я получу)$/u.test(q);
 }

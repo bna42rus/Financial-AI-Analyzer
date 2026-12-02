@@ -77,8 +77,11 @@ export function calculateWidget(w:Widget,rows:OperationRow[],catalog:OverviewCat
   return {id:w.id,filter:{...filter,...(w.budgetDate?{through:w.budgetDate}:{})},comparisonFilter:null,granularity:'none',points:points.slice(0,w.topN||50),...(includeTable?{tablePoints:points}:{}),totals:{},previousTotals:{},operationCount:0,previousOperationCount:0,groupCount:points.length,chart:w.chart==='table'||w.chart==='donut'?'bar':w.chart,chartNotice:null,analysis:'Каждый бюджет использует свои условия и период на '+at+'. Общие фильтры не меняют условия бюджета. Без выбранной даты каждый бюджет использует свой часовой пояс. Расходы разных бюджетов не складываются; остаток не переносится.',warning:w.budgetIds.some(id=>!(catalog.budgets??[]).some(b=>b.id===id))?'Выбранный бюджет удалён. Проверьте настройки виджета.':null};
  }
  const calendarAccounts=new Map(catalog.accounts.map(a=>[a.id,a])),calendarRows=rows.filter(op=>(!filter.accountIds||filter.accountIds.includes(op.accountId))&&(!filter.bankId||calendarAccounts.get(op.accountId)?.bankId===filter.bankId));
- if(w.grouping==='time'||w.comparison.kind!=='none'&&(!filter.from||!filter.through))filter=timeBounds(filter,calendarRows);
- const comparison=comparisonWindow(w.comparison,filter),previousFilter=comparison?{...filter,...comparison}:null,current=selectedRows(rows,catalog,filter,w.excludedCategoryIds),previous=previousFilter?selectedRows(rows,catalog,previousFilter,w.excludedCategoryIds):[],g=timeGranularity(w,timeBounds(filter,calendarRows)),category=new Map(catalog.categories.map(c=>[c.id,c.name])),accounts=new Map(catalog.accounts.map(a=>[a.id,a])),parties=new Map(catalog.counterparties.map(p=>[p.id,p.name]));
+ // Fixed ranges keep empty leading and trailing periods. Global all-history
+ // filters can still use the statement bounds as before.
+ if(w.grouping==='time'&&(w.period!=='fixed'||!filter.from||!filter.through)||w.comparison.kind!=='none'&&(!filter.from||!filter.through))
+  filter=timeBounds(filter,calendarRows);
+ const comparison=comparisonWindow(w.comparison,filter),previousFilter=comparison?{...filter,...comparison}:null,current=selectedRows(rows,catalog,filter,w.excludedCategoryIds),previous=previousFilter?selectedRows(rows,catalog,previousFilter,w.excludedCategoryIds):[],g=timeGranularity(w,w.grouping==='time'?filter:timeBounds(filter,calendarRows)),category=new Map(catalog.categories.map(c=>[c.id,c.name])),accounts=new Map(catalog.accounts.map(a=>[a.id,a])),parties=new Map(catalog.counterparties.map(p=>[p.id,p.name]));
  type Bucket={key:string;label:string;rows:Map<string,OperationRow>;filter:OperationsFilter};
  const group=(input:OperationRow[],requested:OperationsFilter)=>{
   const f=requested;
