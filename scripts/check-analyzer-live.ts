@@ -8,7 +8,7 @@ import {rubAmount} from '../packages/analyzer/src/cost.ts';
 import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases} from './analyzer-live-cases.ts';
 import type {LiveCase} from './analyzer-live-cases.ts';
 import {novelCases} from './analyzer-live-novel-cases.ts';
-import {makeTestChatRoom} from './analyzer-live-chat-slots.ts';
+import {makeTestChatRoom,resumeTestChats} from './analyzer-live-chat-slots.ts';
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
 import {performance} from 'node:perf_hooks';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
@@ -16,7 +16,9 @@ const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogu
 const novelRetest=process.argv.includes('--novel-retest');
 const novel=process.argv.includes('--novel')||novelRetest;
 const testChatLog=process.env.CASHNEURO_CONFIRMED_TEST_CHAT_LOG;
+const resumeRequest=process.env.CASHNEURO_RETEST_REQUEST, resumeChat=process.env.CASHNEURO_RETEST_CHAT;
 if(testChatLog&&!novelRetest)throw Error('TEST_CHAT_REMOVAL_SCOPE_INVALID');
+if((resumeRequest||resumeChat)&&(!novelRetest||testChatLog||!resumeRequest||!resumeChat))throw Error('RETEST_RESUME_SCOPE_INVALID');
 const useStdin=process.argv.includes('--credentials-stdin');
 const localOnly=focused||catalogueSuite;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
@@ -75,13 +77,14 @@ try{
  await post('/auth/sign-in/email',{email,password});
  const summary=await post('/finance/summary',{compact:true}),state=await post('/finance/analyzer-state',{});
  if(!state.assistantProtocol||!state.taskProtocol)throw Error('ASSISTANT_NOT_ACTIVE');
- if(novelRetest)await makeTestChatRoom(post,state,testChatLog);
+ const resumed=resumeRequest&&resumeChat?await resumeTestChats(post,state,resumeRequest,resumeChat):null;
+ if(novelRetest&&!resumed)await makeTestChatRoom(post,state,testChatLog);
  const context=await post('/finance/analyzer-context',{generation:summary.generation});
  const create=async(title:string)=>{const id=randomUUID(),c=await post('/finance/analyzer-chat',{id,create:true});await post('/finance/analyzer-chat',{id,title});return {chatId:id,chatEpoch:c.chatEpoch};};
  const dates=catalogueSuite||novel?null:await create('Автопроверка: расходы и контекст'),loan=catalogueSuite||novel?null:await create('Автопроверка: кредит');
  const query=(month:string,group?:string)=>(a:any)=>a?.query?.metric==='expenses'&&a.query.filter.from===`2026-${month}-01`&&(!group||a.query.grouping===group);
  const calc=(payment:string,rate='22')=>(a:any)=>a?.calculation?.kind==='loan'&&calculatorRublesMinor(a.calculation.input.principalRubles)==='50000000'&&a.calculation.input.months===60&&a.calculation.input.payment===payment&&calculatorRublesMinor(a.calculation.input.annualRatePercent)===calculatorRublesMinor(rate);
- const cases:(LiveCase&{route?:'model'|'local'})[]=novel?await novelCases(create,!novelRetest):dates&&loan?[
+ const cases:(LiveCase&{route?:'model'|'local'})[]=novel?(resumed??await novelCases(create,!novelRetest)):dates&&loan?[
   {name:'expenses-october',chat:dates,text:'Сколько я потратил за октябрь 2026 года?',check:query('10')},
   {name:'group-followup',chat:dates,text:'А по категориям?',check:query('10','category')},
   {name:'month-followup',chat:dates,text:'А за сентябрь?',check:query('09','category')},

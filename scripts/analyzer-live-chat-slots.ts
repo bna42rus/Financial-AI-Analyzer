@@ -2,12 +2,42 @@ import {lstatSync,readFileSync} from 'node:fs';
 import {novelCases} from './analyzer-live-novel-cases.ts';
 
 type Chat={id:string;chatEpoch:string;title:string;pinned:boolean;createdAt:string;modifiedAt:string;
- messages:{id:string;actionId:string|null}[]};
+ messages:{id:string;actionId:string|null;answer?:{notice?:{code?:string}}}[]};
 type ChatState={chats:Chat[]};
 type Post=(path:string,body:unknown)=>Promise<any>;
 const chatLimit=100;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const recordPrefix='RESULT_JSON ';
+
+export async function resumeTestChats(post:Post,state:ChatState,requestId:string,firstChatId:string){
+ const first=state.chats.find(chat=>chat.id===firstChatId);
+ if(!first||!uuid.test(requestId)||!uuid.test(firstChatId))throw Error('RETEST_ANCHOR_MISSING');
+ const since=Date.parse(first.createdAt),through=Date.parse(first.modifiedAt);
+ if(!Number.isFinite(since)||!Number.isFinite(through)||since>through)throw Error('RETEST_CHAT_TIME_INVALID');
+ const selected:Chat[]=[];
+ const cases=await novelCases(async title=>{
+  const matches=state.chats.filter(chat=>{
+   const at=Date.parse(chat.createdAt);
+   return chat.title===title&&at>=since&&at<=through;
+  });
+  const chat=matches[0];
+  if(matches.length!==1||chat.pinned||!uuid.test(chat.id)||!uuid.test(chat.chatEpoch))throw Error('RETEST_CHAT_NOT_UNIQUE');
+  selected.push(chat);
+  return {chatId:chat.id,chatEpoch:chat.chatEpoch};
+ },false);
+ if(selected[0]?.id!==firstChatId||cases[0]?.name!=='new-deposit-topup')throw Error('RETEST_ANCHOR_SCOPE_INVALID');
+ for(const original of selected){
+  const reply=await post('/finance/analyzer-state',{chatId:original.id}) as ChatState;
+  const chat=reply.chats.find(value=>value.id===original.id);
+  if(!chat||chat.pinned||chat.title!==original.title||chat.chatEpoch!==original.chatEpoch||
+    chat.modifiedAt!==original.modifiedAt)throw Error('RETEST_CHAT_CHANGED');
+  const [message]=chat.messages;
+  if(chat.id===firstChatId?chat.messages.length!==1||message?.id!==requestId||message.actionId!==null||
+    message.answer?.notice?.code!=='ASSISTANT_DELIVERY_UNKNOWN':chat.messages.length!==0)throw Error('RETEST_CHAT_HAS_OTHER_MESSAGES');
+ }
+ console.log('RETEST_RESUME '+JSON.stringify({chats:selected.length,cases:cases.length}));
+ return cases;
+}
 
 function completedIds(path:string):Set<string>{
  const info=lstatSync(path);
