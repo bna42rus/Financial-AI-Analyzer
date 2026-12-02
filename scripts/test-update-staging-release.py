@@ -24,6 +24,36 @@ gate = m.load_staging_gate()
 
 
 class UpdateTests(unittest.TestCase):
+    def test_predeploy_only_recovers_confirmed_local_orphaned_locks(self):
+        module = runpy.run_path(str(Path(__file__).with_name('inspect-staging-predeploy.py')))
+        status = module['lock_status']
+        now = datetime.fromisoformat('2026-12-02T07:00:00+00:00')
+        value = {'pid': 381, 'hostname': 'staging-test', 'uid': 0, 'exclusive': True, 'time': '2026-12-02T06:40:00Z'}
+        with patch.object(os, 'kill', side_effect=ProcessLookupError):
+            orphan = status(value, 'staging-test', now)
+            self.assertEqual(orphan['state'], 'orphanedLocal')
+            foreign = status({**value, 'hostname': 'other-agent'}, 'staging-test', now)
+            self.assertEqual(foreign['state'], 'foreign')
+            self.assertEqual(status({**value, 'time': '2026-12-02T06:59:58Z'}, 'staging-test', now)['state'], 'recentLocal')
+        with patch.object(os, 'kill', return_value=None):
+            self.assertEqual(status(value, 'staging-test', now)['state'], 'running')
+        check = module['check_staging_repositories']
+        repositories = {'staging': {'test': 'database'}, 'staging-deletion-journal': {'test': 'journal'}}
+        remove = Mock()
+        with redirect_stdout(io.StringIO()), patch.dict(check.__globals__, {
+            'inspect_locks': Mock(side_effect=[{}, {'a': orphan}, {'a': orphan}]), 'lock_ids': lambda _env: set(), 'restic': remove,
+        }):
+            check(repositories, True)
+        remove.assert_called_once_with(repositories['staging-deletion-journal'], 'unlock')
+        for responses in ([{'a': orphan}, {'b': foreign}], [{}, {'a': orphan}, {'b': orphan}]):
+            remove.reset_mock()
+            with redirect_stdout(io.StringIO()), patch.dict(check.__globals__, {
+                'inspect_locks': Mock(side_effect=responses), 'restic': remove,
+            }):
+                with self.assertRaises(module['RepositoryGateError']):
+                    check(repositories, True)
+            remove.assert_not_called()
+
     def test_predeploy_failure_keeps_safe_operator_details_and_stops_before_release(self):
         path = Path(__file__).with_name('inspect-staging-predeploy.py')
         diagnostics = runpy.run_path(str(path))

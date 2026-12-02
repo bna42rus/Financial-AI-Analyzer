@@ -1,16 +1,20 @@
-"""Print bounded deployment diagnostics without reading credentials or running a backup."""
+"""Inspect staging predeploy and optionally recover proven orphaned restic locks."""
+import argparse
 from datetime import datetime, timezone
 from itertools import islice
 import json
 import os
 from pathlib import Path
 import re
+import socket
 import stat
 import subprocess
+import sys
 
 
 STATE = Path('/var/lib/cashneuro-ops')
 OPERATOR = Path('/usr/local/bin/cashneuro-ops')
+OPERATOR_LIB = Path('/usr/local/lib/cashneuro-ops')
 FINANCE_UNIT = 'cashneuro-staging-api@finance.service'
 BACKUP_STEPS = {'deletion-journal', 'repository-check', 'backup-dump', 'backup-upload',
                 'local-staging-dump-retention', 'backup-complete', 'storage-capacity'}
@@ -120,7 +124,141 @@ def run_backup(executable):
     return backup_failure(result.stdout, result.stderr, result.returncode) if result.returncode else None
 
 
-if __name__ == '__main__':
+class RepositoryGateError(RuntimeError):
+    pass
+
+
+def restic(env, *args):
+    try:
+        result = subprocess.run(['/usr/bin/restic', '--quiet', '--no-cache', *args], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=40)
+    except subprocess.TimeoutExpired:
+        raise RepositoryGateError('RESTIC_TIMEOUT') from None
+    except OSError:
+        raise RepositoryGateError('RESTIC_START_FAILED') from None
+    if result.returncode != 0:
+        raise RepositoryGateError(f'RESTIC_EXIT_{result.returncode}')
+    if len(result.stdout) > 32768:
+        raise RepositoryGateError('RESTIC_RESPONSE_TOO_LARGE')
+    return result.stdout
+
+
+def lock_ids(env):
+    ids = restic(env, '--no-lock', 'list', 'locks').decode('ascii', 'replace').split()
+    if len(ids) > 16 or len(set(ids)) != len(ids) or any(not re.fullmatch('[a-f0-9]{64}', value) for value in ids):
+        raise RepositoryGateError('RESTIC_LOCK_LIST_INVALID')
+    return set(ids)
+
+
+def lock_status(value, host, now):
+    if not isinstance(value, dict):
+        raise RepositoryGateError('RESTIC_LOCK_METADATA_INVALID')
+    pid = value.get('pid')
+    at = timestamp(value.get('time'))
+    exclusive = value.get('exclusive')
+    if not at or type(pid) is not int or not 1 <= pid <= 2**31 - 1 or type(exclusive) is not bool:
+        raise RepositoryGateError('RESTIC_LOCK_METADATA_INVALID')
+    seconds = (now - datetime.fromisoformat(at)).total_seconds()
+    if value.get('hostname') != host or type(value.get('uid')) is not int or value['uid'] != 0:
+        state = 'foreign'
+    else:
+        try:
+            os.kill(pid, 0)
+            state = 'running'
+        except ProcessLookupError:
+            state = 'orphanedLocal' if seconds >= 60 else 'recentLocal'
+        except OSError:
+            state = 'unverified'
+    return {'state': state, 'exclusive': exclusive, 'ageSeconds': round(seconds)}
+
+
+def inspect_locks(env):
+    host = socket.gethostname()
+    now = datetime.now(timezone.utc)
+    result = {}
+    for lock_id in sorted(lock_ids(env)):
+        try:
+            value = json.loads(restic(env, '--no-lock', 'cat', 'lock', lock_id))
+        except (ValueError, UnicodeError):
+            raise RepositoryGateError('RESTIC_LOCK_METADATA_INVALID') from None
+        result[lock_id] = lock_status(value, host, now)
+    return result
+
+
+def check_staging_repositories(repositories, repair):
+    inspected = {}
+    for name, env in repositories.items():
+        try:
+            locks = inspect_locks(env)
+        except RepositoryGateError as error:
+            print('PREDEPLOY_REPOSITORY ' + json.dumps({'repository': name, 'error': str(error)}), flush=True)
+            raise
+        inspected[name] = locks
+        print('PREDEPLOY_REPOSITORY ' + json.dumps({'repository': name, 'locks': list(locks.values())}), flush=True)
+    if not any(inspected.values()):
+        return
+    if not repair or any(lock['state'] != 'orphanedLocal' for locks in inspected.values() for lock in locks.values()):
+        raise RepositoryGateError('RESTIC_STAGING_LOCK_REQUIRES_REVIEW')
+    for name, locks in inspected.items():
+        if not locks:
+            continue
+        env = repositories[name]
+        current = inspect_locks(env)
+        if current.keys() != locks.keys() or any(lock['state'] != 'orphanedLocal' for lock in current.values()):
+            raise RepositoryGateError('RESTIC_STAGING_LOCKS_CHANGED')
+        restic(env, 'unlock')
+        if lock_ids(env):
+            raise RepositoryGateError('RESTIC_STAGING_LOCK_REMAINS')
+        print('PREDEPLOY_REPOSITORY ' + json.dumps({'repository': name, 'localOrphansCleared': len(locks)}), flush=True)
+
+
+def verify_staging_repositories(repair):
+    try:
+        lib = OPERATOR_LIB.resolve(strict=True)
+        if lib.parent != OPERATOR_LIB.with_name('cashneuro-ops-releases') or not re.fullmatch('[a-f0-9]{40}', lib.name):
+            raise RepositoryGateError('OPERATOR_BUNDLE_LAYOUT_INVALID')
+        package = lib / 'cashneuro_ops'
+        for path in (lib.parent, lib, package, *(package / name for name in ('__init__.py', 'backups.py', 'common.py'))):
+            info = path.lstat()
+            if (not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)) or
+                    info.st_uid != 0 or info.st_mode & 0o022):
+                raise RepositoryGateError('OPERATOR_BUNDLE_UNTRUSTED')
+        sys.path.insert(0, str(lib))
+        from cashneuro_ops import backups, common
+    except ImportError:
+        raise RepositoryGateError('OPERATOR_RUNTIME_IMPORT_FAILED') from None
+    except OSError:
+        raise RepositoryGateError('OPERATOR_BUNDLE_UNAVAILABLE') from None
+    try:
+        with common.locked(wait_seconds=45), common.locked(backups.BACKUP_LOCK, wait_seconds=15):
+            config = backups.validate_config(common.settings())
+            repositories = {name: backups.restic_env(config, 'staging', journal) for name, journal in
+                            (('staging', False), ('staging-deletion-journal', True))}
+            check_staging_repositories(repositories, repair)
+    except common.OpsError as error:
+        raise RepositoryGateError(safe_code(str(error)) or 'OPERATOR_REPOSITORY_GATE_FAILED') from None
+    except (OSError, ValueError, TypeError, KeyError):
+        raise RepositoryGateError('OPERATOR_REPOSITORY_GATE_FAILED') from None
+
+
+def main():
     if os.geteuid() != 0:
         raise SystemExit('ROOT_REQUIRED')
-    print('PREDEPLOY_DIAGNOSTIC ' + json.dumps(report()))
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--check-repositories', action='store_true')
+    mode.add_argument('--repair-staging-locks', action='store_true')
+    args = parser.parse_args()
+    print('PREDEPLOY_DIAGNOSTIC ' + json.dumps(report()), flush=True)
+    if args.check_repositories or args.repair_staging_locks:
+        try:
+            verify_staging_repositories(args.repair_staging_locks)
+        except RepositoryGateError as error:
+            print('PREDEPLOY_REPOSITORY_STOP ' + json.dumps({'code': str(error), 'paidCalls': 0}), flush=True)
+            return 1
+        print('PREDEPLOY_REPOSITORIES_READY', flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
