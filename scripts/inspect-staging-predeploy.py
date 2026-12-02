@@ -156,17 +156,19 @@ def lock_status(value, host, now):
     pid = value.get('pid')
     at = timestamp(value.get('time'))
     exclusive = value.get('exclusive')
-    if not at or type(pid) is not int or not 1 <= pid <= 2**31 - 1 or type(exclusive) is not bool:
+    hostname, uid = value.get('hostname'), value.get('uid')
+    if (not at or type(pid) is not int or not 1 <= pid <= 2**31 - 1 or type(exclusive) is not bool or
+            not isinstance(hostname, str) or not hostname or type(uid) is not int or uid < 0):
         raise RepositoryGateError('RESTIC_LOCK_METADATA_INVALID')
     seconds = (now - datetime.fromisoformat(at)).total_seconds()
-    if value.get('hostname') != host or type(value.get('uid')) is not int or value['uid'] != 0:
+    if hostname.lower().split('.')[0] != host.lower().split('.')[0]:
         state = 'foreign'
     else:
         try:
             os.kill(pid, 0)
             state = 'running'
         except ProcessLookupError:
-            state = 'orphanedLocal' if seconds >= 60 else 'recentLocal'
+            state = ('orphanedLocal' if hostname == host and uid == 0 else 'orphanedLocalOtherIdentity') if seconds >= 60 else 'recentLocal'
         except OSError:
             state = 'unverified'
     return {'state': state, 'exclusive': exclusive, 'ageSeconds': round(seconds)}
@@ -185,7 +187,15 @@ def inspect_locks(env):
     return result
 
 
-def check_staging_repositories(repositories, repair):
+def check_staging_repositories(repositories, repair, expired_shared_journal=False):
+    def recoverable(name, lock):
+        if expired_shared_journal:
+            # Use Restic's normal expiry only for shared locks in the Staging
+            # deletion journal. A visible live process still blocks recovery.
+            return (name == 'staging-deletion-journal' and not lock['exclusive'] and lock['ageSeconds'] > 1800 and
+                    lock['state'] in ('foreign', 'orphanedLocal', 'orphanedLocalOtherIdentity'))
+        return lock['state'] == 'orphanedLocal'
+
     inspected = {}
     for name, env in repositories.items():
         try:
@@ -197,22 +207,23 @@ def check_staging_repositories(repositories, repair):
         print('PREDEPLOY_REPOSITORY ' + json.dumps({'repository': name, 'locks': list(locks.values())}), flush=True)
     if not any(inspected.values()):
         return
-    if not repair or any(lock['state'] != 'orphanedLocal' for locks in inspected.values() for lock in locks.values()):
+    if not repair or any(not recoverable(name, lock) for name, locks in inspected.items() for lock in locks.values()):
         raise RepositoryGateError('RESTIC_STAGING_LOCK_REQUIRES_REVIEW')
     for name, locks in inspected.items():
         if not locks:
             continue
         env = repositories[name]
         current = inspect_locks(env)
-        if current.keys() != locks.keys() or any(lock['state'] != 'orphanedLocal' for lock in current.values()):
+        if current.keys() != locks.keys() or any(not recoverable(name, lock) for lock in current.values()):
             raise RepositoryGateError('RESTIC_STAGING_LOCKS_CHANGED')
         restic(env, 'unlock')
         if lock_ids(env):
             raise RepositoryGateError('RESTIC_STAGING_LOCK_REMAINS')
-        print('PREDEPLOY_REPOSITORY ' + json.dumps({'repository': name, 'localOrphansCleared': len(locks)}), flush=True)
+        field = 'expiredSharedLocksCleared' if expired_shared_journal else 'localOrphansCleared'
+        print('PREDEPLOY_REPOSITORY ' + json.dumps({'repository': name, field: len(locks)}), flush=True)
 
 
-def verify_staging_repositories(repair):
+def verify_staging_repositories(repair, expired_shared_journal=False):
     try:
         lib = OPERATOR_LIB.resolve(strict=True)
         if lib.parent != OPERATOR_LIB.with_name('cashneuro-ops-releases') or not re.fullmatch('[a-f0-9]{40}', lib.name):
@@ -234,7 +245,7 @@ def verify_staging_repositories(repair):
             config = backups.validate_config(common.settings())
             repositories = {name: backups.restic_env(config, 'staging', journal) for name, journal in
                             (('staging', False), ('staging-deletion-journal', True))}
-            check_staging_repositories(repositories, repair)
+            check_staging_repositories(repositories, repair, expired_shared_journal)
     except common.OpsError as error:
         raise RepositoryGateError(safe_code(str(error)) or 'OPERATOR_REPOSITORY_GATE_FAILED') from None
     except (OSError, ValueError, TypeError, KeyError):
@@ -248,11 +259,13 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--check-repositories', action='store_true')
     mode.add_argument('--repair-staging-locks', action='store_true')
+    mode.add_argument('--repair-expired-shared-journal-locks', action='store_true')
     args = parser.parse_args()
     print('PREDEPLOY_DIAGNOSTIC ' + json.dumps(report()), flush=True)
-    if args.check_repositories or args.repair_staging_locks:
+    if args.check_repositories or args.repair_staging_locks or args.repair_expired_shared_journal_locks:
         try:
-            verify_staging_repositories(args.repair_staging_locks)
+            verify_staging_repositories(args.repair_staging_locks or args.repair_expired_shared_journal_locks,
+                                        args.repair_expired_shared_journal_locks)
         except RepositoryGateError as error:
             print('PREDEPLOY_REPOSITORY_STOP ' + json.dumps({'code': str(error), 'paidCalls': 0}), flush=True)
             return 1

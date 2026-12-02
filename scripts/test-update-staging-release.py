@@ -37,6 +37,7 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(status({**value, 'time': '2026-12-02T06:59:58Z'}, 'staging-test', now)['state'], 'recentLocal')
         with patch.object(os, 'kill', return_value=None):
             self.assertEqual(status(value, 'staging-test', now)['state'], 'running')
+            self.assertEqual(status({**value, 'hostname': 'staging-test.example', 'uid': 1000}, 'staging-test', now)['state'], 'running')
         check = module['check_staging_repositories']
         repositories = {'staging': {'test': 'database'}, 'staging-deletion-journal': {'test': 'journal'}}
         remove = Mock()
@@ -52,6 +53,31 @@ class UpdateTests(unittest.TestCase):
             }):
                 with self.assertRaises(module['RepositoryGateError']):
                     check(repositories, True)
+            remove.assert_not_called()
+
+    def test_predeploy_expired_shared_cleanup_is_limited_to_staging_deletion_journal(self):
+        module = runpy.run_path(str(Path(__file__).with_name('inspect-staging-predeploy.py')))
+        check = module['check_staging_repositories']
+        repositories = {'staging': {'test': 'database'}, 'staging-deletion-journal': {'test': 'journal'}}
+        observed = {str(i): {'state': 'foreign', 'exclusive': False, 'ageSeconds': age}
+                    for i, age in enumerate((11866, 28711, 26783))}
+        remove = Mock()
+        with redirect_stdout(io.StringIO()) as output, patch.dict(check.__globals__, {
+            'inspect_locks': Mock(side_effect=[{}, observed, observed]), 'lock_ids': lambda _env: set(), 'restic': remove,
+        }):
+            check(repositories, True, expired_shared_journal=True)
+        remove.assert_called_once_with(repositories['staging-deletion-journal'], 'unlock')
+        self.assertIn('"expiredSharedLocksCleared": 3', output.getvalue())
+        blocked_cases = [[observed, {}], [{}, observed, {'new': observed['0']}]]
+        for change in ({'ageSeconds': 1800}, {'exclusive': True}, {'state': 'running'}):
+            blocked_cases.append([{}, {'a': {**observed['0'], **change}}])
+        for responses in blocked_cases:
+            remove.reset_mock()
+            with redirect_stdout(io.StringIO()), patch.dict(check.__globals__, {
+                'inspect_locks': Mock(side_effect=responses), 'restic': remove,
+            }):
+                with self.assertRaises(module['RepositoryGateError']):
+                    check(repositories, True, expired_shared_journal=True)
             remove.assert_not_called()
 
     def test_predeploy_failure_keeps_safe_operator_details_and_stops_before_release(self):
