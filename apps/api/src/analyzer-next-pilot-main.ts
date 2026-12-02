@@ -33,7 +33,7 @@ import {savingsPilotPlan} from './analyzer-next-savings-pilot.ts';
 import {loansPilotPlan} from './analyzer-next-loans-pilot.ts';
 import {deliveryCases,deliveryPilotPlan,runDeliveryTurn} from './analyzer-next-delivery-pilot.ts';
 import {catalogueCases,cataloguePilotPlan} from './analyzer-next-catalogue-pilot.ts';
-import {stressAmountWave,stressFinalWave,stressPaidCases,stressRemainingWave,stressRepairCases} from './analyzer-next-stress-cases.ts';
+import {stressAmountWave,stressExecutionCases,stressFinalWave,stressLocalCategoryCase,stressPaidCases,stressRemainingWave,stressRepairCases} from './analyzer-next-stress-cases.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
 import {nextReviewCall} from './analyzer-next-review.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
@@ -48,11 +48,11 @@ async function main(){
  let input='';for await(const chunk of process.stdin){input+=chunk.toString();if(input.length>262144)throw Error('PILOT_INPUT_TOO_LARGE');}
  const cfg=JSON.parse(input),suite=createPilotSuite(cfg.suite,catalog);
  const ordinaryCases=suite.name==='connected'||suite.name==='savings'||suite.name==='loans'?suite.cases:null;
- const measuredCases=suite.name==='delivery'?deliveryCases:suite.name==='catalogue'?catalogueCases:suite.name==='stress'?stressPaidCases:null;
+ const measuredCases=suite.name==='delivery'?deliveryCases:suite.name==='catalogue'?catalogueCases:suite.name==='stress'?stressExecutionCases:null;
  const delivery=measuredCases!==null,reviewPilot=suite.name==='review'||suite.name==='acceptance'||ordinaryCases!==null||delivery;
  const stressRepair=cfg.stressRepair===true;
  if(stressRepair&&suite.name!=='stress')throw Error('PILOT_STRESS_REPAIR_REQUIRED');
- if(cfg.stressWave!=null&&(!['amounts','remaining','final'].includes(cfg.stressWave)||!stressRepair||replayOnly))throw Error('PILOT_STRESS_WAVE_INVALID');
+ if(cfg.stressWave!=null&&(!['amounts','remaining','final'].includes(cfg.stressWave)||!stressRepair||replayOnly&&cfg.stressWave!=='final'))throw Error('PILOT_STRESS_WAVE_INVALID');
  const stressWave=cfg.stressWave==='amounts'?stressAmountWave:null;
  const stressFinal=cfg.stressWave==='final'?stressFinalWave:null;
  const stressRemaining=cfg.stressWave==='remaining'||stressFinal?stressRemainingWave:null;
@@ -99,7 +99,11 @@ async function main(){
     stressAttempts.set(index,replayReconciledBank?pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/3'):second);
    }else if(stressFinal?.has(scenario.id)){
     budgetIds.push(first);
-    stressAttempts.set(index,pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/2'));
+    const second=pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-review-repair/2');
+    if(scenario.id===stressLocalCategoryCase){
+     budgetIds.push(second);
+     stressAttempts.set(index,pilotAttemptId(manifest.ids[index],'cashneuro-analyzer-stress-local-category/1'));
+    }else stressAttempts.set(index,second);
    }else stressAttempts.set(index,first);
   }
   budgetIds.push(...stressAttempts.values());
@@ -133,7 +137,8 @@ async function main(){
   });
   const selected=localPlan??(repair?connectedDepositRepairPlan(manifest.ids).map(entry=>replayOnly?{...entry,dispatch:'replay_only' as const}:entry):complete?connectedCompletionPlan(manifest.ids):suite.cases
    .map((scenario,index)=>({scenario,index,requestId:retest?retestByIndex.get(index)?.id:(stressRepair?stressAttempts.get(index):undefined)??manifest.ids[index],dispatch:replayOnly||
-    stressTarget&&!stressTarget.has(scenario.id)||'requiresModel' in scenario&&scenario.requiresModel===false?'replay_only' as const:'allow' as const}))
+    stressTarget&&!stressTarget.has(scenario.id)||suite.name==='stress'&&scenario.id===stressLocalCategoryCase||
+    'requiresModel' in scenario&&scenario.requiresModel===false?'replay_only' as const:'allow' as const}))
    .filter(({scenario,index})=>(!retest||retestByIndex.has(index))&&(!stressWave||stressWave.has(scenario.id))));
   if(stressWave&&selected.length!==stressWave.size)throw Error('PILOT_STRESS_WAVE_INVALID');
   if(stressTarget&&selected.filter(entry=>stressTarget.has(entry.scenario.id)).length!==stressTarget.size)throw Error('PILOT_STRESS_WAVE_INVALID');
@@ -188,7 +193,7 @@ async function main(){
    const session=sessions.get(c.chain)!;
    const {environment,request}=runInputs(c,requestId);
    let stressSeed:CallReceipt|undefined;
-   if(stressRepair){
+   if(stressRepair&&!(stressFinal&&c.id===stressLocalCategoryCase)){
     const original=runInputs(c,manifest.ids[index]).request;
     let receipt:RunReceipt|undefined;
     try{receipt=checkedAssistantReceipt(await readAssistantPrivateFile(join(journalDirectory,original.requestId+'.json')),assistantRequestFingerprint(original));}

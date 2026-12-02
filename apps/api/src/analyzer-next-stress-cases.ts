@@ -270,6 +270,10 @@ export const stressRemainingWave=new Set([
  'model-dialog-interruption-11-3','model-dialog-interruption-12-3',
 ]);
 export const stressFinalWave=new Set(['model-amount-loan-0','model-amount-loan-4','model-ordinary-5-3','model-dialog-interruption-3-3']);
+export const stressLocalCategoryCase='model-ordinary-5-3';
+// Route changes belong to the current execution contract. Keep the original
+// questions, result assertions and case signature for saved pilot receipts.
+export const stressExecutionCases=stressPaidCases.map(c=>c.id===stressLocalCategoryCase?{...c,requiresModel:false}:c);
 
 export function stressLocalCases():DeliveryCase[]{
  const cases:DeliveryCase[]=[];

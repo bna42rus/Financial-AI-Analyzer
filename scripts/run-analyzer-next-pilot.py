@@ -53,8 +53,8 @@ def main():
     mode.add_argument('--live', action='store_true')
     mode.add_argument('--replay-only', action='store_true', help='Never dispatch a model request; require all saved replies')
     args = parser.parse_args()
-    if args.stress_repair and (args.suite != 'stress' or not args.live):
-        parser.error('--stress-repair requires --suite stress --live')
+    if args.stress_repair and (args.suite != 'stress' or args.replay_only and args.stress_wave != 'final'):
+        parser.error('--stress-repair requires --suite stress and either --live or --replay-only --stress-wave final')
     if args.stress_wave and not args.stress_repair:
         parser.error('--stress-wave requires --stress-repair')
     if args.attest_unbilled_bank_review and args.stress_wave != 'remaining':

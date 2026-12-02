@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
-import {stressAmountWave,stressFinalWave,stressLocalCases,stressPaidCases,stressRemainingWave} from '../src/analyzer-next-stress-cases.ts';
+import {stressAmountWave,stressExecutionCases,stressFinalWave,stressLocalCases,stressLocalCategoryCase,stressPaidCases,stressRemainingWave} from '../src/analyzer-next-stress-cases.ts';
 import {runDeliveryTurn} from '../src/analyzer-next-delivery-pilot.ts';
 import {nextReviewVersion} from '../src/analyzer-next-review.ts';
 import {PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -42,7 +42,7 @@ test('stress campaign is deterministic, covers all domains and starts with negat
 test('new independent and first dependent model cases really reach the model route',async()=>{
  const sessions=new Map<string,PrototypeSession>(),requiresLive=new Set<string>(),sentinel=Symbol('MODEL_ROUTE');
  let proven=0;
- for(const [index,c] of stressPaidCases.entries()){
+ for(const [index,c] of stressExecutionCases.entries()){
   if(requiresLive.has(c.chain))continue;
   const session=sessions.get(c.chain)??new PrototypeSession(scope);
   sessions.set(c.chain,session);
@@ -54,6 +54,20 @@ test('new independent and first dependent model cases really reach the model rou
   assert.deepEqual(steps,[],c.id);
  }
  assert.ok(proven>=130);
+});
+test('one known expense category and an exact date range run locally with the same result assertions',async()=>{
+ const index=stressPaidCases.findIndex(c=>c.id===stressLocalCategoryCase),scenario=stressExecutionCases[index]!;
+ assert.deepEqual(scenario,{...stressPaidCases[index],requiresModel:false});
+ const {journal,steps}=ledger(),sentinel=Symbol('MODEL_ROUTE');
+ const run=(question:string)=>runDeliveryTurn({...scenario,question},new PrototypeSession(scope),environment(index,question),
+  ()=>{throw sentinel;},journal,async()=>{},'replay_only');
+ const checked=await run(scenario.question);
+ assert.equal(checked.matches,true,JSON.stringify(checked.result));
+ assert.deepEqual(steps,[]);
+ assert.deepEqual(journal.receipt.calls,[]);
+ for(const question of [scenario.question.replace('«Такси»','«Неизвестная категория»'),
+  scenario.question.replace('2025-10-12','2025-02-30'),
+  scenario.question.slice(0,-1)+' и отдельно сумму возвратов.'])await assert.rejects(run(question),error=>error===sentinel);
 });
 test('off-topic case needs received understanding and review, and rejects manual replay gaps before dispatch',async()=>{
  const index=stressPaidCases.findIndex(c=>c.id==='irrelevant-1'),c=stressPaidCases[index]!,env=environment(index,c.question);
@@ -103,7 +117,6 @@ test('retained stress replies preserve source conditions and checked outcomes th
   {id:'model-amount-loan-0',intent:loan('2400')},
   {id:'model-ordinary-3-2',intent:gross('2025-09-10 по 2025-10-10','Продукты')},
   {id:'model-ordinary-3-3',intent:gross('2025-09-10 по 2025-10-10','Такси')},
-  {id:'model-ordinary-5-3',intent:gross('на даты 2025-10-11 по 2025-10-12','в категории «Такси»')},
   {id:'unclear-3',intent:read('gross_expenses','')},
   {id:'boundary-distraction-2',intent:null,relevance:'ambiguous'},
   ...[1,11,12].map(i=>({id:`model-dialog-interruption-${i}-3`,intent:{
@@ -190,10 +203,6 @@ test('retained stress replies preserve source conditions and checked outcomes th
     await before();
     if(input.phase==='check_changes'&&step.id===observed.id&&stressFinalWave.has(step.id)){
      if(step.id.startsWith('model-amount-loan-'))assert.match(input.prompt,/возвращает ежемесячный платёж.*явное «комиссий нет»/u);
-     if(step.id==='model-ordinary-5-3'){
-      assert.equal((input.input as {verifiedCategoryQuote?:string}).verifiedCategoryQuote,'в категории «Такси»');
-      assert.ok(!JSON.stringify(input.input).includes('20000000-0000-4000-8000-000000000006'));
-     }
      if(step.id==='model-dialog-interruption-3-3')assert.match(input.prompt,/сверяет общий итог новой разбивки/u);
     }
     return {value:input.phase==='understand'

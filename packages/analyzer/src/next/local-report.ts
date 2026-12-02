@@ -3,7 +3,7 @@ import type {Intent,SimpleIntent} from './intent.ts';
 import type {State,Environment,ReadTask} from './tasks.ts';
 import {analyzerLexicon,resolveLexeme} from './lexicon.ts';
 import {queryMetrics} from '../registry.ts';
-import {foldSource} from './source-literals.ts';
+import {foldSource,sourceNameIndex} from './source-literals.ts';
 import {isExactPeriodLiteral,matchedMonthPeriods,periodExpression} from './period.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
 import {weekend,workweek} from './weekdays.ts';
@@ -33,6 +33,16 @@ const baseRead=(metric:Parameters['metric'],conditions:Parameters['conditions']=
  read({...empty,metric,conditions,options,grouping,comparison:'none'},newReport);
 
 function quotedRead(phrase:string,env:Environment){
+ const exact=/^(?:одна цифра для сверки: )?сколько (?:я )?потратил[а]? только в категории ("[^"]{1,160}") (?:по операциям )?(?:на даты |за период |с )?(\d{4}-\d{2}-\d{2} (?:по|до) \d{4}-\d{2}-\d{2}(?: включительно)?)$/u.exec(phrase);
+ if(exact){
+  const expression=exact[1]!,period=exact[2]!;
+  try{
+   const categories=env.catalog.categories;
+   const index=sourceNameIndex('categories',expression,env.question,categories.map(category=>category.name));
+   if(categories[index]?.role!=='expense'||!isExactPeriodLiteral(period,env.date))return null;
+  }catch(error){if(error instanceof TypeError)return null;throw error;}
+  return baseRead('expenses',[setPeriod(period),{field:'categories',op:'set',expression}]);
+ }
  const forms=[
   {pattern:/^(?:мне нужны|покажи) (?:исходные )?операции по (расходам|доходам) категории "([^"]+)" (за .+?)[.;] (?:выведи|покажи) список операций без группировки$/u,period:3,name:2,field:'categories',metric:'expenses',group:'operation',metricCapture:true},
   {pattern:/^(за .+?) покажи итог расходов в "([^"]+)"$/u,period:1,name:2,field:'categories',metric:'expenses',group:'none',implied:true},
