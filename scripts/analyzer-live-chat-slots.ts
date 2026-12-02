@@ -2,7 +2,7 @@ import {lstatSync,readFileSync} from 'node:fs';
 import {novelCases} from './analyzer-live-novel-cases.ts';
 
 type Chat={id:string;chatEpoch:string;title:string;pinned:boolean;createdAt:string;modifiedAt:string;
- messages:{id:string;actionId:string|null;answer?:{notice?:{code?:string}}}[]};
+ messages:{id:string;question:string;actionId:string|null;answer?:{notice?:{code?:string}}}[]};
 type ChatState={chats:Chat[]};
 type Post=(path:string,body:unknown)=>Promise<any>;
 const chatLimit=100;
@@ -25,15 +25,18 @@ export async function resumeTestChats(post:Post,state:ChatState,requestId:string
   selected.push(chat);
   return {chatId:chat.id,chatEpoch:chat.chatEpoch};
  },false);
- if(selected[0]?.id!==firstChatId||cases[0]?.name!=='new-deposit-topup')throw Error('RETEST_ANCHOR_SCOPE_INVALID');
+ const opening=cases[0];
+ if(selected[0]?.id!==firstChatId||opening?.name!=='new-deposit-topup')throw Error('RETEST_ANCHOR_SCOPE_INVALID');
  for(const original of selected){
   const reply=await post('/finance/analyzer-state',{chatId:original.id}) as ChatState;
   const chat=reply.chats.find(value=>value.id===original.id);
   if(!chat||chat.pinned||chat.title!==original.title||chat.chatEpoch!==original.chatEpoch||
     chat.modifiedAt!==original.modifiedAt)throw Error('RETEST_CHAT_CHANGED');
-  const [message]=chat.messages;
-  if(chat.id===firstChatId?chat.messages.length!==1||message?.id!==requestId||message.actionId!==null||
-    message.answer?.notice?.code!=='ASSISTANT_DELIVERY_UNKNOWN':chat.messages.length!==0)throw Error('RETEST_CHAT_HAS_OTHER_MESSAGES');
+  if(chat.id===firstChatId){
+   const failedOpening=chat.messages.every(message=>uuid.test(message.id)&&message.question===opening.text&&
+    message.actionId===null&&message.answer?.notice?.code==='ASSISTANT_DELIVERY_UNKNOWN');
+   if(chat.messages.at(-1)?.id!==requestId||!failedOpening)throw Error('RETEST_CHAT_HAS_OTHER_MESSAGES');
+  }else if(chat.messages.length!==0)throw Error('RETEST_CHAT_HAS_OTHER_MESSAGES');
  }
  console.log('RETEST_RESUME '+JSON.stringify({chats:selected.length,cases:cases.length}));
  return cases;
