@@ -238,7 +238,7 @@ test('screening pairs the same eight cases into two batches and isolates the mod
     }
   }
   assert.equal(questions.size,8);
-  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,6),/STRONG_SCREEN_BATCH_INVALID/);
+  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,7),/STRONG_SCREEN_BATCH_INVALID/);
 });
 
 test('baseline challenge reconstructs each prerequisite and checks six independent GPT-OSS turns',async()=>{
@@ -282,19 +282,20 @@ test('follow-up screen sends only two strong turns with separate synthetic setup
   ]);
 });
 
-test('strong challenge repeats only the two observed baseline failures with the same setup and oracle',()=>{
+test('focused retests use fresh receipts and the same setup and oracle for the two baseline failures',()=>{
   const baseline=createPilotSuite('strong-screen',catalog,undefined,false,4);
-  const strong=createPilotSuite('strong-screen',catalog,undefined,false,5);
-  assert.equal(strong.limitRub,'34');
-  assert.notEqual(strong.version,baseline.version);
-  const cases=strong.cases as PairedScreenCase[];
-  assert.deepEqual(cases.map(item=>item.id),['months-growth','mixed-back-to-read']);
-  for(const item of cases){
-    const original=(baseline.cases as PairedScreenCase[]).find(entry=>entry.id===item.id)!;
-    assert.equal(item.screenRole,'strong');
-    assert.notEqual(item.chain,original.chain);
-    assert.equal(item.question,original.question);
-    assert.deepEqual(item.prerequisites,original.prerequisites);
-    assert.deepEqual(item.expected,original.expected);
+  for(const [batch,role,limit] of [[5,'strong','34'],[6,'baseline','5']] as const){
+    const retest=createPilotSuite('strong-screen',catalog,undefined,false,batch);
+    assert.equal(retest.limitRub,limit);
+    assert.notEqual(retest.version,baseline.version);
+    const cases=retest.cases as PairedScreenCase[];
+    assert.deepEqual(cases.map(item=>item.id),['months-growth','mixed-back-to-read']);
+    for(const item of cases){
+      const original=(baseline.cases as PairedScreenCase[]).find(entry=>entry.id===item.id)!;
+      assert.equal(item.screenRole,role);
+      assert.equal(item.question,original.question);
+      assert.deepEqual(item.prerequisites,original.prerequisites);
+      assert.deepEqual(item.expected,original.expected);
+    }
   }
 });

@@ -56,7 +56,7 @@ async function main(){
  if(cfg.gapProbe===true&&cfg.gapRecheck!==true)throw Error('PILOT_GAP_PROBE_INVALID');
  const suite=createPilotSuite(cfg.suite,catalog,cfg.gapBatch,cfg.gapRecheck===true,cfg.screenBatch);
  const strongConnect=suite.name==='strong-connect',strongScreen=suite.name==='strong-screen';
- const usesStrongModel=strongConnect||strongScreen&&cfg.screenBatch!==4;
+ const usesStrongModel=strongConnect||strongScreen&&suite.cases.some(scenario=>'screenRole'in scenario&&scenario.screenRole==='strong');
  if(!strongScreen&&cfg.screenBatch!=null)throw Error('STRONG_SCREEN_BATCH_INVALID');
  if((strongConnect||strongScreen)&&(cfg.resume||cfg.gapBatch!==null&&cfg.gapBatch!==undefined||cfg.gapRecheck||cfg.gapProbe||
     cfg.retryFirstRejected||cfg.refreshRejectedReview||cfg.retestConnected||cfg.completeConnected||cfg.repairConnected||
