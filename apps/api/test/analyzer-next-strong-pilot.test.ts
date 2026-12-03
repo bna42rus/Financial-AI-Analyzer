@@ -13,6 +13,7 @@ import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analy
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import {catalog,id,rows,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
+import {scriptedAdditionalReplies} from '../../../packages/analyzer/test/fixtures/next-additional-replies.ts';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {tokenCost} from '../../../packages/analyzer/src/cost.ts';
 
@@ -203,7 +204,38 @@ test('screening pairs the same eight cases into two batches and isolates the mod
     }
   }
   assert.equal(questions.size,8);
-  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,4),/STRONG_SCREEN_BATCH_INVALID/);
+  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,5),/STRONG_SCREEN_BATCH_INVALID/);
+});
+
+test('baseline challenge reconstructs each prerequisite and checks six independent GPT-OSS turns',async()=>{
+  const screen=createPilotSuite('strong-screen',catalog,undefined,false,4);
+  assert.equal(screen.limitRub,'6');
+  const cases=screen.cases as PairedScreenCase[];
+  assert.deepEqual(cases.map(item=>item.id),['months-growth','months-explicit-base','filters-clear-money',
+    'loan-tied-comparison','mixed-back-to-read','mixed-back-to-loan']);
+  assert.equal(new Set(cases.map(item=>item.chain)).size,6);
+  let turn=11000;
+  for(const item of cases){
+    assert.equal(item.screenRole,'baseline');
+    assert.ok(item.prerequisites?.length);
+    const session=new PrototypeSession(scope);
+    for(const entry of [...item.prerequisites!,item]){
+      const env={scope,requestId:id(turn++),question:entry.question,date,global:screen.global(entry),
+        dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
+      const result=await session.run(env,{async understand(input){
+        assert.deepEqual(Object.keys(input).sort(),['context','date','question','version']);
+        return {relevance:'financial',intent:scriptedAdditionalReplies[entry.id]};
+      }},{current:()=>env,async authorize(){},async review(_input,reply,compiled){
+        return screen.preparationMatches(entry,compiled?.preparation??null,reply);
+      },tools:{async guard(){},async read(query){
+        return calculateWidget(parseWidget({id:scope.chatId,name:'Синтетическая выборка',metrics:[query.metric],
+          grouping:query.grouping,filter:query.filter,comparison:query.comparison==='custom'?
+            {kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},chart:'table',topN:50}),
+          rows,catalog,{},new Date(date+'T12:00:00Z'),'Europe/Moscow',true);
+      }}});
+      assert.equal(screen.outcomeMatches(entry,result),true,entry.id+' '+JSON.stringify(result));
+    }
+  }
 });
 
 test('follow-up screen sends only two strong turns with separate synthetic setup',()=>{

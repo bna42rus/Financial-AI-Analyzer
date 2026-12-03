@@ -56,9 +56,9 @@ async function main(){
  if(cfg.gapProbe===true&&cfg.gapRecheck!==true)throw Error('PILOT_GAP_PROBE_INVALID');
  const suite=createPilotSuite(cfg.suite,catalog,cfg.gapBatch,cfg.gapRecheck===true,cfg.screenBatch);
  const strongConnect=suite.name==='strong-connect',strongScreen=suite.name==='strong-screen';
- const usesStrongModel=strongConnect||strongScreen;
+ const usesStrongModel=strongConnect||strongScreen&&cfg.screenBatch!==4;
  if(!strongScreen&&cfg.screenBatch!=null)throw Error('STRONG_SCREEN_BATCH_INVALID');
- if(usesStrongModel&&(cfg.resume||cfg.gapBatch!==null&&cfg.gapBatch!==undefined||cfg.gapRecheck||cfg.gapProbe||
+ if((strongConnect||strongScreen)&&(cfg.resume||cfg.gapBatch!==null&&cfg.gapBatch!==undefined||cfg.gapRecheck||cfg.gapProbe||
     cfg.retryFirstRejected||cfg.refreshRejectedReview||cfg.retestConnected||cfg.completeConnected||cfg.repairConnected||
     cfg.stressRepair||cfg.stressWave||cfg.resumeUnbilledBankReview))throw Error('STRONG_CONNECT_ARGUMENTS_INVALID');
  const gaps=suite.gapCases??null;
@@ -162,7 +162,7 @@ async function main(){
     (cfg.gapProbe!==true||ledgerProbeCases.has(scenario.id))));
   if(stressWave&&selected.length!==stressWave.size)throw Error('PILOT_STRESS_WAVE_INVALID');
   if(stressTarget&&selected.filter(entry=>stressTarget.has(entry.scenario.id)).length!==stressTarget.size)throw Error('PILOT_STRESS_WAVE_INVALID');
-  if((complete||repair||delivery||usesStrongModel&&!replayOnly)&&BigInt(before.month!.heldAtoms)>0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
+  if((complete||repair||delivery||(strongConnect||strongScreen)&&!replayOnly)&&BigInt(before.month!.heldAtoms)>0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
   const authorize=async()=>{if(!provider.allowed(cfg.email))throw Error('PILOT_ACCOUNT_DENIED');};
   const runInputs=(c:typeof suite.cases[number],requestId:string)=>{
    const date=gaps?gapDate:suite.name==='connected'?'2026-11-29':'2026-11-25';
@@ -230,16 +230,17 @@ async function main(){
    }
    const session=sessions.get(c.chain)!;
    const {environment,request}=runInputs(c,requestId);
-   const setup=screenCase?.setup;
-   if(setup){
-    const seed=runInputs(setup,pilotAttemptId(requestId,'cashneuro-strong-screen-setup/1'));
+   const prerequisites=screenCase?.prerequisites??(screenCase?.setup?[screenCase.setup]:[]);
+   for(const setup of prerequisites){
+    const setupVersion=screenCase?.prerequisites?'cashneuro-baseline-screen-setup/1:'+setup.id:'cashneuro-strong-screen-setup/1';
+    const seed=runInputs(setup,pilotAttemptId(requestId,setupVersion));
     const result=await session.run(seed.environment,{async understand(){return {relevance:'financial',intent:scriptedAdditionalReplies[setup.id]};}},
      {current:()=>seed.environment,authorize,tools:syntheticTools(seed.request.now),async review(_input,reply,compiled){
       return suite.preparationMatches(setup,compiled?.preparation??null,reply);
      }});
     if(!suite.outcomeMatches(setup,result))throw Error('STRONG_SCREEN_SETUP_FAILED');
-    console.log('SCREEN_SETUP '+JSON.stringify({caseId:setup.id,source:'scripted-synthetic',paidCalls:0}));
    }
+   if(prerequisites.length)console.log('SCREEN_SETUP '+JSON.stringify({caseId:c.id,turns:prerequisites.map(entry=>entry.id),source:'scripted-synthetic',paidCalls:0}));
    let stressSeed:CallReceipt|undefined;
    if(stressRepair&&!(stressFinal&&c.id===stressLocalCategoryCase)){
     const original=runInputs(c,manifest.ids[index]).request;
@@ -307,7 +308,7 @@ async function main(){
      const policy=strongTurn?{...provider.policy,price:strongTurn.profile.price}:provider.policy;
      const expectedBound=strongTurn?.model.bound??provider.forNextRequest().bound;
      if(!isDeepStrictEqual(bound,expectedBound)||call!==0)throw Error('STRONG_RESERVATION_DENIED');
-     if((!screenCase||screenCase.setup)&&await runCost(db)+tokenCost(policy.price,bound.inputTokens,bound.outputTokens)>rubAmount(limitRub))
+     if((!screenCase||prerequisites.length>0)&&await runCost(db)+tokenCost(policy.price,bound.inputTokens,bound.outputTokens)>rubAmount(limitRub))
       throw Error('PILOT_RUN_COST_LIMIT');
      const billing={...provider,policy};
      await reserveAssistantCall(db,cfg.userId,id,call,createHash('sha256').update(suite.version+':'+id).digest('hex'),bound,
