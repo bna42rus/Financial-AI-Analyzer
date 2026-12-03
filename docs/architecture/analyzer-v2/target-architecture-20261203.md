@@ -346,3 +346,7 @@ INTENT_MISMATCH, CONDITION_LOST, UNSUPPORTED_ASSUMPTION, ENTITY_MISMATCH, PERIOD
 ## 20. Модели и промпты (03.12.2026)
 
 [Подбор Cloud.ru](model-selection-cloud-20261203.md) §6 — утверждённый первичный пул кандидатов (не переключение production); [контракт промптов](model-prompt-contract-20261203.md) — общий system prompt, WEAK/STRONG_DIRECT/STRONG_INDEPENDENT и условный EXPLAIN_FACTS, safe projection, closed semantic schema, provider-specific transport, token/receipt/cost limits, MP01–MP40. Нет обязательного дополнительного AI на каждый ответ, каталог не whitelist; независимый strong не получает weak candidate. Сохранять текущий gate до доказанной замены, лимит 100 ₽/пользователь/мес и совместимость receipts. Следующий этап — независимая приёмка. Ограничения UI редакции 2 сохраняются.
+
+## 21. Полная независимая приёмка и оптимизация (решение владельца)
+
+[Независимая приёмка](independent-acceptance-20261203.md), [новый стандартный baseline](standard-baseline-acceptance-20261203.md) и [стоимость/время](optimization-cost-latency-20261203.md) — обязательные части плана: новый обычный набор 60+8, полное покрытие активного каталога, новые открытые композиции и формулировки, holdout, финансовые oracle, fault/mutation/context/security/receipt tests. После первых fresh live tests и исправления первопричин — OPT01–OPT18 по фактическим измерениям, затем повторный gate. Тестовая программа без отдельного денежного потолка, не отменяет user cap 100 ₽/мес, privacy, actual receipts и bounded execution. Никакого расширения UI/P2. Все спецификации NOT_RUN.
