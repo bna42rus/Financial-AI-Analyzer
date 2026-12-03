@@ -239,7 +239,34 @@ test('an accepted income plan cannot include non-transfer income in an explicitl
  assert.equal(outbound.action==='read'&&outbound.parameters.metric,'transfers_out');
  if(raw.action!=='read')throw new Error('test draft must be a read');
  assert.throws(()=>groundLedgerIntent({...raw,parameters:{...raw.parameters,metric:'transfers_in'}},outboundEnv),/TASK_TRANSFER_SCOPE_CONFLICT/);
+ assert.throws(()=>groundLedgerIntent(raw,{...env,question:'Сколько исходящих переводов от «Работодателя» за октябрь?'}),/TASK_TRANSFER_SCOPE_CONFLICT/);
  for(const question of ['Покажи весь доход, включая переводы от «Работодателя».',
   'Покажи доходы и отдельно переводы от «Работодателя».','Посчитай доход без переводов от «Работодателя».'])
   assert.equal(groundLedgerIntent(raw,{...env,question}),raw);
+});
+
+test('explicit local-only financial requests use the server or stop before model creation and reservation',async()=>{
+ const scenario=gapRecheckCases[0]!;
+ const env={scope,requestId:id(9510),question:'',date:gapDate,global:{revision:0,filter:{},touched:{}},
+  dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog:gapFixture.catalog};
+ const session=new PrototypeSession(scope);
+ const denyModel=()=>{throw new Error('model must not be created');};
+ const denied=async()=>{throw new Error('model accounting must not be called');};
+ const receipt:AssistantJournal={receipt:{fingerprint:'0'.repeat(64),calls:[]},persist:denied,reserve:denied,settle:denied};
+ for(const [i,question] of ['Мои расходы за октябрь 2025. Без ИИ.', 'Не используй нейросеть. Мои расходы за октябрь 2025'].entries()){
+  const result=await runDeliveryTurn({...scenario,question},session,{...env,requestId:id(9510+i),question},denyModel,receipt,async()=>{},'allow',gapFixture);
+  assert.equal(result.result.status,'completed',JSON.stringify(result.result));
+  assert.equal(result.answer?.mode,'deterministic');
+  assert.equal(result.answer?.query?.metric,'expenses');
+  assert.equal(result.answer?.query?.filter.from,'2025-10-01');
+ }
+ const question='Без ИИ сопоставь известные платежи, которых больше не будет, с пересчитанной оценкой на два квартала';
+ const unknown=await runDeliveryTurn({...scenario,question},session,{...env,requestId:id(9512),question},denyModel,receipt,async()=>{},'allow',gapFixture);
+ assert.equal(unknown.result.status,'unsupported');
+ assert.equal(unknown.answer?.notice?.code,'TASK_NO_AI_UNSUPPORTED');
+ assert.equal(receipt.receipt.calls.length,0);
+ const quoted='Расскажи обо всех операциях с комментарием «без ИИ»';
+ const reached=new Error('ordinary route reached the model factory');
+ await assert.rejects(runDeliveryTurn({...scenario,question:quoted},session,{...env,requestId:id(9513),question:quoted},
+  ()=>{throw reached;},receipt,async()=>{},'allow',gapFixture),error=>error===reached);
 });

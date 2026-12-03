@@ -28,7 +28,10 @@ function explicitTransferRequirement(question:string):TransferRequirement|null{
      /(?:и|затем|потом|а также)\s+(?:(?:отдельно|еще)\s+)?(?:доход|расход|поступлен|иного получателя)/u.test(following)||
      !limited&&/(?:доход|расход|поступлен)/u.test(preceding)||
      /(?:^|[,.;]\s*)\s*(?:сначала|потом|затем|а также)/u.test(preceding))return null;
- return {metric:match[1]==='от'?'transfers_in':'transfers_out',partyQuote:match[2]!};
+ const metric=match[1]==='от'?'transfers_in':'transfers_out';
+ const adjective=/(?<!\p{L})(входящ|исходящ)(?:ие|их)\s*$/u.exec(preceding)?.[1];
+ if(adjective&&(adjective==='входящ')!==(metric==='transfers_in'))throw new TypeError('TASK_TRANSFER_SCOPE_CONFLICT');
+ return {metric,partyQuote:match[2]!};
 }
 
 function groundNamedTransfer(intent:Read,env:Environment):Read{

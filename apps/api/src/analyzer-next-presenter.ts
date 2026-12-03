@@ -163,6 +163,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(result.status==='unrelated')return {registryVersion,mode:'redirect',text:'Я помогаю разбираться в финансах. Спросите о расходах, доходах или кредитном расчёте.'};
  if(result.status==='ambiguous')return unavailable('Уточните, что нужно посчитать или сравнить и за какой период.','MEANING_UNCLEAR',true);
  const code='code'in result?result.code:result.preparation.status==='unsupported'?result.preparation.code:'NEXT_RESULT_INVALID';
+ if(code==='TASK_NO_AI_UNSUPPORTED')return unavailable('Для этой формулировки нужен разбор модели. Можно задать один показатель и период, например «Мои расходы за октябрь 2025».',code);
  if(code==='FINANCIAL_SOURCE_FUTURE_DATE')return unavailable('Официальное значение на будущую дату ещё не опубликовано.',code,true);
  if(code.startsWith('FINANCIAL_SOURCE_'))return unavailable('Сейчас не удалось получить подтверждение из официального источника.',code);
  if(code==='TASK_DEPOSIT_COMPARISON_BASIS_MISMATCH')return unavailable('Для сопоставимого сравнения выберите вклады с одинаковой начальной суммой, сроком и пополнениями.',code,true);

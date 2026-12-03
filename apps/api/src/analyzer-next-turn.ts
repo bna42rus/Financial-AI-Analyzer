@@ -30,6 +30,20 @@ import type {AssistantModel,AssistantJournal} from './assistant-workflow.ts';
 import {resolveLedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
 import type {LedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
 
+// Interpret explicit instructions about this turn outside quoted labels.
+// Keep the original question for source evidence and the durable request.
+const modelName=String.raw`(?:ИИ|нейросет(?:ь|и)|искусственн(?:ый|ого) интеллект(?:а)?|языков(?:ую|ой) модел(?:ь|и))`;
+const noAiDirective=new RegExp(String.raw`(?:^|(?<=[\s,;:.!?]))(?:без (?:обращения к )?${modelName}|не +(?:используй(?:те)? +${modelName}|обращай(?:ся|тесь) +к +(?:ИИ|нейросети|языковой модели)))(?=$|[\s,;:.!?])`,'giu');
+
+function localOnlyQuestion(question:string):string|null{
+ const visible=question.replace(/«[^»]*»|“[^”]*”|"[^"]*"|'[^']*'/gu,quote=>'#'.repeat(quote.length));
+ const directives=[...visible.matchAll(noAiDirective)];
+ if(!directives.length)return null;
+ let text=question;
+ for(const directive of directives.reverse())text=text.slice(0,directive.index)+text.slice(directive.index+directive[0].length);
+ return text.replace(/^[\s,;:.!?]+|[\s,;:.!?]+$/gu,'').replace(/\s{2,}/gu,' ');
+}
+
 function depositClarification(state:State,question:string):SimpleIntent|null{
  const pending=state.pending;
  if(!pending||pending.draft.kind!=='calculation'||pending.draft.calculator!=='deposit')return null;
@@ -48,22 +62,24 @@ function depositClarification(state:State,question:string):SimpleIntent|null{
  * authorization/read transactions; expectations are never execution services. */
 type ReadExecution={answer:Answer;dependencyIds?:string[]};
 export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>}){
-  if(!journal.receipt.calls.length&&needsDailyDepositTerms(env.question)){
+  const localOnly=localOnlyQuestion(env.question);
+  const localText=localOnly??env.question;
+  if(!journal.receipt.calls.length&&needsDailyDepositTerms(localText)){
    await authorize();
    const code='TASK_DEPOSIT_DAILY_INPUT_REQUIRED';
    const result:TurnResult={status:'ambiguous',code,replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    const answer:Answer={registryVersion,mode:'clarification',notice:{kind:'clarification',code},text:'Для точного расчёта нужны даты открытия и закрытия, даты пополнений и правила банка для ежедневного начисления, капитализации и округления. Укажите эти условия. По месячной модели можно дать только отдельную оценку.'};
    return {result,answer};
   }
-  const independent=journal.receipt.calls.length?null:nextInformationText(env.question);
+  const independent=journal.receipt.calls.length?null:nextInformationText(localText);
   const state=independent||journal.receipt.calls.length?null:session.snapshot();
-  const information=independent??(state?localContextInformation(env.question,state):null);
+  const information=independent??(state?localContextInformation(localText,state):null);
   if(information){
    await authorize();
    const result:TurnResult={status:'explanation',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false,preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
    const answer:Answer={registryVersion,mode:'ai',text:information};return {result,answer};
   }
-  const inspection=state&&additional?.inspect?changeInspection(env.question):null;
+  const inspection=state&&additional?.inspect?changeInspection(localText):null;
   if(inspection){
    await authorize();
    const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
@@ -80,8 +96,15 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:presentNextResult(result,undefined)};
    }
   }
-  const clarification=state?depositClarification(state,env.question):null;
-  const local=clarification??(state?localSourceIntent(env.question,state)??localResultExplanation(env.question,state)??localAnalysisIntent(env.question,state,env.date)??localReportIntent(env,state)??localLoanIntent(env.question,state)??localCalculatorIntent(env.question,state)??localChangeIntent(env.question,state,env.catalog):null);
+  const clarification=state?depositClarification(state,localText):null;
+  const local=clarification??(state?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
+  if(localOnly!==null&&!local){
+   await authorize();
+   const code='TASK_NO_AI_UNSUPPORTED';
+   const result:TurnResult={status:'unsupported',preparation:{status:'unsupported',code},replayed:false,
+    understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
+   return {result,answer:presentNextResult(result,undefined)};
+  }
   const model=local?null:getModel();
   const previousState=asksToCheckPreviousTotal(env.question)?state??session.snapshot():null;
   let prepared:Prepared|undefined,read:ReadExecution|undefined,report:ReadExecution[]|undefined,budgets:BudgetReadExecution|undefined,proposalDependencies:string[]|undefined;
