@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {admitStrongPilot,strongPilotUnderstanding} from '../src/analyzer-next-strong-pilot.ts';
+import {admitStrongPilot,strongPilotCatalogInspector,strongPilotUnderstanding} from '../src/analyzer-next-strong-pilot.ts';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
-import {deepSeekStrongPilotProfile as profile} from '../src/benchmark-transport.ts';
+import {candidates,deepSeekStrongPilotProfile as profile} from '../src/benchmark-transport.ts';
 import {nextModelCall} from '../src/analyzer-next-model-call.ts';
 import type {AssistantJournal} from '../src/assistant-workflow.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -93,5 +93,55 @@ test('strong admission fails closed on a different catalog model or incompatible
       return Response.json({data:[entry]});
     }),/TASK_TRIAL_CATALOG_INVALID|STRONG_CATALOG_LIMITS_CHANGED/);
     assert.equal(calls,1);
+  }
+});
+
+
+const resetConnection=()=>new TypeError('fetch failed',{
+  cause:Object.assign(new Error('synthetic socket reset'),{code:'ECONNRESET'}),
+});
+
+test('both Staging admissions share one successful GET after a socket reset',async()=>{
+  const failures:unknown[]=[];
+  const inspect=strongPilotCatalogInspector(failure=>failures.push(failure));
+  let gets=0;
+  const fetcher:typeof fetch=async(url,init)=>{
+    assert.equal(url,'https://foundation-models.api.cloud.ru/v1/models');
+    assert.equal(init?.method,'GET');
+    assert.equal(init?.body,undefined);
+    assert.ok(init?.signal);
+    assert.equal(init?.redirect,'error');
+    if(++gets===1)throw resetConnection();
+    return Response.json({data:[
+      {id:candidates['cloud-oss'].model,context_length:candidates['cloud-oss'].contextTokens},
+      {id:profile.model,...contextLength},
+    ]});
+  };
+  const ordinary=await inspect(credentials,fetcher);
+  const strong=await admitStrongPilot(credentials,fetcher,inspect);
+  assert.equal(ordinary.model,candidates['cloud-oss'].model);
+  assert.equal(strong.model.bound.modelVersion,profile.model);
+  assert.deepEqual([ordinary.catalogHttpCalls,strong.metadata.catalogHttpCalls,gets],[2,2,2]);
+  assert.deepEqual(failures,[{attempt:1,networkCode:'ECONNRESET',retrying:true}]);
+  await assert.rejects(inspect({apiKey:'other-synthetic-test-key'},fetcher),/STRONG_CATALOG_IDENTITY_CHANGED/);
+  assert.equal(gets,2);
+});
+
+test('catalog transport retries are bounded, and HTTP authorization errors stop immediately',async()=>{
+  for(const mode of ['reset','forbidden']){
+    const failures:unknown[]=[];
+    const inspect=strongPilotCatalogInspector(failure=>failures.push(failure));
+    let gets=0;
+    await assert.rejects(inspect(credentials,async(url,init)=>{
+      gets++;
+      assert.match(String(url),/\/v1\/models$/);
+      assert.equal(init?.method,'GET');
+      if(mode==='reset')throw resetConnection();
+      return new Response('forbidden',{status:403});
+    }),mode==='reset'?/TASK_TRIAL_CATALOG_UNAVAILABLE/:/TASK_TRIAL_CATALOG_HTTP_403/);
+    assert.equal(gets,mode==='reset'?3:1);
+    assert.deepEqual(failures,mode==='reset'?[1,2,3].map(attempt=>({
+      attempt,networkCode:'ECONNRESET',retrying:attempt<3,
+    })):[]);
   }
 });

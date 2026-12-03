@@ -15,7 +15,7 @@ import { taskRelevancePrompt, taskProposalPrompt, taskRelevanceSchema, taskPropo
 import { tokenCost } from '../../../packages/analyzer/src/cost.ts';
 import { runAnalyzerTask, taskWorkflowBinding } from './analyzer-task-workflow.ts';
 import type { TaskModel, TaskOutcome } from './analyzer-task-workflow.ts';
-import { candidates, benchmarkRequestBody, correctedResponseContractVersion, BenchmarkFailure } from './benchmark-transport.ts';
+import { candidates, benchmarkRequestBody, correctedResponseContractVersion, BenchmarkFailure, networkFailureCode } from './benchmark-transport.ts';
 import { smokeCostReport } from './benchmark-engine.ts';
 import type { BenchmarkLedger } from './benchmark-ledger.ts';
 
@@ -191,27 +191,48 @@ export function assertTrialBaseline(ledger: BenchmarkLedger) {
 /** Exactly one GET to the fixed catalog endpoint. No completion transport,
  * reservations, keys in output, redirects, retries, locks or ledger writes. */
 export async function inspectCloudTaskModel(credentials: unknown, fetcher: typeof fetch, exactModel:string=candidates['cloud-oss'].model) {
+  return (await inspectCloudTaskModels(credentials,fetcher,[exactModel]))[0]!;
+}
+
+export async function inspectCloudTaskModels(credentials:unknown,fetcher:typeof fetch,exactModels:readonly string[],timeoutMs=15000) {
   const r = object(credentials, ['apiKey']);
   if (typeof r.apiKey !== 'string' || !/^[\x21-\x7e]{20,512}$/.test(r.apiKey)) throw new BenchmarkFailure('TASK_TRIAL_CREDENTIALS_INVALID');
-  let response: Response;
-  try { response = await fetcher('https://foundation-models.api.cloud.ru/v1/models', { method: 'GET', headers: { authorization: 'Bearer ' + r.apiKey, accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15000) }); }
-  catch { throw new BenchmarkFailure('TASK_TRIAL_CATALOG_UNAVAILABLE'); }
-  if (!response.ok) { try { await response.body?.cancel(); } catch { /* No retry or reflected error body. */ } throw new BenchmarkFailure('TASK_TRIAL_CATALOG_HTTP_' + response.status); }
+  let response:Response;
+  try {
+    response=await fetcher('https://foundation-models.api.cloud.ru/v1/models',{
+      method:'GET',headers:{authorization:'Bearer '+r.apiKey,accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(timeoutMs),
+    });
+  } catch(error) {
+    const failure=new BenchmarkFailure('TASK_TRIAL_CATALOG_UNAVAILABLE');
+    failure.networkCode=networkFailureCode(error);
+    throw failure;
+  }
+  if (!response.ok) { try { await response.body?.cancel(); } catch { /* No reflected error body. */ } throw new BenchmarkFailure('TASK_TRIAL_CATALOG_HTTP_' + response.status); }
   const reader = response.body?.getReader(); if (!reader) throw new BenchmarkFailure('TASK_TRIAL_CATALOG_INVALID');
   try {
-    const parts: Uint8Array[] = []; let size = 0;
-    while (true) { const part = await reader.read(); if (part.done) break; size += part.value.byteLength; if (size > 524288) throw new Error(); parts.push(part.value); }
-    const value = JSON.parse(Buffer.concat(parts).toString('utf8'));
-    if (!value || !Array.isArray(value.data) || value.data.length > 1000) throw new Error();
-    const matches = value.data.filter((m: unknown) => !!m && typeof m === 'object' && (m as { id?: unknown }).id === exactModel);
-    if (matches.length !== 1) throw new Error();
-    const model = matches[0] as Record<string, unknown>;
-    const numeric: Record<string, number> = {};
-    for (const name of ['created', 'context_length', 'max_model_len', 'max_input_tokens', 'max_output_tokens']) if (Number.isSafeInteger(model[name]) && (model[name] as number) >= 0) numeric[name] = model[name] as number;
-    // Untrusted free text is never returned, including descriptions/provider errors.
-    return { model: exactModel, modelMetadataSha256: digest(JSON.stringify(model)), numericMetadata: numeric,
-      metadataFieldsPresent: ['created', 'owned_by', 'version', 'revision', 'snapshot', 'context_length', 'max_model_len', 'max_input_tokens', 'max_output_tokens', 'pricing', 'capabilities'].filter(k => Object.hasOwn(model, k)),
-      immutableModelVersionVerified: false, priceVerified: false, paidCalls: 0, catalogHttpCalls: 1 };
+    const parts:Uint8Array[]=[];let size=0;
+    while(true){
+      const part=await reader.read();
+      if(part.done)break;
+      size+=part.value.byteLength;
+      if(size>524288)throw new Error();
+      parts.push(part.value);
+    }
+    const value=JSON.parse(Buffer.concat(parts).toString('utf8'));
+    if(!value||!Array.isArray(value.data)||value.data.length>1000)throw new Error();
+    return exactModels.map(exactModel=>{
+      const matches=value.data.filter((m:unknown)=>!!m&&typeof m==='object'&&(m as {id?:unknown}).id===exactModel);
+      if(matches.length!==1)throw new Error();
+      const model=matches[0] as Record<string,unknown>;
+      const numeric:Record<string,number>={};
+      for(const name of ['created','context_length','max_model_len','max_input_tokens','max_output_tokens']){
+        if(Number.isSafeInteger(model[name])&&(model[name] as number)>=0)numeric[name]=model[name] as number;
+      }
+      // Untrusted free text is never returned, including model descriptions and provider errors.
+      return {model:exactModel,modelMetadataSha256:digest(JSON.stringify(model)),numericMetadata:numeric,
+        metadataFieldsPresent:['created','owned_by','version','revision','snapshot','context_length','max_model_len','max_input_tokens','max_output_tokens','pricing','capabilities'].filter(k=>Object.hasOwn(model,k)),
+        immutableModelVersionVerified:false,priceVerified:false,paidCalls:0,catalogHttpCalls:1};
+    });
   } catch { throw new BenchmarkFailure('TASK_TRIAL_CATALOG_INVALID'); }
   finally { try { await reader.cancel(); } catch { /* Stream may already be closed. */ } }
 }

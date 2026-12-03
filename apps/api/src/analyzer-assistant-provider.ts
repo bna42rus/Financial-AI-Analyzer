@@ -35,7 +35,7 @@ export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, p
 
 /** Explicit, short-lived Staging pilot. It cannot be constructed from a test
  * provider, activate Production, select arbitrary endpoints or retry a POST. */
-export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date()): Promise<AssistantProvider> {
+export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel): Promise<AssistantProvider> {
   const settings = checkAssistantStagingSettings(raw,now());
   if (sourceSha256 !== settings.sourceSha256) throw new AssistantError('ASSISTANT_RELEASE_CHANGED');
   const identity = (await pool.query('SELECT current_user AS role,current_database() AS name')).rows[0];
@@ -43,7 +43,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
   await pool.query('SELECT 1 FROM finance.assistant_run LIMIT 0');
   await pool.query('SELECT 1 FROM commerce.ai_cost_reservation LIMIT 0');
   const credentials = { apiKey: settings.apiKey };
-  const metadata = await inspectCloudTaskModel(credentials,fetcher);
+  const metadata = await inspectModel(credentials,fetcher);
   const model = createCloudAssistantModel(credentials,fetcher), snapshot = structuredClone(settings);
   const classification = createCloudAssistantModel(credentials,fetcher,'classification');
   const hashMatches=metadata.modelMetadataSha256===settings.modelMetadataSha256;

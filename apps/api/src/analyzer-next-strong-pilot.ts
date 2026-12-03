@@ -1,7 +1,9 @@
 /** Synthetic admission probe. Only the root Staging pilot owns this model. */
+import {setTimeout as delay} from 'node:timers/promises';
+import {object} from '../../../packages/finance-core/src/model.ts';
 import {compactUnderstandingWireSchema} from './assistant-transport.ts';
-import {createDeepSeekStrongPilotTransport,deepSeekStrongPilotProfile} from './benchmark-transport.ts';
-import {inspectCloudTaskModel} from './task-trial.ts';
+import {BenchmarkFailure,candidates,createDeepSeekStrongPilotTransport,deepSeekStrongPilotProfile} from './benchmark-transport.ts';
+import {inspectCloudTaskModel,inspectCloudTaskModels} from './task-trial.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
 import type {AssistantModel,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -14,9 +16,47 @@ export function strongPilotUnderstanding(input:ProviderInput):CompletionInput{
     prompt:call.prompt+'\nСначала восстанови все существенные условия исходной реплики. При несовместимых трактовках заполни предусмотренное уточнение.'};
 }
 
-export async function admitStrongPilot(credentials:unknown,fetcher:typeof fetch){
+const strongCatalogModels=[candidates['cloud-oss'].model,deepSeekStrongPilotProfile.model];
+const transientCatalogCodes=new Set(['ECONNRESET','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_SOCKET','EAI_AGAIN','TIMEOUT']);
+type CatalogFailure={attempt:number;networkCode:string;retrying:boolean};
+
+async function readStrongPilotCatalog(credentials:unknown,fetcher:typeof fetch,report:(failure:CatalogFailure)=>void){
+  for(let attempt=1;;attempt++){
+    try{
+      const models=await inspectCloudTaskModels(credentials,fetcher,strongCatalogModels,6000);
+      return models.map(model=>({...model,catalogHttpCalls:attempt}));
+    }catch(error){
+      if(!(error instanceof BenchmarkFailure)||error.code!=='TASK_TRIAL_CATALOG_UNAVAILABLE'||!error.networkCode)throw error;
+      const retrying=attempt<3&&transientCatalogCodes.has(error.networkCode);
+      report({attempt,networkCode:error.networkCode,retrying});
+      if(!retrying)throw error;
+      await delay(250*attempt);
+    }
+  }
+}
+
+/** One bounded catalog read shared by both admissions within this root pilot run. */
+export function strongPilotCatalogInspector(report:(failure:CatalogFailure)=>void):typeof inspectCloudTaskModel{
+  let read:ReturnType<typeof readStrongPilotCatalog>|undefined;
+  let admittedKey:unknown;
+  let admittedFetcher:typeof fetch|undefined;
+  return async(credentials,fetcher,model=candidates['cloud-oss'].model)=>{
+    if(!strongCatalogModels.some(candidate=>candidate===model))throw Error('STRONG_CATALOG_MODEL_DENIED');
+    const key=object(credentials,['apiKey']).apiKey;
+    if(!read){
+      admittedKey=key;
+      admittedFetcher=fetcher;
+      read=readStrongPilotCatalog(credentials,fetcher,report);
+    }
+    if(admittedKey!==key||admittedFetcher!==fetcher)throw Error('STRONG_CATALOG_IDENTITY_CHANGED');
+    const models=await read;
+    return models.find(entry=>entry.model===model)!;
+  };
+}
+
+export async function admitStrongPilot(credentials:unknown,fetcher:typeof fetch,inspectModel=inspectCloudTaskModel){
   const profile=deepSeekStrongPilotProfile;
-  const metadata=await inspectCloudTaskModel(credentials,fetcher,profile.model);
+  const metadata=await inspectModel(credentials,fetcher,profile.model);
   const fields=metadata.numericMetadata;
   if(fields.context_length!==profile.contextTokens||fields.max_model_len!==profile.contextTokens||
       fields.max_input_tokens!==undefined&&fields.max_input_tokens<profile.inputTokens||

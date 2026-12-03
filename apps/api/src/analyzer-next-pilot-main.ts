@@ -36,7 +36,7 @@ import {assessGap,gapDate,gapFixture,ledgerProbeCases} from './analyzer-next-gap
 import {catalogueCases,cataloguePilotPlan} from './analyzer-next-catalogue-pilot.ts';
 import {stressAmountWave,stressExecutionCases,stressFinalWave,stressLocalCategoryCase,stressPaidCases,stressRemainingWave,stressRepairCases} from './analyzer-next-stress-cases.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
-import {admitStrongPilot,strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
+import {admitStrongPilot,strongPilotCatalogInspector,strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
 import {nextReviewCall} from './analyzer-next-review.ts';
 import {nextCallFingerprint,nextModelCall} from './analyzer-next-model-call.ts';
 import {scope,catalog,rows} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
@@ -83,10 +83,11 @@ async function main(){
  const active=await import(pathToFileURL(join(cfg.activeApi,'src/analyzer-assistant-manifest.ts')).href);const expected=await active.assistantRuntimeManifest();
  const pool=new Pool({connectionString:cfg.databaseUrl,max:2});
  try{
-  const provider=await createStagingAssistantProvider(pool,cfg.settings,fetch,expected.sourceSha256);
+  const inspectModel=strongConnect?strongPilotCatalogInspector(failure=>console.log('STRONG_CATALOG_NETWORK '+JSON.stringify(failure))):undefined;
+  const provider=await createStagingAssistantProvider(pool,cfg.settings,fetch,expected.sourceSha256,undefined,inspectModel);
   console.log('MODEL_ADMISSION '+JSON.stringify((provider.binding as {modelAdmission:unknown}).modelAdmission));
   if(!provider.costPeriod||!provider.allowed(cfg.email))throw Error('PILOT_MONTHLY_ACCOUNT_DENIED');
-  const strong=strongConnect?await admitStrongPilot({apiKey:cfg.settings.apiKey},fetch):null;
+  const strong=strongConnect?await admitStrongPilot({apiKey:cfg.settings.apiKey},fetch,inspectModel):null;
   if(strong)console.log('STRONG_ADMISSION '+JSON.stringify({profile:strong.profile.version,model:strong.metadata.model,
    price:strong.profile.price,bound:strong.model.bound,catalogHttpCalls:strong.metadata.catalogHttpCalls}));
   const manifestPath=join(cfg.directory,'run.json'),accountBinding=createHash('sha256').update(cfg.userId+':'+provider.policy.projectId).digest('hex');let manifest:any;
