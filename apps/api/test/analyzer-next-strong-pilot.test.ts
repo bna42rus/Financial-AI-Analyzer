@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {admitStrongPilot,strongPilotCatalogInspector,strongPilotUnderstanding} from '../src/analyzer-next-strong-pilot.ts';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
 import type {PairedScreenCase} from '../src/analyzer-next-pilot-suite.ts';
-import {candidates,deepSeekStrongPilotProfile as profile} from '../src/benchmark-transport.ts';
+import {candidates,checkedTransportDiagnostic,deepSeekStrongPilotProfile as profile} from '../src/benchmark-transport.ts';
 import {nextCallFingerprint,nextModelCall} from '../src/analyzer-next-model-call.ts';
 import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import type {AssistantJournal} from '../src/assistant-workflow.ts';
@@ -114,6 +114,9 @@ test('model prompts distinguish inherited read options and retain the original f
     const fresh=build(input);
     assert.ok(fresh.prompt.includes(guidance));
     assert.ok(!fresh.prompt.includes('Null оставляет прежнее значение.'));
+    assert.match(fresh.prompt,/возврат к другой задаче — reference с её handle и conditions=pin/);
+    assert.match(fresh.prompt,/сравнения двух сохранённых отчётов используй compare с их handles из context, criterion=value/);
+    assert.match(fresh.prompt,/наибольшего роста objective=max/);
     for(const options of [{},{statistic:'mean'},{clock:null}]){
       assert.doesNotThrow(()=>assertClosedSchema(reply(options),fresh.schema));
       assert.doesNotThrow(()=>parseIntent(reply(options).intent));
@@ -122,14 +125,45 @@ test('model prompts distinguish inherited read options and retain the original f
       assert.throws(()=>assertClosedSchema(reply(options),fresh.schema));
       assert.throws(()=>parseIntent(reply(options).intent),/INTENT_PROTOTYPE_INVALID/);
     }
-    const archived={...fresh,prompt:fresh.prompt.replace(guidance,'Null оставляет прежнее значение.')};
-    const fingerprint=nextCallFingerprint(archived);
-    for(const state of ['sent','received','unknown'] as const){
-      const saved={phase:'understand' as const,state,fingerprint};
-      assert.deepEqual(build(input,saved),archived);
-      assert.notEqual(nextCallFingerprint(build({...input,question:'А за август?'},saved)),fingerprint);
+    const previous={...fresh,prompt:fresh.prompt
+      .replace('текущая задача — continue/pin, обновлённые условия экрана — continue/merge_ui, возврат к другой задаче — reference с её handle и conditions=pin.',
+        'прежняя выборка — continue/pin, обновлённые условия экрана — continue/merge_ui.')
+      .replace('Для двух периодов, явно заданных в вопросе, — read/custom; в options.comparisonPeriod укажи обе границы базы.',
+        'Для двух периодов — read/custom; в options.comparisonPeriod укажи обе границы базы.')
+      .replace('Для сравнения двух сохранённых отчётов используй compare с их handles из context, criterion=value. Для наибольшего роста objective=max. Сервер определяет порядок периодов. Для read/custom передай точную цитату выбранного периода и границы базы.',
+        'Сравнение двух периодов — action=read, а не compare (compare только для сохранённых сценариев). Передай точную цитату выбранного периода и границы базы.')};
+    for(const archived of [previous,{...previous,prompt:previous.prompt.replace(guidance,'Null оставляет прежнее значение.')}]){
+      const fingerprint=nextCallFingerprint(archived);
+      for(const state of ['sent','received','unknown'] as const){
+        const saved={phase:'understand' as const,state,fingerprint};
+        assert.deepEqual(build(input,saved),archived);
+        assert.notEqual(nextCallFingerprint(build({...input,question:'А за август?'},saved)),fingerprint);
+      }
     }
   }
+});
+
+test('a provider length finish records billed usage and the safe reason without retrying',async()=>{
+  const usage={modelVersion:profile.model,inputTokens:10590,outputTokens:profile.outputTokens};
+  let posts=0,settlements=0;
+  const {model}=await admitStrongPilot(credentials,async(url)=>{
+    if(String(url).endsWith('/models'))return metadata();
+    posts++;
+    return Response.json({model:profile.model,usage:{prompt_tokens:usage.inputTokens,completion_tokens:usage.outputTokens,
+      total_tokens:usage.inputTokens+usage.outputTokens},choices:[{finish_reason:'length',message:{role:'assistant',content:'private incomplete output'}}]});
+  });
+  const call=strongPilotUnderstanding({version:workflowPrototypeVersion,question:scenario.question,date,context:taskProjection(new PrototypeSession(scope).snapshot())});
+  const journal:AssistantJournal={receipt:{fingerprint:'0'.repeat(64),calls:[]},async persist(){},async reserve(){},
+    async settle(_index,settled){settlements++;assert.deepEqual(settled,usage);}};
+  await assert.rejects(nextModelCall(model,journal,call),/ASSISTANT_MODEL_ERROR/);
+  const saved=journal.receipt.calls[0]!;
+  assert.equal(saved.state,'failed');
+  assert.equal(saved.transport?.finishReason,'length');
+  assert.deepEqual(checkedTransportDiagnostic(saved.transport),saved.transport);
+  assert.throws(()=>checkedTransportDiagnostic({...saved.transport,finishReason:'private incomplete output'}));
+  assert.doesNotMatch(JSON.stringify(saved),/private incomplete output/);
+  await assert.rejects(nextModelCall(model,journal,call),/ASSISTANT_RESPONSE_INVALID/);
+  assert.deepEqual([posts,settlements],[1,1]);
 });
 
 

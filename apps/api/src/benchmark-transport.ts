@@ -47,7 +47,9 @@ export class BenchmarkFailure extends Error {
 const networkCodes = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET', 'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'TIMEOUT', 'ABORT', 'OTHER'];
 const parameters = ['max_completion_tokens', 'max_tokens', 'response_format', 'json_schema', 'messages', 'model', 'temperature'];
 const responsePhases = ['BODY', 'USAGE', 'DETAILS', 'MODEL', 'CHOICES', 'FINISH', 'ROLE', 'REFUSAL', 'TOOL_CALLS', 'FUNCTION_CALL', 'CONTENT', 'JSON'];
-export type TransportDiagnostic = { code: string; networkCode?: string; elapsedMs?: number; responsePhase?: ResponsePhase; referencedParameters?: string[] };
+const rejectedFinishReasons = ['length', 'content_filter', 'tool_calls', 'function_call', 'other', 'missing'] as const;
+export type TransportDiagnostic = { code: string; networkCode?: string; elapsedMs?: number; responsePhase?: ResponsePhase;
+  finishReason?: typeof rejectedFinishReasons[number]; referencedParameters?: string[] };
 /** Fixed codes only: never retain exception messages, URLs, headers or provider text. */
 export function networkFailureCode(error: unknown): string {
   const e = error && typeof error === 'object' ? error as { name?: unknown; code?: unknown; cause?: { code?: unknown } } : {};
@@ -57,20 +59,23 @@ export function networkFailureCode(error: unknown): string {
   return typeof code === 'string' && networkCodes.includes(code) ? code : 'OTHER';
 }
 export function checkedTransportDiagnostic(raw: unknown): TransportDiagnostic {
-  const r = object(raw, ['code', 'networkCode', 'elapsedMs', 'responsePhase', 'referencedParameters']);
+  const r = object(raw, ['code', 'networkCode', 'elapsedMs', 'responsePhase', 'finishReason', 'referencedParameters']);
   if (typeof r.code !== 'string' || !/^(?:BENCH_DELIVERY_UNKNOWN|BENCH_RESPONSE_INVALID|BENCH_(?:IDENTITY_DENIED|PROVIDER_FAILURE)_HTTP_[45][0-9]{2})$/.test(r.code) ||
       r.networkCode !== undefined && !networkCodes.includes(String(r.networkCode)) ||
       r.elapsedMs !== undefined && (!Number.isSafeInteger(r.elapsedMs) || Number(r.elapsedMs) < 0 || Number(r.elapsedMs) > 86400000) ||
       r.responsePhase !== undefined && !responsePhases.includes(String(r.responsePhase)) ||
+      r.finishReason !== undefined && (r.code !== 'BENCH_RESPONSE_INVALID' || r.responsePhase !== 'FINISH' || !rejectedFinishReasons.some(reason => reason === r.finishReason)) ||
       r.referencedParameters !== undefined && (!Array.isArray(r.referencedParameters) || r.referencedParameters.length > parameters.length || new Set(r.referencedParameters).size !== r.referencedParameters.length || r.referencedParameters.some(p => !parameters.includes(p)))) throw new BenchmarkFailure('BENCH_DIAGNOSTIC_INVALID');
   return r as TransportDiagnostic;
 }
 export function transportDiagnostic(error: unknown): TransportDiagnostic | undefined {
   if (!(error instanceof BenchmarkFailure)) return undefined;
+  const finishReason = error.responsePhase === 'FINISH' ? error.responseShape?.finishReason : undefined;
   try { return checkedTransportDiagnostic({ code: error.code,
     ...(error.networkCode !== undefined ? { networkCode: error.networkCode } : {}),
     ...(error.elapsedMs !== undefined ? { elapsedMs: error.elapsedMs } : {}),
     ...(error.responsePhase !== undefined ? { responsePhase: error.responsePhase } : {}),
+    ...(finishReason !== undefined && finishReason !== 'stop' ? { finishReason } : {}),
     ...(error.referencedParameters !== undefined ? { referencedParameters: error.referencedParameters } : {}) }); }
   catch { return undefined; }
 }

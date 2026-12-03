@@ -11,8 +11,16 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  const base=buildUnderstandingCall(input,profile?undefined:stored);
  const previous=profile?profile(base):base;
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
- return {...previous,prompt:previous.prompt.replace('Null оставляет прежнее значение.',
+ const readOptions={...previous,prompt:previous.prompt.replace('Null оставляет прежнее значение.',
   'В read наследование через null только для metric, grouping и comparison. options — объект явно запрошенных изменений, иначе {}.')};
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(readOptions))return readOptions;
+ return {...readOptions,prompt:readOptions.prompt
+  .replace('прежняя выборка — continue/pin, обновлённые условия экрана — continue/merge_ui.',
+   'текущая задача — continue/pin, обновлённые условия экрана — continue/merge_ui, возврат к другой задаче — reference с её handle и conditions=pin.')
+  .replace('Для двух периодов — read/custom; в options.comparisonPeriod укажи обе границы базы.',
+   'Для двух периодов, явно заданных в вопросе, — read/custom; в options.comparisonPeriod укажи обе границы базы.')
+  .replace('Сравнение двух периодов — action=read, а не compare (compare только для сохранённых сценариев). Передай точную цитату выбранного периода и границы базы.',
+   'Для сравнения двух сохранённых отчётов используй compare с их handles из context, criterion=value. Для наибольшего роста objective=max. Сервер определяет порядок периодов. Для read/custom передай точную цитату выбранного периода и границы базы.')};
 }
 
 function buildUnderstandingCall(input:ProviderInput,stored?:CallReceipt):CompletionInput{
