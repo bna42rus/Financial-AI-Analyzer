@@ -518,4 +518,243 @@ For each row below, apply shared stages §2, common registry, financial methodol
 For each A/N/D: expected semantic goals, binding, exact predicates/units/dates/settings, allowed scope, required/default/unknown parameters, capability plan, independent numerical oracle, output/partial constraints, side effects, actual first failure stage. For each family test novel paraphrases, reversed exclusions, new categories/accounts, conflicting filters, missing data, changed revisions, mixed supported/unsupported, no-AI path, weak/strong comparison and cost. Include classification CR01–CR32, financial FM01–FM32 and language FL01–FL30. Scope tests: novel supported composition (must not refuse just because unseen); known unsupported capability (must not fabricate); no data (not zero); ambiguous (specific question); mixed (partial safe answer); unrelated (brief boundary); authorization denied (no leak); provider/budget error (local remains); no explicit write permission; unknown payment delivery; stale cache; privacy-safe diagnostics. 
 Do not measure "number of recognized phrases" as capability. Measure semantic correctness, false accept/reject, unnecessary clarification, true unsupported vs missed supported query, partial fidelity, parity, cost/latency and actual evidence coverage. Do not feed A/N/D IDs, answers, exact expected AST or hidden holdout to runtime. No changes to historical coverage statuses by documentation alone. 
 Before starting implementation verify current HEAD/Staging and primary sources. For every novel task first check whether existing shared primitives compose; then fix common semantic/compiler/capability layer, not phrase. If new capability justified, document contract, formulas/inputs, permission/limits, test and UI; owner approval before scope expansion. Reports distinguish implemented/verified/proposed/gap, code/test/receipt/deployment states. 
-On this step only docs, no model calls by CashNeuro, no tests or runtime changes. 
+On this step only docs, no model calls by CashNeuro, no tests or runtime changes.
+
+## 10. Дополнительные сквозные диалоги D13–D30
+
+18 новых диалогов дополняют 12 исходных; всего 30. Каждый является многошаговой проверкой состояния, не отдельным runtime handler. Ниже синтетический fixture, пошаговые ожидаемые действия и invariants. Для реализации фиксировать expected canonical task до/после каждого шага, scope/setting/revision, lastSuccessful/pending, receipt status, exact oracle, user-visible response, actual side effects. Не передавать эти ожидаемые ответы моделям. Все NOT_RUN. Для шагов с неподдержанной capability правильный результат — конкретное ограничение, пока capability не реализована; отдельный тест успешного пути после внедрения. В сценариях с confirmation обязательны фактические UI/API шаги, а не только слово в чате.
+
+### D13 — Распределение в ограниченной области
+
+Связанные задачи: N01,N02,N14,N05. Fixture: classification global-only; Oct contains 18 eligible, other periods 40; classifier available.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Распредели категории за октябрь. → scope Oct, status only; global-only limitation, no job. |
+| 2 | А тогда покажи только октябрьские без категории. → exact Operations/review capability; preserve period. |
+| 3 | Ладно, запусти распределение для всех. → show actual global scope and existing launch action; no execution until explicit UI confirmation. |
+| 4 | Что осталось? → actual job status/summary; if queued/unknown no rerun. |
+
+Инварианты: Scoped request never silently global; explicit approval and job receipt; current scope, counts and existing classifier preserved.
+
+### D14 — Неизвестный финансовый смысл и пересчёт
+
+Связанные задачи: N03,N04,N05,N11,N48. Fixture: October confirmed expense 10000; unresolved debit 2000; known expense without category 1000 already included in 10000.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Сколько потратил в октябре? → 10000 plus relevant warning. |
+| 2 | Покажи эти неопределённые. → exact unresolved selection, existing review. |
+| 3 | Этот перевод был оплатой услуги. → proposed role expense only on selected verified transfer, preview/confirm; actual commit test separately. |
+| 4 | Пересчитай предыдущий итог. → same Oct/scope, after successful commit 12000; old 10000 historical. |
+
+Инварианты: No fake total 12000 before commit; category absence not excluded from expense; invalidation and exact scope.
+
+### D15 — Ручное назначение и будущие правила
+
+Связанные задачи: N06,N12,N13,N62. Fixture: one manual category; 3 similar candidates, 1 protected; existing rule candidate.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Почему этот платёж попал в кафе? → actual provenance, no guessing. |
+| 2 | Это продукты, измени только выбранные две операции. → preview actual permitted diff, protect manual fields under policy. |
+| 3 | Запомни на будущее, но старые не трогай. → separate future-only rule proposal. |
+| 4 | Сколько старых изменилось бы от правила? → read preview changed-only; no apply. |
+
+Инварианты: Do not conflate single/current/similar/future; stale/protected counts, no extra write.
+
+### D16 — Временные группы без изменения категорий
+
+Связанные задачи: N08,N09,N10,N55. Fixture: known expense parts total 75000, 6000 unclear under delegated criteria.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Сам раздели расходы на обязательные и необязательные. → disclosed temporary partition with unknown group. |
+| 2 | Кафе считай обязательными для меня. → patch temporary criterion only, recalc same scope. |
+| 3 | Покажи теперь только необязательные. → temporary selection exact. |
+| 4 | Нет, категории в приложении не меняй. → acknowledge read-only, no proposal/commit. |
+
+Инварианты: Partition exact, labels not financial roles; no persistence, no subjective claims as facts.
+
+### D17 — Коррелированные условия и снятие исключения
+
+Связанные задачи: N15,N21,N61. Fixture: four bank/category combinations, mixed purchase and overlapping branches.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Посчитай продукты в Т-Банке и транспорт в Сбере, без доставки. → correlated AST with shared exclusion when clear. |
+| 2 | А ещё добавь продукты в Сбере. → add branch only, no duplicate. |
+| 3 | Убери исключение доставки. → remove NOT leaf only. |
+| 4 | Теперь разбей по магазинам. → grouping patch, all remaining conditions retained. |
+
+Инварианты: Exact terminal part/parent IDs; no flat cross-product; explicit clear survives defaults.
+
+### D18 — Показатели и новые составные фильтры
+
+Связанные задачи: N16,N57,N60. Fixture: two periods with merchant counts and sums, include merchant with sum↑ count↓ and distractors.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | В каких магазинах покупаю реже, но трачу больше? → compare amount/count; HAVING both. |
+| 2 | Оставь только три с самым большим ростом расходов. → rank by Δ not amount. |
+| 3 | Объясни, что изменилось: число покупок или средний чек. → exact decomposition of selected scope. |
+| 4 | Покажи все магазины снова. → clear top only, keep conditions. |
+
+Инварианты: No unsupported DAG substituted; no price-per-item inference; same snapshot and total unaffected by top.
+
+### D19 — Неоднозначное финансовое понятие
+
+Связанные задачи: N54. Fixture: unknown term 'коэффициент финансовой свободы', no canonical formula.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Посчитай мой коэффициент финансовой свободы. → glossary lookup, actual ambiguity; targeted options/ask. |
+| 2 | Хочу отношение накоплений к обязательным месячным расходам. → typed ratio/duration interpretation; require verified inputs. |
+| 3 | Накопления 120000, расходы 30000 в месяц. → supported derive 4 months, user-defined metric label. |
+| 4 | Теперь в процентах. → clarify intended percent basis if not mathematically equivalent; do not silently relabel months. |
+
+Инварианты: No authoritative invented definition; user formula constrained; units and zero denominator checked.
+
+### D20 — Отсутствие остатка и допустимая альтернатива
+
+Связанные задачи: N37,N28,N64. Fixture: known net flow 20000; opening balance missing; verified budget remaining 10000.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Сколько у меня денег сейчас? → no confirmed balance; explain exact missing data. |
+| 2 | Тогда покажи доходы минус расходы. → separate READ flow 20000, not balance. |
+| 3 | Сколько могу тратить до пятницы по бюджету? → resolve budget and horizon, allowance from actual budget remaining; no cash assertion. |
+| 4 | А если у меня на счёте 15000? → user-provided scenario opening, cash assumptions separately. |
+
+Инварианты: DATA_GAP distinct from unsupported; no invented balance; scenario vs actual provenance.
+
+### D21 — Режим учёта кредита и кассовый сценарий
+
+Связанные задачи: N26,N27,N29. Fixture: global economic; A cashflow override, B inherit; two payments 20000 each, principal 15000 costs 5000.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Сколько потратил по кредитам? → clarify if expenses vs total when ambiguous, or show both 25000 and 40000. |
+| 2 | А сколько реально выплатил? → loan_payments 40000, no mode change. |
+| 3 | Сравни оба режима только в расчёте. → hypothetical supported isolated projections, disclose override interpretation; no persistent change. |
+| 4 | Если взять ещё кредит, сколько останется денег в месяц? → cashflow scenario with actual full obligations once, pending P/r/n if missing. |
+
+Инварианты: FM26–32; no principal double count; no balance substitution; actual settings untouched.
+
+### D22 — Сценарии экономии и накоплений
+
+Связанные задачи: N30,N31,N32,N33. Fixture: known spend and user-supplied replacement cost; target/initial/term available.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Сравни отказ от одной доставки в неделю и замену такси проездным. → two scenarios, resolve missing price/frequency. |
+| 2 | Сложи экономию, если можно. → check no overlap, exact combined effect. |
+| 3 | Сколько тогда нужно откладывать с учётом премии в июне? → typed savings goal/schedule and actual known premium amount. |
+| 4 | Премию пока не учитывай. → clear bonus event only, keep goal/period. |
+
+Инварианты: No double count; scenario facts and units, no invented bonuses/rates.
+
+### D23 — Смешанный запрос и частичное исполнение
+
+Связанные задачи: N50,N54. Fixture: supported expense read; external restaurant booking unsupported; no confirmed credit-card daily contract.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Посчитай рестораны за месяц и забронируй стол. → execute independent financial goal, decline external action. |
+| 2 | А ещё посчитай точные проценты кредитки по договору. → specific capability/data limitation; prior result accessible. |
+| 3 | Тогда покажи обычные расходы по кредиту за тот же период. → supported READ, inherit date only when relevant. |
+| 4 | Сделай общий отчёт. → bounded independent sections with unsupported explicitly listed. |
+
+Инварианты: Mixed not all-or-nothing; unsupported not model failure; no external booking/contract guess.
+
+### D24 — Новая формулировка и независимая эскалация
+
+Связанные задачи: N15,N16. Fixture: synthetic weak frame drops second category; strong independently preserves both; same safe text.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Куда ушли бабки на такси и каршеринг, но без поездок по работе? → complete frame required; weak omission detected or risk escalated. |
+| 2 | Рабочими считай только подтверждённые операции этой группы. → resolve criterion or clarify; preserve both categories. |
+| 3 | А теперь сравни с прошлым месяцем. → same constraints, exact comparison. |
+| 4 | Покажи только число. → presentation patch. |
+
+Инварианты: Strong receives original safe text/context without weak answer initially; verified semantic correction; one canonical execution; no lost conditions.
+
+### D25 — Лимит ИИ или сбой провайдера
+
+Связанные задачи: N54. Fixture: model quota exhausted or provider fails; deterministic read available.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Сложный незнакомый финансовый вопрос. → safe technical outcome, no pretending unrelated, no repeated paid calls. |
+| 2 | Сколько потратил за октябрь? → local read if complete, despite model quota. |
+| 3 | А за сентябрь? → local context patch if supported. |
+| 4 | Вернись к сложному вопросу. → only resume if route now available and permission/budget; otherwise exact limitation. |
+
+Инварианты: Technical error primary; no useless clarification; successful local state preserved.
+
+### D26 — Конкурентное изменение и устаревшие данные
+
+Связанные задачи: N11,N48,N62. Fixture: result r1 at data revision v1; classification or category change to v2.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Покажи расходы по категории. → r1 immutable. |
+| 2 | Покажи, что изменится, если применить правило. → preview v1. |
+| 3 | Я уже изменил категорию в другом окне. → stale preview, preserve draft; reject old commit. |
+| 4 | Пересчитай тот отчёт. → current v2 revalidation, same category ID or clarify if removed. |
+
+Инварианты: No old cache as current; history remains labelled; no overwrite/duplicate action.
+
+### D27 — Проверка полноты и сравнение периодов
+
+Связанные задачи: N22,N46,N65. Fixture: one account declared coverage missing some dates, another full; activity zero on covered day.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Сравни кварталы. → totals with per-quarter coverage. |
+| 2 | Сравни только одинаковые доступные даты. → user-approved aligned interval from actual coverage. |
+| 3 | Разбей на будни и выходные в среднем за день. → calendar denominators for selected intervals. |
+| 4 | Что нельзя заключить? → exact limitations, no invented missing days. |
+
+Инварианты: Covered zero distinct from unknown; no inference missing statements from inactivity.
+
+### D28 — Сохранение сценария и новая задача
+
+Связанные задачи: N29,N49. Fixture: saved loan scenario and expense result.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Объясни расчёт кредита без формул. → existing facts, presentation-only. |
+| 2 | А теперь покажи формулу и первый месяц. → same facts. |
+| 3 | Сравни другой срок, остальные параметры сохрани. → new variant only. |
+| 4 | Теперь мои расходы на продукты, без ИИ. → new read, local only if complete; otherwise disclose no-model limitation. |
+
+Инварианты: No context leakage; no hidden model call after explicit no-AI restriction.
+
+### D29 — Неполный ответ модели и неизвестная доставка
+
+Связанные задачи: N14,N50. Fixture: mock receipt first call delivery unknown, no confirmed provider completion.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Составь сложный финансовый отчёт. → reserve and unknown delivery; don't re-dispatch same billable phase. |
+| 2 | Повтори. → reconcile original request/receipt, do not bill again automatically. |
+| 3 | Тогда просто посчитай расходы за октябрь. → new local read if allowed, no hidden retry. |
+| 4 | Покажи статус первого запроса. → actual safe receipt state, no invented success. |
+
+Инварианты: Existing receipt/locking guards preserved; separate new request; no double reserve/charge; test actual recovery path.
+
+### D30 — Новый показатель и предел инструмента
+
+Связанные задачи: N42,N45,N54. Fixture: user gives fee tariff expression; unsupported arbitrary executable code and daily contract.
+
+| Шаг | Сообщение и ожидаемая обработка |
+|---|---|
+| 1 | Проверь комиссии по этому тарифу: 1% от суммы, минимум 100. → supported typed max/ratio formula only if registered, otherwise limitation; no arbitrary code. |
+| 2 | Добавь ограничение 500 на одну операцию. → patch tariff rule, if supported min/max, exact units. |
+| 3 | Теперь рассчитай вклад со всеми меняющимися ставками и досрочным закрытием. → capability check, no fake contract result. |
+| 4 | Что можно посчитать из моих данных? → independent supported calculations and required missing terms. |
+
+Инварианты: No code execution from user formula; no false support; preserve verified partial facts and independent goals.
+
