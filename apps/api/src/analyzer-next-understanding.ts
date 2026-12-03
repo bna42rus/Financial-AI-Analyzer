@@ -6,7 +6,16 @@ import {understandingPrompt,understandingSchema} from '../../../packages/analyze
 import {periodFacts,requestsMatchedMonths} from '../../../packages/analyzer/src/next/period.ts';
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 
-export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):CompletionInput{
+export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
+ // Profiled calls have their own final fingerprint, including the role prompt.
+ const base=buildUnderstandingCall(input,profile?undefined:stored);
+ const previous=profile?profile(base):base;
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
+ return {...previous,prompt:previous.prompt.replace('Null оставляет прежнее значение.',
+  'В read наследование через null только для metric, grouping и comparison. options — объект явно запрошенных изменений, иначе {}.')};
+}
+
+function buildUnderstandingCall(input:ProviderInput,stored?:CallReceipt):CompletionInput{
  const legacy:CompletionInput={phase:'understand',prompt:understandingPrompt,input,schema:understandingSchema};
  // Reuse only this exact old input. Sent/unknown/failed states still pass
  // through nextModelCall's ordinary refusal; compatibility never retries them.

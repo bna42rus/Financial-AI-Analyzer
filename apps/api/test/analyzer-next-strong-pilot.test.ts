@@ -4,9 +4,13 @@ import {admitStrongPilot,strongPilotCatalogInspector,strongPilotUnderstanding} f
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
 import type {PairedScreenCase} from '../src/analyzer-next-pilot-suite.ts';
 import {candidates,deepSeekStrongPilotProfile as profile} from '../src/benchmark-transport.ts';
-import {nextModelCall} from '../src/analyzer-next-model-call.ts';
+import {nextCallFingerprint,nextModelCall} from '../src/analyzer-next-model-call.ts';
+import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import type {AssistantJournal} from '../src/assistant-workflow.ts';
+import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
+import {parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
+import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import {catalog,id,rows,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
@@ -94,6 +98,36 @@ test('strong admission fails closed on a different catalog model or incompatible
       return Response.json({data:[entry]});
     }),/TASK_TRIAL_CATALOG_INVALID|STRONG_CATALOG_LIMITS_CHANGED/);
     assert.equal(calls,1);
+  }
+});
+
+test('model prompts distinguish inherited read options and retain the original fingerprint for saved calls',()=>{
+  const input:ProviderInput={version:workflowPrototypeVersion,question:'А за сентябрь?',date,context:taskProjection(new PrototypeSession(scope).snapshot())};
+  const reply=(options:unknown)=>({relevance:'financial',intent:{
+    version:'cashneuro-intent-prototype/1',action:'read',binding:{mode:'continue',conditions:'pin'},
+    parameters:{metric:null,grouping:null,comparison:null,conditions:[{field:'period',op:'set',expression:'за сентябрь'}],options},
+    presentation:{format:'auto',detail:'normal'},
+  }});
+  const guidance='В read наследование через null только для metric, grouping и comparison. options — объект явно запрошенных изменений, иначе {}.';
+  for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+    const fresh=build(input);
+    assert.ok(fresh.prompt.includes(guidance));
+    assert.ok(!fresh.prompt.includes('Null оставляет прежнее значение.'));
+    for(const options of [{},{statistic:'mean'},{clock:null}]){
+      assert.doesNotThrow(()=>assertClosedSchema(reply(options),fresh.schema));
+      assert.doesNotThrow(()=>parseIntent(reply(options).intent));
+    }
+    for(const options of [null,[],false,'{}',{unknownOption:true}]){
+      assert.throws(()=>assertClosedSchema(reply(options),fresh.schema));
+      assert.throws(()=>parseIntent(reply(options).intent),/INTENT_PROTOTYPE_INVALID/);
+    }
+    const archived={...fresh,prompt:fresh.prompt.replace(guidance,'Null оставляет прежнее значение.')};
+    const fingerprint=nextCallFingerprint(archived);
+    for(const state of ['sent','received','unknown'] as const){
+      const saved={phase:'understand' as const,state,fingerprint};
+      assert.deepEqual(build(input,saved),archived);
+      assert.notEqual(nextCallFingerprint(build({...input,question:'А за август?'},saved)),fingerprint);
+    }
   }
 });
 

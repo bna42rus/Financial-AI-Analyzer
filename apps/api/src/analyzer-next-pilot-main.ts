@@ -371,7 +371,7 @@ async function main(){
       semantic=checked.matches;replayed=checked.replayed;resolved=checked.resolved;reviewAccepted=checked.accepted;providerCode=checked.diagnostic;return checked.result;
      }
      return await session.run(environment,{async understand(modelInput){try{const r=strongTurn
-      ?await nextModelCall(strongTurn.model,journal,strongPilotUnderstanding(modelInput),0,dispatch)
+      ?await nextModelCall(strongTurn.model,journal,strongPilotUnderstanding(modelInput,journal.receipt.calls[0]),0,dispatch)
       :screenCase?await nextModelCall(provider.forNextRequest(),journal,nextUnderstandingCall(modelInput,journal.receipt.calls[0]),0,dispatch)
       :await pilotModelCall(createCloudAssistantModel({apiKey:cfg.settings.apiKey},fetch,'assistant','cashneuro-intent-prototype/1'),journal,{phase:'understand',prompt:pilotPrompt,input:modelInput,schema:pilotSchema},replayOnly?'replay_only':'allow');replayed=r.replayed;return r.value;}catch(error){const code=(error as {code?:string})?.code;providerCode=typeof code==='string'&&/^[A-Z][A-Z0-9_]{1,80}$/.test(code)?code:'PILOT_PROVIDER_FAILED';throw error;}}},{
       current:()=>({scope,dataRevision:environment.dataRevision,accessRevision:environment.accessRevision}),

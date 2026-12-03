@@ -5,15 +5,15 @@ import {compactUnderstandingWireSchema} from './assistant-transport.ts';
 import {BenchmarkFailure,candidates,createDeepSeekStrongPilotTransport,deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {inspectCloudTaskModel,inspectCloudTaskModels} from './task-trial.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
-import type {AssistantModel,CompletionInput} from './assistant-workflow.ts';
+import type {AssistantModel,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 
 export const strongPilotProtocol='cashneuro-strong-direct/1';
 
-export function strongPilotUnderstanding(input:ProviderInput):CompletionInput{
-  const call=nextUnderstandingCall({version:input.version,question:input.question,date:input.date,context:input.context});
-  return {...call,protocol:strongPilotProtocol,
-    prompt:call.prompt+'\nСначала восстанови все существенные условия исходной реплики. При несовместимых трактовках заполни предусмотренное уточнение.'};
+export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
+  const {version,question,date,context}=input;
+  return nextUnderstandingCall({version,question,date,context},stored,call=>({...call,protocol:strongPilotProtocol,
+    prompt:call.prompt+'\nСначала восстанови все существенные условия исходной реплики. При несовместимых трактовках заполни предусмотренное уточнение.'}));
 }
 
 const strongCatalogModels=[candidates['cloud-oss'].model,deepSeekStrongPilotProfile.model];
