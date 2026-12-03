@@ -363,3 +363,7 @@ Self-review:
 - Remaining limitations: actual thresholds, exact wire version, full schema compatibility and production behavior need implementation tests; disputed defaults and PDF requirements must be resolved before changing behavior. No code, tests, deployment or AI provider calls performed.
 
 Следующий этап — наполнение справочников: системные понятия и контрастные определения, aliases/словоформы, операторные и календарные классы, разрешение пользовательских сущностей, defaults и ссылки на инструменты. Не создавать параллельный lexicon; исходный реестр — существующий lexicon.ts, документ generated согласно текущему процессу.
+
+## 15. Дополнения: классификация и новые финансовые запросы
+
+[Классификация и проверка](classification-and-review-20261203.md) определяет типизированный classification/review frame, scope, facets, temporary group, rule scope, job/start и preview/commit. Семантически различать advice/read/temporary/navigation/proposal/explicit job, не выдавать модели permissions/IDs. [Исполнение каталога и открытая область](task-execution-and-open-scope-20261203.md) определяет ветки для нового выражения, композиции, неизвестного понятия, отсутствующей capability/data, mixed/out-of-scope и technical errors. Не проверять совпадение с вопросом каталога. Сохранять поддержанные независимые goals и явно маркировать неподдержанные, не считать неизвестный финансовый смысл доказанным расходом. Применять CR01–CR32 и независимые N-классы после согласования.
