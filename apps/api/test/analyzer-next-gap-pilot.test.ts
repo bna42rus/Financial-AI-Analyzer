@@ -71,3 +71,87 @@ test('the marked language probes reach the model via normal routing',async()=>{
    error=>error===signal,c.id);
  }
 });
+
+test('first-party corrected server tools satisfy the original oracles and independent phrasings',async()=>{
+ const candidate=await import('../src/analyzer-next-gap-pilot.ts');
+ const frame={version:'cashneuro-intent-prototype/1',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'}} as const;
+ const edit=(field:string,expression:string)=>({field,expression,op:'set'});
+ const read=(metric:string,conditions:ReturnType<typeof edit>[],grouping='none',base?:{from:string;through:string})=>
+  ({...frame,action:'read',parameters:{metric,conditions,grouping,comparison:base?'custom':'none',options:base?{comparisonPeriod:base}:{}}});
+ const report=(...reads:ReturnType<typeof read>[])=>({...frame,action:'report',parameters:{steps:reads.map((intent,i)=>({key:'s'+(i+1),intent,after:[],bindings:[]}))}});
+ const explain=(subject:object)=>({...frame,action:'explain',parameters:{subject}});
+ const date=(quote:string)=>edit('period',quote);
+ const Oct=date('за октябрь 2025');
+ const frames:Record<string,object>={
+  'A01-08':read('turnover',[date('с 1 по 31 октября 2025')]),
+  'A01-10':read('unresolved',[Oct]),
+  'A02-02':read('expenses',[date('От понедельника нынешней недели до её воскресенья')]),
+  'A02-03':read('expenses',[date('месяц перед нынешним')]),
+  'A02-04':read('expenses',[date('три закончившихся календарных месяца')]),
+  'A02-05':read('expenses',[date('ровно девяносто календарных дней')]),
+  'A02-07':read('expenses',[date('с 1 по 10 ноября 2025 включительно')],'none',{from:'2025-10-01',through:'2025-10-10'}),
+  'A02-10':explain({kind:'operation_dates',dateQuote:'31 августа 2025',amountQuote:'37 ₽'}),
+  'A03-04':read('expenses',[Oct,edit('merchant','«ВкусВилл»')]),
+  'A03-06':report(read('expenses',[date('В октябре 2025'),edit('categories','«Транспорт»')],'category'),read('expenses',[date('В октябре 2025')])),
+  'A03-07':report(read('expenses',[Oct,edit('categories','такси')],'category'),read('expenses',[Oct,edit('categories','каршеринг')],'category')),
+  'A03-08':explain({kind:'category_children',categoryQuote:'«Кафешки»'}),
+  'A03-10':explain({kind:'category_origin',merchantQuote:'«МегаФона»',categoryQuote:'«Мобильной связи»',periodQuote:'за октябрь 2025'}),
+  'A04-03':report(read('expenses',[Oct,edit('accounts','«Учебному счёту»')],'account'),read('expenses',[Oct,edit('accounts','«Запасной карте»')],'account')),
+  'A04-04':read('transfers_out',[Oct,edit('counterparties','«Арендодателю»')]),
+  'A04-05':read('transfers_in',[Oct,edit('counterparties','«Работодатель»')]),
+  'A04-06':read('own_transfers',[date('За октябрь 2025')]),
+  'A04-07':read('other_transfers_out',[date('октябрьских исходящих переводов 2025'),edit('counterparties','без привязанного контрагента')],'operation'),
+  'A04-08':read('expenses',[date('Октябрь 2025'),edit('bank','Т-Банк'),edit('categories','«Продукты»'),edit('kind','покупки'),edit('amount','строго больше 1 000 ₽')]),
+  'A04-09':read('transfers_out',[date('2025-10-16 / 2025-10-31'),edit('counterparties','«Арендодатель»')],'none',{from:'2025-10-01',through:'2025-10-15'}),
+  'A04-10':read('expenses',[Oct,edit('accounts','«Резервному счёту»'),edit('inclusion','По отключённому')]),
+ };
+ const equivalents=[
+  ['A01-10','Сведи в одну сумму неразобранные движения за октябрь 2025. Мне важно, чтобы они не смешивались с доходом.',read('unresolved',[Oct])],
+  ['A02-02','Каков итог расходов за всю текущую календарную неделю, включая воскресенье?',read('expenses',[date('всю текущую календарную неделю')])],
+  ['A02-05','Дай траты за последние 90 дней вместе с сегодняшним днём.',read('expenses',[date('последние 90 дней')])],
+  ['A03-08','Какие подкатегории находятся непосредственно под «Кафешки»?',explain({kind:'category_children',categoryQuote:'«Кафешки»'})],
+  ['A04-04','Итог исходящих по получателю «Арендодатель» интересует за октябрь 2025.',read('transfers_out',[Oct,edit('counterparties','«Арендодатель»')])],
+  ['A04-07','Покажи чужие исходящие, у которых контрагент не указан, за октябрь 2025. Собственные переводы не бери.',
+   read('other_transfers_out',[Oct,edit('counterparties','контрагент не указан')],'operation')],
+ ] as const;
+ assert.equal(Object.keys(frames).length,21);
+ const scenarios=[
+  ...candidate.gapRecheckCases.filter(c=>!c.id.endsWith('-alt')).map(c=>({c,intent:frames[c.id]!})),
+  ...equivalents.map(([key,question,intent])=>{
+   const c=candidate.gapRecheckCases.find(c=>c.id===key+'-alt')!;
+   assert.equal(c.question,question);
+   return {c,intent};
+  }),
+ ];
+ for(const [index,{c,intent}] of scenarios.entries()){
+  const journal:AssistantJournal={receipt:{fingerprint:'0'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}};
+  const env={scope,requestId:id(index+8000),question:c.question,date:gapDate,global:{revision:0,filter:{},touched:{}},
+   dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog:gapFixture.catalog};
+  const model={
+   bound:{inputTokens:64000,outputTokens:32000,modelVersion:'fixture-v1'},
+   async complete(input:{phase:string},before?:()=>Promise<void>){
+    await before?.();
+    const value=input.phase==='understand'?{relevance:'financial',intent}:{version:'cashneuro-next-review/1',decision:'accept',conditions:[{quote:c.question,covered:true}]};
+    return {value,usage:{inputTokens:1000,outputTokens:100,modelVersion:'fixture-v1'}};
+   },
+  };
+  const out=await runDeliveryTurn(c,new PrototypeSession(scope),env,()=>model,journal,async()=>{},'allow',gapFixture);
+  const assessment=assessGap(c,out,true);
+  assert.equal(assessment.status,'PASS',JSON.stringify({id:c.id,question:c.question,assessment,result:out.result}));
+ }
+});
+
+test('ledger evidence rejects invented fields and keeps alternate calendar meanings distinct',async()=>{
+ const {resolveLedgerEvidence}=await import('../../../packages/analyzer/src/next/ledger-evidence.ts');
+ const {periodExpression}=await import('../../../packages/analyzer/src/next/period.ts');
+ const env={scope,requestId:id(9100),question:'Какие подкатегории в «Кафешки»?',date:gapDate,
+  global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog:gapFixture.catalog};
+ assert.throws(()=>resolveLedgerEvidence({kind:'category_children',categoryQuote:'«Продукты»'},env),/TASK_EVIDENCE_MISSING/u);
+ assert.throws(()=>resolveLedgerEvidence({kind:'category_children',categoryQuote:'«Кафешки»'},{...env,catalog:{...gapFixture.catalog,categories:[]}}),/TASK_ENTITY_MISSING/u);
+ const interval=(quote:string,today=gapDate)=>periodExpression(quote,quote,today);
+ assert.deepEqual(interval('эту неделю'),{from:'2026-11-23',through:'2026-11-25'});
+ assert.deepEqual(interval('всю текущую календарную неделю'),{from:'2026-11-23',through:'2026-11-29'});
+ assert.deepEqual(interval('последние 90 календарных дней','2024-03-01'),{from:'2023-12-03',through:'2024-03-01'});
+ assert.deepEqual(interval('три завершившихся календарных месяца','2026-01-19'),{from:'2025-10-01',through:'2025-12-31'});
+ assert.throws(()=>periodExpression('2026-11-01 / 2026-11-30','последние 90 календарных дней',gapDate),/TASK_PERIOD_EVIDENCE_MISMATCH/u);
+});

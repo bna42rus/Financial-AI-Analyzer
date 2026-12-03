@@ -24,14 +24,33 @@ function roleSource(field:NameField,prep:string|null,start:number,question:strin
  if(!match||match[1]&&!prepositions[field].includes(match[1])||prep!==null&&prep!==(match[1]??null)||/(?:^|\s)(?:не|без|кроме|исключая)$/u.test(before.slice(0,match.index).trimEnd()))return false;
  const role=resolveLexeme('entity_role',match[2]!,true);return role.status==='known'&&role.key===field;
 }
+/** A small inflection set for quoted labels, always checked against the
+ * actual user's catalog. Exact aliases and ambiguous matches stay distinct. */
+function quotedInflections(name:string){
+ const words=name.split(' ');
+ const noun=words.pop()??'';
+ if(!/^[а-я]+$/u.test(noun)||words.some(word=>!/(?:ый|ий|ой|ая|яя)$/u.test(word)))return [];
+ const adjective=(feminine:boolean)=>words.map(word=>word.replace(/(ый|ий|ой|ая|яя)$/u,(_,form:string)=>
+  feminine?form==='яя'?'ей':'ой':form==='ий'?'ему':'ому'));
+ const stem=noun.replace(/[ьйа]$/u,'');
+ const dative=[...adjective(noun.endsWith('а')),stem+(noun.endsWith('ь')||noun.endsWith('й')?'ю':noun.endsWith('а')?'е':'у')].join(' ');
+ if(noun.endsWith('ь')&&words.some(word=>/(?:ая|яя)$/u.test(word)))
+  return [dative,[...adjective(true),stem+'и'].join(' ')];
+ return [dative];
+}
 export function sourceNameIndex(field:NameField,expression:string,question:string,names:readonly string[]):number{
  const value=foldSource(expression),folded=names.map(foldSource);
  // A catalog name itself may begin with a role word. Keep that interpretation;
  // if decoding the wrapper points to another item, require clarification.
  const role=rolePhrase(field,value),forms=new Set([value,unquote(value),...(role?[role.name]:[])]);
- const candidates=folded.flatMap((n,i)=>forms.has(n)?[i]:[]);
+ const quoted=unquote(value)!==value;
+ const candidates=folded.flatMap((n,i)=>forms.has(n)||quoted&&quotedInflections(n).includes(unquote(value))?[i]:[]);
  if(candidates.length!==1)throw new TypeError(candidates.length?'TASK_ENTITY_AMBIGUOUS':'TASK_ENTITY_MISSING');
  const name=folded[candidates[0]!]!;
+ if(quoted&&name!==unquote(value)&&quotedInflections(name).includes(unquote(value))){
+  if(!sourceOccurrences(value,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
+  return candidates[0]!;
+ }
  const literal=name===value||name===unquote(value);
  if(literal&&!sourceOccurrences(expression,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
  const source=foldSource(question);

@@ -18,6 +18,7 @@ import {conditionFields} from '../task-context.ts';
 import type {Condition} from '../task-context.ts';
 import {analysisOptionsSchema} from '../analysis.ts';
 import type {AnalysisOptions} from '../analysis.ts';
+import type {LedgerSubject} from './ledger-evidence.ts';
 
 export const intentVersion = 'cashneuro-intent-prototype/1';
 const en = (values: readonly string[]) => ({type:'string', enum:values});
@@ -63,7 +64,7 @@ export type SimpleIntent =
   | Envelope<'budgets',BudgetTaskRequest>
   | Envelope<'calculate',CalculationParameters>
   | Envelope<'compare',{scenarios:string[]; criterion:'interest'|'total_paid'|'payment'|'net_return'|'value'; objective:'min'|'max'}>
-  | Envelope<'explain',{subject:{kind:'concept'; question:string}|{kind:'result'; handle:string}}>
+  | Envelope<'explain',{subject:{kind:'concept'; question:string}|{kind:'result'; handle:string}|LedgerSubject}>
   | Envelope<'advise',{goal:string; constraints:string[]; evidence:string[]}>
   | Envelope<'propose',NextChange>
   | Envelope<'source',FinancialSourceRequest>
@@ -77,12 +78,17 @@ export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
 export const sourceIntentSchema=envelope('source',financialSourceSchema);
 const readSchema=envelope('read',closed({metric:nullable(en(queryMetrics)), grouping:nullable(en(queryGroupings)), comparison:nullable(en(queryComparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema}));
+export const ledgerSubjectSchemas=[
+  closed({kind:en(['category_children']),categoryQuote:text}),
+  closed({kind:en(['operation_dates']),dateQuote:text,amountQuote:text}),
+  closed({kind:en(['category_origin']),merchantQuote:text,categoryQuote:text,periodQuote:text}),
+];
 const simpleSchemas = [
   readSchema,
   budgetIntentSchema,
   envelope('calculate',calculationSchema),
   envelope('compare',closed({scenarios:list(alias,6,2), criterion:en(['interest','total_paid','payment','net_return','value']), objective:en(['min','max'])})),
-  envelope('explain',closed({subject:{anyOf:[closed({kind:en(['concept']),question:text}),closed({kind:en(['result']),handle:alias})]}})),
+  envelope('explain',closed({subject:{anyOf:[closed({kind:en(['concept']),question:text}),closed({kind:en(['result']),handle:alias}),...ledgerSubjectSchemas]}})),
   envelope('advise',closed({goal:text, constraints:list(text,20), evidence:list(alias,20)})),
   proposalIntentSchema,
   envelope('propose',localChangeSchema),

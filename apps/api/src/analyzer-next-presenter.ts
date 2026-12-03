@@ -1,3 +1,4 @@
+import {ledgerReportDerivation} from '../../../packages/analyzer/src/next/local-report.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
@@ -33,12 +34,30 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     const statistic=answer.analysis?.statistic;
     const title=(answer.query!.filter.weekdays&&weekdayLabel(answer.query!.filter.weekdays))||
      (answer.query!.filter.kind==='purchase'?(metric==='operation_count'?'Количество покупок':'Покупки'):analyzerLexicon.find(entry=>entry.family==='metric'&&entry.key===metric)?.label??'Операции');
+    const scope=(answer.query!.grouping==='account'||answer.query!.grouping==='category')&&answer.result!.points.length===1?answer.result!.points[0]!.label:null;
     const label=statistic&&statistic!=='sum'?title+' · '+({mean:'среднее',median:'медиана',min:'минимум',max:'максимум'}[statistic]):title;
     const {from,through}=answer.query!.filter;
     const period=from&&through?(from===through?from:from+' — '+through):'';
-    return {index:i+1,label:period?label+' · '+period:label,answer:structuredClone(answer)};
+    const scoped=scope?label+' · '+scope:label;
+    return {index:i+1,label:period?scoped+' · '+period:scoped,answer:structuredClone(answer)};
    });
-   return {registryVersion,mode:'ai',text:'Расчёты по запросу.',report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),narrative:[]}};
+   const operation=sourceQuestion&&ledgerReportDerivation(sourceQuestion),facts=sections.flatMap(sectionFacts);
+   function commonScope(key:'categoryIds'|'accountIds'){
+    const [left,right]=reportAnswers!.map(a=>{const filter={...a.query!.filter};delete filter[key];if(key==='categoryIds')delete filter.subcategoryIds;return filter;});
+    return isDeepStrictEqual(left,right);
+   }
+   if(operation&&sections.length===2&&reportAnswers.every(a=>a.query?.metric==='expenses'&&a.query.comparison==='none'&&a.analysis?.statistic==='sum')&&
+      (operation==='ratio'&&!!reportAnswers[0]?.query?.filter.categoryIds&&!reportAnswers[1]?.query?.filter.categoryIds&&commonScope('categoryIds')||
+       operation==='difference'&&reportAnswers.every(a=>a.query?.filter.accountIds?.length===1)&&commonScope('accountIds'))){
+    const left='s1.total',right='s2.total',label=operation==='ratio'?'Доля в общих расходах':'Разница между счётами';
+    const denominator=facts.find(fact=>fact.ref===right)?.value;
+    if(operation==='ratio'&&denominator==='0')
+     return {registryVersion,mode:'ai',text:'Доля не определяется, когда общие расходы равны нулю.',report:{version:'cashneuro-report/1',sections,facts,narrative:[]}};
+    const derived=deriveReportFact({kind:'derive',label,operation,left,right:{ref:right}},3,facts);
+    return {registryVersion,mode:'ai',text:'Расчёты по запросу.',report:{version:'cashneuro-report/1',facts:[...facts,derived],narrative:[],
+     sections:[...sections,{index:3,label,derived,derivation:{operation,left,right}}]}};
+   }
+   return {registryVersion,mode:'ai',text:'Расчёты по запросу.',report:{version:'cashneuro-report/1',sections,facts,narrative:[]}};
   }
   if(out.kind==='source'){
    return {registryVersion,mode:'ai',text:'Данные и справка из официального источника.',sources:structuredClone(out.result)};

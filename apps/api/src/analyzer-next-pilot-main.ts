@@ -47,7 +47,9 @@ async function main(){
  const mode=process.argv.slice(2).join(' '),replayOnly=mode==='--replay-only';
  if(process.getuid?.()!==0||!['--live','--replay-only'].includes(mode))throw Error('PILOT_ROOT_LIVE_REQUIRED');
  let input='';for await(const chunk of process.stdin){input+=chunk.toString();if(input.length>262144)throw Error('PILOT_INPUT_TOO_LARGE');}
- const cfg=JSON.parse(input),suite=createPilotSuite(cfg.suite,catalog,cfg.gapBatch);
+ const cfg=JSON.parse(input);
+ if(cfg.gapRecheck===true&&cfg.suite!=='gaps')throw Error('PILOT_GAP_RECHECK_INVALID');
+ const suite=createPilotSuite(cfg.suite,catalog,cfg.gapBatch,cfg.gapRecheck===true);
  const gaps=suite.gapCases??null;
  const ordinaryCases=suite.name==='connected'||suite.name==='savings'||suite.name==='loans'?suite.cases:null;
  const measuredCases=suite.name==='delivery'?deliveryCases:suite.name==='catalogue'?catalogueCases:suite.name==='stress'?stressExecutionCases:gaps;
@@ -318,6 +320,8 @@ async function main(){
        const received=calls.length===2&&checked.accepted===true&&calls.every(call=>call.state==='received'&&!!call.usage);
        const local=calls.length===0&&checked.result.understandingCalls===0;
        gapAssessment=assessGap(scenario,checked,received||!scenario.requiresModel&&local);
+       if(gapAssessment.status==='FAIL'&&'code'in checked.result&&checked.result.code)
+        gapAssessment={...gapAssessment,reason:checked.result.code};
        gapAnswer=checked.answer;
       }
       semantic=gapAssessment?gapAssessment.status!=='FAIL':checked.matches;replayed=checked.replayed;resolved=checked.resolved;reviewAccepted=checked.accepted;return checked.result;

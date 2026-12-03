@@ -1,6 +1,7 @@
 /** Synthetic acceptance. The oracle reads the finished result only. */
 import {createHash} from 'node:crypto';
 import {executeNextTurn} from './analyzer-next-turn.ts';
+import {ledgerEvidence} from './analyzer-next-ledger-evidence.ts';
 import {readFinancialSources,FinancialSourceError} from './financial-sources.ts';
 import {compileAssistantChange} from '../../../packages/analyzer/src/assistant-changes.ts';
 import {calculatorRublesMinor} from '../../../packages/analyzer/src/calculators.ts';
@@ -112,6 +113,7 @@ export async function runDeliveryTurn(c:DeliveryCase,session:PrototypeSession,en
   return {answer:{registryVersion,mode:'deterministic' as const,text:'Синтетические операции',result,query,analysis:decorateAnalysis(query,finances.rows,finances.catalog,result)}};
  };
  const outcome=await executeNextTurn(session,env,model,journal,authorize,read,dispatch,{
+  ledgerEvidence:async request=>ledgerEvidence(request,env,finances),
   readReport:queries=>Promise.all(queries.map(({query})=>read(query))),
   async budgets({view,...request}){return evaluateBudgetRead({state:{...finances.catalog,generation:scope.generation,revision:'1'},operations:finances.rows},[budget],request,now,view);},
   async propose(change,sourceAnswerId){

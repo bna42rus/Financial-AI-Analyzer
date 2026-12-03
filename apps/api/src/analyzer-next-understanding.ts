@@ -1,4 +1,4 @@
-import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
+import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema,ledgerSubjectSchemas} from '../../../packages/analyzer/src/next/intent.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import type {CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -57,7 +57,12 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):C
   /расход|доход|трат|потрат|возврат|перевод|покуп|поступлен|списан|операци|заработ/iu.test(input.question);
  const report=selectsReport?{...calendar,schema:structuredClone(calendar.schema),prompt:calendar.prompt+
   '\nДля нескольких независимых выборок операций в одном вопросе есть report: от двух до пяти read в steps, у всех mode=new, after и bindings пустые. Повтори общие явно заданные фильтры в каждом шаге и дословно укажи свой период, показатель и условия каждой выборки. Для единственного сравнения периодов используй обычное read с comparison. report не выполняет правки и не выдумывает условия.'}:calendar;
- if(selectsReport)report.schema.anyOf[0]!.properties.intent!.anyOf.push(independentReadReportSchema);
+ if(selectsReport){
+  const legacyReport=structuredClone(independentReadReportSchema);
+  const metric=(legacyReport.properties.parameters as any).properties.steps.items.properties.intent.properties.parameters.properties.metric.anyOf[0];
+  metric.enum=metric.enum.filter((key:string)=>!['turnover','unresolved','other_transfers_out'].includes(key));
+  report.schema.anyOf[0]!.properties.intent!.anyOf.push(legacyReport);
+ }
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(report))return report;
  const filters=/(?:\b\d{1,2}:\d{2}|после \d{1,2} часов|т[- ]банк|тинькофф|сбер|озон банк|дубли|нет подкатегории|не связаны с покупками)/iu.test(input.question)?{...report,prompt:report.prompt+
   '\nФильтры read: bank/set — дословное имя банка. categories/set — «есть категория, но нет подкатегории», possibleDuplicate/set — «возможные дубли», linked/set — «ещё не связаны с покупками». «Платежи» или «списания» как отрицательные движения можно передать через amount/set. Для времени HH:mm в options.clock.from указывай первую допустимую минуту: «с 22:00» — 22:00, «после 22:00» — 22:01. Используй банковское время, сервер исключает операции без времени.'}:report;
@@ -110,5 +115,26 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):C
   'Черновик для нового контрагента — propose/create_counterparty с name; пустой patch для counterparty не создаёт карточку. Будущее правило — propose/create_rule с name, conditions и assignments. Для комментария или исключения только операций предыдущего списка — propose/answer_operations через continue или reference, patch.comment либо patch.inclusion=exclude. Не переходи к сохранению, не выдумывай выбранную операцию. Если пользователь прямо просит выяснить, какой перевод выбран, а в контексте только черновик карточки, ответ ambiguous.');
  if(/досроч|взнос|кассов\p{L}* план/iu.test(input.question))checks.push(
   'Цитата сложного условия должна содержать фактическое исходное предложение, включая номер месяца, сумму и порядок платежей. Досрочный взнос непосредственно после N-го регулярного платежа относится к месяцу N, если не указан другой месяц. «Укороти срок» при досрочном взносе означает reduce_term, не удаление исходных months. Все months, reserveMonths и номера месяцев в массивах — числа JSON, без кавычек.');
- return {...guided,prompt:guided.prompt+'\n'+checks.join('\n')};
+ const previousFinal={...guided,prompt:guided.prompt+'\n'+checks.join('\n')};
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previousFinal))return previousFinal;
+ const nextSchema=structuredClone(previousFinal.schema);
+ const intents=nextSchema.anyOf[0]!.properties.intent!.anyOf;
+ const read=intents.find((action:any)=>action.properties.action.enum[0]==='read');
+ read.properties.parameters.properties.metric.anyOf[0].enum.push('turnover','unresolved','other_transfers_out');
+ const explain=intents.find((action:any)=>action.properties.action.enum[0]==='explain');
+ explain.properties.parameters.properties.subject.anyOf.push(...ledgerSubjectSchemas);
+ const reportIndex=intents.findIndex((action:any)=>action.properties.action.enum[0]==='report');
+ if(reportIndex>=0)intents[reportIndex]=independentReadReportSchema;
+ else intents.push(independentReadReportSchema);
+ const ledgerPrompt=previousFinal.prompt.replace('Сравнение месяцев: compare criterion=value; scenarios=[база, новый период].',
+  'Сравнение двух периодов операций: read с comparison=custom.');
+ return {...previousFinal,schema:nextSchema,prompt:ledgerPrompt+
+  '\nСравнение двух периодов — action=read, а не compare (compare только для сохранённых сценариев). '+
+  'Передай точную цитату выбранного периода и границы базы. Для одинакового отрезка другого месяца используй уточнённый год и те же номера дней. Для первого/второго отрезка с указанной границей сервер сверяет обе даты. '+
+  'Не задавай уточнение, если направление, показатель и период уже ясны из смысла. Оборот входящих и исходящих движений по абсолютной величине — turnover; неопределённые по финансовому смыслу части — unresolved. '+
+  'Сумму переводов между своими счетами по исходящей стороне вернёт own_transfers. Исходящие другим людям, даже без карточки контрагента, относятся к финансам: other_transfers_out, grouping=operation, counterparties/set с дословной фразой отсутствия контрагента. '+
+  'Для входящих/исходящих выбранному контрагенту — transfers_in/transfers_out. Указывай процитированное имя точно как в вопросе, с кавычками и падежом. Название отключённого счёта — accounts/set; явный отбор отключённых операций — inclusion/set с соответствующей цитатой. '+
+  'Запросы по одному известному магазину фильтруй по его подтверждённому каноническому названию (merchant/set с точным цитированным названием), не складывай приблизительно похожие названия. '+
+  'Раздельные итоги по счетам/категориям и доля категории в общих расходах — report из read; числитель первым, общая база второй с теми же условиями, кроме отбора по категории. '+
+  'Для дерева категорий используй explain/subject.kind=category_children. Для объяснения дат конкретной покупки — operation_dates с датой самой покупки и суммой. Для объяснения сохранённой категории списания — category_origin с получателем, категорией и периодом. Поля, заканчивающиеся на Quote, копируй дословно. Источники возьмёт сервер; причину не выдумывай.'};
 }

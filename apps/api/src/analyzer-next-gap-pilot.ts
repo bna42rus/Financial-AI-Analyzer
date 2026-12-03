@@ -128,3 +128,55 @@ export function assessGap(c:GapCase,outcome:{result:{status:string};answer:unkno
  if(mismatches.length)return {status:'FAIL' as const,reason:'ORACLE_MISMATCH',mismatches};
  return c.requiresReview?{status:'REVIEW' as const,reason:'SEMANTIC_CRITERION'}:{status:'PASS' as const};
 }
+
+/** Rerun the observed first-party errors with numeric and evidence checks.
+ * Baseline journals remain immutable. The new journal measures fresh responses. */
+const firstPartyExpected:Record<string,Expected>={
+ 'A01-08':{...period('2025-10-01','2025-10-31','1372500'),'answer.query.metric':'turnover','answer.analysis.count':16},
+ 'A01-10':{...period('2025-10-01','2025-10-31','14700'),'answer.query.metric':'unresolved','answer.analysis.count':1},
+ 'A02-10':{'answer.text':'Дата операции — 2025-08-31. Дата проводки — 2025-09-02. В отчёте по умолчанию отбор идёт по дате операции. Дата проводки используется при явном выборе этого признака.'},
+ 'A03-04':{...period('2025-10-01','2025-10-31','375000'),'answer.query.filter.merchant':'ВкусВилл','answer.query.filter.merchantExact':true},
+ 'A03-06':{'answer.report.sections.0.answer.query.filter.categoryIds.0':transport,'answer.report.sections.0.answer.analysis.value':'3500',
+  'answer.report.sections.1.answer.analysis.value':'415800','answer.report.sections.2.derived.value':'84','answer.report.sections.2.derived.unit':'percent'},
+ 'A03-07':{'answer.report.sections.0.answer.query.filter.categoryIds.0':taxi,'answer.report.sections.0.answer.analysis.value':'1800',
+  'answer.report.sections.1.answer.query.filter.categoryIds.0':carsharing,'answer.report.sections.1.answer.analysis.value':'12500',
+  'answer.report.sections.0.answer.query.filter.from':'2025-10-01','answer.report.sections.0.answer.query.filter.through':'2025-10-31',
+  'answer.report.sections.1.answer.query.filter.from':'2025-10-01','answer.report.sections.1.answer.query.filter.through':'2025-10-31'},
+ 'A03-08':{'answer.text':'Дочерние категории: Кофейни, Доставка еды.'},
+ 'A03-10':{'answer.text':'В операции от 2025-10-21 категория «Мобильная связь» назначена системным правилом. Это сохранённый источник назначения. Подробное условие правила по одной операции не видно.'},
+ 'A04-03':{'answer.report.sections.0.answer.query.filter.accountIds.0':catalog.accounts[0]!.id,
+  'answer.report.sections.0.answer.query.filter.accountIds.length':1,'answer.report.sections.0.answer.analysis.value':'295800',
+  'answer.report.sections.1.answer.query.filter.accountIds.0':card,'answer.report.sections.1.answer.query.filter.accountIds.length':1,
+  'answer.report.sections.1.answer.analysis.value':'120000','answer.report.sections.2.derived.value':'175800'},
+ 'A04-07':{'answer.query.filter.noCounterparty':true,'answer.query.metric':'other_transfers_out','answer.query.grouping':'operation',
+  'answer.result.points.length':1,'answer.result.points.0.operationId':id(407),'answer.analysis.value':'9000'},
+ 'A04-09':{...period('2025-10-16','2025-10-31','60000'),'answer.query.filter.counterpartyIds.0':landlord,
+  'answer.result.comparisonFilter.from':'2025-10-01','answer.result.comparisonFilter.through':'2025-10-15',
+  'answer.result.comparisonFilter.counterpartyIds.0':landlord,'answer.analysis.comparison.previousValue':'45000',
+  'answer.analysis.comparison.difference':'15000'},
+ 'A04-10':{...period('2025-10-01','2025-10-31','25000'),'answer.query.filter.accountIds.0':reserve,
+  'answer.query.filter.inclusion':'excluded','answer.query.filter.includeExcluded':true,
+  'answer.analysis.notes.0':'В этой выборке показаны исключённые операции. Обычная сводка их не учитывает.'},
+};
+export const gapRecheckVersion=gapVersion+'/first-party-fix/1';
+const explanations=new Set(['A02-10','A03-08','A03-10']);
+const repairedCases=gapCases.filter(c=>c.batch<=2).map((c):GapCase=>{
+ const status=explanations.has(c.id)?'explanation':'completed';
+ const checks=firstPartyExpected[c.id]??c.expected;
+ if(!Object.keys(checks).length)throw Error('PILOT_GAP_ORACLE_MISSING');
+ return {...c,status,expectedStatus:status,expected:checks,requiresModel:false,requiresReview:false};
+});
+const independentPhrasings:Record<string,string>={
+ 'A01-10':'Сведи в одну сумму неразобранные движения за октябрь 2025. Мне важно, чтобы они не смешивались с доходом.',
+ 'A02-02':'Каков итог расходов за всю текущую календарную неделю, включая воскресенье?',
+ 'A02-05':'Дай траты за последние 90 дней вместе с сегодняшним днём.',
+ 'A03-08':'Какие подкатегории находятся непосредственно под «Кафешки»?',
+ 'A04-04':'Итог исходящих по получателю «Арендодатель» интересует за октябрь 2025.',
+ 'A04-07':'Покажи чужие исходящие, у которых контрагент не указан, за октябрь 2025. Собственные переводы не бери.',
+};
+export const gapRecheckCases=repairedCases.flatMap(c=>{
+ const question=independentPhrasings[c.id],id=c.id+'-alt';
+ return question?[c,{...c,id,chain:id,question}]:[c];
+});
+export const gapRecheckSignature=createHash('sha256')
+ .update(JSON.stringify({version:gapRecheckVersion,cases:gapRecheckCases,fixture:gapFixture,date:gapDate})).digest('hex');

@@ -73,6 +73,15 @@ function quotedRead(phrase:string,env:Environment){
  return null;
 }
 
+/** The question can request a derived fact over two already validated
+ * read results. Scopes and units are verified again by the presenter. */
+export function ledgerReportDerivation(question:string):'ratio'|'difference'|null{
+ const phrase=foldSource(question);
+ const share=/(?:дол[яиюе]|какая часть|какой процент|сколько процентов)/u.test(phrase)&&/расход|трат|бюджет/u.test(phrase);
+ const difference=/(?:разниц|насколько (?:больше|меньше)|на сколько)/u.test(phrase);
+ return share?'ratio':difference?'difference':null;
+}
+
 function expensesAndRefunds(phrase:string,date:string){
  const metric=/^(?:(?:мне (?:нужно|надо) увидеть|хочу увидеть|покажи|посчитай) )?(валовые расходы|расходы до возвратов|полный расход|расходы) (за .+?),? и (?:отдельно |еще )?(?:сумму )?возврат(?:ы|ов) (за .+?)(?:,? (?:отдельно|двумя (?:разными )?итогами))?$/u.exec(phrase);
  if(!metric)return null;

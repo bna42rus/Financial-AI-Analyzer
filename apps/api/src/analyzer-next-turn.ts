@@ -27,6 +27,8 @@ import type {FinancialSourceRequest,FinancialSourcesResult} from '../../../packa
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {AssistantModel,AssistantJournal} from './assistant-workflow.ts';
+import {resolveLedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
+import type {LedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
 
 function depositClarification(state:State,question:string):SimpleIntent|null{
  const pending=state.pending;
@@ -45,7 +47,7 @@ function depositClarification(state:State,question:string):SimpleIntent|null{
 /** Same ordinary engine for HTTP and synthetic acceptance. The caller owns
  * authorization/read transactions; expectations are never execution services. */
 type ReadExecution={answer:Answer;dependencyIds?:string[]};
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>}){
   if(!journal.receipt.calls.length&&needsDailyDepositTerms(env.question)){
    await authorize();
    const code='TASK_DEPOSIT_DAILY_INPUT_REQUIRED';
@@ -102,6 +104,14 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     }:undefined,source:additional?.source},
 
   });
+  if(result.status==='explanation'&&result.preparation.status==='explanation'){
+   const subject=result.preparation.subject;
+   if(subject.kind!=='concept'&&subject.kind!=='result'&&additional?.ledgerEvidence){
+    const inspected=await additional.ledgerEvidence(resolveLedgerEvidence(subject,env));
+    await authorize();
+    return {result,answer:{registryVersion,mode:local?'deterministic' as const:'ai' as const,text:inspected.text},dependencyIds:inspected.dependencyIds};
+   }
+  }
   const answer=presentNextResult(result,prepared,read?.answer,report?.map(entry=>entry.answer),env.question);
   if(previousState&&prepared?.kind==='read'&&result.status==='completed'&&result.outcome.kind==='read'){
    const previous=previousMerchantReport(prepared,previousState),metric=prepared.node.query.metric;

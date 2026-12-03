@@ -2,6 +2,14 @@
 import {intentSchema} from './intent.ts';
 const variants=(intentSchema as any).anyOf.filter((s:any)=>['read','calculate','compare','explain'].includes(s.properties.action.enum[0])).map((s:any)=>structuredClone(s));
 for(const schema of variants)if(schema.properties.action.enum[0]==='calculate')schema.properties.parameters.anyOf=schema.properties.parameters.anyOf.filter((v:any)=>v.properties.calculator.enum[0]==='loan');
+// Preserve the historical wire contract for existing paid journal entries.
+for(const schema of variants){
+ const action=schema.properties.action.enum[0];
+ if(action==='explain')schema.properties.parameters.properties.subject.anyOf=
+  schema.properties.parameters.properties.subject.anyOf.filter((subject:any)=>['concept','result'].includes(subject.properties.kind.enum[0]));
+ if(action==='read')schema.properties.parameters.properties.metric.anyOf[0].enum=
+  schema.properties.parameters.properties.metric.anyOf[0].enum.filter((metric:string)=>!['turnover','unresolved','other_transfers_out'].includes(metric));
+}
 export const understandingSchema={anyOf:[
  {type:'object',additionalProperties:false,required:['relevance','intent'],properties:{relevance:{type:'string',enum:['financial','adjacent']},intent:{anyOf:variants}}},
  {type:'object',additionalProperties:false,required:['relevance','intent'],properties:{relevance:{type:'string',enum:['ambiguous','unrelated']},intent:{type:'null'}}},

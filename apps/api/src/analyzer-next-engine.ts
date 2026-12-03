@@ -4,6 +4,7 @@ import {runNextRequest} from './analyzer-next-store.ts';
 import type {NextTimings} from './analyzer-next-store.ts';
 import {executeNextTurn} from './analyzer-next-turn.ts';
 import {prepareAssistantChange} from './assistant-changes.ts';
+import {ledgerEvidence} from './analyzer-next-ledger-evidence.ts';
 import {inspectAnalyzerChange} from './analyzer-next-inspection.ts';
 import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
@@ -54,6 +55,10 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
       results.push({...result,answer:{...result.answer,presentation}});
      }
      return results;
+    }),
+    ledgerEvidence:request=>within(async db=>{
+     const dataset=await timed('readMs',()=>operationsDataset(db,userId));
+     return ledgerEvidence(request,env,{catalog:dataset.state,rows:dataset.operations});
     }),
     budgets:({view,...request})=>within(db=>readAnalyzerBudgets(db,userId,request,calendar.now,view)),
     inspect:(inspection,sourceAnswerId)=>within(db=>inspectAnalyzerChange(db,userId,inspection,sourceAnswerId,{...calendar,currentDate:env.date})),

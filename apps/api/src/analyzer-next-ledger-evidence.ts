@@ -1,0 +1,40 @@
+import {operationDay} from '../../../packages/finance-core/src/model.ts';
+import {queryOperations} from '../../../packages/finance-core/src/operations.ts';
+import type {OperationRow,OperationsCatalog} from '../../../packages/finance-core/src/operations.ts';
+import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
+import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
+
+import type {LedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
+
+const names={user:'вручную',personal_rule:'личным правилом',global_rule:'общим правилом',bank:'из сведений банка',
+ deterministic_system_rule:'системным правилом',ai:'по подсказке Анализатора'} as const;
+
+export function ledgerEvidence(input:LedgerEvidence,env:Environment,dataset:{catalog:OperationsCatalog;rows:OperationRow[]}){
+ const {catalog,rows}=dataset;
+ const say=(text:string,dependencyIds:string[]=[])=>({text,dependencyIds});
+ if(input.kind==='category_children'){
+  const children=catalog.categories.filter(c=>c.parentId===input.categoryId).map(c=>c.name+(c.hidden?' (скрыта)':''));
+  return say(children.length?'Дочерние категории: '+children.join(', ')+'.':'У выбранной категории нет видимых подкатегорий.');
+ }
+ if(input.kind==='operation_dates'){
+  const operations=queryOperations(rows,catalog,{filter:{...env.global.filter,from:input.date,through:input.date,calendarBasis:'operation',
+   amountBasis:'absolute_operation',amountFrom:input.minor,amountThrough:input.minor,kind:'purchase'},sort:'date',direction:'asc',group:'none'}).operations;
+  const row=operations.length===1?operations[0]:undefined;
+  const rule='В отчёте по умолчанию отбор идёт по дате операции. Дата проводки используется при явном выборе этого признака.';
+  if(!row)return say(rule+' По дате и сумме не удалось однозначно найти покупку.');
+  return say('Дата операции — '+operationDay(row.date)+'. '+(row.postedDate?'Дата проводки — '+operationDay(row.postedDate)+'.':'Дата проводки не сохранена.')+' '+rule,[row.id]);
+ }
+ const target=catalog.categories.find(c=>c.id===input.categoryId);
+ if(!target)return say('Не удалось однозначно определить категорию, о которой вы спрашиваете.');
+ const operations=queryOperations(rows,catalog,{filter:{...env.global.filter,...input.period},sort:'date',direction:'asc',group:'none'}).operations
+  .filter(row=>{
+   const name=foldSource(row.classification.merchant.value);
+   return (name===input.merchant||name.length>=4&&/^[а-я]+$/u.test(name)&&[name+'а',name+'я'].includes(input.merchant))&&
+    (row.classification.category.value===target.id||row.classification.subcategory.value===target.id)&&BigInt(row.amountMinor)<0n;
+  });
+ const row=operations.length===1?operations[0]:undefined;
+ if(!row)return say('Не нашёл однозначного списания с таким получателем и категорией. По совпадению названий причину назначения установить нельзя.');
+ const selected=target.parentId?row.classification.subcategory:row.classification.category;
+ return say('В операции от '+operationDay(row.date)+' категория «'+target.name+'» назначена '+names[selected.source]+
+  '. Это сохранённый источник назначения. Подробное условие правила по одной операции не видно.',[row.id]);
+}

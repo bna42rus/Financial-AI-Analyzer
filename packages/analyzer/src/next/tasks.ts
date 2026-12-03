@@ -1,3 +1,4 @@
+import {resolveLedgerEvidence} from './ledger-evidence.ts';
 /** Isolated deterministic prototype. No provider, persistence, mutations or API route.
  * State/env are server-owned values, not a deserialization or authorization API.
  */
@@ -99,7 +100,7 @@ function selected(state:State,binding:Binding):StoredTask|null{
  const handle=binding.mode==='reference'?binding.handle:state.active;
  if(!handle)fail('TASK_CONTEXT_MISSING');return lookup(state,handle).task;
 }
-function wait(state:State,env:Environment,draft:Draft,parent:string|null,code:string,missing:string[]):Preparation{
+function wait(state:State,_env:Environment,draft:Draft,parent:string|null,code:string,missing:string[]):Preparation{
  const next=clone(state);next.revision++;next.pending={handle:'q'+next.revision,draft:clone(draft),parent};next.running=null;next.failure=null;
  if(parent===null)next.active=null;
  return {status:'waiting',state:next,code,missing};
@@ -168,7 +169,10 @@ function expressionEdit(field:Condition,expression:string,env:Environment,base:Q
    value=exclusion?{...pick(base.filter,'categories'),excludedCategoryIds:[...new Set([...(base.filter.excludedCategoryIds??[]),category.id])]}:
     category.parentId?{categoryIds:[category.parentId],subcategoryIds:[category.id]}:{categoryIds:[category.id]};
   }else value=group==='accounts'?{accountIds:[item.id]}:{counterpartyIds:[item.id]};
- }else if(field==='merchant')value={merchant:expression};
+ }else if(field==='merchant'){
+  const exact=/^(?:"([^"]{1,160})"|«([^»]{1,160})»)$/u.exec(expression);
+  value=exact?{merchant:(exact[1]??exact[2])!,merchantExact:true}:{merchant:expression};
+ }
  else fail('TASK_CONDITION_ADAPTER_MISSING');
  return {field,op:'set',value:parseOperationsFilter(value)};
 }
@@ -225,6 +229,13 @@ export function prepareTask(state:State,env:Environment,raw:unknown):Preparation
  catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
  if(intent.action==='explain'){
+  const subject=intent.parameters.subject;
+  if(subject.kind!=='concept'&&subject.kind!=='result'){
+   if(intent.binding.mode!=='new')fail('TASK_CONTEXT_INCOMPATIBLE');
+   try{resolveLedgerEvidence(subject,env);}
+   catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);fail('TASK_LEDGER_EVIDENCE_INVALID');}
+   return {status:'explanation',state:clone(state),subject,historical:null};
+  }
   const historical=intent.parameters.subject.kind==='result'?lookup(state,intent.parameters.subject.handle).task:null;
   return {status:'explanation',state:clone(state),subject:clone(intent.parameters.subject),historical:clone(historical),...(intent.presentation.detail!=='normal'?{detail:intent.presentation.detail}:{})};
  }

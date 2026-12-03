@@ -43,6 +43,7 @@ def main():
     parser.add_argument('--retry-first-rejected', action='store_true', help='One explicit review retry; preserve prior receipt and cumulative cost')
     parser.add_argument('--refresh-changed-review', '--refresh-rejected-review', dest='refresh_rejected_review', action='store_true', help='Re-review changed server interpretation once, retaining the original verdict, received understanding and cumulative budget')
     parser.add_argument('--stress-repair', action='store_true', help='Reuse the original stress journal and refresh the known V2 review failures once')
+    parser.add_argument('--gap-recheck', action='store_true', help='Verify first-party corrections in a distinct journal')
     parser.add_argument('--gap-batch', type=int, choices=range(1, 10), help='Run one of the nine coverage-gap batches')
     parser.add_argument('--stress-wave', choices=['amounts', 'remaining', 'final'], help='Review only the selected stress repair wave')
     parser.add_argument('--attest-unbilled-bank-review', action='store_true', help='Release the confirmed unbilled 500 and resume its review once')
@@ -56,6 +57,8 @@ def main():
     args = parser.parse_args()
     if (args.gap_batch is not None) != (args.suite == 'gaps') or args.suite == 'gaps' and args.resume:
         parser.error('--suite gaps requires --gap-batch (1–9); it reuses its own journal')
+    if args.gap_recheck and (args.suite != 'gaps' or args.gap_batch not in (1, 2)):
+        parser.error('--gap-recheck requires --suite gaps --gap-batch 1 or 2')
     if args.stress_repair and (args.suite != 'stress' or args.replay_only and args.stress_wave != 'final'):
         parser.error('--stress-repair requires --suite stress and either --live or --replay-only --stress-wave final')
     if args.stress_wave and not args.stress_repair:
@@ -195,10 +198,11 @@ def main():
         journal_target = target
         if args.suite == 'gaps':
             from hashlib import sha256
-            key = f'cashneuro-analyzer-gaps-20261202/1:{args.gap_batch}'
+            revision = '/first-party-fix/1' if args.gap_recheck else ''
+            key = f'cashneuro-analyzer-gaps-20261202/1{revision}:{args.gap_batch}'
             journal_target = BASE / sha256(key.encode()).hexdigest()[:40]
             directory(journal_target)
-            if args.replay_only:
+            if args.replay_only and not args.gap_recheck:
                 private(journal_target / 'run.json')
         if args.suite == 'catalogue':
             from hashlib import sha256
@@ -228,7 +232,7 @@ def main():
             directory(journal_target)
             private(journal_target / 'run.json')
             print('Reusing the existing pilot receipts; '+('model dispatch disabled.' if args.replay_only else 'only missing replies may dispatch.'), flush=True)
-        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'resume': bool(args.resume), 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected, 'repairConnected': args.repair_connected, 'stressRepair': args.stress_repair, 'stressWave': args.stress_wave, 'gapBatch': args.gap_batch, 'resumeUnbilledBankReview': args.attest_unbilled_bank_review}
+        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'resume': bool(args.resume), 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected, 'repairConnected': args.repair_connected, 'stressRepair': args.stress_repair, 'stressWave': args.stress_wave, 'gapBatch': args.gap_batch, 'gapRecheck': args.gap_recheck, 'resumeUnbilledBankReview': args.attest_unbilled_bank_review}
         result = subprocess.run(['/usr/bin/node', '--import', 'tsx', 'src/analyzer-next-pilot-main.ts', '--replay-only' if args.replay_only else '--live'], cwd=source / 'apps/api', input=json.dumps(payload), text=True, env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'production'})
         return result.returncode
 

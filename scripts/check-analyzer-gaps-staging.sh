@@ -23,10 +23,16 @@ esac
 
 log_dir=${4:-"$HOME"}
 unit=cashneuro-analyzer-gaps
-part_log="$log_dir/cashneuro-gaps-20261202-part-$part.log"
+mode=()
+suffix=
+if [[ "$part" == 1 ]]; then
+  mode=(--gap-recheck)
+  suffix=-fix
+fi
+part_log="$log_dir/cashneuro-gaps-20261202$suffix-part-$part.log"
 
 block_log() {
-  printf '%s/cashneuro-gaps-20261202-%s.log\n' "$log_dir" "$1"
+  printf '%s/cashneuro-gaps-20261202%s-%s.log\n' "$log_dir" "$suffix" "$1"
 }
 
 block_complete() {
@@ -69,7 +75,7 @@ if "$worker"; then
     printf 'Партия %s, блок %s. Журнал %s\n' "$part" "$block" "$log"
     status=0
     /usr/bin/python3 -B "$runner_dir/pilot.py" --source "$repo" --sha "$sha" \
-      --suite gaps --gap-batch "$block" --live >>"$log" 2>&1 || status=$?
+      --suite gaps --gap-batch "$block" --live "${mode[@]}" >>"$log" 2>&1 || status=$?
     if ! block_complete "$block"; then
       printf 'Партия остановлена на блоке %s.\n' "$block"
       tail -n 25 -- "$log"
@@ -81,20 +87,102 @@ if "$worker"; then
 fi
 
 test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
-if systemctl is-active --quiet "$unit.service"; then
-  printf 'Уже идёт прогон. Журнал выбранной партии %s\n' "$part_log"
-  if [[ -f "$part_log" ]]; then tail -n 12 -- "$part_log"; fi
-  exit 0
-fi
+part_complete() {
+  local block
+  for block in "${blocks[@]}"; do block_complete "$block" || return 1; done
+}
 
-complete=true
-for block in "${blocks[@]}"; do
-  if ! block_complete "$block"; then complete=false; fi
-done
-if "$complete"; then
+show_report() {
+  local log block files=()
   for block in "${blocks[@]}"; do
-    grep -E '^(GAP_RESULT |GAP_REVIEW |GAP_METRICS |GAP_SUMMARY |STOP:)' "$(block_log "$block")"
+    log=$(block_log "$block")
+    if [[ -f "$log" ]]; then files+=("$log"); fi
   done
+  /usr/bin/python3 - "${files[@]}" <<'REPORT_PY'
+import json
+import sys
+from decimal import Decimal
+from pathlib import Path
+
+totals = dict.fromkeys(("passed", "review", "failed", "blocked", "notRun"), 0)
+amount = Decimal(0)
+calls = input_tokens = output_tokens = 0
+monthly = None
+for filename in sys.argv[1:]:
+    results, reviews = {}, {}
+    summary, metrics, stop = None, [], None
+    with Path(filename).open() as journal:
+        for line in journal:
+            tag, _, payload = line.partition(" ")
+            if tag in ("STOP:", "TRANSPORT_DIAGNOSTIC"):
+                stop = line.strip()
+            if tag not in ("GAP_RESULT", "GAP_REVIEW", "GAP_METRICS", "GAP_SUMMARY"):
+                continue
+            try:
+                record = json.loads(payload)
+            except ValueError:
+                continue
+            if tag == "GAP_RESULT" and not record.get("setup"):
+                results[record["id"]] = record
+            elif tag == "GAP_REVIEW":
+                reviews[record["id"]] = record.get("answer", "")
+            elif tag == "GAP_METRICS":
+                metrics.append(record)
+            elif tag == "GAP_SUMMARY":
+                summary = record
+    for result in results.values():
+        status, key = result["status"], result["id"]
+        reason = result.get("code") or result.get("reason") or ""
+        print(f'{status} {key} {reason} {result.get("ms", "—")} мс'.strip())
+        if status == "REVIEW" and key in reviews:
+            print("  " + " ".join(reviews[key].split())[:250])
+        for item in result.get("mismatches", [])[:2]:
+            print(f'  {item["path"]} ожидалось {item["expected"]}, получено {item["actual"]}')
+    calls += sum(item.get("newCalls", 0) for item in metrics)
+    input_tokens += sum(item.get("newInputTokens", 0) for item in metrics)
+    output_tokens += sum(item.get("newOutputTokens", 0) for item in metrics)
+    last_live = next((item["model"] for item in reversed(metrics) if item.get("model", {}).get("n")), None)
+    if last_live:
+        print(f'Модель p50 {last_live["p50Ms"]} мс, p95 {last_live["p95Ms"]} мс')
+    if summary:
+        for key in totals:
+            totals[key] += summary[key]
+        amount += Decimal(summary["batchSpentOrHeldRub"])
+        monthly = summary["monthlyAvailableRub"]
+    if stop and (not summary or summary["notRun"]):
+        print(stop)
+if sys.argv[1:]:
+    print(f'Итог по готовым журналам. PASS {totals["passed"]}, REVIEW {totals["review"]}, '
+          f'FAIL {totals["failed"]}, BLOCKED {totals["blocked"]}, не запущено {totals["notRun"]}.')
+    print(f'Новых вызовов {calls}, токены {input_tokens:,}/{output_tokens:,}, расход с резервом {amount:.2f} ₽')
+    if monthly is not None:
+        print(f'Доступно по месячному лимиту {Decimal(monthly):.2f} ₽')
+sys.exit(any(totals[key] for key in ("review", "failed", "blocked", "notRun")))
+REPORT_PY
+}
+
+finish() {
+  local status=0
+  show_report || status=$?
+  if ! part_complete; then
+    if [[ -f "$part_log" ]]; then tail -n 25 -- "$part_log"; fi
+    return 1
+  fi
+  return "$status"
+}
+
+wait_for_worker() {
+  while systemctl is-active --quiet "$unit.service"; do sleep 2; done
+}
+
+if systemctl is-active --quiet "$unit.service"; then
+  printf 'Дожидаемся текущего прогона. Журнал %s\n' "$part_log"
+  wait_for_worker
+  finish
+  exit
+fi
+if part_complete; then
+  show_report
   exit 0
 fi
 
@@ -124,4 +212,5 @@ sudo -n systemd-run --collect --service-type=exec --expand-environment=no --unit
   /bin/bash "$runner_dir/runner.sh" --worker "$repo" "$sha" "$part" "$log_dir" "$runner_dir"
 started=true
 printf 'Партия %s запущена. Журнал %s\n' "$part" "$part_log"
-tail -n 10 -- "$part_log"
+wait_for_worker
+finish

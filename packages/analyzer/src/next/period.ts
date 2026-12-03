@@ -69,12 +69,43 @@ function canonical(expression:string):Period|null{
  if(range)return parseOperationsFilter({from:range[1],through:range[2]});
  return null;
 }
+/** Paired calendar references licensed by a full period earlier in the
+ * same question. Do not infer the year from an unrelated current filter. */
+function pairedCalendarFacts(question:string){
+ const source=foldSource(question);
+ const sameSpan=/с (\d{1,2}) по (\d{1,2}) (\p{L}+) (\d{4})(?: года)?(?: включительно)? с (таким же (?:отрезком|периодом) (\p{L}+) того же года)/u.exec(source);
+ if(sameSpan){
+  const [,from,through,first,year,phrase,second]=sameSpan;
+  const months=[first,second].map(name=>resolveLexeme('calendar_month',name!,false));
+  if(months.some(month=>month.status!=='known'))return [];
+  try{
+   const firstMonth=months[0]!,secondMonth=months[1]!;
+   if(firstMonth.status!=='known'||secondMonth.status!=='known'||firstMonth.key===secondMonth.key)return [];
+   const range=`с ${from} по ${through} ${secondMonth.canonical} ${year}`;
+   return [{source:phrase!,period:periodLiteral(range,range,year+'-01-01')}];
+  }catch{return [];}
+ }
+ return [];
+}
+export function monthHalfPeriods(question:string):{first:Required<Period>;second:Required<Period>;boundary:string}|null{
+ const match=/(?:первую и вторую половин(?:у|ы)|первой и второй половин(?:е|ы)) (\p{L}+) (\d{4})(?: года)?,? границ[уа] (?:поставь|проведи) на (\d{1,2})(?:-е|-ое)?/u.exec(foldSource(question));
+ if(!match)return null;
+ const month=resolveLexeme('calendar_month',match[1]!,false);if(month.status!=='known')return null;
+ const quoted=month.canonical+' '+match[2];
+ try{
+  const {from,through}=periodLiteral(quoted,quoted,match[2]+'-01-01');
+  const split=Number(match[3]);if(!from||!through||split<2||split>Number(through.slice(-2)))return null;
+  const firstThrough=from.slice(0,8)+String(split-1).padStart(2,'0');
+  const boundary=from.slice(0,8)+String(split).padStart(2,'0');
+  return {first:{from,through:firstThrough},second:{from:boundary,through},boundary};
+ }catch{return null;}
+}
 function literal(quote:string,date:string,previous:Period,allowBareTypos=true,reference:Period=previous,strict=false):Period{
  const source=quote.normalize('NFKC').toLocaleLowerCase('ru-RU').replace(/[(),]/gu,' ').replace(/\s+/gu,' ').trim();
  let normalized=source.replace(/^(?:за|в)\s+/u,'').replace(/[.?!]$/u,'').trim().replace(/^(\p{L}+)\s*[-–—]\s*(\d{4})$/u,'$1 $2')
   .replace(/^(январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)(?:[её]м|ю)(?=\s|$)/u,'$1ь')
   .replace(/^(март|август)(?:ом|у)(?=\s|$)/u,'$1').replace(/^ма(?:ем|ю)(?=\s|$)/u,'май');
- const adjective=/^(\p{L}+ск)(?:их|ие|им|ими) (?:расход\p{L}*|трат\p{L}*|списан\p{L}*|операц\p{L}*|доход\p{L}*)(?: (?:на|по категории|в категории) [«"][^«»"]{1,160}[»"])? (?:за )?(\d{4})(?: год[ау]?| г\.?)?$/u.exec(normalized);
+ const adjective=/^(\p{L}+ск)(?:их|ие|им|ими) (?:расход\p{L}*|трат\p{L}*|списан\p{L}*|операц\p{L}*|доход\p{L}*|исходящ(?:их|ие) перевод(?:ов|ы))(?: (?:на|по категории|в категории) [«"][^«»"]{1,160}[»"])? (?:за )?(\d{4})(?: год[ау]?| г\.?)?$/u.exec(normalized);
  const monthIndex=adjective?monthAdjectives.indexOf(adjective[1]+'ий'):-1;
  if(adjective&&monthIndex>=0)return canonical(adjective[2]+'-'+String(monthIndex+1).padStart(2,'0'))!;
  const dayList=/^(?:(?:на )?даты )?(\d{1,2}(?: \d{1,2})*) и (\d{1,2}) (\p{L}+) (\d{4})(?: года| г\.?)?(?: включительно)?$/u.exec(normalized);
@@ -135,6 +166,15 @@ export function periodFacts(question:string,date:string,previous:Period={},refer
   if(found.length>64)fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
  }
  // An unresolved qualifier must not leave a smaller bare-month interpretation.
+ for(const linked of pairedCalendarFacts(question)){
+  const start=foldSource(question).indexOf(linked.source);
+  // A separate reference can otherwise be mistaken for a full bare month.
+  const source=question.match(/таким же (?:отрезком|периодом) \p{L}+ того же года/iu);
+  if(start>=0&&source?.index!==undefined){
+   found.push({start:source.index,end:source.index+source[0].length,period:linked.period});
+   blocked.splice(0,blocked.length,...blocked.filter(span=>span.start<source.index!||span.end>source.index!+source[0].length));
+  }
+ }
  const proven=found.filter(a=>!blocked.some(b=>b.start<=a.start&&b.end>=a.end));
  const maximal=proven.filter(a=>!proven.some(b=>b!==a&&b.start<=a.start&&b.end>=a.end&&(b.start<a.start||b.end>a.end)));
  return maximal.map(f=>({...f,source:question.slice(f.start,f.end)}));
@@ -148,6 +188,8 @@ export function periodExpression(expression:string,question:string,date:string,p
   const all=periodFacts(question,date,previous,reference);
   const quoted=all.filter(f=>sourceOccurrences(quote,f.source).length);
   if(/^\p{L}+ск(?:их|ие|им|ими)$/iu.test(quote)&&quoted.length===1)return quoted[0]!.period;
+  const paired=pairedCalendarFacts(question).find(f=>foldSource(quote)===f.source);
+  if(paired)return paired.period;
   const value=literal(expression,date,previous,true,reference);
   const facts=quoted.length?quoted:all;
   if(!quoted.length&&all.some(f=>!same(f.period,all[0]!.period)))fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
@@ -155,6 +197,8 @@ export function periodExpression(expression:string,question:string,date:string,p
   if(facts.some(f=>!same(value,f.period)))fail('TASK_PERIOD_EVIDENCE_MISMATCH');
   return value;
  }
+ const halves=monthHalfPeriods(question);
+ if(halves&&(same(proposed,halves.first)||same(proposed,halves.second)))return proposed;
  const maximal=periodFacts(question,date,previous,reference);
  if(!maximal.length)fail('TASK_EVIDENCE_MISSING');
  if(maximal.some(p=>!same(p.period,maximal[0]!.period)))fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');

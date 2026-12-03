@@ -28,6 +28,24 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
   if (m) return parseOperationsFilter({ from: m[1], through: m[2] });
   if (s === 'сегодня') return { from: today, through: today };
   if (s === 'вчера') { const yesterday = plusDays(today, -1); return { from: yesterday, through: yesterday }; }
+  const weekOffset = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7;
+  if (/^(?:от понедельника (?:этой|нынешней|текущей) недели до (?:ее )?воскресенья|(?:вся|полная) (?:текущая|нынешняя|эта) календарная неделя|(?:всю|полную) (?:текущую|нынешнюю|эту) календарную неделю)$/u.test(s))
+    return {from:plusDays(today,-weekOffset),through:plusDays(today,6-weekOffset)};
+  const calendarMonths = /^(?:(?:последние|предыдущие) )?(один|два|две|три|четыре|пять|\d{1,3}) (?:закончившихся|прошедших|завершившихся|закрытых) календарных месяц(?:а|ев)$/u.exec(s);
+  if (calendarMonths) {
+    const words=['','один','два','три','четыре','пять'];
+    const count=calendarMonths[1]==='две'?2:Number(calendarMonths[1])||words.indexOf(calendarMonths[1]!);
+    if(count<1||count>120)throw new TypeError('TASK_PERIOD_UNSUPPORTED');
+    const start=new Date(today.slice(0,7)+'-01T00:00:00Z');
+    start.setUTCMonth(start.getUTCMonth()-count);
+    return {from:iso(start),through:plusDays(today.slice(0,7)+'-01',-1)};
+  }
+  const slidingDays = /^(?:последние|последних|ровно) (девяносто|тридцать|семь|\d{1,4}) (?:календарных )?(?:дней|дня|день)$/u.exec(s);
+  if (slidingDays) {
+    const count = ({девяносто:90,тридцать:30,семь:7} as Record<string,number>)[slidingDays[1]!] ?? Number(slidingDays[1]);
+    if (count < 1 || count > 3660) throw new TypeError('TASK_PERIOD_UNSUPPORTED');
+    return {from:plusDays(today,1-count),through:today};
+  }
   if (/^(?:этот|текущий) месяц$/u.test(s)) return { from: today.slice(0, 7) + '-01', through: today };
   const week = /^(эту|текущую|прошлую|предыдущую) неделю$/u.exec(s);
   if (week) {
@@ -35,7 +53,7 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
     const offset = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7;
     return { from: plusDays(today, -offset - (isPast ? 7 : 0)), through: isPast ? plusDays(today, -offset - 1) : today };
   }
-  if (/^(?:прошлый|предыдущий) (?:календарный )?месяц$/u.test(s)) {
+  if (/^(?:(?:прошлый|предыдущий|прошедший) (?:календарный )?месяц|месяц перед (?:нынешним|текущим))$/u.test(s)) {
     const d = new Date(today.slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1);
     return monthPeriod(d.getUTCFullYear(), d.getUTCMonth() + 1);
   }
