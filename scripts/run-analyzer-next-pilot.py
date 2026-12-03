@@ -39,13 +39,14 @@ def main():
     parser.add_argument('--source', required=True)
     parser.add_argument('--sha', required=True)
     parser.add_argument('--resume', help='Reuse an existing private run and its receipts by source SHA')
-    parser.add_argument('--suite', choices=['basic', 'additional', 'review', 'acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue', 'stress', 'gaps', 'strong-connect'], default='basic')
+    parser.add_argument('--suite', choices=['basic', 'additional', 'review', 'acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue', 'stress', 'gaps', 'strong-connect', 'strong-screen'], default='basic')
     parser.add_argument('--retry-first-rejected', action='store_true', help='One explicit review retry; preserve prior receipt and cumulative cost')
     parser.add_argument('--refresh-changed-review', '--refresh-rejected-review', dest='refresh_rejected_review', action='store_true', help='Re-review changed server interpretation once, retaining the original verdict, received understanding and cumulative budget')
     parser.add_argument('--stress-repair', action='store_true', help='Reuse the original stress journal and refresh the known V2 review failures once')
     parser.add_argument('--gap-recheck', action='store_true', help='Verify first-party corrections in a distinct journal')
     parser.add_argument('--gap-probe', action='store_true', help='Run representative ledger cases using the same receipts as the first party recheck')
     parser.add_argument('--gap-batch', type=int, choices=range(1, 10), help='Run one of the nine coverage-gap batches')
+    parser.add_argument('--screen-batch', type=int, choices=(1, 2), help='Run four matched cases for each of the two models')
     parser.add_argument('--stress-wave', choices=['amounts', 'remaining', 'final'], help='Review only the selected stress repair wave')
     parser.add_argument('--attest-unbilled-bank-review', action='store_true', help='Release the confirmed unbilled 500 and resume its review once')
     connected_mode = parser.add_mutually_exclusive_group()
@@ -56,6 +57,8 @@ def main():
     mode.add_argument('--live', action='store_true')
     mode.add_argument('--replay-only', action='store_true', help='Never dispatch a model request; require all saved replies')
     args = parser.parse_args()
+    if (args.screen_batch is not None) != (args.suite == 'strong-screen'):
+        parser.error('--suite strong-screen requires --screen-batch 1 or 2')
     if (args.gap_batch is not None) != (args.suite == 'gaps') or args.suite == 'gaps' and args.resume:
         parser.error('--suite gaps requires --gap-batch (1–9); it reuses its own journal')
     if args.gap_recheck and (args.suite != 'gaps' or args.gap_batch not in (1, 2)):
@@ -77,12 +80,12 @@ def main():
             parser.error(f'{flag} requires --suite connected and the original --resume SHA (with --live for retest or completion)')
     if args.suite in ('catalogue', 'stress') and args.resume:
         parser.error('this suite resumes its own fixed manifest automatically')
-    if args.replay_only and not args.resume and args.suite not in ('delivery', 'catalogue', 'stress', 'gaps', 'strong-connect'):
+    if args.replay_only and not args.resume and args.suite not in ('delivery', 'catalogue', 'stress', 'gaps', 'strong-connect', 'strong-screen'):
         parser.error('--replay-only requires --resume')
-    if args.suite == 'strong-connect' and (args.resume or args.retry_first_rejected or args.refresh_rejected_review
+    if args.suite in ('strong-connect', 'strong-screen') and (args.resume or args.retry_first_rejected or args.refresh_rejected_review
             or args.stress_repair or args.stress_wave or args.attest_unbilled_bank_review
             or args.retest_connected or args.complete_connected or args.repair_connected):
-        parser.error('strong-connect uses its own one-request journal')
+        parser.error('each strong suite uses its own fixed journal')
     if os.geteuid() != 0 or not re.fullmatch('[a-f0-9]{40}', args.sha):
         raise RuntimeError('PILOT_ROOT_SHA_REQUIRED')
     if args.resume is not None and not re.fullmatch('[a-f0-9]{40}', args.resume):
@@ -94,7 +97,7 @@ def main():
     api = active.get('WorkingDirectory', '')
     if active.get('ActiveState') != 'active' or active.get('SubState') != 'running' or not re.fullmatch('/srv/cashneuro/staging/backend-releases/[a-f0-9]{40}/apps/api', api):
         raise RuntimeError('PILOT_ACTIVE_RELEASE_REQUIRED')
-    if args.suite == 'strong-connect':
+    if args.suite in ('strong-connect', 'strong-screen'):
         # Isolated fixture runner, allowed from a descendant of the running
         # release with the identical dependency lock checked below.
         installed_sha = Path(api).parents[1].name
@@ -193,7 +196,7 @@ def main():
             checked = subprocess.run(['/usr/bin/node', '--import', 'tsx', '--test', 'test/analyzer-next-gap-pilot.test.ts'], cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
             if checked.returncode:
                 raise RuntimeError('PILOT_GAP_PRECHECK_FAILED')
-        if args.suite == 'strong-connect':
+        if args.suite in ('strong-connect', 'strong-screen'):
             checked = subprocess.run(['/usr/bin/node', '--import', 'tsx', '--test', 'test/analyzer-next-strong-pilot.test.ts'],
                                      cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
             if checked.returncode:
@@ -214,9 +217,11 @@ def main():
         if len(owner) != 1 or not re.fullmatch('[A-Za-z0-9_-]{1,256}', owner[0]):
             raise RuntimeError('PILOT_ACCOUNT_NOT_UNIQUE')
         journal_target = target
-        if args.suite == 'strong-connect':
+        if args.suite in ('strong-connect', 'strong-screen'):
             from hashlib import sha256
-            journal_target = BASE / sha256(b'cashneuro-strong-connect/1:deepseek-v4-pro').hexdigest()[:40]
+            journal_key = ('cashneuro-strong-connect/1:deepseek-v4-pro' if args.suite == 'strong-connect'
+                           else f'cashneuro-strong-screen/1:{args.screen_batch}')
+            journal_target = BASE / sha256(journal_key.encode()).hexdigest()[:40]
             directory(journal_target)
             if args.replay_only:
                 private(journal_target / 'run.json')
@@ -256,7 +261,7 @@ def main():
             directory(journal_target)
             private(journal_target / 'run.json')
             print('Reusing the existing pilot receipts; '+('model dispatch disabled.' if args.replay_only else 'only missing replies may dispatch.'), flush=True)
-        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'resume': bool(args.resume), 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected, 'repairConnected': args.repair_connected, 'stressRepair': args.stress_repair, 'stressWave': args.stress_wave, 'gapBatch': args.gap_batch, 'gapRecheck': args.gap_recheck, 'gapProbe': args.gap_probe, 'resumeUnbilledBankReview': args.attest_unbilled_bank_review}
+        payload = {'activeApi': api, 'directory': str(journal_target), 'databaseUrl': values['DATABASE_URL'], 'settings': settings, 'email': email, 'userId': owner[0], 'suite': args.suite, 'resume': bool(args.resume), 'retryFirstRejected': args.retry_first_rejected, 'refreshRejectedReview': args.refresh_rejected_review, 'retestConnected': args.retest_connected, 'completeConnected': args.complete_connected, 'repairConnected': args.repair_connected, 'stressRepair': args.stress_repair, 'stressWave': args.stress_wave, 'gapBatch': args.gap_batch, 'gapRecheck': args.gap_recheck, 'gapProbe': args.gap_probe, 'screenBatch': args.screen_batch, 'resumeUnbilledBankReview': args.attest_unbilled_bank_review}
         result = subprocess.run(['/usr/bin/node', '--import', 'tsx', 'src/analyzer-next-pilot-main.ts', '--replay-only' if args.replay_only else '--live'], cwd=source / 'apps/api', input=json.dumps(payload), text=True, env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'production'})
         return result.returncode
 

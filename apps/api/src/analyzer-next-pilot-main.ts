@@ -29,6 +29,7 @@ import {prepareTask,taskProjection} from '../../../packages/analyzer/src/next/ta
 import {parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import {pilotSchema,pilotPrompt} from '../../../packages/analyzer/src/next/pilot.ts';
 import {createPilotSuite,pilotIntentDiagnostic} from './analyzer-next-pilot-suite.ts';
+import type {PairedScreenCase} from './analyzer-next-pilot-suite.ts';
 import {savingsPilotPlan} from './analyzer-next-savings-pilot.ts';
 import {loansPilotPlan} from './analyzer-next-loans-pilot.ts';
 import {deliveryCases,deliveryPilotPlan,runDeliveryTurn} from './analyzer-next-delivery-pilot.ts';
@@ -51,9 +52,11 @@ async function main(){
  const cfg=JSON.parse(input);
  if(cfg.gapRecheck===true&&cfg.suite!=='gaps')throw Error('PILOT_GAP_RECHECK_INVALID');
  if(cfg.gapProbe===true&&cfg.gapRecheck!==true)throw Error('PILOT_GAP_PROBE_INVALID');
- const suite=createPilotSuite(cfg.suite,catalog,cfg.gapBatch,cfg.gapRecheck===true);
- const strongConnect=suite.name==='strong-connect';
- if(strongConnect&&(cfg.resume||cfg.gapBatch!==null&&cfg.gapBatch!==undefined||cfg.gapRecheck||cfg.gapProbe||
+ const suite=createPilotSuite(cfg.suite,catalog,cfg.gapBatch,cfg.gapRecheck===true,cfg.screenBatch);
+ const strongConnect=suite.name==='strong-connect',strongScreen=suite.name==='strong-screen';
+ const usesStrongModel=strongConnect||strongScreen;
+ if(!strongScreen&&cfg.screenBatch!=null)throw Error('STRONG_SCREEN_BATCH_INVALID');
+ if(usesStrongModel&&(cfg.resume||cfg.gapBatch!==null&&cfg.gapBatch!==undefined||cfg.gapRecheck||cfg.gapProbe||
     cfg.retryFirstRejected||cfg.refreshRejectedReview||cfg.retestConnected||cfg.completeConnected||cfg.repairConnected||
     cfg.stressRepair||cfg.stressWave||cfg.resumeUnbilledBankReview))throw Error('STRONG_CONNECT_ARGUMENTS_INVALID');
  const gaps=suite.gapCases??null;
@@ -83,11 +86,11 @@ async function main(){
  const active=await import(pathToFileURL(join(cfg.activeApi,'src/analyzer-assistant-manifest.ts')).href);const expected=await active.assistantRuntimeManifest();
  const pool=new Pool({connectionString:cfg.databaseUrl,max:2});
  try{
-  const inspectModel=strongConnect?strongPilotCatalogInspector(failure=>console.log('STRONG_CATALOG_NETWORK '+JSON.stringify(failure))):undefined;
+  const inspectModel=usesStrongModel?strongPilotCatalogInspector(failure=>console.log('STRONG_CATALOG_NETWORK '+JSON.stringify(failure))):undefined;
   const provider=await createStagingAssistantProvider(pool,cfg.settings,fetch,expected.sourceSha256,undefined,inspectModel);
   console.log('MODEL_ADMISSION '+JSON.stringify((provider.binding as {modelAdmission:unknown}).modelAdmission));
   if(!provider.costPeriod||!provider.allowed(cfg.email))throw Error('PILOT_MONTHLY_ACCOUNT_DENIED');
-  const strong=strongConnect?await admitStrongPilot({apiKey:cfg.settings.apiKey},fetch,inspectModel):null;
+  const strong=usesStrongModel?await admitStrongPilot({apiKey:cfg.settings.apiKey},fetch,inspectModel):null;
   if(strong)console.log('STRONG_ADMISSION '+JSON.stringify({profile:strong.profile.version,model:strong.metadata.model,
    price:strong.profile.price,bound:strong.model.bound,catalogHttpCalls:strong.metadata.catalogHttpCalls}));
   const manifestPath=join(cfg.directory,'run.json'),accountBinding=createHash('sha256').update(cfg.userId+':'+provider.policy.projectId).digest('hex');let manifest:any;
@@ -157,7 +160,7 @@ async function main(){
     (cfg.gapProbe!==true||ledgerProbeCases.has(scenario.id))));
   if(stressWave&&selected.length!==stressWave.size)throw Error('PILOT_STRESS_WAVE_INVALID');
   if(stressTarget&&selected.filter(entry=>stressTarget.has(entry.scenario.id)).length!==stressTarget.size)throw Error('PILOT_STRESS_WAVE_INVALID');
-  if((complete||repair||delivery||strongConnect&&!replayOnly)&&BigInt(before.month!.heldAtoms)>0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
+  if((complete||repair||delivery||usesStrongModel&&!replayOnly)&&BigInt(before.month!.heldAtoms)>0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
   const authorize=async()=>{if(!provider.allowed(cfg.email))throw Error('PILOT_ACCOUNT_DENIED');};
   const runInputs=(c:typeof suite.cases[number],requestId:string)=>{
    const date=gaps?gapDate:suite.name==='connected'?'2026-11-29':'2026-11-25';
@@ -177,6 +180,8 @@ async function main(){
   }
   console.log(`PILOT ${repair?'connected-deposit-repair':complete?'connected-completion':retest?'connected-retest':suite.name}: ${selected.length} synthetic turns; ${selected.every(entry=>entry.dispatch==='replay_only')?'replay only, dispatch disabled':'cumulative run ceiling '+limitRub+' RUB'}; run already spent or held ${rub(before.run)} RUB; MONTH_AVAILABLE ${rub(before.month!.remainingAtoms)} RUB`);
   const sessions=new Map(suite.cases.map(c=>[c.chain,new PrototypeSession(scope)])),failedChains=new Set<string>();let tested=0,passed=0,skipped=0,newReservations=0;
+  const failedScreenChains=new Map<string,string>();
+  const screenOutcomes:{role:PairedScreenCase['screenRole'];passed:boolean;fresh:boolean;elapsedMs:number;cost:bigint|null;inputTokens:number;outputTokens:number}[]=[];
   const catalogueOutcomes=new Map<string,{ok:boolean;ms:number;newCostAtoms:bigint}|null>();
   const remainingPasses=new Set<string>();
   const newModelTimes:number[]=[],localAndReplayTimes:number[]=[];
@@ -185,6 +190,14 @@ async function main(){
   const seeds=new Map<number,CallReceipt>();
   let repairPreflightDone=false;
   for(const {scenario:c,index,requestId,dispatch} of selected){
+   const screenCase=strongScreen?c as PairedScreenCase:null;
+   const strongTurn=screenCase?.screenRole==='baseline'?null:strong;
+   const screenFailure=screenCase?failedScreenChains.get(screenCase.screenChain):undefined;
+   if(screenCase&&screenFailure&&screenFailure!==screenCase.id){
+    skipped++;
+    console.log('SCREEN_ITEM '+JSON.stringify({caseId:c.id,role:screenCase.screenRole,skipped:true,code:'PAIRED_CONTEXT_UNAVAILABLE'}));
+    continue;
+   }
    if(repair&&dispatch==='allow'&&!repairPreflightDone){
     for(const attempt of depositRepairs){
      const scenario=connectedCases[attempt.index]!;
@@ -275,11 +288,11 @@ async function main(){
    };
    const rawAccounting:AssistantAccounting={async reserve(id,call,bound){if(dispatch==='replay_only')throw Error('PILOT_REPLAY_MISSING');if(reviewPilot?![0,1].includes(call):call!==0)throw Error('PILOT_ONE_CALL_ONLY');await transaction(async db=>{
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['cloud-task-dispatch:'+cfg.userId]);
-    if(strong){
-     const ordinaryPolicy=provider.policy;
-     const policy={...ordinaryPolicy,price:strong.profile.price};
-     if(bound.modelVersion!==strong.model.bound.modelVersion||call!==0)throw Error('STRONG_RESERVATION_DENIED');
-     if(await runCost(db)+tokenCost(policy.price,bound.inputTokens,bound.outputTokens)>rubAmount(limitRub))
+    if(strongTurn||screenCase){
+     const policy=strongTurn?{...provider.policy,price:strongTurn.profile.price}:provider.policy;
+     const expectedBound=strongTurn?.model.bound??provider.forNextRequest().bound;
+     if(!isDeepStrictEqual(bound,expectedBound)||call!==0)throw Error('STRONG_RESERVATION_DENIED');
+     if(!screenCase&&await runCost(db)+tokenCost(policy.price,bound.inputTokens,bound.outputTokens)>rubAmount(limitRub))
       throw Error('PILOT_RUN_COST_LIMIT');
      const billing={...provider,policy};
      await reserveAssistantCall(db,cfg.userId,id,call,createHash('sha256').update(suite.version+':'+id).digest('hex'),bound,
@@ -307,7 +320,7 @@ async function main(){
     await db.query(`INSERT INTO commerce.analyzer_request(user_id,request_id,step,fingerprint,state,provider,model,period_start,anchor_at,usage_state) VALUES($1,$2,'assistant_0',$3,'sent','cashneuro-next-pilot/1',$4,$5,$5,'not_sent')`,[cfg.userId,id,fingerprint,bound.modelVersion,policy.projectPeriodStart]);
     await reserveCost(db,{userId:cfg.userId,requestId:id,step:'assistant_0',anchorAt:policy.projectPeriodStart,periodStart:policy.projectPeriodStart},policy,bound);await provider.authorizeDispatch(db,policy);
    });newReservations++;if(call===1)reviewDispatched=true;},async settle(id,call,usage){if(reviewPilot?![0,1].includes(call):call!==0)throw Error('PILOT_ONE_CALL_ONLY');const violation=await transaction(async db=>{
-    if(strong)return settleAssistantCall(db,cfg.userId,id,call,usage);
+    if(strongTurn||screenCase)return settleAssistantCall(db,cfg.userId,id,call,usage);
     if(reviewPilot){
      const violation=await settleAssistantCall(db,cfg.userId,id,call,usage);
      if(delivery&&usage)turnAtoms+=tokenCost(provider.policy.price,usage.inputTokens,usage.outputTokens);
@@ -357,12 +370,13 @@ async function main(){
       const checked=await runReviewPilotTurn(c as AdditionalCase,session,environment,provider.forNextRequest(),journal,async()=>{if(!provider.allowed(cfg.email))throw Error('PILOT_ACCOUNT_DENIED');},replayOnly?'replay_only':'allow');
       semantic=checked.matches;replayed=checked.replayed;resolved=checked.resolved;reviewAccepted=checked.accepted;providerCode=checked.diagnostic;return checked.result;
      }
-     return await session.run(environment,{async understand(modelInput){try{const r=strong
-      ?await nextModelCall(strong.model,journal,strongPilotUnderstanding(modelInput),0,dispatch)
+     return await session.run(environment,{async understand(modelInput){try{const r=strongTurn
+      ?await nextModelCall(strongTurn.model,journal,strongPilotUnderstanding(modelInput),0,dispatch)
+      :screenCase?await nextModelCall(provider.forNextRequest(),journal,nextUnderstandingCall(modelInput,journal.receipt.calls[0]),0,dispatch)
       :await pilotModelCall(createCloudAssistantModel({apiKey:cfg.settings.apiKey},fetch,'assistant','cashneuro-intent-prototype/1'),journal,{phase:'understand',prompt:pilotPrompt,input:modelInput,schema:pilotSchema},replayOnly?'replay_only':'allow');replayed=r.replayed;return r.value;}catch(error){const code=(error as {code?:string})?.code;providerCode=typeof code==='string'&&/^[A-Z][A-Z0-9_]{1,80}$/.test(code)?code:'PILOT_PROVIDER_FAILED';throw error;}}},{
       current:()=>({scope,dataRevision:environment.dataRevision,accessRevision:environment.accessRevision}),
       async authorize(){if(!provider.allowed(cfg.email))throw Error('PILOT_ACCOUNT_DENIED');},
-      async review(_input,reply,compiled){try{const prepared=strong?compiled?.preparation??null:reply.intent?prepareTask(session.snapshot(),environment,reply.intent):null;resolved=prepared?(prepared.status==='ready'?(prepared.task.kind==='read'?'read:'+(prepared.task.node.parent?'continue':'new'):prepared.task.kind):prepared.status):reply.relevance;semantic=suite.preparationMatches(c,prepared,reply);if(!semantic)reviewCode='PILOT_EXPECTATION_MISMATCH';return semantic;}catch(error){reviewCode=error instanceof Error&&/^(?:TASK|INVALID)_[A-Z_]{1,70}$/.test(error.message)?error.message:'PILOT_PREPARATION_FAILED';return false;}},
+      async review(_input,reply,compiled){try{const prepared=strongTurn||screenCase?compiled?.preparation??null:reply.intent?prepareTask(session.snapshot(),environment,reply.intent):null;resolved=prepared?(prepared.status==='ready'?(prepared.task.kind==='read'?'read:'+(prepared.task.node.parent?'continue':'new'):prepared.task.kind):prepared.status):reply.relevance;semantic=suite.preparationMatches(c,prepared,reply);if(!semantic)reviewCode='PILOT_EXPECTATION_MISMATCH';return semantic;}catch(error){reviewCode=error instanceof Error&&/^(?:TASK|INVALID)_[A-Z_]{1,70}$/.test(error.message)?error.message:'PILOT_PREPARATION_FAILED';return false;}},
       tools:{async guard(){},async read(query){return calculateWidget(parseWidget({id:scope.chatId,name:'Синтетическая выборка',metrics:[query.metric],grouping:query.grouping,filter:query.filter,comparison:query.comparison==='custom'?{kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},chart:'table',topN:50}),rows,catalog,{},request.now,'Europe/Moscow',true);}},
      });
     }finally{actionEndedAt=performance.now();}
@@ -376,9 +390,25 @@ async function main(){
    }
    if(!ok||gapAssessment?.status==='REVIEW'&&result.status!=='completed'&&gaps?.some((candidate,position)=>position>index&&candidate.chain===c.chain))failedChains.add(c.chain);
    if(ok&&stressTarget?.has(c.id))remainingPasses.add(c.id);
-   if(strong){
+   if(screenCase){
+    if(!ok)failedScreenChains.set(screenCase.screenChain,c.id);
+    const call=receipt?.calls[0],usage=call?.usage;
+    const elapsedMs=Math.round(performance.now()-started);
+    const cost=usage?tokenCost(strongTurn?.profile.price??provider.policy.price,usage.inputTokens,usage.outputTokens):null;
+    screenOutcomes.push({role:screenCase.screenRole,passed:ok,fresh:!replayed&&call?.state==='received',elapsedMs,cost,
+     inputTokens:usage?.inputTokens??0,outputTokens:usage?.outputTokens??0});
+    console.log('SCREEN_ITEM '+JSON.stringify({caseId:c.id,role:screenCase.screenRole,model:usage?.modelVersion??null,
+     receipt:call?.state??null,passed:ok,replayed,elapsedMs,inputTokens:usage?.inputTokens??null,outputTokens:usage?.outputTokens??null,
+     costRub:cost===null?null:rub(cost),code:ok?null:providerCode||reviewCode||('code'in result?result.code:'PILOT_OUTCOME_MISMATCH')}));
+    if(call?.state!=='received'){
+     if(call?.transport)console.log('TRANSPORT_DIAGNOSTIC '+c.id+' '+JSON.stringify({phase:call.phase,...call.transport}));
+     console.log('STOP: paired screening has no received model response.');
+     break;
+    }
+   }
+   if(strongTurn&&!screenCase){
     const strongCall=receipt?.calls[0];
-    console.log('STRONG_RESULT '+JSON.stringify({profile:strong.profile.version,expectedModel:strong.profile.model,
+    console.log('STRONG_RESULT '+JSON.stringify({profile:strongTurn.profile.version,expectedModel:strongTurn.profile.model,
      actualModel:strongCall?.usage?.modelVersion??null,receipt:strongCall?.state??null,passed:ok,replayed,
      inputTokens:strongCall?.usage?.inputTokens??null,outputTokens:strongCall?.usage?.outputTokens??null,
      result:result.status,elapsedMs:Math.round(performance.now()-started)}));
@@ -452,6 +482,23 @@ async function main(){
     model:latency(newModelTimes),local:latency(localAndReplayTimes),replay:latency(gapReplayTimes)}));
   }
   const after=await budget();
+  if(strongScreen){
+   const modelSummary=(role:PairedScreenCase['screenRole'])=>{
+    const outcomes=screenOutcomes.filter(row=>row.role===role),fresh=outcomes.filter(row=>row.fresh);
+    const latency=fresh.map(row=>row.elapsedMs).sort((a,b)=>a-b);
+    const settled=outcomes.filter(row=>row.cost!==null);
+    return {tested:outcomes.length,passed:outcomes.filter(row=>row.passed).length,
+     liveSamples:latency.length,p50Ms:latency[Math.ceil(latency.length*.5)-1]??null,
+     p95Ms:latency[Math.ceil(latency.length*.95)-1]??null,
+     inputTokens:settled.reduce((n,row)=>n+row.inputTokens,0),outputTokens:settled.reduce((n,row)=>n+row.outputTokens,0),
+     reportedCostRub:rub(settled.reduce((n,row)=>n+row.cost!,0n))};
+   };
+   console.log('SCREEN_SUMMARY '+JSON.stringify({batch:cfg.screenBatch,baseline:modelSummary('baseline'),strong:modelSummary('strong'),
+    total:selected.length,tested,passed,skipped,notRun:selected.length-tested-skipped,newReservations,
+    newSpentOrHeldRub:rub(after.run-before.run),monthlyHeldRub:rub(after.month!.heldAtoms)}));
+   if(passed!==selected.length)process.exitCode=1;
+   return;
+  }
   if(gaps){
    const total=selected.filter(({index})=>gaps[index]?.approved).length;
    console.log('GAP_SUMMARY '+JSON.stringify({batch:cfg.gapBatch,total,tested,passed,review:gapReviewCount,failed:tested-passed-gapReviewCount,

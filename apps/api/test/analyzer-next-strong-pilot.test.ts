@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {admitStrongPilot,strongPilotCatalogInspector,strongPilotUnderstanding} from '../src/analyzer-next-strong-pilot.ts';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
+import type {PairedScreenCase} from '../src/analyzer-next-pilot-suite.ts';
 import {candidates,deepSeekStrongPilotProfile as profile} from '../src/benchmark-transport.ts';
 import {nextModelCall} from '../src/analyzer-next-model-call.ts';
 import type {AssistantJournal} from '../src/assistant-workflow.ts';
@@ -144,4 +145,29 @@ test('catalog transport retries are bounded, and HTTP authorization errors stop 
       attempt,networkCode:'ECONNRESET',retrying:attempt<3,
     })):[]);
   }
+});
+
+test('screening pairs the same eight cases into two batches and isolates the model histories',()=>{
+  const questions=new Set<string>();
+  for(const batch of [1,2]){
+    const screen=createPilotSuite('strong-screen',catalog,undefined,false,batch);
+    if(screen.name!=='strong-screen')throw Error('paired suite expected');
+    const cases=screen.cases as PairedScreenCase[];
+    assert.equal(cases.length,8);
+    for(let i=0;i<cases.length;i+=2){
+      const baseline=cases[i]!,strong=cases[i+1]!;
+      assert.equal(baseline.screenRole,'baseline');
+      assert.equal(strong.screenRole,'strong');
+      assert.equal(strong.id,baseline.id);
+      assert.equal(strong.question,baseline.question);
+      assert.deepEqual(strong.expected,baseline.expected);
+      assert.deepEqual(strong.ui,baseline.ui);
+      assert.equal(strong.screenChain,baseline.screenChain);
+      assert.notEqual(strong.chain,baseline.chain);
+      assert.ok(!questions.has(strong.question));
+      questions.add(strong.question);
+    }
+  }
+  assert.equal(questions.size,8);
+  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,3),/STRONG_SCREEN_BATCH_INVALID/);
 });

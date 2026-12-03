@@ -31,7 +31,33 @@ const ordinarySuites={
  delivery:{version:deliveryVersion,cases:deliveryCases,caseSignature:deliverySignature},
  catalogue:{version:catalogueVersion,cases:catalogueCases,caseSignature:catalogueSignature},
 };
-export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown,gapRecheck=false){
+const pairedScreenBatches=[
+ ['months-start','months-short','loan-two-variants','boundary-unrelated'],
+ ['filters-start','filters-month','filters-strict-money','boundary-ambiguous'],
+] as const;
+export type PairedScreenCase=AdditionalCase&{screenRole:'baseline'|'strong';screenChain:string};
+
+export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown,gapRecheck=false,screenBatch?:unknown){
+ if(name==='strong-screen'){
+  if(screenBatch!==1&&screenBatch!==2)throw Error('STRONG_SCREEN_BATCH_INVALID');
+  const batch=pairedScreenBatches[screenBatch-1]!;
+  const cases:PairedScreenCase[]=batch.flatMap(id=>{
+   const scenario=additionalCases.find(entry=>entry.id===id);
+   if(!scenario)throw Error('STRONG_SCREEN_FIXTURE_MISSING');
+   return (['baseline','strong'] as const).map(screenRole=>({...scenario,screenRole,screenChain:scenario.chain,
+    chain:screenRole+':'+scenario.chain}));
+  });
+  const version='cashneuro-strong-screen/1:'+screenBatch;
+  return {name,version,cases,limitRub:'100',
+   caseSignature:createHash('sha256').update(JSON.stringify({version,cases,profile:deepSeekStrongPilotProfile})).digest('hex'),
+   global(c:SuiteCase):GlobalSnapshot{
+    return {revision:c.ui?.revision??0,filter:additionalFilter(c.ui?.filter??{},catalog),
+     touched:c.ui?.revision?{period:c.ui.revision,categories:c.ui.revision}:{}};
+   },
+   preparationMatches:(c:SuiteCase,p:Preparation|null,reply:Understanding)=>additionalPreparationMatches(c as PairedScreenCase,p,reply,catalog),
+   outcomeMatches:(c:SuiteCase,r:TurnResult)=>additionalOutcomeMatches(c as PairedScreenCase,r)};
+ }
+
  if(name==='gaps'){
   if(typeof gapBatch!=='number'||!Number.isInteger(gapBatch)||gapBatch<1||gapBatch>(gapRecheck?2:9))throw Error('PILOT_GAP_BATCH_INVALID');
   const cases=(gapRecheck?gapRecheckCases:gapCases).filter(c=>c.batch===gapBatch);
