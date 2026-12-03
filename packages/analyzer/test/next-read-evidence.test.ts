@@ -5,6 +5,7 @@ import {intentVersion} from '../src/next/intent.ts';
 import {scope,catalog,id,account} from './fixtures/next-finances.ts';
 import {sourceNameIndex} from '../src/next/source-literals.ts';
 import {localReportIntent} from '../src/next/local-report.ts';
+import {parseUnderstanding} from '../src/next/workflow.ts';
 import {periodExpression} from '../src/next/period.ts';
 // Parameter fields transcribed from the operator's diagnostic screenshot.
 // Presentation was not printed there; both supported forms are tested.
@@ -61,6 +62,23 @@ test('a provider may omit quotation marks around an inflected catalog label, but
  assert.equal(sourceNameIndex(field,label,'Сколько перевёл «Поставщику»?', ['Поставщик']),0);
  assert.throws(()=>sourceNameIndex(field,label,'Сколько перевёл Поставщику?', ['Поставщик']),/TASK_ENTITY_MISSING/);
  assert.throws(()=>sourceNameIndex(field,label,'Сколько перевёл «Поставщику»?', ['Поставщик','Поставщику']),/TASK_ENTITY_AMBIGUOUS/);
+});
+
+test('a provider may use a catalog label in the nominative only when the quoted inflection is unique',()=>{
+ const field='counterparties',label='Евгений';
+ assert.equal(sourceNameIndex(field,label,'Сколько перевёл «Евгению»?', ['Евгений']),0);
+ assert.throws(()=>sourceNameIndex(field,label,'Сколько перевёл «Евгению»?', ['Евгений','Евгению']),/TASK_ENTITY_AMBIGUOUS/);
+ assert.throws(()=>sourceNameIndex(field,label,'Сколько перевёл «Евгению С.»?', ['Евгений']),/TASK_EVIDENCE_MISSING/);
+});
+
+test('a misplaced display field can be moved without masking model contradictions or extra filters',()=>{
+ const intent=raw(),envelope=(value:unknown)=>({relevance:'financial',intent:value}),state=emptyState(scope);
+ const mislaid={...intent,parameters:{...intent.parameters,options:{format:'auto',detail:'normal'}}};
+ assert.deepEqual(parseUnderstanding(envelope(mislaid),state,question).intent,intent);
+ const conflict={...mislaid,parameters:{...mislaid.parameters,options:{format:'chart'}}};
+ assert.throws(()=>parseUnderstanding(envelope(conflict),state,question),/INTENT_PROTOTYPE_INVALID/);
+ const extra={...mislaid,parameters:{...mislaid.parameters,options:{format:'auto',ignoredFilter:'bad'}}};
+ assert.throws(()=>parseUnderstanding(envelope(extra),state,question),/INTENT_PROTOTYPE_INVALID/);
 });
 
 test('single period totals compile without a model only when every word belongs to the request',()=>{

@@ -85,6 +85,20 @@ function categoryTotalQuote(task:Prepared,intent:Intent|null,env:Environment){
    (category.parentId?(subcategoryIds?.length!==1||subcategoryIds[0]!==category.id):!!subcategoryIds?.length))return null;
  return condition.expression;
 }
+
+function verifiedCounterpartyQuote(task:Prepared,intent:Intent|null,env:Environment){
+ if(task.kind!=='read'||intent?.action!=='read')return null;
+ const filter=task.node.query.filter;
+ const condition=intent.parameters.conditions.find(e=>e.field==='counterparties');
+ if(condition?.op!=='set'||!sourceOccurrences(condition.expression,env.question).length)return null;
+ if(literalReadFilter('counterparties',condition.expression)?.noCounterparty)return filter.noCounterparty===true?condition.expression:null;
+ if(filter.counterpartyIds?.length!==1)return null;
+ const names=env.catalog.counterparties.map(item=>item.name);
+ try{
+  const index=sourceNameIndex('counterparties',condition.expression,env.question,names);
+  return env.catalog.counterparties[index]?.id===filter.counterpartyIds[0]?condition.expression:null;
+ }catch{return null;}
+}
 const sourceEvidenceInstruction=`\nРазделяй текущую реплику и унаследованный context. Условия из context проверяй по effect, но не выдавай их за цитаты пользователя сейчас. В conditions включай только точные фрагменты текущего question: копируй слова с исходными окончаниями, без пересказа, дополнения, названий JSON-полей и подстановки дат. Для короткого вопроса допустима одна цитата всего question с оценкой всех его требований. Не разбивай слово, не вставляй отсутствующие слова, не повторяй одну цитату. Сравнение прошлых задач не требует цитировать их прежние условия вместо нынешней просьбы. Проверяй полноту независимо от выбора цитат.`;
 function checkedVerdict(value:unknown,question:string){
  assertClosedSchema(value,nextReviewSchema);
@@ -146,15 +160,23 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
   (candidate?.action==='compare'?'\nДля сравнения проверь базу, выбранные сценарии и критерий; сумму разницы вычислит калькулятор.':'')+
   (reviewInput.effect&&typeof reviewInput.effect==='object'&&'kind' in reviewInput.effect&&reviewInput.effect.kind==='deposit_comparison'
    ?'\nВ сравнении вкладов interest и net_return — начисленные проценты до налогов, value — итоговая сумма. При разных сроках общего победителя нет.':'')};
- if(!task||stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(compactRequest))return compactRequest;
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(compactRequest))return compactRequest;
+ if(!task){
+  if(intent?.action==='explain'&&intent.parameters.subject.kind==='operation_dates')return {...compactRequest,prompt:compactRequest.prompt+
+   '\noperation_dates найдёт покупку по подтверждённым дате операции и сумме, покажет отдельно дату операции и дату проводки и объяснит, что обычный отчёт отбирает по дате операции. При неоднозначном совпадении сообщит об этом.'};
+  return compactRequest;
+ }
  const category=categoryTotalQuote(task,intent,env);
  const checkTotal=asksToCheckPreviousTotal(env.question)&&previousMerchantReport(task,state);
  const loan=task.kind==='loan'&&/(?:сколько каждый месяц|ежемесячн\p{L}* платеж|плат\p{L}* в месяц)/u.test(foldSource(env.question));
- if(!category&&!checkTotal&&!loan)return compactRequest;
- return {...compactRequest,input:category?{...reviewInput,verifiedCategoryQuote:category}:compactRequest.input,prompt:compactRequest.prompt+
+ const existing={...compactRequest,input:category?{...reviewInput,verifiedCategoryQuote:category}:compactRequest.input,prompt:compactRequest.prompt+
   (loan?'\nГотовый расчёт loan возвращает ежемесячный платёж и график в расчётном ответе, в том числе при ставке 0%. Числа будут рассчитаны после проверки. График включает основной долг и проценты, без страховок и комиссий: явное «комиссий нет» уже учтено, отдельного поля для нулевой комиссии нет. Если пользователь требует учесть ненулевые комиссии, отклони план, который их не учитывает.':'')+
   (category?'\nverifiedCategoryQuote — данные из question, для которых сервер подтвердил единственный фильтр включения категории. С этим фильтром expenses возвращает одну сумму расходов только по указанной категории и периоду с учётом возвратов. Для слова «только» дополнительный список исключений не требуется.':'')+
   (checkTotal?'\nСервер подтвердил, что по отношению к предыдущему отчёту меняется только группировка на магазины. Предыдущий отчёт остаётся в истории. Ответ сверяет общий итог новой разбивки с сохранённым итогом и сообщает, совпали ли они. Суммы сверяются после чтения, не вычисляй их сам.':'')};
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(existing))return existing;
+ const counterparty=verifiedCounterpartyQuote(task,intent,env);
+ return counterparty?{...existing,input:{...existing.input as object,verifiedCounterpartyQuote:counterparty},prompt:existing.prompt+
+  '\nverifiedCounterpartyQuote: сервер подтвердил указанного контрагента или явно запрошенное отсутствие привязки. transfers_in считает только входящие переводы в этой выборке, transfers_out — исходящие, other_transfers_out — исходящие другим людям без собственных переводов. Не требуй дополнительного поля для ограничения, которое уже обеспечивают показатель и фильтр.'}:existing;
 }
 export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow'):Promise<boolean>{
  const checked=await nextModelCall(model,journal,nextReviewCall(input,reply,state,env,journal.receipt.calls[1]),1,dispatch);

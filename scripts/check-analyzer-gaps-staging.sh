@@ -11,10 +11,10 @@ fi
 
 repo=${1:?checkout required}
 sha=${2:?commit required}
-part=${3:?part 1-4 required}
+part=${3:?part 1-4 or probe required}
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
 case "$part" in
-  1) blocks=(1 2) ;;
+  1|probe) blocks=(1 2) ;;
   2) blocks=(3 4) ;;
   3) blocks=(5 6 7) ;;
   4) blocks=(8 9) ;;
@@ -27,7 +27,10 @@ mode=()
 suffix=
 if [[ "$part" == 1 ]]; then
   mode=(--gap-recheck)
-  suffix=-fix
+  suffix=-ledger
+elif [[ "$part" == probe ]]; then
+  mode=(--gap-recheck --gap-probe)
+  suffix=-ledger-probe
 fi
 part_log="$log_dir/cashneuro-gaps-20261202$suffix-part-$part.log"
 
@@ -213,6 +216,24 @@ while True:
                 if tag == b"PRECHECK:":
                     print("Проверки перед запуском")
                     last_update = time.monotonic()
+                if tag in (b"DIAGNOSTIC", b"REVIEW_DIAGNOSTIC"):
+                    key, _, payload = payload.partition(b" ")
+                    if key.decode() not in seen:
+                        continue
+                    if tag == b"DIAGNOSTIC":
+                        code, _, payload = payload.partition(b" ")
+                        if code != b"INTENT_PROTOTYPE_INVALID":
+                            continue
+                    try:
+                        details = json.loads(payload)
+                    except ValueError:
+                        continue
+                    if tag == b"REVIEW_DIAGNOSTIC" and details.get("uncoveredSourceConditions"):
+                        print("  Не учтено " + " / ".join(details["uncoveredSourceConditions"])[:220])
+                    elif tag == b"DIAGNOSTIC":
+                        fields = ("action", "metric", "grouping", "comparison", "missingReadFields", "invalidPresentationOptionNames", "unknownParameterCount")
+                        print("  План " + json.dumps({key: details[key] for key in fields if key in details}, ensure_ascii=False))
+                    continue
                 if tag != b"GAP_RESULT":
                     continue
                 try:

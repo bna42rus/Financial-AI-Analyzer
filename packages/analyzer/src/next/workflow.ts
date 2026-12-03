@@ -4,7 +4,7 @@
 import {emptyState,prepareTask,executeTask,finishTask,taskProjection,PreparationError} from './tasks.ts';
 import type {State,Environment,Prepared,Outcome,Preparation} from './tasks.ts';
 import {parseIntent} from './intent.ts';
-import {normalizeModelCalculationFrame,recoverLoanGraphFrame} from './source-intent.ts';
+import {normalizeModelCalculationFrame,normalizeModelReadFrame,recoverLoanGraphFrame} from './source-intent.ts';
 import {sourceDraftProposal} from './local-change.ts';
 import type {Intent} from './intent.ts';
 import {safeText} from '../../../privacy/src/text.ts';
@@ -45,7 +45,7 @@ export function parseUnderstanding(raw:unknown,state:State,question:string):Unde
   if(r.intent!==null)fail('PROVIDER_REPLY_INVALID');return {relevance:foreignOnly?'unrelated':relevance,intent:null};
  }
  let intent:Intent;
- try{intent=parseIntent(recoverLoanGraphFrame(normalizeModelCalculationFrame(r.intent,question),question,state));}
+ try{intent=parseIntent(recoverLoanGraphFrame(normalizeModelReadFrame(normalizeModelCalculationFrame(r.intent,question)),question,state));}
  catch(error){
   const proposal=relevance==='financial'?sourceDraftProposal(question,state):null;
   if(!proposal)throw error;

@@ -102,6 +102,23 @@ const loanBody=async()=>({...await body(),text:'Сколько в итоге в�
 const initialLoan=()=>loan([setLoan('principalRubles','100000','100000 рублей'),setLoan('annualRatePercent','10','10%'),setLoan('months',24,'24 месяца')]);
 const saved=async(b:Awaited<ReturnType<typeof body>>)=>restoreNextSession({ownerId:'first',chatId:b.chatId,chatEpoch:b.chatEpoch,generation:b.generation},(await pg.owner.query("SELECT conversation FROM finance.assistant_conversation WHERE user_id='first' AND chat_id=$1",[b.chatId])).rows[0].conversation,config.wrappingKey).snapshot();
 
+test('an explicitly selected disabled account retains its excluded history through the authenticated route',async()=>{
+ await within(db=>db.query("UPDATE finance.account SET display_name='Запасной счёт',analytics_enabled=false WHERE user_id='first' AND id=$1",[account]));
+ const b={...await body(),text:'По отключённому «Запасному счёту» посчитай расходы за сентябрь 2026.'};
+ outputs=[intent('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[
+  {field:'accounts',op:'set',expression:'Запасной счёт'}, {field:'period',op:'set',expression:'за сентябрь 2026'},
+ ],options:{}})];
+ const response=await run(b);
+ assert.equal(response.statusCode,200,response.body);
+ const {answer,result}=response.json();
+ assert.equal(result.status,'completed',response.body);
+ assert.equal(answer.query.filter.inclusion,'excluded');
+ assert.equal(answer.query.filter.includeExcluded,true);
+ assert.deepEqual(answer.query.filter.accountIds,[account]);
+ assert.equal(answer.analysis.value,'24690');
+ assert.equal(calls,2);
+});
+
 test('HTTP connects deposit and reserve, persists generic state, and serves help without paid calls or lost pending conditions',async()=>{
  for(const id of ['deposit','reserve']){
   const c=calculatorExamples.find(c=>c.id===id)!,b={...await body(),text:'Разбери задачу со всеми её условиями. '+c.question};

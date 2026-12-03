@@ -1,7 +1,7 @@
 import {strict as assert} from 'node:assert';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {gapCases,gapDate,gapFixture,assessGap} from '../src/analyzer-next-gap-pilot.ts';
+import {gapCases,gapDate,gapFixture,assessGap,gapRecheckCases,ledgerProbeCases} from '../src/analyzer-next-gap-pilot.ts';
 import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {runDeliveryTurn} from '../src/analyzer-next-delivery-pilot.ts';
@@ -154,4 +154,50 @@ test('ledger evidence rejects invented fields and keeps alternate calendar meani
  assert.deepEqual(interval('последние 90 календарных дней','2024-03-01'),{from:'2023-12-03',through:'2024-03-01'});
  assert.deepEqual(interval('три завершившихся календарных месяца','2026-01-19'),{from:'2025-10-01',through:'2025-12-31'});
  assert.throws(()=>periodExpression('2026-11-01 / 2026-11-30','последние 90 календарных дней',gapDate),/TASK_PERIOD_EVIDENCE_MISMATCH/u);
+});
+
+test('recorded model plans reach the correct server outcome after repairing their representation and grounding their scope',async()=>{
+ const frame={version:'cashneuro-intent-prototype/1',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'}} as const;
+ const read=(metric:string,grouping:string|null,edits:[string,string][],options:object={})=>({...frame,action:'read',parameters:{
+  metric,grouping,conditions:edits.map(([field,expression])=>({field,expression,op:'set'})),comparison:'comparisonPeriod'in options?'custom':'none',options}});
+ const explain=(subject:object)=>({...frame,action:'explain',parameters:{subject}});
+ const oct:[string,string]=['period','за октябрь 2025'];
+ const cases:Record<string,object>={
+  'A01-10':read('turnover','none',[oct,['kind','финансовый смысл которых мы ещё не определили']]),
+  'A01-10-alt':read('unresolved',null,[oct],{format:'auto',detail:'normal'}),
+  'A02-02-alt':read('expenses','none',[['period','текущую календарную неделю, включая воскресенье']]),
+  'A02-03':read('gross_expenses',null,[['period','месяц перед нынешним, строго от его первого до последнего числа']]),
+  'A02-05':read('expenses','none',[['period','ровно девяносто календарных дней, считая сегодня девяностым']]),
+  'A02-05-alt':read('expenses','none',[['period','за последние 90 дней вместе с сегодняшним днём']]),
+  'A02-07':read('expenses',null,[['period','1 по 10 ноября 2025 включительно']],{comparisonPeriod:{from:'2025-10-01',through:'2025-10-10'}}),
+  'A02-10':explain({kind:'concept',question:gapRecheckCases.find(c=>c.id==='A02-10')!.question}),
+  'A03-07':read('expenses','category',[oct,['categories','такси и каршеринг']]),
+  'A03-10':explain({kind:'category_origin',merchantQuote:'МегаФона',categoryQuote:'Мобильной связи',periodQuote:'октябрь 2025'}),
+  'A04-05':read('transfers_in','none',[['period','октябрь 2025'],['counterparties','Работодатель']]),
+  'A04-07':read('transfers_out','none',[['period','октябрьских'],['kind','исходящих'],['counterparties','без привязанного контрагента']]),
+  'A04-07-alt':read('transfers_out','none',[oct,['counterparties','контрагент не указан']]),
+  'A04-09':read('transfers_out',null,[['period','первая половина октября 2025'],['counterparties','Контрагент «Арендодатель»']],
+   {comparisonPeriod:{from:'2025-10-16',through:'2025-10-31'}}),
+  'A04-10':read('expenses','none',[['period','октябрь 2025'],['accounts','Резервный счёт']]),
+ };
+ for(const [index,[key,intent]] of Object.entries(cases).entries()){
+  const c=gapRecheckCases.find(c=>c.id===key)!;
+  const journal:AssistantJournal={receipt:{fingerprint:'0'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}};
+  const env={scope,requestId:id(index+9400),question:c.question,date:gapDate,global:{revision:0,filter:{},touched:{}},
+   dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog:gapFixture.catalog};
+  const model={bound:{inputTokens:64000,outputTokens:32000,modelVersion:'fixture-v1'},
+   async complete(input:{phase:string;input:unknown;prompt:string},before?:()=>Promise<void>){
+    await before?.();
+    if(input.phase==='check_changes'){
+     if(['A04-05','A04-07','A04-07-alt'].includes(key))assert.ok((input.input as {verifiedCounterpartyQuote?:string}).verifiedCounterpartyQuote,key);
+     if(key==='A02-10')assert.match(input.prompt,/operation_dates/u);
+    }
+    return {value:input.phase==='understand'?{relevance:'financial',intent}:{version:'cashneuro-next-review/1',decision:'accept',conditions:[{quote:c.question,covered:true}]},
+     usage:{inputTokens:1000,outputTokens:100,modelVersion:'fixture-v1'}};
+   }};
+  const checked=await runDeliveryTurn(c,new PrototypeSession(scope),env,()=>model,journal,async()=>{},'allow',gapFixture);
+  const assessment=assessGap(c,checked,true);
+  assert.equal(assessment.status,'PASS',JSON.stringify({key,assessment,result:checked.result}));
+ }
+ assert.deepEqual(gapRecheckCases.filter(c=>ledgerProbeCases.has(c.id)).map(c=>c.batch),[1,1,1,2,2,2,2,2]);
 });

@@ -8,8 +8,9 @@ import type {Preparation} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Understanding,TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Catalog} from '../../../packages/analyzer/src/yandex-contract.ts';
 import type {GlobalSnapshot} from '../../../packages/analyzer/src/task-context.ts';
-import {parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
-import {queryMetrics,queryGroupings} from '../../../packages/analyzer/src/registry.ts';
+import {conditionFields} from '../../../packages/analyzer/src/task-context.ts';
+import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
+import {queryMetrics,queryGroupings,queryComparisons} from '../../../packages/analyzer/src/registry.ts';
 import {analysisOptionsSchema} from '../../../packages/analyzer/src/analysis.ts';
 import {calculatorSchema} from '../../../packages/analyzer/src/calculators.ts';
 import {nextReviewVersion} from './analyzer-next-review.ts';
@@ -57,13 +58,21 @@ export function pilotIntentDiagnostic(raw:unknown):unknown{
  const record=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};
  const r=record(raw),p=record(r.parameters),options=record(p.options),b=record(r.binding),presentation=record(r.presentation);
  const finite=(value:unknown,allowed:readonly string[])=>typeof value==='string'&&allowed.includes(value)?value:'unsupported';
+ const nullable=(value:unknown,allowed:readonly string[])=>value===undefined?'missing':value===null?null:finite(value,allowed);
  const common=['version','action','binding','parameters','presentation'];
  const optionNames=Object.keys(analysisOptionsSchema.properties);
  const calculatorKinds=calculatorSchema.anyOf.map(s=>(s.properties.kind as {enum:string[]}).enum[0]!),calculatorFields=[...new Set(calculatorSchema.anyOf.flatMap(s=>Object.keys(s.properties)))];
  const edits=Array.isArray(p.edits)?p.edits.slice(0,32).map(value=>{const e=record(value);return {field:finite(e.field,calculatorFields),op:finite(e.op,['set','clear']),valueKind:e.value===null?'null':Array.isArray(e.value)?'array':typeof e.value,valueChoice:finite(e.value,['annuity','differentiated','both','reduce_term','reduce_payment']),hasQuote:Object.hasOwn(e,'quote'),extraFieldCount:Object.keys(e).filter(k=>!['field','op','value','quote'].includes(k)).length};}):null;
- return {invalid:true,action:finite(r.action,['read','calculate','compare','explain']),bindingMode:finite(b.mode,['new','continue','reference','answer']),
+ const readParameters=['metric','grouping','comparison','conditions','options'];
+ return {invalid:true,versionMatches:r.version===intentVersion,action:finite(r.action,['read','calculate','compare','explain','report','budgets','source','propose']),bindingMode:finite(b.mode,['new','continue','reference','answer']),
   missing:common.filter(k=>!Object.hasOwn(r,k)),unknownCommonCount:Object.keys(r).filter(k=>!common.includes(k)).length,
-  metric:finite(p.metric,[...queryMetrics,'loan_payments']),grouping:finite(p.grouping,[...queryGroupings,'time']),calculator:finite(p.calculator,calculatorKinds),edits,
+  metric:nullable(p.metric,queryMetrics),grouping:nullable(p.grouping,queryGroupings),calculator:finite(p.calculator,calculatorKinds),edits,
+  ...(r.action==='read'?{comparison:nullable(p.comparison,queryComparisons),missingReadFields:readParameters.filter(k=>!Object.hasOwn(p,k)),
+   unknownParameterCount:Object.keys(p).filter(k=>!readParameters.includes(k)).length,
+   conditions:Array.isArray(p.conditions)?p.conditions.slice(0,32).map(item=>{const e=record(item);return {
+    field:finite(e.field,Object.keys(conditionFields)),op:finite(e.op,['set','clear','use_current']),
+    hasExpression:typeof e.expression==='string'&&!!e.expression.trim(),extraFields:Object.keys(e).filter(k=>!['field','op','expression'].includes(k)).length,
+   };}):null}:{}),
   ...(r.action==='compare'?{scenarioCount:Array.isArray(p.scenarios)?p.scenarios.length:null,scenarioAliases:Array.isArray(p.scenarios)?p.scenarios.slice(0,100).map(v=>typeof v==='string'&&/^t[1-9][0-9]*(?:_v[1-9][0-9]*)?$/.test(v)&&v.length<=32?v:'unsupported'):null,criterion:finite(p.criterion,['interest','total_paid','payment','net_return','value']),objective:finite(p.objective,['min','max']),unknownParameterCount:Object.keys(p).filter(k=>!['scenarios','criterion','objective'].includes(k)).length}:{}),
   presentationFormat:finite(presentation.format,['auto','number','table','chart','operations']),
   invalidPresentationOptionNames:['format','detail'].filter(k=>Object.hasOwn(options,k)),unknownOptionCount:Object.keys(options).filter(k=>!optionNames.includes(k)).length};

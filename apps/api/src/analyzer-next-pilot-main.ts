@@ -32,7 +32,7 @@ import {createPilotSuite,pilotIntentDiagnostic} from './analyzer-next-pilot-suit
 import {savingsPilotPlan} from './analyzer-next-savings-pilot.ts';
 import {loansPilotPlan} from './analyzer-next-loans-pilot.ts';
 import {deliveryCases,deliveryPilotPlan,runDeliveryTurn} from './analyzer-next-delivery-pilot.ts';
-import {assessGap,gapDate,gapFixture} from './analyzer-next-gap-pilot.ts';
+import {assessGap,gapDate,gapFixture,ledgerProbeCases} from './analyzer-next-gap-pilot.ts';
 import {catalogueCases,cataloguePilotPlan} from './analyzer-next-catalogue-pilot.ts';
 import {stressAmountWave,stressExecutionCases,stressFinalWave,stressLocalCategoryCase,stressPaidCases,stressRemainingWave,stressRepairCases} from './analyzer-next-stress-cases.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
@@ -49,6 +49,7 @@ async function main(){
  let input='';for await(const chunk of process.stdin){input+=chunk.toString();if(input.length>262144)throw Error('PILOT_INPUT_TOO_LARGE');}
  const cfg=JSON.parse(input);
  if(cfg.gapRecheck===true&&cfg.suite!=='gaps')throw Error('PILOT_GAP_RECHECK_INVALID');
+ if(cfg.gapProbe===true&&cfg.gapRecheck!==true)throw Error('PILOT_GAP_PROBE_INVALID');
  const suite=createPilotSuite(cfg.suite,catalog,cfg.gapBatch,cfg.gapRecheck===true);
  const gaps=suite.gapCases??null;
  const ordinaryCases=suite.name==='connected'||suite.name==='savings'||suite.name==='loans'?suite.cases:null;
@@ -70,7 +71,7 @@ async function main(){
      cfg.directory!=='/var/lib/cashneuro/analyzer-next-pilot/b90a896b41061f2ddf0526f9588a37107874c1d6')){
   throw Error('CONNECTED_RETEST_REQUIRES_ORIGINAL_RUN');
  }
- const limitRub=complete||repair?'8':retest?'7':suite.limitRub;
+ const limitRub=complete||repair?'8':retest?'7':cfg.gapProbe===true?'4':suite.limitRub;
  if(!/^\/srv\/cashneuro\/staging\/backend-releases\/[a-f0-9]{40}\/apps\/api$/.test(cfg.activeApi)||!/^\/var\/lib\/cashneuro\/analyzer-next-pilot\/[a-f0-9]{40}$/.test(cfg.directory))throw Error('PILOT_PATH_INVALID');
  stagingDatabase('staging',cfg.databaseUrl);
  const dbUrl=new URL(cfg.databaseUrl);if(dbUrl.username!=='finance_api'||dbUrl.pathname!=='/finance_staging'||typeof cfg.userId!=='string'||!cfg.userId)throw Error('PILOT_DATABASE_DENIED');
@@ -143,7 +144,8 @@ async function main(){
    .map((scenario,index)=>({scenario,index,requestId:retest?retestByIndex.get(index)?.id:(stressRepair?stressAttempts.get(index):undefined)??manifest.ids[index],dispatch:replayOnly||
     stressTarget&&!stressTarget.has(scenario.id)||suite.name==='stress'&&scenario.id===stressLocalCategoryCase||
     !gaps&&'requiresModel' in scenario&&scenario.requiresModel===false?'replay_only' as const:'allow' as const}))
-   .filter(({scenario,index})=>(!retest||retestByIndex.has(index))&&(!stressWave||stressWave.has(scenario.id))));
+   .filter(({scenario,index})=>(!retest||retestByIndex.has(index))&&(!stressWave||stressWave.has(scenario.id))&&
+    (cfg.gapProbe!==true||ledgerProbeCases.has(scenario.id))));
   if(stressWave&&selected.length!==stressWave.size)throw Error('PILOT_STRESS_WAVE_INVALID');
   if(stressTarget&&selected.filter(entry=>stressTarget.has(entry.scenario.id)).length!==stressTarget.size)throw Error('PILOT_STRESS_WAVE_INVALID');
   if((complete||repair||delivery)&&BigInt(before.month!.heldAtoms)>0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
@@ -421,7 +423,7 @@ async function main(){
   }
   const after=await budget();
   if(gaps){
-   const total=gaps.filter(c=>c.approved).length;
+   const total=selected.filter(({index})=>gaps[index]?.approved).length;
    console.log('GAP_SUMMARY '+JSON.stringify({batch:cfg.gapBatch,total,tested,passed,review:gapReviewCount,failed:tested-passed-gapReviewCount,
     blocked:gapBlocked,notRun:total-tested-gapBlocked,spentOrHeldThisInvocationRub:rub(after.run-before.run),
     batchSpentOrHeldRub:rub(after.run),monthlyAvailableRub:rub(after.month!.remainingAtoms),monthlyHeldRub:rub(after.month!.heldAtoms)}));

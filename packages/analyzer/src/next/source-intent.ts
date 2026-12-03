@@ -8,6 +8,7 @@ import {resolveLexeme} from './lexicon.ts';
 import {periodFacts,periodExpression,isCompletePeriodLiteral} from './period.ts';
 import {hasExplicitComparisonBase,comparisonPeriodOrder} from './comparison-periods.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
+import {groundLedgerIntent} from './ledger-intent.ts';
 const fold=(v:string)=>v.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').trim();
 const same=(a:unknown,b:unknown)=>stable(a)===stable(b);
 function stable(v:unknown):string{return JSON.stringify(v,(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))):Array.isArray(value)?[...value].sort():value);}
@@ -59,6 +60,19 @@ export function chartTarget(question:string,state:State){
  return loan?{loan,both}:null;
 }
 function keys(value:unknown,allowed:string[]):value is Record<string,any>{return !!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(k=>allowed.includes(k));}
+/** Treat presentation misplaced into options as a wire-layout error. Move
+ * only recognised presentation keys with no disagreement across the two slots. */
+export function normalizeModelReadFrame(raw:unknown):unknown{
+ if(!keys(raw,['version','action','binding','parameters','presentation'])||raw.action!=='read'||
+    !keys(raw.parameters,['metric','grouping','comparison','conditions','options'])||
+    !raw.parameters.options||typeof raw.parameters.options!=='object'||Array.isArray(raw.parameters.options)||
+    !keys(raw.presentation,['format','detail']))return raw;
+ const {format,detail,...options}=raw.parameters.options;
+ const moved=[['format',format],['detail',detail]] as const;
+ if(moved.every(([,value])=>value===undefined)||moved.some(([key,value])=>
+  value!==undefined&&raw.presentation[key]!==undefined&&raw.presentation[key]!==value))return raw;
+ return {...raw,parameters:{...raw.parameters,options},presentation:{...(format===undefined?{}:{format}),...(detail===undefined?{}:{detail}),...raw.presentation}};
+}
 function merchantReturn(question:string){
  const text=foldSource(question).replace(/[.!?]+$/u,'');
  return /^(?:верни предыдущий (?:финансовый )?отчет и собери его по магазинам,? с прежней выборкой|разложи тот же объем расходов по названиям магазинов\. даты оставь от предыдущего расчета|в старой сводке сохранится сумма\? разбей прошлую выборку по магазинам и проверь|отмотай к последнему финансовому вопросу\. сделай магазины заголовками строк в том отчете|та же сумма и тот же отрезок,? но хочу увидеть распределение по магазинам)$/u.test(text);
@@ -275,8 +289,8 @@ function readRequestedStructure(intent:Intent,state:State,env:Environment):Inten
  if(intent.action!=='read')return intent;
  const p=intent.parameters;
  if(p.metric==='gross_expenses'&&intent.binding.mode==='new'&&[null,'none'].includes(p.grouping)&&
-    [null,'none'].includes(p.comparison)&&!Object.keys(p.options).length&&p.conditions.some(edit=>edit.field==='categories'&&edit.op==='set')&&
-    /(?:сколько (?:было расходов|потратил)|итог расходов|сумма расходов)/u.test(text)&&
+    [null,'none'].includes(p.comparison)&&!Object.keys(p.options).length&&
+    /(?:сколько (?:было расходов|расходов|потратил)|итог расходов|сумма расходов|какой (?:получился |был )?расход)(?!\p{L})/u.test(text)&&
     !/(?:валов|возврат|списан|до вычета|(?<!\p{L})брутто|(?<!\p{L})все операции)/u.test(text))
   return {...intent,parameters:{...p,metric:'expenses'}};
  if(/(?:выведи|покажи) (?:именно )?(?:отдельные|исходные) операции,? из которых/u.test(text)&&
@@ -319,6 +333,7 @@ function readReturn(intent:Intent,state:State,question:string):Intent{
 }
 export function normalizeSourceIntent(intent:Intent,state:State,env:Environment):Intent{
  if(state.running||state.failure||!knownBinding(intent,state))return intent;
+ intent=groundLedgerIntent(intent,env);
  intent=readRequestedStructure(intent,state,env);
  intent=readReturn(intent,state,env.question);
  const comparison=currentComparisonFrame(intent,env.question,state);if(comparison!==intent)return comparison as Intent;

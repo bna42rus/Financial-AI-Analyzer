@@ -106,7 +106,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    if(((await savedContext())?.mac??null)!==expected.checkpointMac)fail('AI_STATE_CHANGED');
    const cycle=await analyzerCycle(db,userId);if(cycle?.anchorExact!==claim.row.anchorExact||cycle?.startExact!==claim.row.periodExact)fail('AI_QUOTA_PERIOD_CHANGED');
   };
-  const initial=await within(async()=>{await guard();return {checkpoint:await savedContext(),catalog:await yandexCatalog(db,userId),run:(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0]};});
+  const initial=await within(async()=>{await guard();return {checkpoint:await savedContext(),catalog:await yandexCatalog(db,userId,true),run:(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0]};});
   if(initial.run&&initial.run.workflow!==nextStoreVersion)fail('AI_CHAT_PROTOCOL_CHANGED');
   const receipt:RunReceipt=initial.run?checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:initial.run.receipt},fingerprint):{fingerprint,calls:[]};
   if(receipt.calls.length>2||receipt.calls.some((c,i)=>c.phase!==(i===0?'understand':'check_changes'))||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');

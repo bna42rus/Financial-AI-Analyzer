@@ -74,7 +74,7 @@ const period=(from:string,through:string,minor:string):Expected=>{
 };
 const expected:Record<string,Expected>={
  'A02-02':period('2026-11-23','2026-11-29','7700'),
- 'A02-03':period('2026-10-01','2026-10-31','17400'),
+ 'A02-03':{...period('2026-10-01','2026-10-31','17400'),'answer.query.metric':'expenses'},
  'A02-04':period('2026-08-01','2026-10-31','28000'),
  'A02-05':period('2026-08-28','2026-11-25','40400'),
  'A02-07':{...period('2025-11-01','2025-11-10','7600'),'answer.result.comparisonFilter.from':'2025-10-01',
@@ -158,7 +158,8 @@ const firstPartyExpected:Record<string,Expected>={
   'answer.query.filter.inclusion':'excluded','answer.query.filter.includeExcluded':true,
   'answer.analysis.notes.0':'В этой выборке показаны исключённые операции. Обычная сводка их не учитывает.'},
 };
-export const gapRecheckVersion=gapVersion+'/first-party-fix/1';
+export const gapRecheckVersion=gapVersion+'/grounded-ledger/1';
+export const ledgerProbeCases=new Set(['A01-10-alt','A02-07','A02-10','A03-07','A04-05','A04-07-alt','A04-09','A04-10']);
 const explanations=new Set(['A02-10','A03-08','A03-10']);
 const repairedCases=gapCases.filter(c=>c.batch<=2).map((c):GapCase=>{
  const status=explanations.has(c.id)?'explanation':'completed';

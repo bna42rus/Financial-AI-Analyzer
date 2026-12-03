@@ -7,7 +7,7 @@ import { resolveScope } from './context.ts';
 import type { Query, Relevance } from './registry.ts';
 
 export const yandexContractVersion = 'yandex-analyzer/2';
-export type Catalog = { accounts: { id: string; name: string }[]; categories: { id: string; name: string; parentId: string | null; role: string }[]; counterparties: { id: string; name: string }[] };
+export type Catalog = { accounts: { id: string; name: string; analyticsEnabled?: boolean }[]; categories: { id: string; name: string; parentId: string | null; role: string }[]; counterparties: { id: string; name: string }[] };
 export const catalogLimits = { accounts: 100, categories: 250, counterparties: 100 } as const;
 export type ModelPlan = { status: 'query' | 'clarification' | 'unsupported'; query: Query | null };
 const text = { type: 'string', maxLength: 160 };

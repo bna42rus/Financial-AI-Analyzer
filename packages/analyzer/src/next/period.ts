@@ -183,6 +183,16 @@ export function periodExpression(expression:string,question:string,date:string,p
  if(!question||question.length>2000||!expression||expression.length>2000)fail('TASK_PERIOD_UNSUPPORTED');
  let proposed:Period|null;
  try{proposed=canonical(expression.trim());}catch{fail('TASK_PERIOD_UNSUPPORTED');}
+ const halves=monthHalfPeriods(question);
+ if(halves){
+  if(proposed&&(same(proposed,halves.first)||same(proposed,halves.second)))return proposed;
+  const half=/^(?:за |в )?(перв\p{L}+|втор\p{L}+) половин\p{L}+ (\p{L}+) (\d{4})(?: года)?$/u.exec(foldSource(expression));
+  const month=half?resolveLexeme('calendar_month',half[2]!,false):null;
+  if(half&&month?.status==='known'){
+   const match=periodLiteral(month.canonical+' '+half[3],month.canonical+' '+half[3],date);
+   if(match.from===halves.first.from&&match.through===halves.second.through)return half[1]!.startsWith('перв')?halves.first:halves.second;
+  }
+ }
  if(!proposed){
   const quote=expression.replace(/[.?]$/u,'');
   const all=periodFacts(question,date,previous,reference);
@@ -204,8 +214,6 @@ export function periodExpression(expression:string,question:string,date:string,p
   if(facts.some(f=>!same(value,f.period)))fail('TASK_PERIOD_EVIDENCE_MISMATCH');
   return value;
  }
- const halves=monthHalfPeriods(question);
- if(halves&&(same(proposed,halves.first)||same(proposed,halves.second)))return proposed;
  const maximal=periodFacts(question,date,previous,reference);
  if(!maximal.length)fail('TASK_EVIDENCE_MISSING');
  if(maximal.some(p=>!same(p.period,maximal[0]!.period)))fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');

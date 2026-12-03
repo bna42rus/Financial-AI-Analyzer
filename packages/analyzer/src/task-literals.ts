@@ -29,7 +29,8 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
   if (s === 'сегодня') return { from: today, through: today };
   if (s === 'вчера') { const yesterday = plusDays(today, -1); return { from: yesterday, through: yesterday }; }
   const weekOffset = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7;
-  if (/^(?:(?:от|с) понедельника (?:этой|нынешней|текущей) недели (?:до|по) (?:ее )?воскресень[яе]|(?:вся|полная) (?:текущая|нынешняя|эта) (?:календарная )?неделя|(?:всю|полную) (?:текущую|нынешнюю|эту) (?:календарную )?неделю)(?:[,]? (?:включая воскресенье|воскресенье включительно|включительно))?$/u.test(s))
+  if (/^(?:(?:от|с) понедельника (?:этой|нынешней|текущей) недели (?:до|по) (?:ее )?воскресень[яе]|(?:вся|полная) (?:текущая|нынешняя|эта) (?:календарная )?неделя|(?:всю|полную) (?:текущую|нынешнюю|эту) (?:календарную )?неделю)(?:[,]? (?:включая воскресенье|воскресенье включительно|включительно))?$/u.test(s)||
+      /^(?:текущую|нынешнюю|эту) (?:календарную )?неделю[,]? (?:включая воскресенье|воскресенье включительно)$/u.test(s))
     return {from:plusDays(today,-weekOffset),through:plusDays(today,6-weekOffset)};
   const calendarMonths = /^(?:(?:последние|предыдущие) )?(один|два|две|три|четыре|пять|\d{1,3}) (?:закончившихся|прошедших|завершившихся|закрытых) календарных месяц(?:а|ев)$/u.exec(s);
   if (calendarMonths) {
@@ -40,12 +41,15 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
     start.setUTCMonth(start.getUTCMonth()-count);
     return {from:iso(start),through:plusDays(today.slice(0,7)+'-01',-1)};
   }
-  const slidingDays = /^(?:(?:последние|последних) (?:ровно )?|ровно )?(девяносто|тридцать|семь|\d{1,4}) (?:календарных )?(?:дней|дня|день)(?:[,]? (?:включая сегодня|включая сегодняшний день|с учетом сегодняшнего дня|вместе с сегодняшним днем|считая сегодня последним))?$/u.exec(s);
+  const slidingDays = /^(?:(?:последние|последних) (?:ровно )?|ровно )?(девяносто|тридцать|семь|\d{1,4}) (?:календарных )?(?:дней|дня|день)(?:[,]? (?:включая сегодня|включая сегодняшний день|с учетом сегодняшнего дня|вместе с сегодняшним днем|считая сегодня (последним|девяностым|тридцатым|седьмым|\d{1,4}(?:-м|-ым)?)))?$/u.exec(s);
   if (slidingDays) {
     // A bare duration does not say where to anchor the rolling window.
     if (!/^(?:последние|последних|ровно) /u.test(s) && !/(?:сегодня|сегодняшн)/u.test(s)) throw new TypeError('TASK_PERIOD_UNSUPPORTED');
     const count = ({девяносто:90,тридцать:30,семь:7} as Record<string,number>)[slidingDays[1]!] ?? Number(slidingDays[1]);
     if (count < 1 || count > 3660) throw new TypeError('TASK_PERIOD_UNSUPPORTED');
+    const ordinal = slidingDays[2];
+    if(ordinal&&ordinal!=='последним'&&count!==(({девяностым:90,тридцатым:30,седьмым:7} as Record<string,number>)[ordinal]??Number(ordinal.replace(/-\p{L}+$/u,''))))
+      throw new TypeError('TASK_PERIOD_DAY_LIST_CONFLICT');
     return {from:plusDays(today,1-count),through:today};
   }
   if (/^(?:этот|текущий) месяц$/u.test(s)) return { from: today.slice(0, 7) + '-01', through: today };
@@ -55,7 +59,7 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
     const offset = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7;
     return { from: plusDays(today, -offset - (isPast ? 7 : 0)), through: isPast ? plusDays(today, -offset - 1) : today };
   }
-  if (/^(?:(?:прошлый|предыдущий|прошедший|минувший) (?:календарный )?месяц|(?:календарный )?месяц (?:перед (?:нынешним|текущим)|до (?:нынешнего|текущего)))$/u.test(s)) {
+  if (/^(?:(?:прошлый|предыдущий|прошедший|минувший) (?:календарный )?месяц|(?:календарный )?месяц (?:перед (?:нынешним|текущим)|до (?:нынешнего|текущего)))(?:,? (?:строго )?от (?:его )?первого до (?:его )?последнего числа)?$/u.test(s)) {
     const d = new Date(today.slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1);
     return monthPeriod(d.getUTCFullYear(), d.getUTCMonth() + 1);
   }
@@ -77,7 +81,7 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
   const month = monthForms.findIndex(form => new RegExp(`^(?:${form})(?: (\\d{4})(?: года| г\\.?)?)?$`, 'u').test(s));
   if (month !== -1) { const explicitYear = /(\d{4})/u.exec(s); return monthPeriod(explicitYear ? Number(explicitYear[1]) : year, month + 1); }
   for (let index = 0; index < monthForms.length; index++) {
-    m = new RegExp(`^с (\\d{1,2}) по (\\d{1,2}) (${monthForms[index]}) (\\d{4})(?: года)?(?: включительно)?$`, 'u').exec(s);
+    m = new RegExp(`^(?:с )?(\\d{1,2}) по (\\d{1,2}) (${monthForms[index]}) (\\d{4})(?: года)?(?: включительно)?$`, 'u').exec(s);
     if (m) {
       const prefix = `${m[4]}-${String(index + 1).padStart(2, '0')}-`;
       return parseOperationsFilter({ from: prefix + m[1]!.padStart(2, '0'), through: prefix + m[2]!.padStart(2, '0') });

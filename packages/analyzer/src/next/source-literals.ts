@@ -53,8 +53,17 @@ export function sourceNameIndex(field:NameField,expression:string,question:strin
   return candidates[0]!;
  }
  const literal=name===value||name===unquote(value);
- if(literal&&!sourceOccurrences(expression,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
  const source=foldSource(question);
+ if(literal&&!sourceOccurrences(expression,question).length){
+  const selected=[...source.matchAll(/"([^"\n]{1,160})"|'([^'\n]{1,160})'/gu)].flatMap(match=>{
+   const label=match[1]??match[2]!;
+   if(!quotedInflections(name).includes(label))return [];
+   return folded.flatMap((other,i)=>other===label||quotedInflections(other).includes(label)?[i]:[]);
+  });
+  if(selected.some(index=>index!==candidates[0]))throw new TypeError('TASK_ENTITY_AMBIGUOUS');
+  if(selected.length)return candidates[0]!;
+  throw new TypeError('TASK_EVIDENCE_MISSING');
+ }
  const spans=folded.flatMap(n=>sourceOccurrences(n,question).filter(s=>{const before=source[s.start-1];return before!=='\"'&&before!=="'"||source[s.end]===before;}).map(s=>({...s,name:n})));
  const maximal=spans.filter(a=>!spans.some(b=>b.start<=a.start&&b.end>=a.end&&(b.start<a.start||b.end>a.end)));
  if(!maximal.some(s=>s.name===name&&(literal||!!role&&roleSource(field,role.prep,s.start,question))))throw new TypeError('TASK_EVIDENCE_MISSING');

@@ -115,4 +115,6 @@ test('calendar boundaries survive wording and partial quotes without accepting c
  assert.throws(()=>periodExpression('текущую календарную неделю','Траты за полную текущую календарную неделю или текущую календарную неделю до сегодня?',date),/TASK_PERIOD/);
  assert.throws(()=>periodExpression('2026-11-23/2026-11-29','За текущую неделю',date),/TASK_PERIOD_EVIDENCE_MISMATCH/);
  assert.throws(()=>periodExpression('90 календарных дней','Вклад длительностью 90 календарных дней',date),/TASK_PERIOD_UNSUPPORTED/);
+ assert.throws(()=>periodExpression('последние 30 дней','Последние 30 дней, считая сегодня седьмым',date),/TASK_(?:PERIOD|EVIDENCE)/);
+ assert.deepEqual(periodExpression('семь дней, считая сегодня седьмым','Траты за семь дней, считая сегодня седьмым',date),interval('2026-11-19','2026-11-25'));
 });
