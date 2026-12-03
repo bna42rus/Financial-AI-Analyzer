@@ -107,3 +107,12 @@ test('closed week and natural three-month periods use the shared calendar',()=>{
   ['за последние три полных месяца','2026-08-01','2026-10-31'],
  ] as const)assert.deepEqual(periodExpression(phrase,phrase,date),interval(from,through));
 });
+
+test('calendar boundaries survive wording and partial quotes without accepting conflicting or imagined dates',()=>{
+ assert.deepEqual(periodExpression('текущую календарную неделю','Посчитай траты за полную текущую календарную неделю, включая воскресенье.',date),interval('2026-11-23','2026-11-29'));
+ assert.deepEqual(periodExpression('месяц до нынешнего','Какой расход за месяц до нынешнего?',date),interval('2026-10-01','2026-10-31'));
+ assert.deepEqual(periodExpression('90 календарных дней вместе с сегодняшним днём','За 90 календарных дней вместе с сегодняшним днём',date),interval('2026-08-28','2026-11-25'));
+ assert.throws(()=>periodExpression('текущую календарную неделю','Траты за полную текущую календарную неделю или текущую календарную неделю до сегодня?',date),/TASK_PERIOD/);
+ assert.throws(()=>periodExpression('2026-11-23/2026-11-29','За текущую неделю',date),/TASK_PERIOD_EVIDENCE_MISMATCH/);
+ assert.throws(()=>periodExpression('90 календарных дней','Вклад длительностью 90 календарных дней',date),/TASK_PERIOD_UNSUPPORTED/);
+});

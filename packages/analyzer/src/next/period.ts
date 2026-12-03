@@ -190,7 +190,14 @@ export function periodExpression(expression:string,question:string,date:string,p
   if(/^\p{L}+ск(?:их|ие|им|ими)$/iu.test(quote)&&quoted.length===1)return quoted[0]!.period;
   const paired=pairedCalendarFacts(question).find(f=>foldSource(quote)===f.source);
   if(paired)return paired.period;
-  const value=literal(expression,date,previous,true,reference);
+  let value:Period;
+  try{value=literal(expression,date,previous,true,reference);}catch(error){
+   // The planner may quote the middle of a complete calendar expression.
+   // Restore its enclosing scope only when it is a single proven source span.
+   if(error instanceof TypeError&&error.message==='TASK_PERIOD_UNSUPPORTED'&&quoted.length===1&&sourceOccurrences(quote,question).length===1&&
+      /^\p{L}[\p{L}\p{N}\s-]+\s[\p{L}\p{N}]+$/u.test(quote))return quoted[0]!.period;
+   throw error;
+  }
   const facts=quoted.length?quoted:all;
   if(!quoted.length&&all.some(f=>!same(f.period,all[0]!.period)))fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
   if(!facts.length)fail('TASK_EVIDENCE_MISSING');

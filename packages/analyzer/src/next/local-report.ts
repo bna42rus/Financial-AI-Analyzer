@@ -4,7 +4,7 @@ import type {State,Environment,ReadTask} from './tasks.ts';
 import {analyzerLexicon,resolveLexeme} from './lexicon.ts';
 import {queryMetrics} from '../registry.ts';
 import {foldSource,sourceNameIndex} from './source-literals.ts';
-import {isExactPeriodLiteral,matchedMonthPeriods,periodExpression} from './period.ts';
+import {isExactPeriodLiteral,matchedMonthPeriods,periodExpression,periodFacts} from './period.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
 import {weekend,workweek} from './weekdays.ts';
 import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
@@ -32,6 +32,26 @@ function report(reads:ReadIntent[]):Extract<Intent,{action:'report'}>{
 }
 const baseRead=(metric:Parameters['metric'],conditions:Parameters['conditions']=[],options:Parameters['options']={},grouping:Parameters['grouping']='none')=>
  read({...empty,metric,conditions,options,grouping,comparison:'none'},newReport);
+
+/** Use one proven calendar span in either word order. Extra conditions must
+ * remain visible to the ordinary report grammar or to the model. */
+function localPeriodTotal(phrase:string,env:Environment):ReadIntent|null{
+ if(phrase.length>160||!/(?:сколько|итог|сумм)/u.test(phrase)||phrase.includes('"'))return null;
+ let dates:ReturnType<typeof periodFacts>;
+ try{dates=periodFacts(phrase,env.date);}catch{return null;}
+ const match=dates[0];
+ if(dates.length!==1||!match||!isExactPeriodLiteral(match.source,env.date))return null;
+ const {start,end,source}=match;
+ const before=phrase.slice(0,start);
+ const modifier=/(?:^|\s)(?:за|в)\s+$/u;
+ const period=source.replace(/^в /u,'');
+ if(!source.startsWith('за ')&&!/за\s+$/u.test(before)&&
+    Object.values(env.catalog).some(items=>items.some(item=>foldSource(item.name)===period)))return null;
+ const rest=(before.replace(modifier,' ')+' '+phrase.slice(end).replace(/^\s*[,;:]/u,'')).trim().replace(/\s+/gu,' ');
+ const amount=/^(?:(?:покажи|посчитай|подскажи) )?(?:сколько (?:я )?|(?:какой )?итог |сумм[ау] )(\p{L}+)$/u.exec(rest);
+ const metric=amount?resolveLexeme('metric',amount[1]!,false):null;
+ return metric?.status==='known'&&(metric.key==='expenses'||metric.key==='income')?baseRead(metric.key,[setPeriod(source)]):null;
+}
 
 function quotedRead(phrase:string,env:Environment){
  const exact=/^(?:одна цифра для сверки: )?сколько (?:я )?потратил[а]? только в категории ("[^"]{1,160}") (?:по операциям )?(?:на даты |за период |с )?(\d{4}-\d{2}-\d{2} (?:по|до) \d{4}-\d{2}-\d{2}(?: включительно)?)$/u.exec(phrase);
@@ -263,6 +283,10 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
   return s.startsWith('за ')||!Object.values(env.catalog).some(rows=>rows.some(item=>foldSource(item.name)===name));
  };
 
+ if(!state.active&&!state.pending&&!state.running&&!state.failure){
+  const total=localPeriodTotal(phrase,env);
+  if(total)return total;
+ }
  const request=/^(?:(?:покажи|посчитай|выведи|подбей) (?:мои |общие )?(расходы|траты|доходы)|(?:мои )?(расходы|траты|доходы)|сколько (?:я )?(потратил[а]?|заработал[а]?|получил[а]?)|как(?:ой|ие) (?:у меня |общий )?(доходы?))(?=$| )/u.exec(phrase);
  const named=explicitMetric(phrase);
  const grammar=[

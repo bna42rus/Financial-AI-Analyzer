@@ -3,7 +3,7 @@ import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import type {CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {understandingPrompt,understandingSchema} from '../../../packages/analyzer/src/next/understanding.ts';
-import {requestsMatchedMonths} from '../../../packages/analyzer/src/next/period.ts';
+import {periodFacts,requestsMatchedMonths} from '../../../packages/analyzer/src/next/period.ts';
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):CompletionInput{
@@ -128,7 +128,7 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):C
  else intents.push(independentReadReportSchema);
  const ledgerPrompt=previousFinal.prompt.replace('Сравнение месяцев: compare criterion=value; scenarios=[база, новый период].',
   'Сравнение двух периодов операций: read с comparison=custom.');
- return {...previousFinal,schema:nextSchema,prompt:ledgerPrompt+
+ const ledger={...previousFinal,schema:nextSchema,prompt:ledgerPrompt+
   '\nСравнение двух периодов — action=read, а не compare (compare только для сохранённых сценариев). '+
   'Передай точную цитату выбранного периода и границы базы. Для одинакового отрезка другого месяца используй уточнённый год и те же номера дней. Для первого/второго отрезка с указанной границей сервер сверяет обе даты. '+
   'Не задавай уточнение, если направление, показатель и период уже ясны из смысла. Оборот входящих и исходящих движений по абсолютной величине — turnover; неопределённые по финансовому смыслу части — unresolved. '+
@@ -137,4 +137,22 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):C
   'Запросы по одному известному магазину фильтруй по его подтверждённому каноническому названию (merchant/set с точным цитированным названием), не складывай приблизительно похожие названия. '+
   'Раздельные итоги по счетам/категориям и доля категории в общих расходах — report из read; числитель первым, общая база второй с теми же условиями, кроме отбора по категории. '+
   'Для дерева категорий используй explain/subject.kind=category_children. Для объяснения дат конкретной покупки — operation_dates с датой самой покупки и суммой. Для объяснения сохранённой категории списания — category_origin с получателем, категорией и периодом. Поля, заканчивающиеся на Quote, копируй дословно. Источники возьмёт сервер; причину не выдумывай.'};
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(ledger))return ledger;
+
+ const core=`CashNeuro. Ответ — один JSON по схеме: relevance и intent. У финансового intent ровно version, action, binding, parameters, presentation. Новая задача — new, прежняя выборка — continue/pin, обновлённые условия экрана — continue/merge_ui. Меняй только запрошенное. Unrelated или ambiguous — intent=null. Чужой аккаунт вне области доступа. Если часть смешанного запроса финансовая, сохрани её.
+Read — история своих операций. Для period, merchant, accounts, categories, counterparties и остальных условий копируй точную непрерывную цитату. Для суммы сохраняй знак сравнения, отрицание и единицу. Явный прошлый год сохраняется. Если в продолжении указан месяц без года, год берёт сервер из выбранного периода. Null оставляет прежнее значение. Для двух периодов — read/custom; в options.comparisonPeriod укажи обе границы базы. Для независимых выборок — report с отдельными read/new. Не создавай ID и не исполняй действия.
+Calculate — гипотетический расчёт. Передавай только явно заданные значения с буквальной цитатой. Деньги и ставки — десятичные строки, сроки и номера месяцев — целые числа. Ноль сохраняй, отсутствующее значение оставляй незаданным. Для loan без типа сервер рассчитает оба типа. У deposit исходная сумма — principalRubles, capitalization — boolean, пополнение в конце месяца. savings_goal находит взнос, goal_term — срок, savings_schedule — траекторию. При refinance сравниваются действующий и новый кредит с расходами на переход. Compare — только сохранённые scenarios из context, criterion и objective по запросу. Explain объясняет термин или прошлый результат. Налоги и страховки считай по заданным условиям, без придуманных норм.`;
+ // Keep the specialised capabilities from the active schema, but give basic
+ // read/calculation rules once. Legacy paid receipts keep their exact prompt.
+ const compactPrompt=core+previousFinal.prompt.slice(groupedCalculationPrompt.length);
+ let calendarEvidence:{source:string;from?:string;through?:string}[]=[];
+ if(/расход|доход|трат|потрат|списан|операци|покуп|перевод|контрагент/iu.test(input.question)){
+  try{
+   calendarEvidence=periodFacts(input.question,input.date).map(({source,period})=>({source,...period}));
+  }catch{/* Ambiguous calendar hints are left to ordinary understanding. */}
+ }
+ const instructions=ledger.prompt.slice(ledgerPrompt.length);
+ return {...ledger,prompt:compactPrompt+instructions+(calendarEvidence.length?
+  '\ncalendarEvidence — варианты периодов, которые сервер уже извлёк из дословных фрагментов question. Используй source для условия периода, а даты — для comparisonPeriod, если это база. Роль даты (покупка, проводка, сравнение) определяй по смыслу.':''),
+  input:calendarEvidence.length?{...input,calendarEvidence}:input};
 }

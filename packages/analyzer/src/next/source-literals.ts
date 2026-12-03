@@ -43,12 +43,13 @@ export function sourceNameIndex(field:NameField,expression:string,question:strin
  // A catalog name itself may begin with a role word. Keep that interpretation;
  // if decoding the wrapper points to another item, require clarification.
  const role=rolePhrase(field,value),forms=new Set([value,unquote(value),...(role?[role.name]:[])]);
- const quoted=unquote(value)!==value;
- const candidates=folded.flatMap((n,i)=>forms.has(n)||quoted&&quotedInflections(n).includes(unquote(value))?[i]:[]);
+ const label=unquote(value);
+ const isQuoted=unquote(value)!==value||sourceOccurrences('"'+label+'"',question).length>0||sourceOccurrences("'"+label+"'",question).length>0;
+ const candidates=folded.flatMap((n,i)=>forms.has(n)||isQuoted&&quotedInflections(n).includes(label)?[i]:[]);
  if(candidates.length!==1)throw new TypeError(candidates.length?'TASK_ENTITY_AMBIGUOUS':'TASK_ENTITY_MISSING');
  const name=folded[candidates[0]!]!;
- if(quoted&&name!==unquote(value)&&quotedInflections(name).includes(unquote(value))){
-  if(!sourceOccurrences(value,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
+ if(isQuoted&&name!==label&&quotedInflections(name).includes(label)){
+  if(!sourceOccurrences('"'+label+'"',question).length&&!sourceOccurrences("'"+label+"'",question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
   return candidates[0]!;
  }
  const literal=name===value||name===unquote(value);

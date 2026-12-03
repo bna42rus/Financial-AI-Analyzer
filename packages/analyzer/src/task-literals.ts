@@ -29,7 +29,7 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
   if (s === 'сегодня') return { from: today, through: today };
   if (s === 'вчера') { const yesterday = plusDays(today, -1); return { from: yesterday, through: yesterday }; }
   const weekOffset = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7;
-  if (/^(?:от понедельника (?:этой|нынешней|текущей) недели до (?:ее )?воскресенья|(?:вся|полная) (?:текущая|нынешняя|эта) календарная неделя|(?:всю|полную) (?:текущую|нынешнюю|эту) календарную неделю)$/u.test(s))
+  if (/^(?:(?:от|с) понедельника (?:этой|нынешней|текущей) недели (?:до|по) (?:ее )?воскресень[яе]|(?:вся|полная) (?:текущая|нынешняя|эта) (?:календарная )?неделя|(?:всю|полную) (?:текущую|нынешнюю|эту) (?:календарную )?неделю)(?:[,]? (?:включая воскресенье|воскресенье включительно|включительно))?$/u.test(s))
     return {from:plusDays(today,-weekOffset),through:plusDays(today,6-weekOffset)};
   const calendarMonths = /^(?:(?:последние|предыдущие) )?(один|два|две|три|четыре|пять|\d{1,3}) (?:закончившихся|прошедших|завершившихся|закрытых) календарных месяц(?:а|ев)$/u.exec(s);
   if (calendarMonths) {
@@ -40,8 +40,10 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
     start.setUTCMonth(start.getUTCMonth()-count);
     return {from:iso(start),through:plusDays(today.slice(0,7)+'-01',-1)};
   }
-  const slidingDays = /^(?:последние|последних|ровно) (девяносто|тридцать|семь|\d{1,4}) (?:календарных )?(?:дней|дня|день)$/u.exec(s);
+  const slidingDays = /^(?:(?:последние|последних) (?:ровно )?|ровно )?(девяносто|тридцать|семь|\d{1,4}) (?:календарных )?(?:дней|дня|день)(?:[,]? (?:включая сегодня|включая сегодняшний день|с учетом сегодняшнего дня|вместе с сегодняшним днем|считая сегодня последним))?$/u.exec(s);
   if (slidingDays) {
+    // A bare duration does not say where to anchor the rolling window.
+    if (!/^(?:последние|последних|ровно) /u.test(s) && !/(?:сегодня|сегодняшн)/u.test(s)) throw new TypeError('TASK_PERIOD_UNSUPPORTED');
     const count = ({девяносто:90,тридцать:30,семь:7} as Record<string,number>)[slidingDays[1]!] ?? Number(slidingDays[1]);
     if (count < 1 || count > 3660) throw new TypeError('TASK_PERIOD_UNSUPPORTED');
     return {from:plusDays(today,1-count),through:today};
@@ -53,7 +55,7 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
     const offset = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7;
     return { from: plusDays(today, -offset - (isPast ? 7 : 0)), through: isPast ? plusDays(today, -offset - 1) : today };
   }
-  if (/^(?:(?:прошлый|предыдущий|прошедший) (?:календарный )?месяц|месяц перед (?:нынешним|текущим))$/u.test(s)) {
+  if (/^(?:(?:прошлый|предыдущий|прошедший|минувший) (?:календарный )?месяц|(?:календарный )?месяц (?:перед (?:нынешним|текущим)|до (?:нынешнего|текущего)))$/u.test(s)) {
     const d = new Date(today.slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1);
     return monthPeriod(d.getUTCFullYear(), d.getUTCMonth() + 1);
   }

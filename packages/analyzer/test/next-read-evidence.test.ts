@@ -4,6 +4,7 @@ import {prepareTask,emptyState} from '../src/next/tasks.ts';
 import {intentVersion} from '../src/next/intent.ts';
 import {scope,catalog,id,account} from './fixtures/next-finances.ts';
 import {sourceNameIndex} from '../src/next/source-literals.ts';
+import {localReportIntent} from '../src/next/local-report.ts';
 import {periodExpression} from '../src/next/period.ts';
 // Parameter fields transcribed from the operator's diagnostic screenshot.
 // Presentation was not printed there; both supported forms are tested.
@@ -53,4 +54,32 @@ test('all named fields accept only source-backed whole names, quotes and their o
 test('natural period spelling ignores case and spaces but never drops an explicit year or narrows a larger range',()=>{
  for(const [expression,question] of [['за октябрь 2025','За октябрь 2025 выведи расходы'],['ЗА ОКТЯБРЬ 2025','за октябрь 2025 расходы'],['за  октябрь\u00a02025','За октябрь 2025 расходы']] as const)assert.deepEqual(periodExpression(expression,question,'2026-11-25'),{from:'2025-10-01',through:'2025-10-31'});
  for(const [expression,question] of [['октябрь','За октябрь 2025'],['октябрь 2024','За октябрь 2025'],['с 1 по 3 октября 2025','С 1 по 17 октября 2025'],['октябрь','Расходы в Супероктябрьмагазине']] as const)assert.throws(()=>periodExpression(expression,question,'2026-11-25'),/TASK_(?:EVIDENCE|PERIOD)/);
+});
+
+test('a provider may omit quotation marks around an inflected catalog label, but the original quotation is still required',()=>{
+ const field='counterparties',label='Поставщику';
+ assert.equal(sourceNameIndex(field,label,'Сколько перевёл «Поставщику»?', ['Поставщик']),0);
+ assert.throws(()=>sourceNameIndex(field,label,'Сколько перевёл Поставщику?', ['Поставщик']),/TASK_ENTITY_MISSING/);
+ assert.throws(()=>sourceNameIndex(field,label,'Сколько перевёл «Поставщику»?', ['Поставщик','Поставщику']),/TASK_ENTITY_AMBIGUOUS/);
+});
+
+test('single period totals compile without a model only when every word belongs to the request',()=>{
+ const state=emptyState(scope);
+ for(const [question,metric,from,through] of [
+  ['Сколько я потратила за ноябрь 2024?', 'expenses','2024-11-01','2024-11-30'],
+  ['За месяц до текущего посчитай сумму доходов', 'income','2026-10-01','2026-10-31'],
+  ['Сколько расходов за полную текущую неделю, включая воскресенье?', 'expenses','2026-11-23','2026-11-29'],
+ ] as const){
+  const e=env(question),intent=localReportIntent(e,state);
+  assert.equal(intent?.action,'read',question);
+  const p=prepareTask(state,e,intent);
+  if(p.status!=='ready'||p.task.kind!=='read')assert.fail('Expected a read for '+question);
+  assert.equal(p.task.node.query.metric,metric);
+  assert.deepEqual(p.task.node.query.filter,{accountIds:[account],from,through});
+ }
+ for(const question of [
+  'Сколько я потратил за ноябрь 2024 без такси?', 'За ноябрь 2024 сколько я потратил по категориям?',
+  'Сколько я потратил за октябрь и ноябрь 2024?', 'Сколько я потратил за ноябрь? И покажи график.',
+  'Сколько я не потратил за ноябрь?', 'За неделю сколько расходов относительно прошлого месяца?',
+ ])assert.equal(localReportIntent(env(question),state),null,question);
 });

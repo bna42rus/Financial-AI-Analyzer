@@ -93,22 +93,25 @@ part_complete() {
 }
 
 show_report() {
-  local log block files=()
+  local view=${1:-full} log block files=()
   for block in "${blocks[@]}"; do
     log=$(block_log "$block")
     if [[ -f "$log" ]]; then files+=("$log"); fi
   done
-  /usr/bin/python3 - "${files[@]}" <<'REPORT_PY'
+  /usr/bin/python3 - "$view" "${files[@]}" <<'REPORT_PY'
 import json
 import sys
 from decimal import Decimal
+from math import ceil
 from pathlib import Path
 
 totals = dict.fromkeys(("passed", "review", "failed", "blocked", "notRun"), 0)
 amount = Decimal(0)
 calls = input_tokens = output_tokens = 0
 monthly = None
-for filename in sys.argv[1:]:
+view, *filenames = sys.argv[1:]
+duration = {name: [] for name in ("endToEnd", "understandMs", "reviewMs")}
+for filename in filenames:
     results, reviews = {}, {}
     summary, metrics, stop = None, [], None
     with Path(filename).open() as journal:
@@ -131,6 +134,13 @@ for filename in sys.argv[1:]:
             elif tag == "GAP_SUMMARY":
                 summary = record
     for result in results.values():
+        if result.get("route") == "model" and isinstance(result.get("ms"), int):
+            duration["endToEnd"].append(result["ms"])
+        for phase in ("understandMs", "reviewMs"):
+            if isinstance(result.get(phase), int):
+                duration[phase].append(result[phase])
+        if view == "summary":
+            continue
         status, key = result["status"], result["id"]
         reason = result.get("code") or result.get("reason") or ""
         print(f'{status} {key} {reason} {result.get("ms", "—")} мс'.strip())
@@ -141,9 +151,6 @@ for filename in sys.argv[1:]:
     calls += sum(item.get("newCalls", 0) for item in metrics)
     input_tokens += sum(item.get("newInputTokens", 0) for item in metrics)
     output_tokens += sum(item.get("newOutputTokens", 0) for item in metrics)
-    last_live = next((item["model"] for item in reversed(metrics) if item.get("model", {}).get("n")), None)
-    if last_live:
-        print(f'Модель p50 {last_live["p50Ms"]} мс, p95 {last_live["p95Ms"]} мс')
     if summary:
         for key in totals:
             totals[key] += summary[key]
@@ -151,9 +158,13 @@ for filename in sys.argv[1:]:
         monthly = summary["monthlyAvailableRub"]
     if stop and (not summary or summary["notRun"]):
         print(stop)
-if sys.argv[1:]:
+if filenames:
     print(f'Итог по готовым журналам. PASS {totals["passed"]}, REVIEW {totals["review"]}, '
           f'FAIL {totals["failed"]}, BLOCKED {totals["blocked"]}, не запущено {totals["notRun"]}.')
+    for label, phase in (("Запросы с ИИ целиком", "endToEnd"), ("Разбор модели", "understandMs"), ("Проверка модели", "reviewMs")):
+        values = sorted(duration[phase])
+        if values:
+            print(f'{label} ({len(values)}) p50 {values[ceil(len(values)*.5)-1]} мс, p95 {values[ceil(len(values)*.95)-1]} мс')
     print(f'Новых вызовов {calls}, токены {input_tokens:,}/{output_tokens:,}, расход с резервом {amount:.2f} ₽')
     if monthly is not None:
         print(f'Доступно по месячному лимиту {Decimal(monthly):.2f} ₽')
@@ -163,7 +174,7 @@ REPORT_PY
 
 finish() {
   local status=0
-  show_report || status=$?
+  show_report summary || status=$?
   if ! part_complete; then
     if [[ -f "$part_log" ]]; then tail -n 25 -- "$part_log"; fi
     return 1
@@ -214,6 +225,8 @@ while True:
                 seen.add(key)
                 reason = record.get("code") or record.get("reason") or ""
                 print(f'{len(seen)}. {record["status"]} {key} {record.get("ms", "—")} мс {reason}'.rstrip())
+                for item in record.get("mismatches", [])[:2]:
+                    print(f'  {item["path"]} ожидалось {item["expected"]}, получено {item["actual"]}')
                 last_update = time.monotonic()
     if not running:
         break

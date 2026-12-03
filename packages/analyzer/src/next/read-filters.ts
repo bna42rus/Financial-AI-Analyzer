@@ -17,13 +17,13 @@ export function literalReadFilter(field:Condition,expression:string):OperationsF
  }
  if(field==='categories'&&/^(?:без подкатегории|есть категория, но нет подкатегории)$/u.test(text))
   return {noSubcategory:true,...(text.startsWith('есть')?{uncategorized:false}:{})};
- if(field==='counterparties'&&/^(?:без (?:(?:привязанного|выбранного|указанного|назначенного) )?контрагента|контрагент не (?:указан|привязан|назначен))$/u.test(text))return {noCounterparty:true};
+ if(field==='counterparties'&&/^(?:без (?:(?:привязанного|выбранного|указанного|назначенного) )?контрагента|нет контрагента|без привязки к контрагенту|контрагент (?:еще )?не (?:указан|привязан|назначен)|без карточки контрагента)$/u.test(text))return {noCounterparty:true};
  if(field==='refund'&&/^(?:возврат|возвраты|возвраты покупок)$/u.test(text))return {refund:true};
  if(field==='transfer'&&/^(?:перевод|переводы)$/u.test(text))return {transfer:true};
  if(field==='linked'&&/^(?:без связи|еще не связаны с покупками|не привязанные к покупкам)$/u.test(text))return {linked:false};
  if(field==='possibleDuplicate'&&/^(?:возможные дубли|подозрительные дубли|возможные дубликаты)$/u.test(text))return {possibleDuplicate:true};
- if(field==='role'&&/^(?:не определен[аыо]? как доход или расход|с неопределенным финансовым смыслом)$/u.test(text))return {role:'unresolved'};
- if(field==='inclusion'&&/^(?:исключено из аналитики|исключенные из аналитики|по отключенному)$/u.test(text))return {inclusion:'excluded',includeExcluded:true};
+ if(field==='role'&&/^(?:не определен[аыо]? как доход или расход|с неопределенным финансовым смыслом|финансовый смысл которых (?:мы )?(?:еще )?не определили|неразобранные (?:операции|движения))$/u.test(text))return {role:'unresolved'};
+ if(field==='inclusion'&&/^(?:исключен(?:о|ные|ных) из аналитики|по отключенному(?: от аналитики)?(?: счету)?|отключенный от аналитики счет)$/u.test(text))return {inclusion:'excluded',includeExcluded:true};
  if(field==='kind'&&/^покуп(?:ка|ки|ок)$/u.test(text))return {kind:'purchase'};
  if(field==='amount'&&/^(?:платежи|списания)$/u.test(text))return {amountThrough:'-1',amountBasis:'signed_operation'};
  return null;
