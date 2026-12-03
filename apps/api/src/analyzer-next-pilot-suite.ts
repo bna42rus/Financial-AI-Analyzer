@@ -39,6 +39,7 @@ export type PairedScreenCase=AdditionalCase&{screenRole:'baseline'|'strong';scre
 const screenFollowups=[['months-start','months-short'],['filters-start','filters-month']] as const;
 const baselineChallenges=['months-growth','months-explicit-base','filters-clear-money',
  'loan-tied-comparison','mixed-back-to-read','mixed-back-to-loan'] as const;
+const failedBaselineChallenges=['months-growth','mixed-back-to-read'] as const satisfies readonly (typeof baselineChallenges[number])[];
 function screenScenario(id:string){
  const scenario=additionalCases.find(entry=>entry.id===id);
  if(!scenario)throw Error('STRONG_SCREEN_FIXTURE_MISSING');
@@ -47,11 +48,11 @@ function screenScenario(id:string){
 
 export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown,gapRecheck=false,screenBatch?:unknown){
  if(name==='strong-screen'){
-  if(screenBatch!==1&&screenBatch!==2&&screenBatch!==3&&screenBatch!==4)throw Error('STRONG_SCREEN_BATCH_INVALID');
-  const cases:PairedScreenCase[]=screenBatch===4?baselineChallenges.map(caseId=>{
-   const scenario=screenScenario(caseId),chain='baseline:'+caseId;
+  if(screenBatch!==1&&screenBatch!==2&&screenBatch!==3&&screenBatch!==4&&screenBatch!==5)throw Error('STRONG_SCREEN_BATCH_INVALID');
+  const cases:PairedScreenCase[]=screenBatch===4||screenBatch===5?(screenBatch===4?baselineChallenges:failedBaselineChallenges).map(caseId=>{
+   const scenario=screenScenario(caseId),screenRole=screenBatch===4?'baseline':'strong',chain=screenRole+':'+caseId;
    const prerequisites=additionalCases.slice(0,additionalCases.indexOf(scenario)).filter(entry=>entry.chain===scenario.chain);
-   return {...scenario,screenRole:'baseline',screenChain:chain,chain,prerequisites};
+   return {...scenario,screenRole,screenChain:chain,chain,prerequisites};
   }):screenBatch===3?screenFollowups.map(([setupId,caseId])=>{
    const scenario=screenScenario(caseId);
    return {...scenario,screenRole:'strong',screenChain:scenario.chain,chain:'strong:'+scenario.chain,setup:screenScenario(setupId)};
@@ -61,7 +62,7 @@ export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown,
     chain:screenRole+':'+scenario.chain}));
   });
   const version='cashneuro-strong-screen/1:'+screenBatch;
-  return {name,version,cases,limitRub:screenBatch===4?'6':screenBatch===3?'34':'100',
+  return {name,version,cases,limitRub:screenBatch===4?'6':screenBatch===3||screenBatch===5?'34':'100',
    caseSignature:createHash('sha256').update(JSON.stringify({version,cases,profile:deepSeekStrongPilotProfile})).digest('hex'),
    global(c:SuiteCase):GlobalSnapshot{
     return {revision:c.ui?.revision??0,filter:additionalFilter(c.ui?.filter??{},catalog),

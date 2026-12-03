@@ -204,7 +204,7 @@ test('screening pairs the same eight cases into two batches and isolates the mod
     }
   }
   assert.equal(questions.size,8);
-  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,5),/STRONG_SCREEN_BATCH_INVALID/);
+  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,6),/STRONG_SCREEN_BATCH_INVALID/);
 });
 
 test('baseline challenge reconstructs each prerequisite and checks six independent GPT-OSS turns',async()=>{
@@ -246,4 +246,21 @@ test('follow-up screen sends only two strong turns with separate synthetic setup
     ['months-short','strong','months-start','strong:months'],
     ['filters-month','strong','filters-start','strong:filters'],
   ]);
+});
+
+test('strong challenge repeats only the two observed baseline failures with the same setup and oracle',()=>{
+  const baseline=createPilotSuite('strong-screen',catalog,undefined,false,4);
+  const strong=createPilotSuite('strong-screen',catalog,undefined,false,5);
+  assert.equal(strong.limitRub,'34');
+  assert.notEqual(strong.version,baseline.version);
+  const cases=strong.cases as PairedScreenCase[];
+  assert.deepEqual(cases.map(item=>item.id),['months-growth','mixed-back-to-read']);
+  for(const item of cases){
+    const original=(baseline.cases as PairedScreenCase[]).find(entry=>entry.id===item.id)!;
+    assert.equal(item.screenRole,'strong');
+    assert.notEqual(item.chain,original.chain);
+    assert.equal(item.question,original.question);
+    assert.deepEqual(item.prerequisites,original.prerequisites);
+    assert.deepEqual(item.expected,original.expected);
+  }
 });
