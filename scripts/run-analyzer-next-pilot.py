@@ -39,7 +39,7 @@ def main():
     parser.add_argument('--source', required=True)
     parser.add_argument('--sha', required=True)
     parser.add_argument('--resume', help='Reuse an existing private run and its receipts by source SHA')
-    parser.add_argument('--suite', choices=['basic', 'additional', 'review', 'acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue', 'stress', 'gaps'], default='basic')
+    parser.add_argument('--suite', choices=['basic', 'additional', 'review', 'acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue', 'stress', 'gaps', 'strong-connect'], default='basic')
     parser.add_argument('--retry-first-rejected', action='store_true', help='One explicit review retry; preserve prior receipt and cumulative cost')
     parser.add_argument('--refresh-changed-review', '--refresh-rejected-review', dest='refresh_rejected_review', action='store_true', help='Re-review changed server interpretation once, retaining the original verdict, received understanding and cumulative budget')
     parser.add_argument('--stress-repair', action='store_true', help='Reuse the original stress journal and refresh the known V2 review failures once')
@@ -77,8 +77,12 @@ def main():
             parser.error(f'{flag} requires --suite connected and the original --resume SHA (with --live for retest or completion)')
     if args.suite in ('catalogue', 'stress') and args.resume:
         parser.error('this suite resumes its own fixed manifest automatically')
-    if args.replay_only and not args.resume and args.suite not in ('delivery', 'catalogue', 'stress', 'gaps'):
+    if args.replay_only and not args.resume and args.suite not in ('delivery', 'catalogue', 'stress', 'gaps', 'strong-connect'):
         parser.error('--replay-only requires --resume')
+    if args.suite == 'strong-connect' and (args.resume or args.retry_first_rejected or args.refresh_rejected_review
+            or args.stress_repair or args.stress_wave or args.attest_unbilled_bank_review
+            or args.retest_connected or args.complete_connected or args.repair_connected):
+        parser.error('strong-connect uses its own one-request journal')
     if os.geteuid() != 0 or not re.fullmatch('[a-f0-9]{40}', args.sha):
         raise RuntimeError('PILOT_ROOT_SHA_REQUIRED')
     if args.resume is not None and not re.fullmatch('[a-f0-9]{40}', args.resume):
@@ -90,6 +94,12 @@ def main():
     api = active.get('WorkingDirectory', '')
     if active.get('ActiveState') != 'active' or active.get('SubState') != 'running' or not re.fullmatch('/srv/cashneuro/staging/backend-releases/[a-f0-9]{40}/apps/api', api):
         raise RuntimeError('PILOT_ACTIVE_RELEASE_REQUIRED')
+    if args.suite == 'strong-connect':
+        # Isolated fixture runner, allowed from a descendant of the running
+        # release with the identical dependency lock checked below.
+        installed_sha = Path(api).parents[1].name
+        run(['git', '-c', 'safe.directory='+str(repo), '-C', str(repo),
+             'merge-base', '--is-ancestor', installed_sha, args.sha])
     if args.suite in ('acceptance', 'connected', 'savings', 'loans', 'delivery', 'catalogue', 'stress', 'gaps'):
         installed_sha = Path(api).parents[1].name
         if installed_sha != args.sha:
@@ -183,6 +193,11 @@ def main():
             checked = subprocess.run(['/usr/bin/node', '--import', 'tsx', '--test', 'test/analyzer-next-gap-pilot.test.ts'], cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
             if checked.returncode:
                 raise RuntimeError('PILOT_GAP_PRECHECK_FAILED')
+        if args.suite == 'strong-connect':
+            checked = subprocess.run(['/usr/bin/node', '--import', 'tsx', '--test', 'test/analyzer-next-strong-pilot.test.ts'],
+                                     cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
+            if checked.returncode:
+                raise RuntimeError('STRONG_CONNECT_PRECHECK_FAILED')
         if args.suite == 'stress':
             checked = subprocess.run(['/usr/bin/node', '--import', 'tsx', '--test', 'test/analyzer-next-stress.test.ts'], cwd=source / 'apps/api', env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'test'})
             if checked.returncode:
@@ -199,6 +214,12 @@ def main():
         if len(owner) != 1 or not re.fullmatch('[A-Za-z0-9_-]{1,256}', owner[0]):
             raise RuntimeError('PILOT_ACCOUNT_NOT_UNIQUE')
         journal_target = target
+        if args.suite == 'strong-connect':
+            from hashlib import sha256
+            journal_target = BASE / sha256(b'cashneuro-strong-connect/1:deepseek-v4-pro').hexdigest()[:40]
+            directory(journal_target)
+            if args.replay_only:
+                private(journal_target / 'run.json')
         if args.suite == 'gaps':
             from hashlib import sha256
             revision = '/grounded-ledger/1' if args.gap_recheck else ''

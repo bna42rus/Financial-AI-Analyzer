@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {admitStrongPilot,strongPilotUnderstanding} from '../src/analyzer-next-strong-pilot.ts';
+import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
+import {deepSeekStrongPilotProfile as profile} from '../src/benchmark-transport.ts';
+import {nextModelCall} from '../src/analyzer-next-model-call.ts';
+import type {AssistantJournal} from '../src/assistant-workflow.ts';
+import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
+import {taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import {catalog,id,rows,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
+import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
+import {tokenCost} from '../../../packages/analyzer/src/cost.ts';
+
+const credentials={apiKey:'synthetic-strong-testing-key'};
+const contextLength={context_length:profile.contextTokens,max_model_len:profile.contextTokens};
+const date='2026-11-25';
+const suite=createPilotSuite('strong-connect',catalog);
+const scenario=suite.cases[0]!;
+const metadata=()=>Response.json({data:[{id:profile.model,...contextLength}]});
+
+test('strong synthetic probe reserves its own tariff, sends original context and replays without another POST',async()=>{
+  const fakeIntent={relevance:'financial',intent:{
+    version:'cashneuro-intent-prototype/1',action:'read',binding:{mode:'new'},
+    parameters:{metric:'expenses',grouping:'category',comparison:'none',
+      conditions:[{field:'period',op:'set',expression:'за октябрь 2025'}],options:{}},
+    presentation:{format:'auto',detail:'normal'},
+  }};
+  let gets=0,posts=0,reservations=0,settlements=0,recorded=0;
+  const {model}=await admitStrongPilot(credentials,async (url,init)=>{
+    if(String(url).endsWith('/v1/models')){
+      gets++;
+      assert.equal(init?.method,'GET');
+      return metadata();
+    }
+    posts++;
+    assert.equal(String(url),'https://foundation-models.api.cloud.ru/v1/chat/completions');
+    assert.equal(reservations,1);
+    assert.equal(recorded,1);
+    const wire=JSON.parse(String(init?.body));
+    assert.equal(wire.model,profile.model);
+    assert.equal(wire.max_completion_tokens,profile.outputTokens);
+    assert.deepEqual(wire.response_format,{type:'json_object'});
+    const input=JSON.parse(wire.messages[1].content);
+    assert.equal(input.question,scenario.question);
+    assert.ok(input.context);
+    assert.ok(!('candidate' in input)&&!('expected' in input)&&!('effect' in input));
+    return Response.json({model:profile.model,usage:{prompt_tokens:120,completion_tokens:80,total_tokens:200,
+      completion_tokens_details:{reasoning_tokens:20}},choices:[
+        {finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(fakeIntent)}},
+      ]});
+  });
+  const session=new PrototypeSession(scope);
+  const input={version:workflowPrototypeVersion,question:scenario.question,date,context:taskProjection(session.snapshot()),
+    candidate:'previous answer',expected:'oracle',effect:'private compiled effect'} as const;
+  const call=strongPilotUnderstanding(input);
+  const journal:AssistantJournal={receipt:{fingerprint:'0'.repeat(64),calls:[]},
+    async persist(){recorded++;},
+    async reserve(index,bound){
+      reservations++;
+      assert.equal(index,0);
+      assert.equal(tokenCost(profile.price,bound.inputTokens,bound.outputTokens),16490496000n);
+    },
+    async settle(index,usage){
+      settlements++;
+      assert.equal(index,0);
+      assert.deepEqual(usage,{modelVersion:profile.model,inputTokens:120,outputTokens:80});
+      assert.equal(tokenCost(profile.price,120,80),80520000n);
+    },
+  };
+  const env={scope,requestId:id(10045),question:scenario.question,date,global:suite.global(scenario),
+    dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
+  const result=await session.run(env,{async understand(){return (await nextModelCall(model,journal,call)).value;}},{
+    current:()=>env,async authorize(){},
+    async review(_input,reply,compiled){return !!reply.intent&&suite.preparationMatches(scenario,compiled?.preparation??null,reply);},
+    tools:{async guard(){},async read(query){
+      return calculateWidget(parseWidget({id:scope.chatId,name:'Синтетическая выборка',
+        metrics:[query.metric],grouping:query.grouping,filter:query.filter,chart:'table'}),rows,catalog,{},new Date(date+'T12:00:00Z'),'Europe/Moscow',true);
+    }},
+  });
+  assert.equal(suite.outcomeMatches(scenario,result),true);
+  assert.equal((await nextModelCall(model,journal,call,0,'replay_only')).replayed,true);
+  assert.deepEqual([gets,posts,reservations,settlements],[1,1,1,1]);
+});
+
+test('strong admission fails closed on a different catalog model or incompatible limits',async()=>{
+  for(const entry of [{id:'deepseek-ai/DeepSeek-V4.1-Flash-1017',...contextLength},
+    {id:profile.model,...contextLength,max_output_tokens:2048}]){
+    let calls=0;
+    await assert.rejects(admitStrongPilot(credentials,async (url,init)=>{
+      calls++;
+      assert.match(String(url),/\/v1\/models$/);
+      assert.equal(init?.method,'GET');
+      return Response.json({data:[entry]});
+    }),/TASK_TRIAL_CATALOG_INVALID|STRONG_CATALOG_LIMITS_CHANGED/);
+    assert.equal(calls,1);
+  }
+});

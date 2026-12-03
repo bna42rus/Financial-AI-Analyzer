@@ -98,9 +98,40 @@ export function replayOnlyBenchmarkTransport(candidate: Candidate, contract: Res
 
 export function createBenchmarkTransport(candidate: Candidate, credentials: unknown, fetcher: typeof fetch = fetch, contract: ResponseContract = 'legacy', bodyBuilder: typeof benchmarkRequestBody = benchmarkRequestBody, timeoutMs = 30000, maximumRequestBytes = 65536): BenchmarkTransport {
   if (!Object.hasOwn(candidates, candidate)) throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
+  return {candidate,...createCompletionTransport(candidates[candidate],credentials,fetcher,contract,
+    (bound,prompt,input,schema)=>bodyBuilder(candidate,bound,prompt,input,schema),timeoutMs,maximumRequestBytes)};
+}
+
+export const deepSeekStrongPilotProfile=Object.freeze({
+  version:'cashneuro-deepseek-v4-pro-synthetic/1',
+  provider:'cloud',
+  model:'deepseek-ai/DeepSeek-V4-Pro',
+  hosting:'cloud_ru_internal',
+  dataClass:'synthetic_only',
+  contextTokens:1048576,
+  maxRequestBytes:65536,
+  inputTokens:73728,
+  outputTokens:4096,
+  timeoutMs:90000,
+  price:Object.freeze({version:'cloud-internal-261203-deepseek-v4-pro',currency:'RUB',inputRubPerMillion:'183',outputRubPerMillion:'732'}),
+} as const);
+
+type CompletionBody=(bound:DispatchBound,prompt:string,input:unknown,schema:unknown)=>string;
+type ModelSpec={provider:'cloud'|'yandex';model:string;contextTokens:number;price:TokenPrice};
+
+export function createDeepSeekStrongPilotTransport(credentials:unknown,fetcher:typeof fetch,bodyBuilder:CompletionBody){
+  const profile=deepSeekStrongPilotProfile;
+  // Reserve one token per transmitted byte plus 8192 for the provider's chat
+  // framing. The server verifies reported usage against both reservations.
+  return createCompletionTransport(profile,credentials,fetcher,'empty-tools',bodyBuilder,profile.timeoutMs,
+    profile.maxRequestBytes,{inputTokens:profile.inputTokens,outputTokens:profile.outputTokens});
+}
+
+function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:typeof fetch,contract:ResponseContract,
+  bodyBuilder:CompletionBody,timeoutMs:number,maximumRequestBytes:number,
+  limits={inputTokens:spec.contextTokens,outputTokens:1200}):Omit<BenchmarkTransport,'candidate'>{
   if (!Number.isInteger(maximumRequestBytes) || maximumRequestBytes < 65536 || maximumRequestBytes > 98304) throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
   if (!Number.isInteger(timeoutMs) || timeoutMs < 30000 || timeoutMs > 120000) throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
-  const spec = candidates[candidate];
   const r = object(credentials, ['apiKey', 'folderId']);
   if (typeof r.apiKey !== 'string' || !/^[\x21-\x7e]{20,512}$/.test(r.apiKey) ||
       (spec.provider === 'yandex' ? typeof r.folderId !== 'string' || !/^[a-z0-9]{20}$/.test(r.folderId) : r.folderId !== undefined)) throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
@@ -108,11 +139,10 @@ export function createBenchmarkTransport(candidate: Candidate, credentials: unkn
   const endpoint = spec.provider === 'cloud' ? 'https://foundation-models.api.cloud.ru/v1/chat/completions' : 'https://ai.api.cloud.yandex.net/v1/chat/completions';
   const headers: Record<string, string> = spec.provider === 'cloud' ? { authorization: 'Bearer ' + r.apiKey } : {
     authorization: 'Api-Key ' + r.apiKey, 'OpenAI-Project': String(r.folderId), 'x-data-logging-enabled': 'false' };
-  // No unverified bytes/4 estimate: reserve the complete documented context
-  // window. In particular Qwen cannot fit the 45 RUB smoke-phase reservation.
-  const bound = { inputTokens: spec.contextTokens, outputTokens: 1200, modelVersion: model };
-  const requestBody = (prompt: string, input: unknown, schema: unknown) => bodyBuilder(candidate, bound, prompt, input, schema);
-  return { candidate, price: spec.price, bound, ...contractFields(contract), requestBody,
+  // Legacy candidates still reserve their full context, as in their receipts.
+  const bound = {...limits,modelVersion:model};
+  const requestBody = (prompt: string, input: unknown, schema: unknown) => bodyBuilder(bound,prompt,input,schema);
+  return {price: spec.price, bound, ...contractFields(contract), requestBody,
     async complete(prompt, input, schema, reserve) {
       const body = requestBody(prompt, input, schema);
       if (Buffer.byteLength(body) > maximumRequestBytes) throw new BenchmarkFailure('BENCH_CONTEXT_LIMIT');

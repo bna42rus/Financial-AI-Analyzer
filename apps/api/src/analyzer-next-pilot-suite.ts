@@ -22,6 +22,7 @@ import {deliveryCases,deliveryVersion,deliverySignature} from './analyzer-next-d
 import {catalogueCases,catalogueVersion,catalogueSignature} from './analyzer-next-catalogue-pilot.ts';
 import {stressPaidCases,stressSignature,stressVersion} from './analyzer-next-stress-cases.ts';
 import {gapCases,gapSignature,gapVersion,gapRecheckCases,gapRecheckSignature,gapRecheckVersion} from './analyzer-next-gap-pilot.ts';
+import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 export type SuiteCase={id:string;chain:string;question:string;ui?:AdditionalCase['ui']};
 const ordinarySuites={
  connected:{version:connectedVersion,cases:connectedCases,caseSignature:connectedSignature},
@@ -42,6 +43,15 @@ export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown,
   preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:()=>true};
  if(name==='delivery'||name==='catalogue')return {name,...ordinarySuites[name],limitRub:'5',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:()=>true};
  if(name==='connected'||name==='savings'||name==='loans')return {name,...ordinarySuites[name],limitRub:'5',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:(_c:SuiteCase,r:TurnResult)=>['completed','waiting','explanation'].includes(r.status)};
+ if(name==='strong-connect'){
+  const scenario=pilotCases.find(c=>c.id==='read-new')!;
+  return {name,version:'cashneuro-strong-connect/1',cases:[scenario],limitRub:'18',
+   caseSignature:createHash('sha256').update(JSON.stringify({scenario,profile:deepSeekStrongPilotProfile})).digest('hex'),
+   global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),
+   preparationMatches:(c:SuiteCase,p:Preparation|null)=>c.id===scenario.id&&!!p&&p.status==='ready'&&p.task.kind==='read'&&
+    Object.keys(p.task.node.query.filter).every(key=>key==='from'||key==='through')&&pilotPreparationMatches(scenario.id,p),
+   outcomeMatches:(c:SuiteCase,r:TurnResult)=>c.id===scenario.id&&r.status==='completed'&&pilotOutcomeMatches(scenario.id,r.outcome)};
+ }
  if(name!==undefined&&name!=='basic'&&name!=='additional'&&name!=='review'&&name!=='acceptance')throw Error('PILOT_SUITE_INVALID');
  const acceptance=name==='acceptance',review=name==='review'||acceptance,additional=name==='additional'||review,cases:readonly SuiteCase[]=acceptance?[...additionalCases,...reviewPilotCases]:review?reviewPilotCases:additional?additionalCases:pilotCases;
  const version=acceptance?'analyzer-next-acceptance/1':review?reviewPilotVersion:additional?'analyzer-next-additional/1':'analyzer-next-pilot/1',limitRub=acceptance?'10':additional?'5':'10';
