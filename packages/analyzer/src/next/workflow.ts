@@ -1,8 +1,8 @@
 /** Inactive, in-memory orchestration prototype. No network implementation,
  * API route, durable journal, mutations or billing. Dependencies are mandatory.
  */
-import {emptyState,prepareTask,executeTask,finishTask,taskProjection,PreparationError} from './tasks.ts';
-import type {State,Environment,Prepared,Outcome,Preparation} from './tasks.ts';
+import {emptyState,compileTask,executeTask,finishTask,taskProjection,PreparationError} from './tasks.ts';
+import type {State,Environment,Prepared,Outcome,Preparation,CompiledTask} from './tasks.ts';
 import {parseIntent} from './intent.ts';
 import {normalizeModelCalculationFrame,normalizeModelReadFrame,recoverLoanGraphFrame} from './source-intent.ts';
 import {sourceDraftProposal} from './local-change.ts';
@@ -22,7 +22,7 @@ export type AccessContext=Pick<Environment,'scope'|'accessRevision'|'dataRevisio
 export type Services={
  current:()=>AccessContext;
  authorize:(context:AccessContext)=>Promise<void>;
- review:(input:ProviderInput,reply:Understanding)=>Promise<boolean>;
+ review:(input:ProviderInput,reply:Understanding,compiled:CompiledTask|null)=>Promise<boolean>;
  tools:Parameters<typeof executeTask>[1];
 };
 type WithoutState<T>=T extends unknown?Omit<T,'state'>:never;
@@ -132,14 +132,18 @@ export class PrototypeSession {
    const raw=await provider.understand(clone(input));
    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});
    phase='PROVIDER_REPLY_INVALID';const reply=parseUnderstanding(raw,this.state,env.question);
+   phase='PREPARATION_FAILED';
+   const current=this.current(env,services);asOf=current.dataRevision;
+   const compiled=reply.intent?compileTask(this.state,current,reply.intent):null;
    phase='SEMANTIC_REVIEW_FAILED';
-   if(!await services.review(clone(input),clone(reply)))return result({status:'failed',code:'SEMANTIC_REVIEW_REJECTED'});
+   if(!await services.review(clone(input),clone(reply),clone(compiled)))return result({status:'failed',code:'SEMANTIC_REVIEW_REJECTED'});
    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});
    phase='ACCESS_DENIED';await services.authorize(this.current(env,services));
    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});
    if(reply.relevance==='unrelated'||reply.relevance==='ambiguous')return result({status:reply.relevance,code:reply.relevance==='unrelated'?'FINANCE_ONLY':'MEANING_UNCLEAR'});
-   const current=this.current(env,services);asOf=current.dataRevision;
-   phase='PREPARATION_FAILED';const preparation=prepareTask(this.state,current,reply.intent);
+   const reviewed=this.current(env,services);
+   if(reviewed.dataRevision!==current.dataRevision||reviewed.accessRevision!==current.accessRevision)fail('TASK_RESULT_STALE');
+   const preparation=compiled!.preparation;
    this.state=preparation.state;
    if(preparation.status!=='ready'){
     // The mutable server state is never part of a client/provider result.

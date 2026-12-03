@@ -201,3 +201,45 @@ test('recorded model plans reach the correct server outcome after repairing thei
  }
  assert.deepEqual(gapRecheckCases.filter(c=>ledgerProbeCases.has(c.id)).map(c=>c.batch),[1,1,1,2,2,2,2,2]);
 });
+
+test('an accepted income plan cannot include non-transfer income in an explicitly named transfer subset',async()=>{
+ const scenario=gapRecheckCases.find(c=>c.id==='A04-05')!;
+ const env={scope,requestId:id(9500),question:scenario.question,date:gapDate,global:{revision:0,filter:{},touched:{}},
+  dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog:gapFixture.catalog};
+ const employer=gapFixture.catalog.counterparties.find(c=>c.name==='Работодатель')!;
+ const incoming=gapFixture.rows.find(row=>row.classification.counterparty.value===employer.id&&row.classification.kind.value==='transfer_in')!;
+ const samePartyNonTransfer={...incoming,id:id(9501),classification:{...incoming.classification,kind:{...incoming.classification.kind,value:'other' as const}}};
+ const fixture={...gapFixture,rows:[...gapFixture.rows,samePartyNonTransfer]};
+ const intent={version:'cashneuro-intent-prototype/1',action:'read',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},
+  parameters:{metric:'income',grouping:'none',comparison:'none',conditions:[
+   {field:'period',op:'set',expression:'за октябрь 2025'},{field:'counterparties',op:'set',expression:'«Работодатель»'}],options:{}}};
+ const receipt:AssistantJournal={receipt:{fingerprint:'0'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}};
+ const model={bound:{inputTokens:64000,outputTokens:32000,modelVersion:'fixture-v1'},
+  async complete(input:{phase:string;input:unknown},before?:()=>Promise<void>){
+   await before?.();
+   if(input.phase==='check_changes'){
+    const data=input.input as {effect:{query:{metric:string;filter:{counterpartySelection:{selectedCount:number}}}}};
+    assert.equal(data.effect.query.metric,'transfers_in');
+    assert.equal(data.effect.query.filter.counterpartySelection.selectedCount,1);
+   }
+   return {value:input.phase==='understand'?{relevance:'financial',intent}:{version:'cashneuro-next-review/1',decision:'accept',conditions:[{quote:'за октябрь 2025',covered:true}]},
+    usage:{inputTokens:1000,outputTokens:100,modelVersion:'fixture-v1'}};
+  }};
+ const result=await runDeliveryTurn(scenario,new PrototypeSession(scope),env,()=>model,receipt,async()=>{},'allow',fixture);
+ assert.equal(assessGap(scenario,result,true).status,'PASS',JSON.stringify(result));
+ assert.equal(result.answer?.analysis?.value,'80000');
+
+ const {groundLedgerIntent}=await import('../../../packages/analyzer/src/next/ledger-intent.ts');
+ const {parseIntent}=await import('../../../packages/analyzer/src/next/intent.ts');
+ const raw=parseIntent(intent);
+ const rephrased=groundLedgerIntent(raw,{...env,question:'Сколько мне пришло переводами от «Работодателя» за октябрь 2025?'});
+ assert.equal(rephrased.action==='read'&&rephrased.parameters.metric,'transfers_in');
+ const outboundEnv={...env,question:'Сумма переводов в адрес контрагента «Работодатель» за октябрь 2025'};
+ const outbound=groundLedgerIntent(raw,outboundEnv);
+ assert.equal(outbound.action==='read'&&outbound.parameters.metric,'transfers_out');
+ if(raw.action!=='read')throw new Error('test draft must be a read');
+ assert.throws(()=>groundLedgerIntent({...raw,parameters:{...raw.parameters,metric:'transfers_in'}},outboundEnv),/TASK_TRANSFER_SCOPE_CONFLICT/);
+ for(const question of ['Покажи весь доход, включая переводы от «Работодателя».',
+  'Покажи доходы и отдельно переводы от «Работодателя».','Посчитай доход без переводов от «Работодателя».'])
+  assert.equal(groundLedgerIntent(raw,{...env,question}),raw);
+});

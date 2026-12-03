@@ -71,6 +71,7 @@ export type Preparation={status:'ready';state:State;task:Prepared}|
   {status:'waiting';state:State;code:string;missing:string[]}|
   {status:'explanation';state:State;subject:Extract<Intent,{action:'explain'}>['parameters']['subject'];historical:StoredTask|null;detail?:Presentation['detail']}|
   {status:'unsupported';state:State;code:string};
+export type CompiledTask={intent:Intent;preparation:Preparation};
 export class PreparationError extends TypeError {readonly code:string;constructor(code:string){super(code);this.code=code;}}
 function fail(code:string):never{throw new PreparationError(code);}
 const clone=<T>(value:T):T=>structuredClone(value);
@@ -105,10 +106,17 @@ function wait(state:State,_env:Environment,draft:Draft,parent:string|null,code:s
  if(parent===null)next.active=null;
  return {status:'waiting',state:next,code,missing};
 }
+function freezeTask<T>(value:T):T{
+ if(value!==null&&typeof value==='object'){
+  for(const entry of Object.values(value))freezeTask(entry);
+  Object.freeze(value);
+ }
+ return value;
+}
 function start(state:State,env:Environment,body:Work,presentation:Presentation,parent:string|null):Preparation{
  const next=clone(state);next.revision++;next.running={requestId:env.requestId,revision:next.revision};
  if(body.kind!=='source'){next.pending=null;next.failure=null;if(parent===null)next.active=null;}
- const task={...body,requestId:env.requestId,scope:clone(env.scope),revision:next.revision,dataRevision:env.dataRevision,accessRevision:env.accessRevision,presentation:clone(presentation),parent} as Prepared;
+ const task:Prepared=freezeTask(clone({...body,requestId:env.requestId,scope:env.scope,revision:next.revision,dataRevision:env.dataRevision,accessRevision:env.accessRevision,presentation,parent}));
  return {status:'ready',state:next,task};
 }
 const pick=(filter:OperationsFilter,field:Condition)=>Object.fromEntries(conditionFields[field].filter(k=>Object.hasOwn(filter,k)).map(k=>[k,filter[k]])) as OperationsFilter;
@@ -221,9 +229,16 @@ function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{a
  if(!resolved.input)return wait(state,env,resolved.draft,parent,resolved.missing.includes('calculation_conditions')?'TASK_CALCULATION_CONDITION_CONFLICT':'TASK_INPUT_REQUIRED',resolved.missing);
  return start(state,env,{kind:'calculation',input:resolved.input},intent.presentation,parent);
 }
-export function prepareTask(state:State,env:Environment,raw:unknown):Preparation{
- check(state,env);let intent=parseIntent(raw);
+export function compileTask(state:State,env:Environment,raw:unknown):CompiledTask{
+ check(state,env);
+ let intent=parseIntent(raw);
  try{intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
+ return {intent,preparation:prepareResolvedTask(state,env,intent)};
+}
+export function prepareTask(state:State,env:Environment,raw:unknown):Preparation{
+ return compileTask(state,env,raw).preparation;
+}
+function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparation{
  const active=state.history.find(t=>t.handle===state.active);
  try{intent=normalizeReadBinding(intent,active?.kind==='read'?active.node.query:null,env.question,env.date,!!(state.pending||state.running),{accounts:env.catalog.accounts.map(v=>v.name),categories:env.catalog.categories.map(v=>v.name),counterparties:env.catalog.counterparties.map(v=>v.name),merchant:active?.kind==='read'?(active.node.query.grouping==='merchant'?active.result.points.map(p=>p.label):active.node.query.filter.merchant?[active.node.query.filter.merchant]:[]):[]});}
  catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}

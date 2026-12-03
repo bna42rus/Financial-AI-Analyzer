@@ -9,6 +9,48 @@ type Read=Extract<SimpleIntent,{action:'read'}>;
 type Set=Extract<ConditionEdit,{op:'set'}>;
 const set=(field:Set['field'],expression:string):Set=>({field,op:'set',expression});
 
+type TransferRequirement={metric:'transfers_in'|'transfers_out';partyQuote:string};
+
+/** Derive only a single directional transfer selection from the source.
+ * A named party, by itself, does not change the meaning of an income query. */
+function explicitTransferRequirement(question:string):TransferRequirement|null{
+ const text=foldSource(question);
+ if(!/(?:сколько|покажи|выведи|посчитай|сумм|итог|оставь|отбери)/u.test(text))return null;
+ const relationship=/(?<!\p{L})перевод(?:ы|ов|а|ом|ами)?\s+(?:(?:пришедшие|поступившие|отправленные)\s+)?(от|к|в адрес)\s+(?:контрагент[ауе]?\s+)?("[^"\n]{1,160}")/gu;
+ const matches=[...text.matchAll(relationship)];
+ if(matches.length!==1)return null;
+ const match=matches[0]!;
+ const preceding=text.slice(0,match.index);
+ const following=text.slice(match.index!+match[0].length);
+ const limited=/(?:^|\s)только(?:\s+(?:входящие|исходящие))?\s*$/u.test(preceding);
+ if (/(?<!\p{L})(?:не|без|кроме|исключи|включая|помимо|вместе с)(?:\s+\p{L}+){0,3}\s*$/u.test(preceding)||
+     /(?:доход|расход|поступлен)\p{L}*\s+(?:и|а также)\s/u.test(preceding)||
+     /(?:и|затем|потом|а также)\s+(?:(?:отдельно|еще)\s+)?(?:доход|расход|поступлен|иного получателя)/u.test(following)||
+     !limited&&/(?:доход|расход|поступлен)/u.test(preceding)||
+     /(?:^|[,.;]\s*)\s*(?:сначала|потом|затем|а также)/u.test(preceding))return null;
+ return {metric:match[1]==='от'?'transfers_in':'transfers_out',partyQuote:match[2]!};
+}
+
+function groundNamedTransfer(intent:Read,env:Environment):Read{
+ const requirement=explicitTransferRequirement(env.question);
+ if(!requirement)return intent;
+ const {metric,partyQuote}=requirement;
+ const {parameters:p}=intent;
+ const names=env.catalog.counterparties.map(c=>c.name);
+ const requested=sourceNameIndex('counterparties',partyQuote,env.question,names);
+ const party=p.conditions.find(edit=>edit.field==='counterparties');
+ // A directional contradiction or different party needs resolution before
+ // review or execution. Interpreting a broad scalar as a subset is safe
+ // only when the source explicitly supplies the exact selection.
+ if(p.metric&&p.metric!==metric&&p.metric!=='transfers'&&p.metric!=='income'&&p.metric!=='expenses'&&p.metric!=='turnover')
+  throw new TypeError('TASK_TRANSFER_SCOPE_CONFLICT');
+ if(party&&(party.op!=='set'||literalReadFilter('counterparties',party.expression)?.noCounterparty||
+    sourceNameIndex('counterparties',party.expression,env.question,names)!==requested))
+  throw new TypeError('TASK_TRANSFER_SCOPE_CONFLICT');
+ return p.metric===metric&&party?intent:{...intent,parameters:{...p,metric,
+  conditions:party?p.conditions:[...p.conditions,set('counterparties',partyQuote)]}};
+}
+
 function categorySections(intent:Read,env:Environment):Intent|null{
  const {conditions,metric,grouping}=intent.parameters;
  if(!metric||grouping!=='category'||!/(?:отдельн|раздельн|двумя\s+суммами|по\s+каждой)/u.test(foldSource(env.question)))return null;
@@ -47,6 +89,7 @@ export function groundLedgerIntent(intent:Intent,env:Environment):Intent{
  if(intent.binding.mode!=='new')return intent;
  if(intent.action==='explain')return purchaseDates(intent,env);
  if(intent.action!=='read')return intent;
+ intent=groundNamedTransfer(intent,env);
  const structured=categorySections(intent,env);
  if(structured)return structured;
  const question=env.question,text=foldSource(question),p=intent.parameters;

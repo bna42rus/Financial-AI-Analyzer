@@ -2,14 +2,13 @@
  * financial reads, arbitrary text verdicts or automatic repair calls. */
 import {isDeepStrictEqual} from 'node:util';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
-import {prepareTask,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
-import type {State,Environment,Preparation,Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
+import {compileTask,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {State,Environment,Preparation,Prepared,CompiledTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import type {ProviderInput,Understanding} from '../../../packages/analyzer/src/next/workflow.ts';
 import {workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {AssistantModel,AssistantJournal,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import {nextModelCall,nextCallFingerprint} from './analyzer-next-model-call.ts';
-import {normalizeSourceIntent} from '../../../packages/analyzer/src/next/source-intent.ts';
 import {foldSource,sourceNameIndex,sourceOccurrences} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
 
@@ -47,11 +46,11 @@ function effect(preparation:Preparation):unknown{
  if(preparation.status==='explanation')return {status:'explanation',subject:preparation.subject,historicalHandle:preparation.historical?.handle??null,...(preparation.detail?{detail:preparation.detail}:{})};
  return {status:'unsupported',code:preparation.code};
 }
-function reviewContext(input:ProviderInput,reply:Understanding,state:State,env:Environment){
+function reviewContext(input:ProviderInput,reply:Understanding,state:State,env:Environment,compiled?:CompiledTask|null){
  if(input.version!==workflowPrototypeVersion||input.question!==env.question||input.date!==env.date||!isDeepStrictEqual(input.context,taskProjection(state)))throw new TypeError('NEXT_REVIEW_CONTEXT_CHANGED');
- const financial=reply.relevance==='financial'||reply.relevance==='adjacent';
- const candidate=financial&&reply.intent?{...reply,intent:normalizeSourceIntent(reply.intent,state,env)}:reply;
- const preparation=financial?prepareTask(state,env,candidate.intent):null;
+ const resolved=compiled??(reply.intent?compileTask(state,env,reply.intent):null);
+ const candidate=resolved?{...reply,intent:resolved.intent}:reply;
+ const preparation=resolved?.preparation;
  const inputEffect=preparation?effect(preparation):{status:reply.relevance};
  const payload=publicFields({version:nextReviewVersion,question:input.question,date:input.date,context:input.context,pendingInputs:state.pending?.draft??null,candidate,effect:inputEffect}) as {question:string;effect:unknown};
  return {payload,intent:candidate.intent,task:preparation?.status==='ready'?preparation.task:null};
@@ -106,9 +105,9 @@ function checkedVerdict(value:unknown,question:string){
  if(verdict.conditions.some(c=>!c.quote.trim()||!sourceOccurrences(c.quote,question).length)||new Set(verdict.conditions.map(c=>foldSource(c.quote))).size!==verdict.conditions.length)throw new TypeError('NEXT_REVIEW_EVIDENCE_INVALID');
  return verdict;
 }
-export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt):CompletionInput{
+export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
  const terminal=reply.relevance==='unrelated'||reply.relevance==='ambiguous';
- const {payload:reviewInput,task,intent}=reviewContext(input,reply,state,env);
+ const {payload:reviewInput,task,intent}=reviewContext(input,reply,state,env,compiled);
  const legacy:CompletionInput={phase:'check_changes',protocol:nextReviewVersion,prompt:nextReviewPrompt,input:reviewInput,schema:nextReviewSchema};
  // Preserve a verified old verdict only for this exact canonical input. An
  // invalid quote, changed effect or terminal-classification policy cannot use it.
@@ -178,8 +177,8 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  return counterparty?{...existing,input:{...existing.input as object,verifiedCounterpartyQuote:counterparty},prompt:existing.prompt+
   '\nverifiedCounterpartyQuote: сервер подтвердил указанного контрагента или явно запрошенное отсутствие привязки. transfers_in считает только входящие переводы в этой выборке, transfers_out — исходящие, other_transfers_out — исходящие другим людям без собственных переводов. Не требуй дополнительного поля для ограничения, которое уже обеспечивают показатель и фильтр.'}:existing;
 }
-export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow'):Promise<boolean>{
- const checked=await nextModelCall(model,journal,nextReviewCall(input,reply,state,env,journal.receipt.calls[1]),1,dispatch);
+export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null):Promise<boolean>{
+ const checked=await nextModelCall(model,journal,nextReviewCall(input,reply,state,env,journal.receipt.calls[1],compiled),1,dispatch);
  const verdict=checkedVerdict(checked.value,input.question);
  return verdict.decision==='accept'&&verdict.conditions.every(c=>c.covered);
 }

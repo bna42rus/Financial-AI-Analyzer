@@ -90,7 +90,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    return (await nextModelCall(model!,journal,nextUnderstandingCall(input,journal.receipt.calls[0]),0,dispatch)).value;
   }},{
    current:()=>env,authorize,
-   review:async(input,reply)=>local!==null||reviewNextUnderstanding(input,reply,session.snapshot(),env,model!,journal,dispatch),
+   review:async(input,reply,compiled)=>local!==null||reviewNextUnderstanding(input,reply,session.snapshot(),env,model!,journal,dispatch,compiled),
    tools:{guard:async task=>{await authorize();prepared=task;},read:async(query,task)=>{
     read=await readTool(query,task,model?.bound.modelVersion??null);
     return read.answer.result!;

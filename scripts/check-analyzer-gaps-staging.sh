@@ -231,7 +231,8 @@ while True:
                     if tag == b"REVIEW_DIAGNOSTIC" and details.get("uncoveredSourceConditions"):
                         print("  Не учтено " + " / ".join(details["uncoveredSourceConditions"])[:220])
                     elif tag == b"DIAGNOSTIC":
-                        fields = ("action", "metric", "grouping", "comparison", "missingReadFields", "invalidPresentationOptionNames", "unknownParameterCount")
+                        fields = ("versionMatches", "action", "bindingMode", "metric", "grouping", "comparison",
+                                  "missingReadFields", "invalidPresentationOptionNames", "unknownParameterCount", "unknownOptionCount")
                         print("  План " + json.dumps({key: details[key] for key in fields if key in details}, ensure_ascii=False))
                     continue
                 if tag != b"GAP_RESULT":

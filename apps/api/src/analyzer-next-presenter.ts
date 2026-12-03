@@ -170,6 +170,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='ASSISTANT_CHANGE_NEEDS_CHOICE')return unavailable('Уточните название или условия изменения.','ASSISTANT_CHANGE_NEEDS_CHOICE',true);
  if(code==='TASK_ENTITY_AMBIGUOUS')return unavailable('Подходит несколько записей. Уточните полное название, а для подкатегории — путь через родительскую категорию.',code,true);
  if(code==='TASK_ENTITY_MISSING')return unavailable('Не удалось найти запись с таким названием. Укажите точное название из сохранённых данных.',code,true);
+ if(code==='TASK_TRANSFER_SCOPE_CONFLICT')return unavailable('Уточните, чьи переводы нужно посчитать: укажите одного контрагента и направление перевода.',code,true);
  if(code==='ASSISTANT_CHAT_UNDO_UNAVAILABLE')return unavailable('В этом чате нет последнего подтверждённого изменения, которое можно отменить.',code,true);
  if(code==='ASSISTANT_COUNTERPARTY_SPLIT_REQUIRED')return unavailable('Откройте карточку в разделе «Контрагенты» и выберите «Разделить контрагента». Укажите, кому относятся операции и банковские привязки, затем проверьте предпросмотр.',code,true);
  if(code==='ASSISTANT_PURCHASE_REQUIRED')return unavailable('Выберите целую расходную покупку. Операцию с частями или связями можно открыть в редакторе операций.',code,true);

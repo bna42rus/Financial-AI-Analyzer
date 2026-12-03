@@ -36,7 +36,10 @@ function quotedInflections(name:string){
  const dative=[...adjective(noun.endsWith('а')),stem+(noun.endsWith('ь')||noun.endsWith('й')?'ю':noun.endsWith('а')?'е':'у')].join(' ');
  if(noun.endsWith('ь')&&words.some(word=>/(?:ая|яя)$/u.test(word)))
   return [dative,[...adjective(true),stem+'и'].join(' ')];
- return [dative];
+ if(/[а]$/u.test(noun))return [dative];
+ const genitive=[...words.map(word=>word.replace(/(ый|ий|ой)$/u,(_,form:string)=>form==='ий'?'его':'ого')),
+  stem+(/[ьй]$/u.test(noun)?'я':'а')].join(' ');
+ return [dative,genitive];
 }
 export function sourceNameIndex(field:NameField,expression:string,question:string,names:readonly string[]):number{
  const value=foldSource(expression),folded=names.map(foldSource);
