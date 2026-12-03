@@ -1,18 +1,17 @@
-/** Inactive contract prototype. Not imported by the current workflow or provider.
- * Parsing proves structure only. Preparation, semantic review and authorization
+/** Next semantic wire contract. Parsing proves structure only. Preparation, semantic review and authorization
  * remain separate gates; never execute this value as a Registry command.
  */
 import {budgetViews,budgetReadSchema} from '../budget-read.ts';
 import type {BudgetTaskRequest} from '../budget-read.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
-import {calculatorSchema} from '../calculators.ts';
+import {calculatorCapabilities} from '../calculators.ts';
 import type {CalculatorInput} from '../calculators.ts';
 import {assistantChangeSchema} from '../assistant-changes.ts';
 import {localChangeSchema} from './change.ts';
 import type {NextChange} from './change.ts';
 import {financialSourceSchema} from '../financial-sources.ts';
 import type {FinancialSourceRequest} from '../financial-sources.ts';
-import {queryMetrics, queryGroupings, queryComparisons} from '../registry.ts';
+import {readCapability} from '../registry.ts';
 import type {Query} from '../registry.ts';
 import {conditionFields} from '../task-context.ts';
 import type {Condition} from '../task-context.ts';
@@ -50,10 +49,9 @@ export type CalculationParameters = {[K in CalculatorInput['kind']]:
   {calculator:K; edits:Edits<Extract<CalculatorInput,{kind:K}>>[]}
 }[CalculatorInput['kind']];
 // Reuse existing per-calculator field schemas; do not duplicate monetary models.
-const calculationSchema = {anyOf:calculatorSchema.anyOf.map(schema => {
+const calculationSchema = {anyOf:calculatorCapabilities.map(({kind,schema}) => {
   const props = schema.properties as Record<string,unknown>;
-  const kind = (props.kind as {enum:string[]}).enum;
-  return closed({calculator:en(kind), edits:list({anyOf:Object.entries(props).filter(([field])=>field!=='kind').flatMap(([field,value])=>[
+  return closed({calculator:en([kind]), edits:list({anyOf:Object.entries(props).filter(([field])=>field!=='kind').flatMap(([field,value])=>[
     closed({field:en([field]), op:en(['set']), value, quote:text}),
     closed({field:en([field]), op:en(['clear'])}),
   ])},32)});
@@ -77,7 +75,7 @@ const envelope = (action:string, parameters:unknown) => closed({version:en([inte
 export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,view:en(budgetViews)}});
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
 export const sourceIntentSchema=envelope('source',financialSourceSchema);
-const readSchema=envelope('read',closed({metric:nullable(en(queryMetrics)), grouping:nullable(en(queryGroupings)), comparison:nullable(en(queryComparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema}));
+const readSchema=envelope('read',closed({metric:nullable(en(readCapability.metrics)), grouping:nullable(en(readCapability.groupings)), comparison:nullable(en(readCapability.comparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema}));
 export const ledgerSubjectSchemas=[
   closed({kind:en(['category_children']),categoryQuote:text}),
   closed({kind:en(['operation_dates']),dateQuote:text,amountQuote:text}),

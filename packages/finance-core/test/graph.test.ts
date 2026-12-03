@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {initialSemantics,facet,dateFact,operationDay} from '../src/model.ts';
 import type {Graph,Operation,Kind,Link,Component,Role} from '../src/model.ts';
 import {reconcile,aggregate} from '../src/graph.ts';
+import {metricAmount} from '../src/metrics.ts';
 import {applyRules,validateRule} from '../src/rules.ts';
 import type {Rule} from '../src/rules.ts';
 import {sanitizeText,safeText} from '../../privacy/src/text.ts';
@@ -42,6 +43,40 @@ test('own transfer does not hide an independently known fee component',()=>{
 test('bank facts survive effective corrections and sum conflicts suspend the decomposition',()=>{
  const g=graph(),o=op('p','-2500000','loan_payment');o.decomposition=true;g.operations=[o];g.components=[part('principal','p','-2000000','neutral','principal'),part('interest','p','-450000','expense','interest'),part('insurance','p','-50000','expense','insurance')];g.loanMode='economic';assert.equal(aggregate(reconcile(g).operations).netExpensesMinor,'500000');
  g.loanMode='cashflow';assert.equal(aggregate(reconcile(g).operations).netExpensesMinor,'2500000');o.corrections.amountMinor='-2400000';const p=reconcile(g).operations;assert.equal(o.source.amountMinor,'-2500000');assert.equal(p[0]!.unresolvedMinor,'2400000');assert.equal(aggregate(p).netExpensesMinor,'0');
+});
+test('FM26–FM32: loan expense uses the effective account setting while full repayments remain exact',()=>{
+ const g=graph();
+ g.accounts[0]!.type='loan';
+ g.accounts.push({...g.accounts[0]!,id:'loan-b'});
+ const a=op('payment-a','-2000000','loan_payment'),b=op('payment-b','-2000000','loan_payment');
+ a.decomposition=true;
+ b.decomposition=true;
+ b.source.accountId='loan-b';
+ g.operations=[a,b];
+ g.components=[a,b].flatMap(({id})=>[
+  part(id+'-principal',id,'-1500000','neutral','principal'),
+  part(id+'-interest',id,'-400000','expense','interest'),
+  part(id+'-fee',id,'-100000','expense','fee'),
+ ]);
+ const expenses=()=>reconcile(g).operations.map(row=>aggregate([row]).netExpensesMinor);
+ assert.deepEqual(expenses(),['2000000','2000000']); // FM26
+ g.loanMode='economic';
+ assert.deepEqual(expenses(),['500000','500000']); // FM27
+ g.accounts[0]!.loanMode='cashflow';
+ assert.deepEqual(expenses(),['2000000','500000']); // FM28
+ assert.equal(aggregate(reconcile(g).operations).netExpensesMinor,'2500000');
+ g.loanMode='cashflow';g.accounts[0]!.loanMode='economic';
+ assert.deepEqual(expenses(),['500000','2000000']); // FM29
+ g.accounts[0]!.loanMode=null;g.accounts[1]!.loanMode='cashflow';
+ assert.equal(aggregate(reconcile(g).operations).netExpensesMinor,'4000000');
+ g.loanMode='economic';
+ assert.equal(aggregate(reconcile(g).operations).netExpensesMinor,'2500000'); // FM30, pure recomputation
+ const payment=reconcile(g).operations[0]!;
+ const facts={classification:a.semantics,reviewReasons:payment.reviewReasons};
+ assert.equal(payment.parts.reduce((sum,p)=>sum+metricAmount('loan_payments',p,facts),0n),2000000n); // FM31
+ assert.equal(g.loanMode,'economic');
+ Object.assign(g,{loanMode:null});
+ assert.throws(()=>reconcile(g),/LOAN_ACCOUNTING_MODE_UNAVAILABLE/); // FM32
 });
 test('active same-role components replace the parent amount',()=>{
  const g=graph(),o=op('p','-10000');o.decomposition=true;g.operations=[o];g.components=[part('a','p','-6000','expense'),part('b','p','-4000','expense')];assert.equal(aggregate(reconcile(g).operations).netExpensesMinor,'10000');

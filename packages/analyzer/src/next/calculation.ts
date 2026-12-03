@@ -1,5 +1,5 @@
 /** Shared non-loan draft contract, backed by the existing closed calculators. */
-import {calculatorSchema,parseCalculatorInput} from '../calculators.ts';
+import {calculatorCapabilities,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,CalculatorResult,LoanInput} from '../calculators.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import type {CalculationParameters} from './intent.ts';
@@ -9,9 +9,9 @@ export type GeneralCalculatorKind=GeneralCalculatorInput['kind'];
 export type GeneralCalculatorResult=Exclude<CalculatorResult,Extract<CalculatorResult,{kind:'loan'}>>;
 export type CalculationDraft={kind:'calculation';calculator:GeneralCalculatorKind;input:Record<string,unknown>;unresolvedFields?:string[]};
 export function requiredCalculatorFields(kind:GeneralCalculatorKind):string[]{
- const schema=calculatorSchema.anyOf.find(s=>(s.properties.kind as {enum:string[]}).enum[0]===kind);
- if(!schema)throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
- return schema.required.filter(field=>field!=='kind');
+ const capability=calculatorCapabilities.find(entry=>entry.kind===kind);
+ if(!capability)throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
+ return capability.requiredFields;
 }
 export function calculatorDraft(params:CalculationParameters,question:string,previous?:CalculationDraft){
  if(params.calculator==='loan')throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');

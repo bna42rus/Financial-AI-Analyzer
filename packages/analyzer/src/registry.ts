@@ -22,11 +22,29 @@ export const registry=[
 ] as const;
 export type Query={name:'query_finances';metric:typeof queryMetrics[number];grouping:typeof queryGroupings[number];comparison:typeof queryComparisons[number];filter:OperationsFilter;options?:AnalysisOptions};
 export type Tool=Query|ActionTool;
-export function parseTool(value:unknown):Tool {
- if(value&&typeof value==='object'&&!Array.isArray(value)&&(value as {name?:unknown}).name!=='query_finances')return parseActionTool(value);
+
+/** Executable read capability. Budget evaluation has its own adapter and
+ * cannot be selected as a ledger metric. No provider-supplied scope. */
+export const readCapability=Object.freeze({
+ ...registry[0],
+ effect:'read' as const,
+ requires:'authorized_reconciled_ledger' as const,
+ metrics:queryMetrics,
+ groupings:queryGroupings,
+ comparisons:queryComparisons,
+ factUnit(metric:Query['metric']):'minor_rub'|'operation_count'{
+  return metric==='attention'||metric==='operation_count'?'operation_count':'minor_rub';
+ },
+ parse:parseReadQuery,
+});
+function parseReadQuery(value:unknown):Query {
  const r=object(value,['name','metric','grouping','comparison','filter','options']);if(r.name!=='query_finances')throw new TypeError('UNKNOWN_ANALYZER_TOOL');
  const filter=parseOperationsFilter(r.filter??{});if(filter.metric)throw new TypeError('METRIC_FILTER_CONFLICT');
  return {name:r.name,metric:choice(r.metric,queryMetrics),grouping:choice(r.grouping??'none',queryGroupings),comparison:choice(r.comparison??'none',queryComparisons),filter,...(r.options!==undefined?{options:parseAnalysisOptions(r.options)}:{})};
+}
+export function parseTool(value:unknown):Tool {
+ if(value&&typeof value==='object'&&!Array.isArray(value)&&(value as {name?:unknown}).name!=='query_finances')return parseActionTool(value);
+ return readCapability.parse(value);
 }
 export type Relevance='financial'|'adjacent'|'ambiguous'|'unrelated';
 export type Interpretation={relevance:Relevance;query?:Query;periodFromQuestion:boolean;followUp:boolean};

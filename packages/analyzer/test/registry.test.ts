@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {interpret,parseTool,registry,registryVersion,tokenUsage} from '../src/registry.ts';
+import {interpret,parseTool,readCapability,registry,registryVersion,tokenUsage} from '../src/registry.ts';
 import {sanitizeText} from '../../privacy/src/text.ts';
 const now=new Date('2026-10-11T12:00:00Z');
 test('closed versioned tools exclude security, entitlement, SQL and arbitrary writes',()=>{assert.equal(registryVersion,'analyzer/5');assert.equal(registry[0].version,2);assert.deepEqual(registry.map(t=>t.name),['query_finances','set_inclusion','edit_operations','finance_action']);for(const name of ['sql','admin','set_password','grant_access','delete_financial','query_finances_extra'])assert.throws(()=>parseTool({name,sql:'SELECT 1'}));});
@@ -22,4 +22,13 @@ test('closed financial action wrapper rejects privileged, unknown and destructiv
 test('confirmation distinguishes reversible edits from broad settings, model changes and destructive actions',async()=>{const {actionConfirmation}=await import('../src/actions.ts');for(const intent of [{kind:'operation',patch:{comment:'x'}},{kind:'account',patch:{name:'x'}},{kind:'category',patch:{name:'x'}},{kind:'rule'},{kind:'undo'}])assert.equal(actionConfirmation(intent),false);for(const intent of [{kind:'bulk_operations'},{kind:'account',patch:{type:'loan'}},{kind:'analytics'},{kind:'delete_financial'},{kind:'merge_categories'},{kind:'category',patch:{parentId:null}},{kind:'operation',patch:{corrections:{}}}])assert.equal(actionConfirmation(intent),true);});
 test('finite fallback uses the supplied profile year across opposite sides of New Year',()=>{
  const edge=new Date('2026-12-31T23:30:00.000Z');assert.equal(interpret('Мои расходы за май',{},undefined,edge,undefined,'Asia/Tokyo').query?.filter.from,'2027-05-01');assert.equal(interpret('Мои расходы за май',{},undefined,edge,undefined,'Pacific/Honolulu').query?.filter.from,'2026-05-01');
+});
+
+test('read capability exposes the same selectable metrics and distinguishes counts from money',()=>{
+ assert.equal(readCapability.metrics.length,23);
+ assert.equal(readCapability.version,registry[0].version);
+ for(const metric of readCapability.metrics)assert.equal(readCapability.parse({name:'query_finances',metric}).metric,metric);
+ assert.throws(()=>readCapability.parse({name:'query_finances',metric:'budget'}));
+ assert.equal(readCapability.factUnit('attention'),'operation_count');
+ assert.equal(readCapability.factUnit('loan_payments'),'minor_rub');
 });

@@ -15,6 +15,15 @@ export const calculatorSchema={anyOf:[
  closed({kind:enumeration(['deposit']),principalRubles:decimal,annualRatePercent:decimal,months:month,capitalization:{type:'boolean'},monthlyAdditionRubles:decimal},['kind','principalRubles','annualRatePercent','months','capitalization']),
  closed({kind:enumeration(['real_return']),netReturnPercent:{...decimal,pattern:'^-?[0-9][0-9 \\u00a0\\u202f]*(?:[.,][0-9]{1,2})?$'},inflationPercent:{...decimal,pattern:'^-?[0-9][0-9 \\u00a0\\u202f]*(?:[.,][0-9]{1,2})?$'}}),
 ]};
+// The same kind/field inventory serves the calculator validator and the
+// semantic edit schema. These entries describe executable formulas, not live coverage.
+export const calculatorCapabilities=calculatorSchema.anyOf.map(schema=>({
+ kind:(schema.properties.kind as {enum:readonly string[]}).enum[0]!,
+ version:calculatorVersion,
+ effect:'pure_calculation' as const,
+ schema,
+ requiredFields:schema.required.filter(field=>field!=='kind'),
+}));
 export type LoanInput={kind:'loan';principalRubles:string;annualRatePercent:string;months:number;payment:'annuity'|'differentiated';prepayments?:{month:number;amountRubles:string;strategy:'reduce_term'|'reduce_payment'}[];rateChanges?:{month:number;annualRatePercent:string}[]};
 export type BasicCalculatorInput=LoanInput|{kind:'deposit';principalRubles:string;annualRatePercent:string;months:number;capitalization:boolean;monthlyAdditionRubles?:string}|{kind:'real_return';netReturnPercent:string;inflationPercent:string};
 export type CalculatorInput=BasicCalculatorInput|ScenarioInput;

@@ -35,19 +35,23 @@ export function reconcile(graph:Graph):{operations:Projection[];links:LinkOutcom
   if(!Object.hasOwn(op.corrections,'postedDate')&&op.source.versions.postedCalendarEvidence==='conflict')addReason(op.id,'posted_timezone_conflict');
   const contract=assessInstallmentContract(op,accounts.get(fact.accountId));
   if(contract.status==='BLOCKED_UNSUPPORTED_CONTRACT')addReason(op.id,'unsupported_installment_contract');
-  if(!accounts.has(fact.accountId))throw new TypeError('MISSING_ACCOUNT');
+  const account=accounts.get(fact.accountId);
+  if(!account)throw new TypeError('MISSING_ACCOUNT');
+  const loanMode=account.loanMode??graph.loanMode;
+  if(op.semantics.kind.value==='loan_payment'&&loanMode!=='cashflow'&&loanMode!=='economic')
+   throw new TypeError('LOAN_ACCOUNTING_MODE_UNAVAILABLE');
   let base:Node[];
   if(op.decomposition){
    try {assertComponentSum(amount,parts.map(c=>parsePersistedMinor(c.amountMinor)));base=parts.map(c=>{
     let role=c.role;
-    if(op.semantics.kind.value==='loan_payment'&&!role.userVerified){const mode=accounts.get(fact.accountId)!.loanMode??graph.loanMode;role={...role,value:mode==='cashflow'?'expense':c.type==='principal'?'neutral':['interest','fee','insurance'].includes(c.type)?'expense':role.value};}
+    if(op.semantics.kind.value==='loan_payment'&&!role.userVerified){role={...role,value:loanMode==='cashflow'?'expense':c.type==='principal'?'neutral':['interest','fee','insurance'].includes(c.type)?'expense':role.value};}
     return {id:op.id+':component:'+c.id,operation:op,componentId:c.id,amount:parsePersistedMinor(c.amountMinor),role,category:c.category,subcategory:c.subcategory};
    });}
    catch {addReason(op.id,'component_conflict');base=[{id:op.id+':root',operation:op,componentId:null,amount,role:{...op.semantics.role,value:'unresolved',userVerified:false},category:op.semantics.category,subcategory:op.semantics.subcategory}];}
   } else {
    let role=effectiveFinancialRole(op);
    if(contract.status==='BLOCKED_UNSUPPORTED_CONTRACT')role={...role,value:'unresolved'};
-   if(op.semantics.kind.value==='loan_payment'&&!role.userVerified&&(accounts.get(fact.accountId)!.loanMode??graph.loanMode)==='economic') {role={...role,value:'unresolved'};addReason(op.id,'incomplete_credit_data');}
+   if(op.semantics.kind.value==='loan_payment'&&!role.userVerified&&loanMode==='economic') {role={...role,value:'unresolved'};addReason(op.id,'incomplete_credit_data');}
    base=[{id:op.id+':root',operation:op,componentId:null,amount,role,category:op.semantics.category,subcategory:op.semantics.subcategory}];
   }
   for(const n of base){
