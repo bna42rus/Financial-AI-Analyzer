@@ -656,3 +656,7 @@ READ — read-only query_finances. Обязательные: metric, scope (вл
 | D12 | Объяснение и новая задача | EXPLAIN+CONTEXT+READ | Справка не сбрасывает расчёт, новая тема не наследует лишнее |
 
 Примечание: CLARIFY, TIME, AGG, BOOL, GROUP, TOP, PRESENT, COVERAGE, DERIVE и SEARCH — логические примитивы/состояния, а не новые открытые команды модели. Их реализация должна принадлежать серверу и существующим контрактам.
+
+## Дополнение 03.12.2026
+
+[Классификация и проверка](classification-and-review-20261203.md) уточняет семантические возможности classification_status/start, review_summary/open, classification_explain/proposal/audit, category_structure_proposal и temporary_classification. Это композиции существующих read/explain/propose/interface и classifier/review UI, а не новые открытые API. Указывать scope/capability и confirmation отдельно. [Исполнение каталога](task-execution-and-open-scope-20261203.md) дополняет mapping каждой задачи конкретным алгоритмом, обязательными условиями и ограничениями. Не использовать эти примеры как runtime whitelist; новые сочетания выполнять только через реально поддержанный registry/DAG. N-сценарии — проектные предложения.
