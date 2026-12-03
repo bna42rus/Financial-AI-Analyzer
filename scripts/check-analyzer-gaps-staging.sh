@@ -172,7 +172,56 @@ finish() {
 }
 
 wait_for_worker() {
-  while systemctl is-active --quiet "$unit.service"; do sleep 2; done
+  local block logs=()
+  for block in "${blocks[@]}"; do logs+=("$(block_log "$block")"); done
+  /usr/bin/python3 -u - "$unit.service" "${logs[@]}" <<'PROGRESS_PY'
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+unit, *journals = sys.argv[1:]
+positions = dict.fromkeys(journals, 0)
+seen = set()
+last_update = time.monotonic()
+while True:
+    running = subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode == 0
+    for filename in journals:
+        try:
+            journal = Path(filename).open("rb")
+        except FileNotFoundError:
+            continue
+        with journal:
+            journal.seek(positions[filename])
+            while line := journal.readline():
+                if not line.endswith(b"\n"):
+                    break
+                positions[filename] = journal.tell()
+                tag, _, payload = line.partition(b" ")
+                if tag == b"PRECHECK:":
+                    print("Проверки перед запуском")
+                    last_update = time.monotonic()
+                if tag != b"GAP_RESULT":
+                    continue
+                try:
+                    record = json.loads(payload)
+                except ValueError:
+                    continue
+                if record.get("setup"):
+                    continue
+                key = record["id"]
+                seen.add(key)
+                reason = record.get("code") or record.get("reason") or ""
+                print(f'{len(seen)}. {record["status"]} {key} {record.get("ms", "—")} мс {reason}'.rstrip())
+                last_update = time.monotonic()
+    if not running:
+        break
+    if time.monotonic() - last_update >= 15:
+        print(f"Прогон продолжается. Получено результатов: {len(seen)}")
+        last_update = time.monotonic()
+    time.sleep(2)
+PROGRESS_PY
 }
 
 if systemctl is-active --quiet "$unit.service"; then
