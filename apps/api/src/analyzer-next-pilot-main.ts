@@ -41,6 +41,8 @@ import {admitStrongPilot,strongPilotCatalogInspector,strongPilotUnderstanding} f
 import {nextReviewCall} from './analyzer-next-review.ts';
 import {nextCallFingerprint,nextModelCall} from './analyzer-next-model-call.ts';
 import {scope,catalog,rows} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
+import {scriptedAdditionalReplies} from '../../../packages/analyzer/test/fixtures/next-additional-replies.ts';
+import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
 import {stagingDatabase} from './runtime-key.ts';
@@ -168,6 +170,9 @@ async function main(){
    const request:AssistantRequest={requestId,scope,question:c.question,global:environment.global,conversation:emptyConversation(scope),dataRevision:environment.dataRevision,timezone:'Europe/Moscow',now:new Date(date+'T12:00:00Z')};
    return {environment,request};
   };
+  const syntheticTools=(now:Date)=>({async guard(){},async read(query:Query){
+   return calculateWidget(parseWidget({id:scope.chatId,name:'Синтетическая выборка',metrics:[query.metric],grouping:query.grouping,filter:query.filter,comparison:query.comparison==='custom'?{kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},chart:'table',topN:50}),rows,catalog,{},now,'Europe/Moscow',true);
+  }});
   if(retest){
    if(BigInt(before.month!.heldAtoms)>0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
    for(const {scenario,index} of selected){
@@ -225,6 +230,16 @@ async function main(){
    }
    const session=sessions.get(c.chain)!;
    const {environment,request}=runInputs(c,requestId);
+   const setup=screenCase?.setup;
+   if(setup){
+    const seed=runInputs(setup,pilotAttemptId(requestId,'cashneuro-strong-screen-setup/1'));
+    const result=await session.run(seed.environment,{async understand(){return {relevance:'financial',intent:scriptedAdditionalReplies[setup.id]};}},
+     {current:()=>seed.environment,authorize,tools:syntheticTools(seed.request.now),async review(_input,reply,compiled){
+      return suite.preparationMatches(setup,compiled?.preparation??null,reply);
+     }});
+    if(!suite.outcomeMatches(setup,result))throw Error('STRONG_SCREEN_SETUP_FAILED');
+    console.log('SCREEN_SETUP '+JSON.stringify({caseId:setup.id,source:'scripted-synthetic',paidCalls:0}));
+   }
    let stressSeed:CallReceipt|undefined;
    if(stressRepair&&!(stressFinal&&c.id===stressLocalCategoryCase)){
     const original=runInputs(c,manifest.ids[index]).request;
@@ -292,7 +307,7 @@ async function main(){
      const policy=strongTurn?{...provider.policy,price:strongTurn.profile.price}:provider.policy;
      const expectedBound=strongTurn?.model.bound??provider.forNextRequest().bound;
      if(!isDeepStrictEqual(bound,expectedBound)||call!==0)throw Error('STRONG_RESERVATION_DENIED');
-     if(!screenCase&&await runCost(db)+tokenCost(policy.price,bound.inputTokens,bound.outputTokens)>rubAmount(limitRub))
+     if((!screenCase||screenCase.setup)&&await runCost(db)+tokenCost(policy.price,bound.inputTokens,bound.outputTokens)>rubAmount(limitRub))
       throw Error('PILOT_RUN_COST_LIMIT');
      const billing={...provider,policy};
      await reserveAssistantCall(db,cfg.userId,id,call,createHash('sha256').update(suite.version+':'+id).digest('hex'),bound,
@@ -377,7 +392,7 @@ async function main(){
       current:()=>({scope,dataRevision:environment.dataRevision,accessRevision:environment.accessRevision}),
       async authorize(){if(!provider.allowed(cfg.email))throw Error('PILOT_ACCOUNT_DENIED');},
       async review(_input,reply,compiled){try{const prepared=strongTurn||screenCase?compiled?.preparation??null:reply.intent?prepareTask(session.snapshot(),environment,reply.intent):null;resolved=prepared?(prepared.status==='ready'?(prepared.task.kind==='read'?'read:'+(prepared.task.node.parent?'continue':'new'):prepared.task.kind):prepared.status):reply.relevance;semantic=suite.preparationMatches(c,prepared,reply);if(!semantic)reviewCode='PILOT_EXPECTATION_MISMATCH';return semantic;}catch(error){reviewCode=error instanceof Error&&/^(?:TASK|INVALID)_[A-Z_]{1,70}$/.test(error.message)?error.message:'PILOT_PREPARATION_FAILED';return false;}},
-      tools:{async guard(){},async read(query){return calculateWidget(parseWidget({id:scope.chatId,name:'Синтетическая выборка',metrics:[query.metric],grouping:query.grouping,filter:query.filter,comparison:query.comparison==='custom'?{kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},chart:'table',topN:50}),rows,catalog,{},request.now,'Europe/Moscow',true);}},
+      tools:syntheticTools(request.now),
      });
     }finally{actionEndedAt=performance.now();}
    });
@@ -495,7 +510,7 @@ async function main(){
    };
    console.log('SCREEN_SUMMARY '+JSON.stringify({batch:cfg.screenBatch,baseline:modelSummary('baseline'),strong:modelSummary('strong'),
     total:selected.length,tested,passed,skipped,notRun:selected.length-tested-skipped,newReservations,
-    newSpentOrHeldRub:rub(after.run-before.run),monthlyHeldRub:rub(after.month!.heldAtoms)}));
+    newSpentOrHeldRub:rub(after.run-before.run),monthlyAvailableRub:rub(after.month!.remainingAtoms),monthlyHeldRub:rub(after.month!.heldAtoms)}));
    if(passed!==selected.length)process.exitCode=1;
    return;
   }

@@ -203,5 +203,15 @@ test('screening pairs the same eight cases into two batches and isolates the mod
     }
   }
   assert.equal(questions.size,8);
-  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,3),/STRONG_SCREEN_BATCH_INVALID/);
+  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,4),/STRONG_SCREEN_BATCH_INVALID/);
+});
+
+test('follow-up screen sends only two strong turns with separate synthetic setup',()=>{
+  const screen=createPilotSuite('strong-screen',catalog,undefined,false,3);
+  assert.equal(screen.limitRub,'34');
+  const cases=screen.cases as PairedScreenCase[];
+  assert.deepEqual(cases.map(item=>[item.id,item.screenRole,item.setup?.id,item.chain]),[
+    ['months-short','strong','months-start','strong:months'],
+    ['filters-month','strong','filters-start','strong:filters'],
+  ]);
 });

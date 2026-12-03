@@ -35,20 +35,27 @@ const pairedScreenBatches=[
  ['months-start','months-short','loan-two-variants','boundary-unrelated'],
  ['filters-start','filters-month','filters-strict-money','boundary-ambiguous'],
 ] as const;
-export type PairedScreenCase=AdditionalCase&{screenRole:'baseline'|'strong';screenChain:string};
+export type PairedScreenCase=AdditionalCase&{screenRole:'baseline'|'strong';screenChain:string;setup?:AdditionalCase};
+const screenFollowups=[['months-start','months-short'],['filters-start','filters-month']] as const;
+function screenScenario(id:string){
+ const scenario=additionalCases.find(entry=>entry.id===id);
+ if(!scenario)throw Error('STRONG_SCREEN_FIXTURE_MISSING');
+ return scenario;
+}
 
 export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown,gapRecheck=false,screenBatch?:unknown){
  if(name==='strong-screen'){
-  if(screenBatch!==1&&screenBatch!==2)throw Error('STRONG_SCREEN_BATCH_INVALID');
-  const batch=pairedScreenBatches[screenBatch-1]!;
-  const cases:PairedScreenCase[]=batch.flatMap(id=>{
-   const scenario=additionalCases.find(entry=>entry.id===id);
-   if(!scenario)throw Error('STRONG_SCREEN_FIXTURE_MISSING');
+  if(screenBatch!==1&&screenBatch!==2&&screenBatch!==3)throw Error('STRONG_SCREEN_BATCH_INVALID');
+  const cases:PairedScreenCase[]=screenBatch===3?screenFollowups.map(([setupId,caseId])=>{
+   const scenario=screenScenario(caseId);
+   return {...scenario,screenRole:'strong',screenChain:scenario.chain,chain:'strong:'+scenario.chain,setup:screenScenario(setupId)};
+  }):pairedScreenBatches[screenBatch-1]!.flatMap(id=>{
+   const scenario=screenScenario(id);
    return (['baseline','strong'] as const).map(screenRole=>({...scenario,screenRole,screenChain:scenario.chain,
     chain:screenRole+':'+scenario.chain}));
   });
   const version='cashneuro-strong-screen/1:'+screenBatch;
-  return {name,version,cases,limitRub:'100',
+  return {name,version,cases,limitRub:screenBatch===3?'34':'100',
    caseSignature:createHash('sha256').update(JSON.stringify({version,cases,profile:deepSeekStrongPilotProfile})).digest('hex'),
    global(c:SuiteCase):GlobalSnapshot{
     return {revision:c.ui?.revision??0,filter:additionalFilter(c.ui?.filter??{},catalog),
