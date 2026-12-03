@@ -96,8 +96,9 @@ export function createYandexAnalyzer(pool: Pool, transport: YandexTransport, pol
   services.add(service); return service;
 }
 /** Metadata only, after the relevance gate. Never load transaction rows here. */
-export async function yandexCatalog(db: PoolClient, userId: string): Promise<Catalog> {
-  const accounts = (await db.query('SELECT id,display_name AS name FROM finance.account WHERE user_id=$1 AND merged_into_id IS NULL ORDER BY id LIMIT 101', [userId])).rows;
+export async function yandexCatalog(db: PoolClient, userId: string, includeAnalytics = false): Promise<Catalog> {
+  const accountColumns = 'id,display_name AS name' + (includeAnalytics ? ',analytics_enabled AS "analyticsEnabled"' : '');
+  const accounts = (await db.query('SELECT '+accountColumns+' FROM finance.account WHERE user_id=$1 AND merged_into_id IS NULL ORDER BY id LIMIT 101', [userId])).rows;
   const categories = (await db.query('SELECT id,name,parent_id AS "parentId",role FROM finance.category WHERE user_id=$1 AND hidden=false ORDER BY id LIMIT 251', [userId])).rows;
   const counterparties = (await db.query("SELECT id,name FROM finance.counterparty WHERE user_id=$1 AND merged_into_id IS NULL AND state='registered' ORDER BY id LIMIT 101", [userId])).rows;
   const catalog: Catalog = { accounts, categories, counterparties };

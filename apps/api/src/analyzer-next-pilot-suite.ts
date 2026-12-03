@@ -1,0 +1,79 @@
+/** Synthetic suite selection and oracle, separate from the model's input. */
+import {createHash} from 'node:crypto';
+import {additionalCases,additionalFilter,additionalPreparationMatches,additionalOutcomeMatches} from '../../../packages/analyzer/src/next/additional-pilot.ts';
+import type {AdditionalCase} from '../../../packages/analyzer/src/next/additional-pilot.ts';
+import {pilotCases,pilotPreparationMatches,pilotOutcomeMatches} from '../../../packages/analyzer/src/next/pilot.ts';
+import type {PilotId} from '../../../packages/analyzer/src/next/pilot.ts';
+import type {Preparation} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {Understanding,TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
+import type {Catalog} from '../../../packages/analyzer/src/yandex-contract.ts';
+import type {GlobalSnapshot} from '../../../packages/analyzer/src/task-context.ts';
+import {conditionFields} from '../../../packages/analyzer/src/task-context.ts';
+import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
+import {queryMetrics,queryGroupings,queryComparisons} from '../../../packages/analyzer/src/registry.ts';
+import {analysisOptionsSchema} from '../../../packages/analyzer/src/analysis.ts';
+import {calculatorSchema} from '../../../packages/analyzer/src/calculators.ts';
+import {nextReviewVersion} from './analyzer-next-review.ts';
+import {reviewPilotCases,reviewPilotVersion,reviewPilotSignature,reviewPilotPreparationMatches,reviewPilotOutcomeMatches} from './analyzer-next-review-pilot.ts';
+import {connectedCases,connectedVersion,connectedSignature} from './analyzer-next-connected-pilot.ts';
+import {savingsPilotCases,savingsPilotVersion,savingsPilotSignature} from './analyzer-next-savings-pilot.ts';
+import {loansPilotCases,loansPilotVersion,loansPilotSignature} from './analyzer-next-loans-pilot.ts';
+import {deliveryCases,deliveryVersion,deliverySignature} from './analyzer-next-delivery-pilot.ts';
+import {catalogueCases,catalogueVersion,catalogueSignature} from './analyzer-next-catalogue-pilot.ts';
+import {stressPaidCases,stressSignature,stressVersion} from './analyzer-next-stress-cases.ts';
+import {gapCases,gapSignature,gapVersion,gapRecheckCases,gapRecheckSignature,gapRecheckVersion} from './analyzer-next-gap-pilot.ts';
+export type SuiteCase={id:string;chain:string;question:string;ui?:AdditionalCase['ui']};
+const ordinarySuites={
+ connected:{version:connectedVersion,cases:connectedCases,caseSignature:connectedSignature},
+ savings:{version:savingsPilotVersion,cases:savingsPilotCases,caseSignature:savingsPilotSignature},
+ loans:{version:loansPilotVersion,cases:loansPilotCases,caseSignature:loansPilotSignature},
+ delivery:{version:deliveryVersion,cases:deliveryCases,caseSignature:deliverySignature},
+ catalogue:{version:catalogueVersion,cases:catalogueCases,caseSignature:catalogueSignature},
+};
+export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown,gapRecheck=false){
+ if(name==='gaps'){
+  if(typeof gapBatch!=='number'||!Number.isInteger(gapBatch)||gapBatch<1||gapBatch>(gapRecheck?2:9))throw Error('PILOT_GAP_BATCH_INVALID');
+  const cases=(gapRecheck?gapRecheckCases:gapCases).filter(c=>c.batch===gapBatch);
+  return {name,version:(gapRecheck?gapRecheckVersion:gapVersion)+'/batch-'+gapBatch,cases,gapCases:cases,caseSignature:gapRecheck?gapRecheckSignature:gapSignature,
+   limitRub:'15',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),
+   preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:()=>true};
+ }
+ if(name==='stress')return {name,version:stressVersion,cases:stressPaidCases,caseSignature:stressSignature,limitRub:'100',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),
+  preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:()=>true};
+ if(name==='delivery'||name==='catalogue')return {name,...ordinarySuites[name],limitRub:'5',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:()=>true};
+ if(name==='connected'||name==='savings'||name==='loans')return {name,...ordinarySuites[name],limitRub:'5',global:(_c:SuiteCase):GlobalSnapshot=>({revision:0,filter:{},touched:{}}),preparationMatches:()=>{throw Error('PILOT_REQUIRES_ORDINARY_ENGINE');},outcomeMatches:(_c:SuiteCase,r:TurnResult)=>['completed','waiting','explanation'].includes(r.status)};
+ if(name!==undefined&&name!=='basic'&&name!=='additional'&&name!=='review'&&name!=='acceptance')throw Error('PILOT_SUITE_INVALID');
+ const acceptance=name==='acceptance',review=name==='review'||acceptance,additional=name==='additional'||review,cases:readonly SuiteCase[]=acceptance?[...additionalCases,...reviewPilotCases]:review?reviewPilotCases:additional?additionalCases:pilotCases;
+ const version=acceptance?'analyzer-next-acceptance/1':review?reviewPilotVersion:additional?'analyzer-next-additional/1':'analyzer-next-pilot/1',limitRub=acceptance?'10':additional?'5':'10';
+ const caseSignature=acceptance?createHash('sha256').update(JSON.stringify({version,cases,review:nextReviewVersion})).digest('hex'):review?reviewPilotSignature:additional?createHash('sha256').update(JSON.stringify(cases.map(c=>({id:c.id,chain:c.chain,question:c.question,ui:c.ui??null})))).digest('hex'):undefined;
+ return {name:acceptance?'acceptance':review?'review':additional?'additional':'basic',version,cases,limitRub,caseSignature,
+  global(c:SuiteCase):GlobalSnapshot{return {revision:c.ui?.revision??0,filter:additionalFilter(c.ui?.filter??{},catalog),touched:c.ui?.revision?{period:c.ui.revision,categories:c.ui.revision}:{}};},
+  preparationMatches(c:SuiteCase,p:Preparation|null,reply:Understanding){return review?reviewPilotPreparationMatches(c as AdditionalCase,p,reply,catalog):additional?additionalPreparationMatches(c as AdditionalCase,p,reply,catalog):!!p&&reply.intent!==null&&(c.id!=='read-compare'||reply.intent.action==='compare'&&reply.intent.parameters.objective==='max')&&pilotPreparationMatches(c.id as PilotId,p);},
+  outcomeMatches(c:SuiteCase,r:TurnResult){return review?reviewPilotOutcomeMatches(c as AdditionalCase,r):additional?additionalOutcomeMatches(c as AdditionalCase,r):c.id==='loan-concept'?r.status==='explanation':r.status==='completed'&&pilotOutcomeMatches(c.id as PilotId,r.outcome);},
+ };
+}
+/** Invalid replies expose finite shape facts, never arbitrary values/key names. */
+export function pilotIntentDiagnostic(raw:unknown):unknown{
+ try{const p=parseIntent(raw);return {action:p.action,binding:p.binding,parameters:p.parameters};}catch{}
+ const record=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};
+ const r=record(raw),p=record(r.parameters),options=record(p.options),b=record(r.binding),presentation=record(r.presentation);
+ const finite=(value:unknown,allowed:readonly string[])=>typeof value==='string'&&allowed.includes(value)?value:'unsupported';
+ const nullable=(value:unknown,allowed:readonly string[])=>value===undefined?'missing':value===null?null:finite(value,allowed);
+ const common=['version','action','binding','parameters','presentation'];
+ const optionNames=Object.keys(analysisOptionsSchema.properties);
+ const calculatorKinds=calculatorSchema.anyOf.map(s=>(s.properties.kind as {enum:string[]}).enum[0]!),calculatorFields=[...new Set(calculatorSchema.anyOf.flatMap(s=>Object.keys(s.properties)))];
+ const edits=Array.isArray(p.edits)?p.edits.slice(0,32).map(value=>{const e=record(value);return {field:finite(e.field,calculatorFields),op:finite(e.op,['set','clear']),valueKind:e.value===null?'null':Array.isArray(e.value)?'array':typeof e.value,valueChoice:finite(e.value,['annuity','differentiated','both','reduce_term','reduce_payment']),hasQuote:Object.hasOwn(e,'quote'),extraFieldCount:Object.keys(e).filter(k=>!['field','op','value','quote'].includes(k)).length};}):null;
+ const readParameters=['metric','grouping','comparison','conditions','options'];
+ return {invalid:true,versionMatches:r.version===intentVersion,action:finite(r.action,['read','calculate','compare','explain','report','budgets','source','propose']),bindingMode:finite(b.mode,['new','continue','reference','answer']),
+  missing:common.filter(k=>!Object.hasOwn(r,k)),unknownCommonCount:Object.keys(r).filter(k=>!common.includes(k)).length,
+  metric:nullable(p.metric,queryMetrics),grouping:nullable(p.grouping,queryGroupings),calculator:finite(p.calculator,calculatorKinds),edits,
+  ...(r.action==='read'?{comparison:nullable(p.comparison,queryComparisons),missingReadFields:readParameters.filter(k=>!Object.hasOwn(p,k)),
+   unknownParameterCount:Object.keys(p).filter(k=>!readParameters.includes(k)).length,
+   conditions:Array.isArray(p.conditions)?p.conditions.slice(0,32).map(item=>{const e=record(item);return {
+    field:finite(e.field,Object.keys(conditionFields)),op:finite(e.op,['set','clear','use_current']),
+    hasExpression:typeof e.expression==='string'&&!!e.expression.trim(),extraFields:Object.keys(e).filter(k=>!['field','op','expression'].includes(k)).length,
+   };}):null}:{}),
+  ...(r.action==='compare'?{scenarioCount:Array.isArray(p.scenarios)?p.scenarios.length:null,scenarioAliases:Array.isArray(p.scenarios)?p.scenarios.slice(0,100).map(v=>typeof v==='string'&&/^t[1-9][0-9]*(?:_v[1-9][0-9]*)?$/.test(v)&&v.length<=32?v:'unsupported'):null,criterion:finite(p.criterion,['interest','total_paid','payment','net_return','value']),objective:finite(p.objective,['min','max']),unknownParameterCount:Object.keys(p).filter(k=>!['scenarios','criterion','objective'].includes(k)).length}:{}),
+  presentationFormat:finite(presentation.format,['auto','number','table','chart','operations']),
+  invalidPresentationOptionNames:['format','detail'].filter(k=>Object.hasOwn(options,k)),unknownOptionCount:Object.keys(options).filter(k=>!optionNames.includes(k)).length};
+}

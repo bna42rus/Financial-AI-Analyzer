@@ -3,9 +3,10 @@ import type { CostPolicy } from './analyzer-cost.ts';
 import { AssistantError } from '../../../packages/analyzer/src/assistant-plan.ts';
 import { rubAmount } from '../../../packages/analyzer/src/cost.ts';
 
-/** Operating cap for the one explicitly authorized Staging account. Customer
- * task quotas and system-funded classification remain separate (PDF 29). */
-export type MonthlyAuthorization = { version: 'cashneuro-staging-monthly/1'; limitRub: '100'; activatedAt: string };
+/** Staging project authorization, independent of customer task quotas. */
+export type MonthlyAuthorization =
+  { version: 'cashneuro-staging-monthly/1'; limitRub: '100'; activatedAt: string } |
+  { version: 'cashneuro-staging-monthly/2'; limitRub: '150'; activatedAt: string; restartedAt: string };
 export function monthlyPeriod(now: Date) {
   if (!Number.isFinite(now.getTime())) throw new AssistantError('ASSISTANT_MONTHLY_CONFIGURATION_DENIED');
   const parts = new Intl.DateTimeFormat('en', { timeZone: 'Europe/Moscow', year: 'numeric', month: 'numeric' }).formatToParts(now);
@@ -16,7 +17,11 @@ export function monthlyPeriod(now: Date) {
     projectPeriodEnd: new Date(Date.UTC(year, month, 1) - 10800000).toISOString() };
 }
 export function monthlyPolicy(original: CostPolicy, authorization: MonthlyAuthorization, now: Date): CostPolicy {
-  return { ...original, ...monthlyPeriod(now), projectLimitRub: authorization.limitRub };
+  const period = monthlyPeriod(now);
+  if (authorization.version === 'cashneuro-staging-monthly/2' && Date.parse(authorization.restartedAt) > Date.parse(period.projectPeriodStart)) {
+    period.projectPeriodStart = authorization.restartedAt;
+  }
+  return { ...original, ...period, projectLimitRub: authorization.limitRub };
 }
 export function monthlyTariffGuard(checkedAt: string, verify: () => Promise<{ checkedAt: string }>, now: () => Date, maxAgeMs = 86400000) {
   let checked = Date.parse(checkedAt), pending: Promise<void> | undefined;
@@ -35,7 +40,7 @@ export function monthlyTariffGuard(checkedAt: string, verify: () => Promise<{ ch
  * This serializes the same project's dispatches even across a month boundary. */
 export async function prepareMonthlyDispatch(db: PoolClient, policy: CostPolicy) {
   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['assistant-monthly:' + policy.projectId]);
-  const blocked = (await db.query(`SELECT 1 FROM commerce.ai_project_budget WHERE project_id=$1 AND blocked LIMIT 1`, [policy.projectId])).rowCount;
+  const blocked = (await db.query(`SELECT 1 FROM commerce.ai_project_budget WHERE project_id=$1 AND (blocked OR reserved_atoms>0) LIMIT 1`, [policy.projectId])).rowCount;
   const unresolved = (await db.query(`SELECT 1 FROM commerce.ai_cost_reservation WHERE project_id=$1 AND state IN ('reserved','unknown') LIMIT 1`, [policy.projectId])).rowCount;
   if (blocked || unresolved) throw new AssistantError('ASSISTANT_RECONCILIATION_REQUIRED');
 }

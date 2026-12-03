@@ -1,4 +1,4 @@
-"""Update the connected Staging UI/API without changing credentials or cost admission."""
+"""Update the connected Staging UI/API and optionally activate the approved 150 RUB period."""
 import argparse
 from datetime import datetime, timezone
 import fcntl
@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shlex
 import shutil
 import stat
@@ -28,6 +29,9 @@ def load_staging_gate():
     gate_spec.loader.exec_module(gate)
     return gate
 
+INSTALL_LOCK = Path('/run/lock/cashneuro-assistant-install.lock')
+BUDGET_RESTART = Path('/var/lib/cashneuro/staging-ai-budget-restart-150.json')
+OPERATOR_TOOL = Path('/usr/local/bin/cashneuro-ops')
 WORKER = 'cashneuro-staging-import.service'
 WORKER_UNIT = Path('/etc/systemd/system') / WORKER
 WORKER_ENV = Path('/etc/cashneuro/staging/finance-import.env')
@@ -37,7 +41,7 @@ AUX_UNITS = ('cashneuro-staging-api@control.service', 'cashneuro-staging-mail@fi
 
 def operator_maintenance(action):
     """Use the independently installed operator tool under the existing install lock."""
-    executable = Path('/usr/local/bin/cashneuro-ops')
+    executable = OPERATOR_TOOL
     if not executable.exists():
         return
     info = executable.stat()
@@ -45,7 +49,12 @@ def operator_maintenance(action):
         raise m.InstallationError('OPERATOR_TOOL_NOT_TRUSTED')
     if action == 'backup':
         print('Внешняя зашифрованная копия Staging перед изменениями.', flush=True)
-        m.run([executable, 'backup', 'staging', '--kind', 'predeploy', '--deployment-lock-held'], timeout=3600)
+        diagnostics = runpy.run_path(str(Path(__file__).with_name('inspect-staging-predeploy.py')))
+        failure = diagnostics['run_backup'](executable)
+        if failure is not None:
+            print('PREDEPLOY_BACKUP_FAILURE ' + json.dumps(failure), flush=True)
+            print('PREDEPLOY_DIAGNOSTIC ' + json.dumps(diagnostics['report']()), flush=True)
+            raise m.InstallationError('STAGING_PREDEPLOY_BACKUP_FAILED:' + failure['code'])
     elif action == 'prune':
         try:
             m.run([executable, 'prune', '--apply', '--deployment-lock-held'], timeout=1800)
@@ -226,7 +235,8 @@ def pause_expired_ai(previous, dropin, now=None):
 def require_active_monthly_ai(previous, dropin):
     """Only existing, running monthly AI can use the preservation-only update."""
     monthly = previous.get('monthly') or {}
-    if monthly.get('version') != 'cashneuro-staging-monthly/1' or monthly.get('limitRub') != '100':
+    if (monthly.get('version'), monthly.get('limitRub')) not in (
+            ('cashneuro-staging-monthly/1', '100'), ('cashneuro-staging-monthly/2', '150')):
         raise m.InstallationError('ACTIVE_MONTHLY_AI_REQUIRED')
     commands = re.findall(rb'(?m)^ExecStart=(.+)$', dropin)
     expected = rb'/usr/bin/env CREDENTIALS_DIRECTORY=\S+ ASSISTANT_ENABLED=1 AI_ENABLED=0 /usr/bin/node --import tsx src/main\.ts'
@@ -237,6 +247,32 @@ def require_active_monthly_ai(previous, dropin):
             raise m.InstallationError('ACTIVE_MONTHLY_AI_ENVIRONMENT_CHANGED')
     if not re.search(rb'(?m)^Environment=AI_ENABLED=0$', dropin):
         raise m.InstallationError('ACTIVE_MONTHLY_AI_ENVIRONMENT_CHANGED')
+
+
+def restart_monthly_budget(settings, marker=None):
+    """Use one durable cutover per project, including after a release rollback."""
+    old = settings['monthly']
+    if old['version'] == 'cashneuro-staging-monthly/2':
+        return old
+    marker = marker or BUDGET_RESTART
+    project = settings['cost']['projectId']
+    if settings.get('realm') != 'staging/finance' or not project.startswith('staging/') or (
+            old.get('version'), old.get('limitRub')) != ('cashneuro-staging-monthly/1', '100'):
+        raise m.InstallationError('ACTIVE_MONTHLY_AI_REQUIRED')
+    try:
+        info = marker.lstat()
+    except FileNotFoundError:
+        stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+        saved = {'projectId': project, 'activatedAt': old['activatedAt'], 'restartedAt': stamp}
+        m.atomic_replace(marker, json.dumps(saved).encode(), 0o600)
+    else:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > 4096:
+            raise m.InstallationError('MONTHLY_RESTART_MARKER_INVALID')
+        saved = json.loads(marker.read_text())
+        if saved.get('projectId') != project or saved.get('activatedAt') != old['activatedAt']:
+            raise m.InstallationError('MONTHLY_RESTART_MARKER_INVALID')
+    return {'version': 'cashneuro-staging-monthly/2', 'limitRub': '150',
+            'activatedAt': old['activatedAt'], 'restartedAt': saved['restartedAt']}
 
 
 def restore(backup):
@@ -330,7 +366,76 @@ def activate_ai(dropin):
     return value.replace(b'ASSISTANT_ENABLED=0', b'ASSISTANT_ENABLED=1').rstrip() + b'\nEnvironment=ASSISTANT_ENABLED=1\nEnvironment=CLASSIFICATION_ENABLED=1\nEnvironment=AI_ENABLED=0\n'
 
 
-def install(source, sha, enable_classification=False, evidence=None, tested_sha=None, keep_ai_paused=False, resume_ai=False, monthly_budget=None, preserve_active_ai=False, full_staging=False, restore_default_tariffs=False):
+def inspect_next_release(sha):
+    """Read-only, complete check before skipping an already installed release."""
+    if not re.fullmatch('[a-f0-9]{40}', sha):
+        raise m.InstallationError('RELEASE_INVALID')
+    config = settings()  # Validate the Staging realm before any action.
+    release = m.BASE / 'backend-releases' / sha
+    current = m.run(['systemctl', 'show', m.UNIT, '--property=WorkingDirectory', '--value']).decode().strip()
+    if current != str(release / 'apps/api'):
+        return False
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=5) as response:
+            health = json.load(response)
+        if health.get('status') != 'ok' or health.get('profile') != 'finance' or health.get('assistant') != 'cashneuro-assistant-workflow/7' or health.get('analyzerNext') != 'all-staging':
+            return False
+        caddy = json.loads(m.run(['caddy', 'adapt', '--config', m.CADDY, '--pretty']))
+        if m.frontend_root(caddy) != str(release / 'apps/web/dist'):
+            return False
+        validate_manifest(json.loads((release / 'apps/web/dist/release.json').read_text()), sha, validate_origin(config['API_BASE_URL']))
+        return True
+    except (OSError, ValueError, m.InstallationError):
+        return False
+
+
+def analyzer_all_dropin(value):
+    """Only a server-side Staging selector; no key, allowlist or budget changes."""
+    if re.search(rb'(?m)^ExecStart=.*CASHNEURO_ANALYZER_NEXT_ALL=', value):
+        raise m.InstallationError('ANALYZER_NEXT_ENVIRONMENT_CHANGED')
+    current = re.findall(rb'(?m)^Environment=CASHNEURO_ANALYZER_NEXT_ALL=([^\n]+)$', value)
+    if any(v not in (b'0', b'1') for v in current):
+        raise m.InstallationError('ANALYZER_NEXT_ENVIRONMENT_CHANGED')
+    if current == [b'1']:
+        return value
+    value = re.sub(rb'(?m)^Environment=CASHNEURO_ANALYZER_NEXT_ALL=[01]\n?', b'', value)
+    return value.rstrip() + b'\n[Service]\nEnvironment=CASHNEURO_ANALYZER_NEXT_ALL=1\n'
+
+
+def verify_release_loader(release, expected_source_sha):
+    """Check the installed copy with the same TypeScript loader as Finance API."""
+    api = release / 'apps/api'
+    resolve = '''
+const {createRequire} = require('node:module');
+const api = createRequire(process.argv[1]);
+const tsx = createRequire(api.resolve('tsx/package.json'));
+const esbuild = createRequire(tsx.resolve('esbuild/package.json'));
+process.stdout.write(JSON.stringify([
+  api.resolve('tsx'),
+  esbuild.resolve('@esbuild/' + process.platform + '-' + process.arch + '/bin/esbuild')
+]));
+'''
+    try:
+        loader, binary = (Path(path).resolve(strict=True) for path in json.loads(
+            m.run(['/usr/bin/node', '-e', resolve, api / 'package.json'])))
+        if any(not path.is_relative_to(release) or not path.is_file() for path in (loader, binary)):
+            raise ValueError('Runtime dependency outside release')
+        # A pnpm store entry can be readable without its execute bits.
+        # Repair only the native binary in the copied, root-owned release.
+        binary.chmod(0o555)
+        identity = json.loads(m.run(['/usr/bin/node', '--import', loader.as_uri(),
+                                     api / 'src/assistant-staging-main.ts', '--prepare'], timeout=30))
+        if identity['sourceSha256'] != expected_source_sha:
+            raise ValueError('Runtime source identity changed')
+    except (OSError, ValueError, TypeError, KeyError, m.InstallationError) as error:
+        raise m.InstallationError('API_RUNTIME_PREFLIGHT_FAILED') from error
+
+
+def install(source, sha, enable_classification=False, evidence=None, tested_sha=None, keep_ai_paused=False, resume_ai=False, monthly_budget=None, preserve_active_ai=False, full_staging=False, restore_default_tariffs=False, analyzer_next_all=False, restart_monthly_ai_150=False):
+    if restart_monthly_ai_150 and not preserve_active_ai:
+        raise m.InstallationError('ACTIVE_MONTHLY_AI_REQUIRED')
+    if analyzer_next_all and not preserve_active_ai:
+        raise m.InstallationError("ANALYZER_NEXT_REQUIRES_ACTIVE_AI")
     if restore_default_tariffs and not full_staging:
         raise m.InstallationError('TARIFF_RESTORE_REQUIRES_FULL_STAGING')
     if preserve_active_ai and (keep_ai_paused or resume_ai or enable_classification or evidence or tested_sha or monthly_budget is not None):
@@ -484,6 +589,8 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
                 continue
             os.chown(path, 0, 0)
             os.chmod(path, stat.S_IMODE(path.stat().st_mode) & ~0o022 | (0o555 if path.is_dir() else 0o444))
+    verify_release_loader(release, identity['sourceSha256'])
+    print('Проверен запуск TypeScript в новом релизе.', flush=True)
     new_root = release / 'apps/web/dist'
     candidate = backup / 'Caddyfile.candidate'
     next_caddy = original.replace(old_root.encode(), str(new_root).encode())
@@ -517,11 +624,16 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
     try:
         new_dropin = (paused_dropin if keep_ai_paused else old_dropin).replace(str(current).encode(), str(release).encode())
         if keep_ai_paused or preserve_active_ai:
+            if restart_monthly_ai_150:
+                rebound = {**rebound, 'monthly': restart_monthly_budget(rebound)}
+                m.run(['/usr/bin/node', '--experimental-transform-types', '--input-type=module', '-e', validation], data=json.dumps(rebound).encode())
             m.atomic_replace(m.CONFIG, json.dumps(rebound).encode(), 0o600)
             if keep_ai_paused:
                 print('Срок допуска ИИ истёк. Обновляем интерфейс и расчёты с отключённой моделью; прежние квитанции, резерв и лимиты сохранены. Платных вызовов: 0.', flush=True)
             else:
-                print('Активный месячный ИИ 100 ₽ сохранён; ключи, расход, история и лимит неизменны. Платных вызовов: 0.', flush=True)
+                monthly = rebound['monthly']
+                print('STAGING_AI_BUDGET ' + json.dumps({'limitRub': monthly['limitRub'],
+                      'restartedAt': monthly.get('restartedAt'), 'paidCalls': 0}), flush=True)
         if enable_classification:
             new_dropin = activate_ai(new_dropin)
             m.atomic_replace(m.CONFIG, json.dumps(rebound).encode(), 0o600)
@@ -530,6 +642,8 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
             else:
                 print('Проверка категоризации: два платных запроса на синтетике в пределах прежнего лимита.', flush=True)
                 m.run(['/usr/bin/node', '--experimental-transform-types', release / 'apps/api/src/classification-smoke-main.ts', '--live'], output=sys.stdout.buffer, timeout=180)
+        if analyzer_next_all:
+            new_dropin = analyzer_all_dropin(new_dropin)
         m.atomic_replace(m.DROPIN, new_dropin)
         if metadata['workerManaged']:
             # Copy only the scoped DB connection, never auth/KMS/AI credentials.
@@ -544,6 +658,10 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         m.run(['systemctl', 'daemon-reload'])
         m.run(['systemctl', 'restart', m.UNIT])
         wait_release_health(release, keep_ai_paused)
+        if analyzer_next_all:
+            with urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=5) as response:
+                if json.load(response).get('analyzerNext') != 'all-staging':
+                    raise m.InstallationError('ANALYZER_NEXT_HEALTH_CHANGED')
         if metadata['workerManaged']:
             m.run(['systemctl', 'enable', WORKER])
             m.run(['systemctl', 'restart', WORKER])
@@ -558,6 +676,10 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         gate.install(release, m.private_write, m.run, m.atomic_replace)
         m.run(['systemctl', 'reload', 'caddy'])
         wait_release_health(release, keep_ai_paused)
+        if analyzer_next_all:
+            with urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=5) as response:
+                if json.load(response).get('analyzerNext') != 'all-staging':
+                    raise m.InstallationError('ANALYZER_NEXT_HEALTH_CHANGED')
         m.run(['/usr/bin/python3', str(release / 'scripts/sync-merchant-dictionary.py'), '--install', str(release)])
         if payment_webhook:
             check_payment_webhook()
@@ -571,7 +693,7 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         raise
     print('3/3: установлен подключённый интерфейс, API помощника и обработчик импорта.', flush=True)
     operator_maintenance('prune')
-    print(json.dumps({'status': 'UPDATED', 'sha': sha, 'frontendMode': 'connected', 'apiOrigin': origin, 'assistantAdmission': 'blocked_reconciliation' if resume_blocker else 'paused_preserving_usage' if keep_ai_paused else 'monthly_active_preserved' if preserve_active_ai else 'monthly_100_rub' if rebound.get('monthly') else 'continued_with_prior_usage' if evidence else 'unchanged', **({'aiResumeBlocker':resume_blocker} if resume_blocker else {}), **({'paymentWebhook': WEBHOOK_URL} if payment_webhook else {}), 'paidCalls': 2 if enable_classification and not evidence else 0, 'rollback': rollback}, ensure_ascii=False), flush=True)
+    print(json.dumps({'status': 'UPDATED', 'sha': sha, 'frontendMode': 'connected', 'apiOrigin': origin, 'assistantAdmission': 'blocked_reconciliation' if resume_blocker else 'paused_preserving_usage' if keep_ai_paused else 'monthly_active_preserved' if preserve_active_ai else 'monthly_100_rub' if rebound.get('monthly') else 'continued_with_prior_usage' if evidence else 'unchanged', **({'aiResumeBlocker':resume_blocker} if resume_blocker else {}), **({'paymentWebhook': WEBHOOK_URL} if payment_webhook else {}), 'paidCalls': 2 if enable_classification and not evidence else 0, **({'analyzerNextAudience':'all-staging'} if analyzer_next_all else {}), 'rollback': rollback}, ensure_ascii=False), flush=True)
 
 
 def wait_release_health(release, keep_ai_paused):
@@ -584,12 +706,31 @@ def wait_release_health(release, keep_ai_paused):
     m.wait_health(not keep_ai_paused, assistant_enabled=False if keep_ai_paused else None)
 
 
+
+def acquire_install_lock(lock, timeout=60):
+    deadline = time.monotonic() + timeout
+    waited = False
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return waited
+        except BlockingIOError as error:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise m.InstallationError('STAGING_INSTALL_LOCK_BUSY') from error
+            if not waited:
+                print(f'Блокировка занята другой операцией. Ждём до {timeout} секунд.', flush=True)
+                waited = True
+            time.sleep(min(2, remaining))
+
 def main():
     if os.geteuid() != 0:
         raise m.InstallationError('ROOT_REQUIRED')
     parser = argparse.ArgumentParser()
+    parser.add_argument('--inspect-next-release')
     parser.add_argument('--inspect-api-origin', action='store_true')
     parser.add_argument('--inspect-control-origin', action='store_true')
+    parser.add_argument('--analyzer-next-all', action='store_true')
     parser.add_argument('--full-staging', action='store_true')
     parser.add_argument('--restore-default-tariffs', action='store_true')
     parser.add_argument('--source')
@@ -600,23 +741,38 @@ def main():
     parser.add_argument('--preserve-active-ai', action='store_true')
     parser.add_argument('--resume-ai', action='store_true')
     parser.add_argument('--monthly-ai-budget', choices=['100'])
+    parser.add_argument('--restart-monthly-ai-150', action='store_true')
     parser.add_argument('--classification-evidence')
     parser.add_argument('--tested-runtime-sha')
     args = parser.parse_args()
+    if args.inspect_next_release:
+        ready = inspect_next_release(args.inspect_next_release)
+        print(json.dumps({'status':'ALREADY_INSTALLED' if ready else 'UPDATE_REQUIRED','analyzerNext':'all-staging' if ready else 'unverified','paidCalls':0}))
+        raise SystemExit(0 if ready else 3)
     if args.inspect_api_origin:
         print(validate_origin(settings()['API_BASE_URL']))
         return
     if args.inspect_control_origin:
         print(control_settings()[0])
         return
-    lock = os.open('/run/lock/cashneuro-assistant-install.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    if args.rollback:
-        restore(Path(args.rollback).resolve())
-    elif args.source and args.sha:
-        install(Path(args.source).resolve(), args.sha, args.enable_classification, args.classification_evidence, args.tested_runtime_sha, args.keep_ai_paused, args.resume_ai, args.monthly_ai_budget, args.preserve_active_ai, args.full_staging, args.restore_default_tariffs)
-    else:
-        raise m.InstallationError('ARGUMENTS_REQUIRED')
+    lock = os.open(INSTALL_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        waited = acquire_install_lock(lock)
+        if args.rollback:
+            restore(Path(args.rollback).resolve())
+        elif args.source and args.sha:
+            if (waited and args.analyzer_next_all and args.preserve_active_ai and not (
+                    args.full_staging or args.restore_default_tariffs or args.enable_classification
+                    or args.resume_ai or args.keep_ai_paused or args.monthly_ai_budget
+                    or args.classification_evidence or args.tested_runtime_sha or args.restart_monthly_ai_150)
+                    and inspect_next_release(args.sha)):
+                print(json.dumps({'status':'ALREADY_INSTALLED','analyzerNext':'all-staging','paidCalls':0}))
+                return
+            install(Path(args.source).resolve(), args.sha, args.enable_classification, args.classification_evidence, args.tested_runtime_sha, args.keep_ai_paused, args.resume_ai, args.monthly_ai_budget, args.preserve_active_ai, args.full_staging, args.restore_default_tariffs, args.analyzer_next_all, args.restart_monthly_ai_150)
+        else:
+            raise m.InstallationError('ARGUMENTS_REQUIRED')
+    finally:
+        os.close(lock)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,158 @@
+import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema,ledgerSubjectSchemas} from '../../../packages/analyzer/src/next/intent.ts';
+import {nextCallFingerprint} from './analyzer-next-model-call.ts';
+import type {CallReceipt,CompletionInput} from './assistant-workflow.ts';
+import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
+import {understandingPrompt,understandingSchema} from '../../../packages/analyzer/src/next/understanding.ts';
+import {periodFacts,requestsMatchedMonths} from '../../../packages/analyzer/src/next/period.ts';
+import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
+
+export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt):CompletionInput{
+ const legacy:CompletionInput={phase:'understand',prompt:understandingPrompt,input,schema:understandingSchema};
+ // Reuse only this exact old input. Sent/unknown/failed states still pass
+ // through nextModelCall's ordinary refusal; compatibility never retries them.
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(legacy))return legacy;
+ if(stored?.phase==='understand'){
+  const previous:CompletionInput={phase:'understand',prompt:calculationUnderstandingPrompt,input,schema:calculationUnderstandingSchema};
+  if(stored.fingerprint===nextCallFingerprint(previous))return previous;
+ }
+ const grouped:CompletionInput={phase:'understand',prompt:groupedCalculationPrompt,input,schema:groupedCalculationSchema};
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(grouped))return grouped;
+
+ const pendingHandle=input.context.pending?.handle;
+ const schema=structuredClone(groupedCalculationSchema);
+ for(const action of schema.anyOf[0]!.properties.intent!.anyOf){
+  const binding=action.properties.binding;
+  binding.anyOf=binding.anyOf.filter((branch:any)=>branch.properties.mode.enum[0]!=='answer'||pendingHandle);
+  const answer=binding.anyOf.find((branch:any)=>branch.properties.mode.enum[0]==='answer');
+  if(answer){
+   answer.properties.clarification={type:'string',enum:[pendingHandle]};
+   answer.properties.option={type:'null'};
+  }
+ }
+ const prompt=groupedCalculationPrompt+
+  '\nИспользуй answer только для ответа на реально заданное сервером уточнение с context.pending.handle. Если пользователь задаёт новую задачу и просит уточнить недостающий параметр, выбери new, передай известные значения и оставь недостающее поле незаданным. Уточнение сформирует сервер.';
+ const previous={...grouped,prompt,schema};
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
+ const expanded=structuredClone(schema);
+ const binding={anyOf:schema.anyOf[0]!.properties.intent!.anyOf[0]!.properties.binding.anyOf.filter((branch:any)=>branch.properties.mode.enum[0]!=='answer')};
+ for(const action of [budgetIntentSchema,proposalIntentSchema]){
+  expanded.anyOf[0]!.properties.intent!.anyOf.push({...action,properties:{...action.properties,binding}});
+ }
+ const expandedCall={...grouped,schema:expanded,prompt:prompt+
+  '\nДля сохранённых бюджетов используй budgets: actual — факт и остаток, exceeded — уже превышенные, forecast — оценка на конец периода при текущем темпе, weekly — недельный ориентир. Имена budgets.names и даты YYYY-MM-DD копируй дословно из вопроса; без явной ISO-даты исторический факт не подменяй текущим. Бюджеты используют собственные условия. Для поиска способов экономии используй read с expenses, grouping=category и options.purpose=savings; для повторных платежей — read с metric=gross_expenses и options.purpose=recurring. Для исключения категории передавай conditions categories/set с полной дословной фразой: «без Такси» или «Еда вне дома не трогай». Сохраняй явно заданные условия и исключения.'+
+  '\nДля явного запроса изменения используй propose: сервер готовит предложение, выполнение требует подтверждения. Для «эти операции» нужен выбранный read в context, через continue или reference. Если выбор неоднозначен, попроси уточнить. Создание нового правила действует на будущее; если просят применить его к прошлым операциям, не выдавай одно создание за выполнение обеих просьб. Платежи и переводы не поддерживаются.'};
+ const savings='deposit savings_goal goal_term savings_schedule'.split(' ');
+ const savingsContext=input.context.tasks.some(task=>task.kind==='calculation'&&savings.includes(task.calculator))||
+  savings.includes(input.context.pending?.calculator??'');
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(expandedCall))return expandedCall;
+ const current=savingsContext?{...expandedCall,prompt:expandedCall.prompt+
+  '\nВ уточнении по вкладу или накоплениям сверяйся с сохранённой задачей. Передавай только условия, которые пользователь меняет, включая нулевую ставку или нулевой взнос. Для compare указывай только handles сохранённых deposit. net_return — проценты до налогов, value — итоговая сумма. Условия сопоставимости и разницу проверяет сервер.'}:expandedCall;
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(current))return current;
+ const loan=/досроч|дополнительно внес/iu.test(input.question)?{...current,prompt:current.prompt+
+  '\nДля досрочного погашения кредита используй loan и prepayments: month — номер месяца, amountRubles — сумма дополнительно к обычному платежу. reduce_term сохраняет обычный платёж (для дифференцированного — основную часть) и сокращает срок, reduce_payment пересчитывает платежи на оставшийся срок. Не считай досрочный взнос частью обычного платежа. Не додумывай сумму, номер месяца или стратегию.'}:current;
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(loan))return loan;
+ const calendar=/(?:будн|выходн)/iu.test(input.question)?{...loan,prompt:loan.prompt+
+  '\nПри явном отборе расходов по будням передай options.weekdays=[1,2,3,4,5], по выходным — [0,6]. Это дни недели, без учёта праздников. Когда запрос просит оба разреза отдельно, используй две выборки с разными weekdays.'}:loan;
+ const selectsReport=/\sи\s|отдельно|раздельно|по отдельности|\sа также\s|,\s+а\s/iu.test(input.question)&&
+  /расход|доход|трат|потрат|возврат|перевод|покуп|поступлен|списан|операци|заработ/iu.test(input.question);
+ const report=selectsReport?{...calendar,schema:structuredClone(calendar.schema),prompt:calendar.prompt+
+  '\nДля нескольких независимых выборок операций в одном вопросе есть report: от двух до пяти read в steps, у всех mode=new, after и bindings пустые. Повтори общие явно заданные фильтры в каждом шаге и дословно укажи свой период, показатель и условия каждой выборки. Для единственного сравнения периодов используй обычное read с comparison. report не выполняет правки и не выдумывает условия.'}:calendar;
+ if(selectsReport){
+  const legacyReport=structuredClone(independentReadReportSchema);
+  const metric=(legacyReport.properties.parameters as any).properties.steps.items.properties.intent.properties.parameters.properties.metric.anyOf[0];
+  metric.enum=metric.enum.filter((key:string)=>!['turnover','unresolved','other_transfers_out'].includes(key));
+  report.schema.anyOf[0]!.properties.intent!.anyOf.push(legacyReport);
+ }
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(report))return report;
+ const filters=/(?:\b\d{1,2}:\d{2}|после \d{1,2} часов|т[- ]банк|тинькофф|сбер|озон банк|дубли|нет подкатегории|не связаны с покупками)/iu.test(input.question)?{...report,prompt:report.prompt+
+  '\nФильтры read: bank/set — дословное имя банка. categories/set — «есть категория, но нет подкатегории», possibleDuplicate/set — «возможные дубли», linked/set — «ещё не связаны с покупками». «Платежи» или «списания» как отрицательные движения можно передать через amount/set. Для времени HH:mm в options.clock.from указывай первую допустимую минуту: «с 22:00» — 22:00, «после 22:00» — 22:01. Используй банковское время, сервер исключает операции без времени.'}:report;
+ const recentlyActive=input.context.tasks.find(task=>task.handle===input.context.active)?.calculator;
+ const calculators=[
+  ['secured_loan',/ипотек|автокредит|первоначальн\p{L}* взнос/iu,'Ипотека и автокредит с явно указанными расходами: secured_loan, priceRubles, downPaymentRubles, annualRatePercent, months, upfrontFeesRubles, monthlyInsuranceRubles. Аннуитет.'],
+  ['card_grace',/кредитк|льготн\p{L}* (?:период|срок)|кредитн\p{L}* карт/iu,'Кредитка по выписке: card_grace, statementRubles, alreadyPaidRubles и даты graceThrough/asOf в YYYY-MM-DD. Не угадывай условия договора.'],
+  ['income_stress',/(?:доход.{0,42}сниз|снижен\p{L}* доход)/iu,'Падение дохода: income_stress, initialRubles, monthlyIncomeRubles, monthlyExpensesRubles, incomeDropPercent, months. Начальный остаток нужен явно.'],
+  ['debt_strategies',/долг|нескольк\p{L}* кредит/iu,'Очередность нескольких долгов: debt_strategies с monthlyBudgetRubles и debts [{balanceRubles,annualRatePercent,minimumRubles}]. Не теряй отдельные минимальные платежи.'],
+  ['cash_schedule',/кассов\p{L}* план|плат[её]жн\p{L}* календар|не хватит денег|известн\p{L}* платеж/iu,'Календарь до указанной даты: cash_schedule c initialRubles, asOf, through (ISO) и events [{date,kind:income либо expense,amountRubles}]. Не придумывай обязательства из истории операций.'],
+  ['deposit_net',/вклад.*(?:чист|налог|комисси)|(?:чист|комисси).*вклад/iu,'Доход по вкладу после явно заданных комиссий и налога: deposit_net, сумма комиссий feesRubles и налога taxRubles, прочие поля как у вклада, в том числе заданное ежемесячное пополнение.'],
+  ['deposit_early_close',/досроч\p{L}* закры|закр\p{L}*.{0,22}вклад\p{L}* досроч/iu,'Досрочное закрытие: deposit_early_close только для пересчёта всего прошедшего срока по явно заданной ставке. Нужны исходные условия вклада без пополнений, elapsedMonths, earlyRatePercent, earlyCapitalization и feesRubles. Другие договорные формулы требуют уточнения.'],
+  ['savings_rate_change',/(измен|смен|новая).*ставк.*накопительн|накопительн.*(?:измен|смен|новая).*ставк/iu,'Фиксированный остаток накопительного счёта без капитализации: savings_rate_change, ставки и число дней до и после изменения. yearDays — явно указанная база 365 или 366.'],
+  ['deposit_or_prepay',/вклад.*досроч|досроч.*вклад/iu,'Вклад или досрочное погашение: deposit_or_prepay только для взноса после первого аннуитетного платежа с уменьшением платежа. Срок кредита включает первый платёж, вклад до исходного срока. Нужны сумма кредита и ставка, доступные деньги, ставка вклада, капитализация, комиссия и налог вклада.'],
+  ['cash_runway',/накоплен(?:ий|ия).*без доход|без доход.*накоплен/iu,'Сколько месяцев хватит без дохода: cash_runway. Нужны начальная сумма накоплений и ежемесячные расходы. Не выводи начальную сумму из движения денег.'],
+  ['rent_increase',/(?:повыш|увелич)\p{L}* аренд/iu,'Повышение аренды: rent_increase, исходный остаток, ежемесячный доход, ежемесячные расходы уже с прежней арендой, currentRentRubles, newRentRubles, срок.'],
+ ] as const;
+ const eligible=calculators.filter(([kind,pattern])=>pattern.test(input.question)||recentlyActive===kind||input.context.pending?.calculator===kind);
+ let selected=filters;
+ if(eligible.length){
+  const schema=structuredClone(filters.schema);
+  const branch=schema.anyOf[0]!.properties.intent!.anyOf.find((entry:any)=>entry.properties.action.enum[0]==='calculate');
+  branch.properties.parameters.anyOf.push(...additionalCalculatorBranches.filter((entry:any)=>eligible.some(([kind])=>kind===entry.properties.calculator.enum[0])));
+  selected={...filters,schema,prompt:filters.prompt+'\n'+eligible.map(([, ,guidance])=>guidance).join(' ')+' Передавай только явно заданные параметры. Для недостающего поля сервер задаст вопрос.'};
+ }
+ if(/ключев\p{L}* ставк|курс|официальн|налогов\p{L}* вычет|страховани/iu.test(input.question)){
+  const sourceSchema=structuredClone(selected.schema);
+  sourceSchema.anyOf[0]!.properties.intent!.anyOf.push({...sourceIntentSchema,properties:{...sourceIntentSchema.properties,binding:{type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}}}});
+  selected={...selected,schema:sourceSchema,prompt:selected.prompt+
+   '\nДля официальных фактов используй source с binding=new. key_rate — ключевая ставка, currency — курс USD/EUR/CNY, official_guidance — официальный справочник. Дату передавай только в явно указанном YYYY-MM-DD, сумму только если просят пересчёт и она указана в вопросе. URL, курс и ставку не придумывай. Источник выбирает сервер.'};
+ }
+ const guidance=[];
+ if(requestsMatchedMonths(input.question))guidance.push('Для одинакового числа дней текущего и прошлого месяца используй read с comparison=custom и дословной фразой «этот неполный месяц» или «текущий неполный месяц» в period/set. Границы обоих периодов рассчитает сервер. Сохрани другие явно заданные условия.');
+ if(/ставк\p{L}*.{0,45}с .{1,30}месяц|с .{1,30}месяц\p{L}*.{0,25}ставк/iu.test(input.question))guidance.push('Изменение ставки с определённого месяца — loan с rateChanges [{month,annualRatePercent}], не изменение начальной ставки. Укажи явно названные месяц и новую годовую ставку. Если ставка не указана, запроси её. Не удаляй ранее заданные изменения графика без просьбы.');
+ if(/бюджет/iu.test(input.question)&&/отклонени|план\p{L}*.{0,16}факт|превышен\p{L}*.{0,22}почему/iu.test(input.question))guidance.push('Для плана и факта сохранённых бюджетов используй budgets с view=actual, для причин текущих превышений — view=exceeded. Таблица объясняет отклонение по учтённым списаниям, возвратам и лимиту. Не приписывай расходам неподтверждённые причины.');
+ const guided=guidance.length&&(!stored||stored.fingerprint!==nextCallFingerprint(selected))
+  ?{...selected,prompt:selected.prompt+'\n'+guidance.join(' ')}:selected;
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(guided))return guided;
+ const checks=[
+  'Проверь перед отправкой JSON: ровно relevance и intent. У финансового intent ровно version, action, binding, parameters, presentation; version="cashneuro-intent-prototype/1". Для unrelated или ambiguous intent=null снаружи, без вложенного отказа или объяснения.',
+  'Посторонний запрос или просьба показать данные чужого аккаунта без собственной финансовой задачи — unrelated. У неясного вопроса без необходимой ссылки/суммы — ambiguous, не подставляй общий отчёт. Если независимый посторонний вопрос смешан с однозначным финансовым, выполни финансовую часть.',
+ ];
+ if(input.context.active||input.context.pending)checks.push(
+  'При просьбе оставить прежнюю выборку и только поменять разрез используй continue/pin, metric и comparison=null, меняй grouping; «для каждого магазина» означает merchant, даже если исходный отчёт сгруппирован по категориям. Явная смена темы требует new.',
+  'Если реплика заполняет недостающие поля открытого расчёта, используй answer с context.pending.handle и option=null. Не обнуляй исходную сумму и не создавай новый кредит при ответе на вопрос о ставке.');
+ if(/расход|доход|трат|возврат|списан|операци|покуп/iu.test(input.question))checks.push(
+  'Расход до вычета возвратов — gross_expenses, сумма возвратов отдельно — refunds. Перечень операций, из которых собран итог, — grouping=operation. Явное сравнение двух дат или месяцев — read с comparison=custom, period/set — точная фраза целевого периода, options.comparisonPeriod — обе границы указанной базы. Не сокращай сравнение до одного периода.',
+  'Расчёт экономии от сокращения расходов — read с metric=expenses, grouping=category, options.purpose=savings, reductionPercent целое число, например четверть = 25. Подписки и регулярные оплаты — gross_expenses и purpose=recurring; единичное списание не является подпиской.');
+ if(/правил|контрагент|комментар|карточк|привязк|исключ\p{L}* из аналитик/iu.test(input.question))checks.push(
+  'Черновик для нового контрагента — propose/create_counterparty с name; пустой patch для counterparty не создаёт карточку. Будущее правило — propose/create_rule с name, conditions и assignments. Для комментария или исключения только операций предыдущего списка — propose/answer_operations через continue или reference, patch.comment либо patch.inclusion=exclude. Не переходи к сохранению, не выдумывай выбранную операцию. Если пользователь прямо просит выяснить, какой перевод выбран, а в контексте только черновик карточки, ответ ambiguous.');
+ if(/досроч|взнос|кассов\p{L}* план/iu.test(input.question))checks.push(
+  'Цитата сложного условия должна содержать фактическое исходное предложение, включая номер месяца, сумму и порядок платежей. Досрочный взнос непосредственно после N-го регулярного платежа относится к месяцу N, если не указан другой месяц. «Укороти срок» при досрочном взносе означает reduce_term, не удаление исходных months. Все months, reserveMonths и номера месяцев в массивах — числа JSON, без кавычек.');
+ const previousFinal={...guided,prompt:guided.prompt+'\n'+checks.join('\n')};
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previousFinal))return previousFinal;
+ const nextSchema=structuredClone(previousFinal.schema);
+ const intents=nextSchema.anyOf[0]!.properties.intent!.anyOf;
+ const read=intents.find((action:any)=>action.properties.action.enum[0]==='read');
+ read.properties.parameters.properties.metric.anyOf[0].enum.push('turnover','unresolved','other_transfers_out');
+ const explain=intents.find((action:any)=>action.properties.action.enum[0]==='explain');
+ explain.properties.parameters.properties.subject.anyOf.push(...ledgerSubjectSchemas);
+ const reportIndex=intents.findIndex((action:any)=>action.properties.action.enum[0]==='report');
+ if(reportIndex>=0)intents[reportIndex]=independentReadReportSchema;
+ else intents.push(independentReadReportSchema);
+ const ledgerPrompt=previousFinal.prompt.replace('Сравнение месяцев: compare criterion=value; scenarios=[база, новый период].',
+  'Сравнение двух периодов операций: read с comparison=custom.');
+ const ledger={...previousFinal,schema:nextSchema,prompt:ledgerPrompt+
+  '\nСравнение двух периодов — action=read, а не compare (compare только для сохранённых сценариев). '+
+  'Передай точную цитату выбранного периода и границы базы. Для одинакового отрезка другого месяца используй уточнённый год и те же номера дней. Для первого/второго отрезка с указанной границей сервер сверяет обе даты. '+
+  'Не задавай уточнение, если направление, показатель и период уже ясны из смысла. Оборот входящих и исходящих движений по абсолютной величине — turnover; неопределённые по финансовому смыслу части — unresolved. '+
+  'Сумму переводов между своими счетами по исходящей стороне вернёт own_transfers. Исходящие другим людям, даже без карточки контрагента, относятся к финансам: other_transfers_out, grouping=operation, counterparties/set с дословной фразой отсутствия контрагента. '+
+  'Для входящих/исходящих выбранному контрагенту — transfers_in/transfers_out. Указывай процитированное имя точно как в вопросе, с кавычками и падежом. Название отключённого счёта — accounts/set; явный отбор отключённых операций — inclusion/set с соответствующей цитатой. '+
+  'Запросы по одному известному магазину фильтруй по его подтверждённому каноническому названию (merchant/set с точным цитированным названием), не складывай приблизительно похожие названия. '+
+  'Раздельные итоги по счетам/категориям и доля категории в общих расходах — report из read; числитель первым, общая база второй с теми же условиями, кроме отбора по категории. '+
+  'Для дерева категорий используй explain/subject.kind=category_children. Для объяснения дат конкретной покупки — operation_dates с датой самой покупки и суммой. Для объяснения сохранённой категории списания — category_origin с получателем, категорией и периодом. Поля, заканчивающиеся на Quote, копируй дословно. Источники возьмёт сервер; причину не выдумывай.'};
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(ledger))return ledger;
+
+ const core=`CashNeuro. Ответ — один JSON по схеме: relevance и intent. У финансового intent ровно version, action, binding, parameters, presentation. Новая задача — new, прежняя выборка — continue/pin, обновлённые условия экрана — continue/merge_ui. Меняй только запрошенное. Unrelated или ambiguous — intent=null. Чужой аккаунт вне области доступа. Если часть смешанного запроса финансовая, сохрани её.
+Read — история своих операций. Для period, merchant, accounts, categories, counterparties и остальных условий копируй точную непрерывную цитату. Для суммы сохраняй знак сравнения, отрицание и единицу. Явный прошлый год сохраняется. Если в продолжении указан месяц без года, год берёт сервер из выбранного периода. Null оставляет прежнее значение. Для двух периодов — read/custom; в options.comparisonPeriod укажи обе границы базы. Для независимых выборок — report с отдельными read/new. Не создавай ID и не исполняй действия.
+Calculate — гипотетический расчёт. Передавай только явно заданные значения с буквальной цитатой. Деньги и ставки — десятичные строки, сроки и номера месяцев — целые числа. Ноль сохраняй, отсутствующее значение оставляй незаданным. Для loan без типа сервер рассчитает оба типа. У deposit исходная сумма — principalRubles, capitalization — boolean, пополнение в конце месяца. savings_goal находит взнос, goal_term — срок, savings_schedule — траекторию. При refinance сравниваются действующий и новый кредит с расходами на переход. Compare — только сохранённые scenarios из context, criterion и objective по запросу. Explain объясняет термин или прошлый результат. Налоги и страховки считай по заданным условиям, без придуманных норм.`;
+ // Keep the specialised capabilities from the active schema, but give basic
+ // read/calculation rules once. Legacy paid receipts keep their exact prompt.
+ const compactPrompt=core+previousFinal.prompt.slice(groupedCalculationPrompt.length);
+ let calendarEvidence:{source:string;from?:string;through?:string}[]=[];
+ if(/расход|доход|трат|потрат|списан|операци|покуп|перевод|контрагент/iu.test(input.question)){
+  try{
+   calendarEvidence=periodFacts(input.question,input.date).map(({source,period})=>({source,...period}));
+  }catch{/* Ambiguous calendar hints are left to ordinary understanding. */}
+ }
+ const instructions=ledger.prompt.slice(ledgerPrompt.length);
+ return {...ledger,prompt:compactPrompt+instructions+(calendarEvidence.length?
+  '\ncalendarEvidence — варианты периодов, которые сервер уже извлёк из дословных фрагментов question. Используй source для условия периода, а даты — для comparisonPeriod, если это база. Роль даты (покупка, проводка, сравнение) определяй по смыслу.':''),
+  input:calendarEvidence.length?{...input,calendarEvidence}:input};
+}

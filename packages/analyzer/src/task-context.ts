@@ -10,7 +10,7 @@ export const taskContextVersion = 'analyzer-task-context/1';
 export const conditionFields = {
   period: ['from', 'through'], postedPeriod: ['postedFrom', 'postedThrough'],
   categories: ['categoryIds', 'subcategoryIds', 'excludedCategoryIds', 'uncategorized', 'noSubcategory'],
-  accounts: ['accountIds'], bank: ['bankId'], counterparties: ['counterpartyIds', 'noCounterparty'],
+  accounts: ['accountIds'], bank: ['bankId','excludedBank'], counterparties: ['counterpartyIds', 'noCounterparty'],
   merchant: ['merchant', 'merchantExact'], amount: ['amountFrom', 'amountThrough', 'amountBasis'],
   kind: ['kind'], role: ['role'], inclusion: ['inclusion', 'includeExcluded'], attention: ['attention'],
   reviewReason: ['reason'], reviewStatus: ['status'], classificationFacet: ['facet'],

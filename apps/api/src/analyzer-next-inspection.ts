@@ -1,0 +1,159 @@
+import type {PoolClient} from 'pg';
+import {randomUUID} from 'node:crypto';
+import {effective,operationDay} from '../../../packages/finance-core/src/model.ts';
+import {applyRules,ruleMatches} from '../../../packages/finance-core/src/rules.ts';
+import type {Rule} from '../../../packages/finance-core/src/rules.ts';
+import {categoryTargets} from '../../../packages/finance-core/src/catalog/generated/activity-v1.ts';
+import {factDisplay} from '../../../packages/analyzer/src/report.ts';
+import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
+import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
+import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {periodLiteral} from '../../../packages/analyzer/src/task-literals.ts';
+import type {Answer} from '../../../packages/analyzer/src/types.ts';
+import {loadFinance,prepareFinance,previewFinance} from './finance.ts';
+import {currentAssistantAnswer,currentAssistantSelection} from './assistant-changes.ts';
+import {calculateAnalyzerQuery} from './analyzer.ts';
+import {historicalRuleCandidates} from './finance-rules.ts';
+
+const labels:Record<keyof Rule['conditions'],string>={merchantEquals:'магазин',merchantContains:'фрагмент названия магазина',descriptionContains:'описание платежа',accountId:'счёт',bankId:'банк',counterpartyId:'контрагент',bankCounterpartyId:'банковская привязка',counterpartyBankIdentity:'банковское соответствие',direction:'направление платежа',kind:'тип операции',amountFromMinor:'нижняя граница суммы',amountThroughMinor:'верхняя граница суммы',currency:'валюта'};
+
+function operationSample(ids:string[],{graph,categoryOperations}:Awaited<ReturnType<typeof loadFinance>>){
+ const byId=new Map(graph.operations.map(operation=>[operation.id,operation]));
+ const names=new Map(categoryOperations.map(op=>[op.id,op.merchant]));
+ return ids.slice(0,8).map(id=>{
+  const op=byId.get(id);
+  if(!op)return 'операция';
+  const fact=effective(op);
+  return `${operationDay(fact.operationDate)}, ${names.get(op.id)||'операция'}, ${factDisplay(fact.amountMinor,'money')}`;
+ }).join('. ');
+}
+
+export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspection:ChangeInspection,sourceAnswerId:string|null,calendar:{now:Date;timezone:string;currentDate:string}){
+ const state=await prepareFinance(db,userId);
+ if(inspection.kind==='recurring_selection'){
+  const answer=await currentAssistantAnswer(db,userId,sourceAnswerId,state);
+  if(answer.query.options?.purpose!=='recurring'||!answer.analysis?.recurring)throw new ChangeError('ASSISTANT_RECURRING_SCOPE_REQUIRED');
+  const entries=inspection.names.map(name=>{
+   const matches=answer.analysis!.recurring!.filter(entry=>foldSource(entry.merchant)===foldSource(name));
+   if(matches.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+   return matches[0]!;
+  });
+  if(new Set(entries.map(entry=>entry.merchant)).size!==entries.length)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const money=(minor:string|bigint)=>factDisplay(String(minor),'money');
+  const list=entries.map(entry=>`${entry.merchant} — ${entry.estimate?money(entry.estimate.monthlyMinor)+' в месяц по истории':'для оценки суммы пока мало данных'}`).join('. ');
+  const months=entries.reduce((sum,entry)=>sum+BigInt(entry.estimate?.monthlyMinor??'0'),0n),years=entries.reduce((sum,entry)=>sum+BigInt(entry.estimate?.yearlyMinor??'0'),0n);
+  const summary=entries.some(entry=>!entry.estimate)?'Общую экономию пока нельзя надёжно оценить.':`Если эти платежи прекратятся, расчетная экономия — ${money(months)} в месяц и ${money(years)} в год.`;
+  const deps=await db.query<{transaction_id:string}>('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',[userId,sourceAnswerId]);
+  return {text:(inspection.estimate?summary+' ':'Для самостоятельной проверки — ')+list+'. Проверьте действующие условия в самом сервисе.',dependencyIds:deps.rows.map(row=>row.transaction_id)};
+ }
+ if(inspection.kind==='proposal_impact'){
+  if(!sourceAnswerId)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const row=(await db.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,sourceAnswerId])).rows[0],answer=row?.answer as Answer|undefined;
+  if(!answer?.proposal||answer.generation!==state.generation||answer.revision!==state.revision)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+  await db.query('SAVEPOINT analyzer_explain_impact');
+  let ids:string[];
+  try{
+   const preview=await previewFinance(db,userId,{actionId:randomUUID(),generation:state.generation,revision:state.revision,intent:answer.proposal.intent});
+   ids=preview.impact.affectedOperationIds as string[];
+  }finally{
+   await db.query('ROLLBACK TO SAVEPOINT analyzer_explain_impact');
+   await db.query('RELEASE SAVEPOINT analyzer_explain_impact');
+  }
+  const sample=ids.length?' '+(ids.length>8?'Первые восемь — ':'Операции — ')+operationSample(ids,await loadFinance(db,userId))+'.':'';
+  return {text:`По предпросмотру изменение затронет ${ids.length} операций.`+sample,dependencyIds:ids};
+ }
+ const selection=inspection.kind==='rules'?await currentAssistantSelection(db,userId,sourceAnswerId,state):[];
+ if(inspection.kind==='rules'&&selection.length!==1)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+ const finance=await loadFinance(db,userId),{graph,rules}=finance;
+ if(inspection.kind==='own_account_transfers'){
+  const choices=graph.accounts.filter(account=>!account.mergedIntoId&&foldSource(account.name)===foldSource(inspection.name));
+  if(choices.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const account=choices[0]!;
+  const ids=graph.operations.filter(op=>op.bankOwnAccountId===account.id&&effective(op).accountId!==account.id&&
+   ['transfer_in','transfer_out'].includes(op.semantics.kind.value)).map(op=>op.id);
+  const sample=ids.length?' '+operationSample(ids,finance)+'.':'';
+  return {text:`По счёту «${account.name}» найдено переводов для проверки по банковским соответствиям: ${ids.length}.`+sample+
+   ' Подтверждённый перевод между своими счетами учитывается отдельно от доходов и расходов.',dependencyIds:ids};
+ }
+ if(inspection.kind==='counterparty_evidence'){
+  const choices=finance.parties.filter(party=>!party.mergedIntoId&&foldSource(party.name)===foldSource(inspection.name));
+  if(choices.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const party=choices[0]!,assigned=graph.operations.filter(op=>op.semantics.counterparty.value===party.id);
+  const banks=new Set(assigned.flatMap(op=>op.bankCounterpartyId?[op.bankCounterpartyId]:[]));
+  const labels={user:'ручное назначение',personal_rule:'личное правило',deterministic_system_rule:'системное назначение',global_rule:'системное правило',ai:'предложение ИИ',bank:'данные банка'};
+  const counts=new Map<string,number>();
+  for(const op of assigned){const label=labels[op.semantics.counterparty.source];counts.set(label,(counts.get(label)??0)+1);}
+  const breakdown=[...counts].map(([label,count])=>`${label} — ${count}`).join(', ');
+  return {text:`К карточке «${party.name}» отнесено операций: ${assigned.length}. Различимых банковских соответствий: ${banks.size}.`+
+   (breakdown?' Источники назначений: '+breakdown+'.':'')+' Для вывода о конкретных людях сверьте нужные операции и привязки в карточке.',dependencyIds:assigned.map(op=>op.id)};
+ }
+ const path=(category:typeof graph.categories[number])=>category.parentId?(graph.categories.find(parent=>parent.id===category.parentId)?.name??'')+' / '+category.name:category.name;
+ if(inspection.kind==='rule_candidates'){
+  const named=rules.filter(rule=>foldSource(rule.name)===foldSource(inspection.name));
+  if(named.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const rule=named[0]!,candidates=historicalRuleCandidates({ruleId:rule.id},graph,rules),sample=operationSample(candidates.operationIds,finance);
+  const status=rule.enabled&&rule.dependencyStatus==='ready'?'Изменились бы назначения в '+candidates.total+' операциях.':'Правило выключено или требует настройки.';
+  return {text:status+(sample?' '+(candidates.total>8?'Первые восемь — ':'Операции — ')+sample+'.':'')+' История пока сохранена без правок.',dependencyIds:candidates.operationIds};
+ }
+ if(inspection.kind==='transport_purchase'){
+  const categories=graph.categories.filter(category=>category.parentId===null&&!category.hidden&&foldSource(category.name)==='транспорт');
+  if(categories.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const period='последние 3 полных месяца',range=periodLiteral(period,period,calendar.currentDate);
+  const read=await calculateAnalyzerQuery(db,userId,{name:'query_finances',metric:'expenses',grouping:'none',comparison:'none',filter:{...range,categoryIds:[categories[0]!.id]}},calendar.now,{mode:'deterministic',periodFromQuestion:false,followUp:false,timezone:calendar.timezone});
+  const actual=BigInt(read.answer.result?.totals.expenses??'0'),money=(amount:bigint)=>factDisplay(String(amount),'money');
+  const car=BigInt(inspection.priceMinor)+BigInt(inspection.monthlyMinor)*BigInt(inspection.months);
+  const projected=actual*BigInt(inspection.months),rounded=(projected>=0n?projected+1n:projected-1n)/3n;
+  const text=`Покупка и указанные расходы на машину за ${inspection.months} мес. составят ${money(car)}. `+
+   (read.answer.result?.operationCount?`По категории «Транспорт» за ${range.from} — ${range.through} учтено ${money(actual)}. При сохранении этого темпа за тот же горизонт получится ${money(rounded)}.`:'В категории «Транспорт» за три полных месяца нет операций для сравнения.')+
+   ' Сравнение опирается на загруженную историю и указанные расходы на машину.';
+  return {text,dependencyIds:read.dependencyIds};
+ }
+ if(inspection.kind==='category_overlap'){
+  const groups=new Map<string,Set<string>>();
+  const names=new Map<string,string>();
+  for(const category of graph.categories.filter(category=>!category.hidden)){
+   const key=foldSource(category.name),synonyms=categoryTargets.filter(target=>[...target.labels,target.path.at(-1)!].some(label=>foldSource(label)===key));
+   names.set(category.id,path(category));
+   for(const label of [key,...synonyms.map(target=>foldSource(target.path.at(-1)!))]){
+    const group=groups.get(label)??new Set<string>();group.add(category.id);groups.set(label,group);
+   }
+  }
+  const overlaps=[...new Set([...groups.values()].filter(group=>group.size>1).map(group=>[...group].map(id=>names.get(id)!).sort().join(' и ')))];
+  return {text:overlaps.length?'По названиям и словарю пересекаются '+overlaps.slice(0,8).join('. ')+'.':'По названиям и известным синонимам явных совпадений не найдено.',dependencyIds:[]};
+ }
+ if(inspection.kind==='category_removal'){
+  const candidates=graph.categories.filter(category=>[category.name,path(category)].some(name=>foldSource(name)===foldSource(inspection.name)));
+  if(candidates.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const category=candidates[0]!,isAffected=(root:string|null,leaf:string|null)=>category.parentId?leaf===category.id:root===category.id;
+  const components=new Set(graph.components.filter(component=>isAffected(component.category.value,component.subcategory.value)).map(component=>component.transactionId));
+  const affected=graph.operations.filter(op=>components.has(op.id)||isAffected(op.semantics.category.value,op.semantics.subcategory.value));
+  const ids=affected.map(op=>op.id),sample=operationSample(ids,finance);
+  const text=`Если удалить «${path(category)}» без замены, изменятся назначения в ${affected.length} операциях.`+
+   (sample?` ${affected.length>8?'Первые примеры':'Операции'} — ${sample}.`:'');
+  return {text,dependencyIds:ids};
+ }
+ const op=graph.operations.find(operation=>operation.id===selection[0]);
+ const account=op&&graph.accounts.find(candidate=>candidate.id===effective(op).accountId);
+ if(!op||!account)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+ const named=inspection.names.map(name=>{
+  const matches=rules.filter(rule=>foldSource(rule.name)===foldSource(name));
+  if(matches.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  return matches[0]!;
+ });
+ if(new Set(named.map(rule=>rule.id)).size!==named.length)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+ const active=rules.filter(rule=>rule.enabled&&rule.dependencyStatus==='ready');
+ const lines=named.map(rule=>{
+  const prefix=`«${rule.name}» — `;
+  if(!rule.enabled)return prefix+'правило выключено.';
+  if(rule.dependencyStatus!=='ready')return prefix+'нужно восстановить настройки правила.';
+  if(!ruleMatches(op,account,rule)){
+   const failed=Object.entries(rule.conditions).filter(([key,value])=>!ruleMatches(op,account,{...rule,conditions:{[key]:value}}));
+   return prefix+'условия не совпадают'+(failed.length?' ('+failed.map(([key])=>labels[key as keyof Rule['conditions']]).join(', ')+')':'')+'.';
+  }
+  const proposed=applyRules(op,account,active,rule.id,graph.categories);
+  return prefix+`условия совпадают. Условий ${Object.keys(rule.conditions).length}, приоритет ${rule.priority}.`+
+   (proposed.reviewReasons.includes('conflicting_rules')?' Подходящие правила конфликтуют по назначению.':'');
+ });
+ const text=lines.join(' ')+' Проверены текущие условия. При выборе назначения учитываются ручные правки, число условий правила и затем приоритет. Новое правило само по себе не меняет сохранённые операции.';
+ return {text,dependencyIds:[op.id]};
+}

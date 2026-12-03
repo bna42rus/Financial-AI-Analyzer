@@ -10,6 +10,7 @@ import {analyzeFinancialRows,decorateAnalysis,parseAnalysisOptions} from '../src
 import {calculateFinancial} from '../src/calculators.ts';
 import {compileAssistantChange,parseAssistantChange} from '../src/assistant-changes.ts';
 import {calculatorRublesMinor} from '../src/calculators.ts';
+import {sectionFacts} from '../src/report.ts';
 const account=randomUUID(),cat=randomUUID();
 const catalog={accounts:[{id:account,bankId:'tbank',name:'Счёт',type:'bank_account' as const,analyticsEnabled:true,defaultVisible:true,loanMode:null}],categories:[{id:cat,name:'Кафе',role:'expense' as const,parentId:null,hidden:false}],counterparties:[]};
 const row=(amount:string,role:'expense'|'income'|'neutral'|'unresolved'='expense',date='2026-11-01'):OperationRow=>({id:randomUUID(),date:{precision:'day',date},accountId:account,amountMinor:amount,analyticsRole:role,decompositionActive:false,reviewReasons:[],unresolvedMinor:'0',neutralMinor:'0',excludedMinor:'0',parts:[{id:randomUUID(),componentId:null,allocationId:null,amountMinor:amount,role,categoryId:cat,subcategoryId:null,basis:[],included:true}],classification:{kind:facet('purchase'),role:facet(role),category:facet(cat),subcategory:facet(null),merchant:facet('Кафе'),counterparty:facet(null)},comment:''});
@@ -29,7 +30,30 @@ test('group medians and comparison statistics use the same scoped rows',()=>{
  const rows=[row('-10000'),row('-30000'),row('-50000','expense','2026-10-01'),row('-70000','expense','2026-10-02')],q=query({grouping:'merchant',comparison:'previous_month',filter:{from:'2026-11-01',through:'2026-11-30'},options:{statistic:'median'}}),r=result(q,rows),a=decorateAnalysis(q,rows,catalog,r);assert.equal(a.value,'20000');assert.equal(a.previousValue,'60000');assert.equal(r.points[0]!.values.expenses,'20000');assert.equal(r.points[0]!.previous.expenses,'60000');assert.equal(r.totals.expenses,'40000');
 });
 test('savings is explicit scenario, recurring is a candidate, single charge is not a subscription',()=>{
- const rows=[row('-10000'),row('-10000','expense','2026-10-01'),row('-10000','expense','2026-09-01')];let q=query({grouping:'category',options:{purpose:'savings',reductionPercent:20}}),a=analyzeFinancialRows(q,rows,catalog,result(q,rows));assert.equal(a.savings![0]!.savingMinor,'6000');q=query({options:{purpose:'recurring'}});a=analyzeFinancialRows(q,rows,catalog,result(q,rows));assert.equal(a.recurring![0]!.regular,true);assert.equal(a.recurring![0]!.count,3);assert.equal(analyzeFinancialRows(q,[rows[0]!],catalog,result(q,[rows[0]!])).recurring!.length,0);
+ const rows=[row('-10000'),row('-10000','expense','2026-10-01'),row('-10000','expense','2026-09-01')];let q=query({grouping:'category',filter:{categoryIds:[cat]},options:{purpose:'savings',reductionPercent:20}}),a=analyzeFinancialRows(q,rows,catalog,result(q,rows));assert.equal(a.savings![0]!.savingMinor,'6000');q=query({options:{purpose:'recurring'}});a=analyzeFinancialRows(q,rows,catalog,result(q,rows));assert.equal(a.recurring![0]!.regular,true);assert.equal(a.recurring![0]!.count,3);assert.equal(analyzeFinancialRows(q,[rows[0]!],catalog,result(q,[rows[0]!])).recurring!.length,0);
+});
+test('recurring estimates distinguish calendar months and weeks and exclude changing amounts or same-day duplicates',()=>{
+ const charges=(shop:string,value:string,dates:string[])=>dates.map(date=>{
+  const charge=row(value,'expense',date);charge.classification.merchant=facet(shop);return charge;
+ });
+ const q=query({metric:'gross_expenses',options:{purpose:'recurring'}});
+ const monthly=charges('Месячный сервис','-10000',['2026-01-31','2026-02-28','2026-03-31']);
+ const weekly=charges('Недельный сервис','-2000',['2026-03-01','2026-03-08','2026-03-15']);
+ const changing=charges('Изменяемый платёж','-30000',['2026-02-01','2026-03-01','2026-04-01']);
+ const different=row('-20000','expense','2026-05-01');different.classification.merchant=facet('Изменяемый платёж');
+ const duplicate=charges('Два списания','-10000',['2026-01-31','2026-02-28','2026-03-31','2026-03-31']);
+ const increase=[...charges('Подорожание','-9000',['2026-02-08','2026-03-08']),...charges('Подорожание','-11000',['2026-04-08'])];
+ const rows=[...monthly,...weekly,...changing,different,...duplicate,...increase];
+ const a=analyzeFinancialRows(q,rows,catalog,result(q,rows),'2026-05-01');
+ assert.deepEqual(a.recurringEstimate,{count:2,monthlyMinor:'18690',yearlyMinor:'224286'});
+ assert.deepEqual(a.recurring?.filter(entry=>entry.estimate).map(entry=>entry.merchant),['Месячный сервис','Недельный сервис']);
+ assert.deepEqual(a.recurring?.filter(entry=>entry.increase).map(entry=>[entry.merchant,entry.increase]),[['Подорожание',{previousMinor:'9000',lastMinor:'11000'}]]);
+ assert.deepEqual(a.recurring?.filter(entry=>entry.sameAmountCloseDates).map(entry=>[entry.merchant,entry.sameAmountCloseDates]),[['Два списания',['2026-03-31','2026-03-31']]]);
+ assert.deepEqual(a.recurring?.filter(entry=>entry.nextDate).map(entry=>[entry.merchant,entry.nextDate]),[['Изменяемый платёж','2026-06-01'],['Подорожание','2026-05-08']]);
+ const monthEnd=analyzeFinancialRows(q,monthly,catalog,result(q,monthly),'2026-04-01');
+ assert.equal(monthEnd.recurring?.[0]?.nextDate,'2026-04-30');
+ const exactWeek=analyzeFinancialRows(q,weekly,catalog,result(q,weekly),'2026-03-22');
+ assert.equal(exactWeek.recurring?.[0]?.nextDate,'2026-03-22');
 });
 test('analysis options are closed, dates and ranges are actual calendars',()=>{
  for(const raw of [{sql:'select 1'},{topN:10000},{comparisonPeriod:{from:'2026-02-30',through:'2026-03-01'}},{reductionPercent:101}])assert.throws(()=>parseAnalysisOptions(raw));
@@ -92,4 +116,15 @@ test('bank clock filters preserve overnight windows, weekdays and unknown clocks
  const monday=query({filter:{weekdays:[1],timeFrom:'22:00'}});assert.equal(result(monday,[a,b,c,unknown]).totals.expenses,'10000');
  const posted=query({filter:{calendarBasis:'posted',weekdays:[2]}});a.postedDate={precision:'day',date:'2026-11-17'};assert.equal(result(posted,[a,b]).totals.expenses,'10000');
  assert.throws(()=>parseTool({...q,filter:{timeFrom:'25:00'}}));assert.throws(()=>parseTool({...q,filter:{weekdays:[7]}}));
+});
+
+test('period comparisons find largest changes across all groups, including hidden and comparison-only groups',()=>{
+ const rows=[row('-9000','expense','2026-10-01'),row('-10000'),row('-6000'),row('-9000','expense','2026-10-02')];
+ rows[0]!.classification.merchant.value='Alpha';rows[1]!.classification.merchant.value='Alpha';rows[2]!.classification.merchant.value='Beta';rows[3]!.classification.merchant.value='Gamma';
+ const q=query({grouping:'merchant',comparison:'previous_month',filter:{from:'2026-11-01',through:'2026-11-30'}}),r=calculateWidget(parseWidget({id:randomUUID(),name:'Comparison',metrics:['expenses'],grouping:'merchant',filter:q.filter,comparison:{kind:'previous_month'},chart:'bar',topN:1}),rows,catalog,{},new Date('2026-11-24'),'Europe/Moscow',true);
+ assert.equal(r.points.length,1);assert.equal(r.points[0]!.label,'Alpha');
+ const a=decorateAnalysis(q,rows,catalog,r);assert.equal(a.comparison!.difference,'-2000');assert.equal(a.comparison!.largestIncrease!.label,'Beta');assert.equal(a.comparison!.largestIncrease!.difference,'6000');assert.equal(a.comparison!.largestDecrease!.label,'Gamma');assert.equal(a.comparison!.largestDecrease!.difference,'-9000');
+ const facts=sectionFacts({index:1,label:'Сравнение',answer:{mode:'deterministic',registryVersion:'analyzer/5',text:'Расчёт',query:q,result:r,analysis:a}});assert.equal(facts.find(f=>f.ref==='s1.change')!.value,'-2000');assert.equal(facts.find(f=>f.ref==='s1.largest_increase')!.label,'Beta');assert.equal(facts.find(f=>f.ref==='s1.largest_decrease')!.value,'-9000');
+ const privateFacts=sectionFacts({index:1,label:'Сравнение',answer:{mode:'deterministic',registryVersion:'analyzer/5',text:'Расчёт',query:{...q,grouping:'counterparty'},result:r,analysis:a}});assert.equal(privateFacts.find(f=>f.ref==='s1.largest_increase')!.label,'Контрагент с наибольшим ростом');assert.equal(JSON.stringify(privateFacts).includes('Beta'),false);assert.equal(JSON.stringify(privateFacts).includes('Gamma'),false);
+ const limited={...r,tablePoints:undefined};assert.equal(decorateAnalysis(q,rows,catalog,limited).comparison!.largestIncrease,undefined,'A truncated preview cannot establish the largest change');
 });

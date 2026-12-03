@@ -1,11 +1,13 @@
+from contextlib import redirect_stdout
 import importlib.util
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import ast
 import inspect
 import io
 import json
 import os
 import re
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,7 +15,7 @@ import stat
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
 spec = importlib.util.spec_from_file_location('update', Path(__file__).with_name('update-staging-release.py'))
 m = importlib.util.module_from_spec(spec)
@@ -22,6 +24,201 @@ gate = m.load_staging_gate()
 
 
 class UpdateTests(unittest.TestCase):
+    def test_explicit_150_rub_restart_reuses_the_original_cutover_after_rollback(self):
+        old = {'realm': 'staging/finance', 'cost': {'projectId': 'staging/fixture'},
+               'monthly': {'version': 'cashneuro-staging-monthly/1', 'limitRub': '100', 'activatedAt': '2026-11-02T13:00:00Z'}}
+        before = json.dumps(old, sort_keys=True)
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / 'restart.json'
+            def write_private(path, data, mode):
+                path.write_bytes(data)
+                path.chmod(mode)
+            with patch.object(m.m, 'atomic_replace', side_effect=write_private) as write:
+                monthly = m.restart_monthly_budget(old, marker)
+                self.assertEqual(monthly['limitRub'], '150')
+                self.assertEqual(monthly['activatedAt'], old['monthly']['activatedAt'])
+                observed = marker.stat()
+                root_info = Mock(st_mode=observed.st_mode, st_uid=0, st_nlink=1, st_size=observed.st_size)
+                with patch.object(Path, 'lstat', return_value=root_info):
+                    self.assertEqual(m.restart_monthly_budget(old, marker), monthly)
+                    with self.assertRaisesRegex(m.m.InstallationError, 'MARKER_INVALID'):
+                        m.restart_monthly_budget({**old, 'cost': {'projectId': 'staging/else'}}, marker)
+                self.assertEqual(m.restart_monthly_budget({**old, 'monthly': monthly}, marker), monthly)
+                write.assert_called_once()
+        self.assertEqual(json.dumps(old, sort_keys=True), before)
+
+    def test_predeploy_only_recovers_confirmed_local_orphaned_locks(self):
+        module = runpy.run_path(str(Path(__file__).with_name('inspect-staging-predeploy.py')))
+        status = module['lock_status']
+        now = datetime.fromisoformat('2026-12-02T07:00:00+00:00')
+        value = {'pid': 381, 'hostname': 'staging-test', 'uid': 0, 'exclusive': True, 'time': '2026-12-02T06:40:00Z'}
+        with patch.object(os, 'kill', side_effect=ProcessLookupError):
+            orphan = status(value, 'staging-test', now)
+            self.assertEqual(orphan['state'], 'orphanedLocal')
+            foreign = status({**value, 'hostname': 'other-agent'}, 'staging-test', now)
+            self.assertEqual(foreign['state'], 'foreign')
+            self.assertEqual(status({**value, 'time': '2026-12-02T06:59:58Z'}, 'staging-test', now)['state'], 'recentLocal')
+        with patch.object(os, 'kill', return_value=None):
+            self.assertEqual(status(value, 'staging-test', now)['state'], 'running')
+            self.assertEqual(status({**value, 'hostname': 'staging-test.example', 'uid': 1000}, 'staging-test', now)['state'], 'running')
+        check = module['check_staging_repositories']
+        repositories = {'staging': {'test': 'database'}, 'staging-deletion-journal': {'test': 'journal'}}
+        remove = Mock()
+        with redirect_stdout(io.StringIO()), patch.dict(check.__globals__, {
+            'inspect_locks': Mock(side_effect=[{}, {'a': orphan}, {'a': orphan}]), 'lock_ids': lambda _env: set(), 'restic': remove,
+        }):
+            check(repositories, True)
+        remove.assert_called_once_with(repositories['staging-deletion-journal'], 'unlock')
+        for responses in ([{'a': orphan}, {'b': foreign}], [{}, {'a': orphan}, {'b': orphan}]):
+            remove.reset_mock()
+            with redirect_stdout(io.StringIO()), patch.dict(check.__globals__, {
+                'inspect_locks': Mock(side_effect=responses), 'restic': remove,
+            }):
+                with self.assertRaises(module['RepositoryGateError']):
+                    check(repositories, True)
+            remove.assert_not_called()
+
+    def test_predeploy_expired_shared_cleanup_is_limited_to_staging_deletion_journal(self):
+        module = runpy.run_path(str(Path(__file__).with_name('inspect-staging-predeploy.py')))
+        check = module['check_staging_repositories']
+        repositories = {'staging': {'test': 'database'}, 'staging-deletion-journal': {'test': 'journal'}}
+        now = datetime.fromisoformat('2026-12-02T07:05:00+00:00')
+        # Restic's authenticated JSON omits uid and gid when both are zero.
+        root_locks = [{'time': (now - timedelta(seconds=age)).isoformat(), 'exclusive': False,
+                       'hostname': 'previous-host', 'username': 'root', 'pid': 381 + i}
+                      for i, age in enumerate((11866, 28711, 26783))]
+        observed = {str(i): module['lock_status'](lock, 'staging-test', now) for i, lock in enumerate(root_locks)}
+        self.assertEqual([lock['state'] for lock in observed.values()], ['foreign'] * 3)
+        with patch.object(os, 'kill', return_value=None):
+            self.assertEqual(module['lock_status'](root_locks[0], 'previous-host', now)['state'], 'running')
+        with self.assertRaisesRegex(module['RepositoryGateError'], 'RESTIC_LOCK_UID_INVALID'):
+            module['lock_status']({**root_locks[0], 'uid': None}, 'staging-test', now)
+        remove = Mock()
+        with redirect_stdout(io.StringIO()) as output, patch.dict(check.__globals__, {
+            'inspect_locks': Mock(side_effect=[{}, observed, observed]), 'lock_ids': lambda _env: set(), 'restic': remove,
+        }):
+            check(repositories, True, expired_shared_journal=True)
+        remove.assert_called_once_with(repositories['staging-deletion-journal'], 'unlock')
+        self.assertIn('"expiredSharedLocksCleared": 3', output.getvalue())
+        blocked_cases = [[observed, {}], [{}, observed, {'new': observed['0']}]]
+        for change in ({'ageSeconds': 1800}, {'exclusive': True}, {'state': 'running'}):
+            blocked_cases.append([{}, {'a': {**observed['0'], **change}}])
+        for responses in blocked_cases:
+            remove.reset_mock()
+            with redirect_stdout(io.StringIO()), patch.dict(check.__globals__, {
+                'inspect_locks': Mock(side_effect=responses), 'restic': remove,
+            }):
+                with self.assertRaises(module['RepositoryGateError']):
+                    check(repositories, True, expired_shared_journal=True)
+            remove.assert_not_called()
+
+    def test_predeploy_failure_keeps_safe_operator_details_and_stops_before_release(self):
+        path = Path(__file__).with_name('inspect-staging-predeploy.py')
+        diagnostics = runpy.run_path(str(path))
+        stdout = b'{"step":"backup-upload","archiveBytes":100,"private":"SECRET_STDOUT"}\n{"step":"STOP","code":"COMMAND_FAILED_1"}\n'
+        result = subprocess.CompletedProcess([], 1, stdout, b'SECRET_STDERR')
+        op = Mock(spec=Path)
+        op.stat.return_value = os.stat_result((0o100755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        with patch.object(subprocess, 'run', return_value=result) as backup:
+            data = diagnostics['run_backup'](Path('/usr/local/bin/cashneuro-ops'))
+            backup.assert_called_once_with(['/usr/local/bin/cashneuro-ops', 'backup', 'staging', '--kind', 'predeploy', '--deployment-lock-held'],
+                                          capture_output=True, timeout=3600)
+        self.assertEqual(data, {'code': 'COMMAND_FAILED_1', 'exit': 1, 'lastStep': 'backup-upload', 'repositoryPurpose': None})
+        output = io.StringIO()
+        with patch.object(m, 'OPERATOR_TOOL', op), patch.object(m.runpy, 'run_path', return_value={
+            'run_backup': lambda _op: data, 'report': lambda: {'paidCalls': 0}}), redirect_stdout(output):
+            with self.assertRaisesRegex(m.m.InstallationError, 'STAGING_PREDEPLOY_BACKUP_FAILED:COMMAND_FAILED_1'):
+                m.operator_maintenance('backup')
+        self.assertIn('PREDEPLOY_BACKUP_FAILURE', output.getvalue())
+        self.assertIn('PREDEPLOY_DIAGNOSTIC', output.getvalue())
+        self.assertNotIn('SECRET_', output.getvalue())
+        self.assertEqual(diagnostics['backup_failure'](None, b'error: unrecognized arguments: --deployment-lock-held', 2)['code'],
+                         'OPERATOR_CLI_ARGUMENT_UNSUPPORTED')
+
+    def test_release_loader_repairs_the_copied_binary_and_runs_before_switch(self):
+        source_sha = 'd' * 64
+        with tempfile.TemporaryDirectory() as directory:
+            release = Path(directory) / 'release'
+            release.mkdir()
+            loader = release / 'loader.mjs'
+            loader.touch()
+            original = Path(directory) / 'store-esbuild'
+            original.touch()
+            original.chmod(0o644)
+            binary = release / 'esbuild'
+            shutil.copy2(original, binary)
+
+            def run(args, **kwargs):
+                if args[1] == '-e':
+                    return json.dumps([str(loader), str(binary)]).encode()
+                self.assertEqual(args[1:3], ['--import', loader.as_uri()])
+                self.assertEqual(stat.S_IMODE(binary.stat().st_mode), 0o555)
+                return json.dumps({'sourceSha256': source_sha}).encode()
+
+            with patch.object(m.m, 'run', side_effect=run):
+                m.verify_release_loader(release, source_sha)
+                self.assertEqual(stat.S_IMODE(original.stat().st_mode), 0o644)
+                with self.assertRaisesRegex(m.m.InstallationError, 'API_RUNTIME_PREFLIGHT_FAILED'):
+                    m.verify_release_loader(release, 'e' * 64)
+            with patch.object(m.m, 'run', return_value=json.dumps([str(loader), str(original)]).encode()):
+                with self.assertRaisesRegex(m.m.InstallationError, 'API_RUNTIME_PREFLIGHT_FAILED'):
+                    m.verify_release_loader(release, source_sha)
+            self.assertEqual(stat.S_IMODE(original.stat().st_mode), 0o644)
+        install = inspect.getsource(m.install)
+        self.assertLess(install.index('verify_release_loader('), install.index('m.atomic_replace(m.DROPIN'))
+
+    def test_update_waits_for_a_contended_install_lock_without_replacing_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'install.lock'
+            with path.open('ab') as held, path.open('ab') as waiting:
+                m.fcntl.flock(held, m.fcntl.LOCK_EX | m.fcntl.LOCK_NB)
+                with self.assertRaisesRegex(m.m.InstallationError, 'STAGING_INSTALL_LOCK_BUSY'):
+                    m.acquire_install_lock(waiting, timeout=0)
+                output=io.StringIO()
+                with patch.object(m.time,'sleep',side_effect=lambda _secs:m.fcntl.flock(held,m.fcntl.LOCK_UN)), redirect_stdout(output):
+                    self.assertTrue(m.acquire_install_lock(waiting))
+                self.assertIn('Ждём',output.getvalue())
+                with self.assertRaises(BlockingIOError):
+                    m.fcntl.flock(held, m.fcntl.LOCK_EX | m.fcntl.LOCK_NB)
+                m.fcntl.flock(waiting, m.fcntl.LOCK_UN)
+                self.assertFalse(m.acquire_install_lock(held))
+
+    def test_identical_connected_release_completed_during_the_wait_is_not_installed_twice(self):
+        sha='a'*40
+        argv=['update','--source','/unused','--sha',sha,'--preserve-active-ai','--analyzer-next-all']
+        with tempfile.TemporaryDirectory() as directory:
+            lock=Path(directory)/'install.lock'
+            with patch.object(m,'INSTALL_LOCK',lock), patch.object(m.os,'geteuid',return_value=0), patch.object(m.sys,'argv',argv), patch.object(m,'acquire_install_lock',return_value=True), patch.object(m,'inspect_next_release',return_value=True) as inspect_release, patch.object(m,'install') as install, redirect_stdout(io.StringIO()) as output:
+                m.main()
+            inspect_release.assert_called_once_with(sha)
+            install.assert_not_called()
+            self.assertEqual(json.loads(output.getvalue())['status'],'ALREADY_INSTALLED')
+
+    def test_repeat_requires_matching_api_frontend_and_enabled_health(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base=Path(directory);sha='b'*40;release=base/'backend-releases'/sha
+            (release/'apps/web/dist').mkdir(parents=True)
+            (release/'apps/web/dist/release.json').write_text(json.dumps({'schema':'cashneuro-web-build/1','revision':sha,'profile':'finance','mode':'connected','apiOrigin':'https://test.cashneuro.ru'}))
+            def run(args,**kw):
+                return str(release/'apps/api').encode() if args[0]=='systemctl' else b'{}'
+            health={'status':'ok','profile':'finance','assistant':'cashneuro-assistant-workflow/7','analyzerNext':'all-staging'}
+            with patch.object(m.m,'BASE',base),patch.object(m,'settings',return_value={'API_BASE_URL':'https://test.cashneuro.ru'}),patch.object(m.m,'run',side_effect=run),patch.object(m.m,'frontend_root',return_value=str(release/'apps/web/dist')),patch.object(m.urllib.request,'urlopen',side_effect=lambda *a,**kw:io.BytesIO(json.dumps(health).encode())):
+                self.assertTrue(m.inspect_next_release(sha))
+                health['analyzerNext']='off';self.assertFalse(m.inspect_next_release(sha))
+                health['analyzerNext']='all-staging'
+                (release/'apps/web/dist/release.json').write_text('{}');self.assertFalse(m.inspect_next_release(sha))
+
+    def test_all_staging_selector_is_explicit_idempotent_and_leaves_admission_untouched(self):
+        value = b'[Service]\nExecStart=/usr/bin/node --import tsx src/main.ts\nEnvironment=ASSISTANT_ENABLED=1\n'
+        configured = m.analyzer_all_dropin(value)
+        self.assertIn(value.rstrip(), configured)
+        self.assertEqual(configured.count(b'Environment=CASHNEURO_ANALYZER_NEXT_ALL=1'), 1)
+        self.assertEqual(m.analyzer_all_dropin(configured), configured)
+        with self.assertRaisesRegex(m.m.InstallationError, 'ANALYZER_NEXT_REQUIRES_ACTIVE_AI'):
+            m.install(Path('/not-touched'), 'a'*40, analyzer_next_all=True)
+        with self.assertRaises(m.m.InstallationError):
+            m.analyzer_all_dropin(b'[Service]\nExecStart=/usr/bin/env CASHNEURO_ANALYZER_NEXT_ALL=0 node main.ts\n')
+
     def test_monthly_mode_requires_explicit_100_rub_authorization_and_cannot_reset_history(self):
         before = {'realm':'staging/finance','apiKey':'synthetic','allowedEmails':['owner@example.test'],
                   'sourceSha256':'a'*64,'modelMetadataSha256':'b'*64,'tariffSource':'fixed',
@@ -178,25 +375,64 @@ class UpdateTests(unittest.TestCase):
         # and the receipt helper are substituted; snapshots, config/dropin
         # replacements, Caddy selection and release copies use real files.
         from contextlib import ExitStack, redirect_stdout
-        for mode in ['paused','blocked','renewed','preserved']:
+        for mode in ['paused','blocked','renewed','preserved','all','restarted']:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
                 root=Path(directory);base=root/'staging';current=base/'backend-releases'/('a'*40);source=root/'build';release=base/'backend-releases'/('b'*40)
                 current.mkdir(parents=True);(source/'apps/web/dist').mkdir(parents=True);(source/'apps/api').mkdir(parents=True);(root/'backups').mkdir()
+                (source/'loader.mjs').touch()
+                (source/'esbuild').touch()
+                (source/'esbuild').chmod(0o644)
                 migrations=source/'packages/database/migrations';migrations.mkdir(parents=True)
                 allowance=(Path(__file__).resolve().parent.parent/'packages/database/migrations/0041_legacy_analyzer_allowance.sql').read_text()
                 (migrations/'0041_legacy_analyzer_allowance.sql').write_text(allowance)
                 origin='https://test.cashneuro.ru';(source/'apps/web/dist/release.json').write_text(json.dumps({'schema':'cashneuro-web-build/1','revision':'b'*40,'profile':'finance','mode':'connected','apiOrigin':origin}))
                 cfg=root/'settings';dropin=root/'dropin';caddy=root/'Caddyfile';worker=root/'worker';worker_env=root/'worker-env'
                 old={'realm':'staging/finance','apiKey':'synthetic-only','allowedEmails':['owner@example.test'],'modelMetadataSha256':'c'*64,'tariffSource':'fixed','sourceSha256':'a'*64,'expiresAt':'2000-01-01T00:00:00Z','maximumCalls':14,'admission':{'stageCapAtoms':'10000000000','stageMaximumCalls':70,'spentAtoms':'100','calls':56},'cost':{'projectId':'staging/synthetic','price':{'input':'15.86'}}}
-                if mode=='preserved':old['monthly']={'version':'cashneuro-staging-monthly/1','limitRub':'100','activatedAt':'2026-11-02T13:00:00Z'}
+                if mode in ('preserved','all','restarted'):old['monthly']={'version':'cashneuro-staging-monthly/1','limitRub':'100','activatedAt':'2026-11-02T13:00:00Z'}
                 cfg.write_text(json.dumps(old));cfg.chmod(0o600)
+                # The deployment is root-only; emulate ownership of this one
+                # synthetic file when the test runner is unprivileged.
+                real_lstat = Path.lstat
+                def config_lstat(path, *args, **kwargs):
+                    info = real_lstat(path, *args, **kwargs)
+                    if path == cfg:
+                        values = list(info); values[4] = 0
+                        return os.stat_result(values)
+                    return info
+                stack.enter_context(patch.object(Path, 'lstat', config_lstat))
+                stack.enter_context(patch.object(m.os, 'chown'))
                 old_dropin=('[Service]\nWorkingDirectory='+str(current/'apps/api')+'\nExecStart=\nExecStart=/usr/bin/env CREDENTIALS_DIRECTORY=/run/private ASSISTANT_ENABLED=0 AI_ENABLED=0 /usr/bin/node --import tsx src/main.ts\nEnvironment=CLASSIFICATION_ENABLED=0\n').encode();dropin.write_bytes(old_dropin)
-                if mode=='preserved':old_dropin=m.activate_ai(old_dropin);dropin.write_bytes(old_dropin)
+                if mode in ('preserved','all','restarted'):old_dropin=m.activate_ai(old_dropin);dropin.write_bytes(old_dropin)
                 old_root=str(current/'web');old_caddy=old_root+'\ntest.cashneuro.ru {\n basic_auth {\n owner synthetic_hash\n }\n}\nadmin.test.cashneuro.ru {\n basic_auth {\n admin synthetic_admin_hash\n }\n}\n';caddy.write_text(old_caddy);worker.write_text('old worker');worker_env.write_text('old scoped env')
                 calls=[];sql_calls=[]
+                operator = MagicMock(spec=Path)
+                operator.__str__.return_value = str(root / 'cashneuro-ops')
+                operator.exists.return_value = True
+                operator.is_file.return_value = True
+                operator.stat.return_value = os.stat_result((0o100755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+                backup_command = [str(operator), 'backup', 'staging', '--kind', 'predeploy', '--deployment-lock-held']
+
+                def operator_subprocess(args, **kwargs):
+                    self.assertEqual(args, backup_command)
+                    self.assertEqual(kwargs, {'capture_output': True, 'timeout': 3600})
+                    self.assertEqual(caddy.read_text(), old_caddy)
+                    self.assertEqual(dropin.read_bytes(), old_dropin)
+                    self.assertFalse(release.exists())
+                    calls.append(args)
+                    return subprocess.CompletedProcess(args, 0, b'{"step":"backup-complete"}\n', b'')
+
+                stack.enter_context(patch.object(m, 'OPERATOR_TOOL', operator))
+                stack.enter_context(patch.object(subprocess, 'run', side_effect=operator_subprocess))
+
                 def run(args,**kw):
                     args=list(map(str,args));calls.append(args)
                     if args[0]=='/usr/bin/node':
+                        if args[1]=='-e':
+                            self.assertEqual(args[-1],str(release/'apps/api/package.json'))
+                            return json.dumps([str(release/'loader.mjs'),str(release/'esbuild')]).encode()
+                        if args[1]=='--import':
+                            self.assertEqual(dropin.read_bytes(),old_dropin)
+                            self.assertEqual(stat.S_IMODE((release/'esbuild').stat().st_mode),0o555)
                         if '--input-type=module' in args:return b'' # Local configuration validator; no provider POST.
                         self.assertEqual(args[-1],'--prepare','No live model command is allowed')
                         return json.dumps({'sourceSha256':'a'*64 if args[-2].startswith(str(current)) else 'b'*64}).encode()
@@ -226,18 +462,23 @@ class UpdateTests(unittest.TestCase):
                     candidate=json.loads(json.dumps(old));candidate.update(sourceSha256='b'*64,maximumCalls=13,expiresAt='2099-01-01T00:00:00Z');candidate['admission'].update(calls=57,spentAtoms='200')
                     m.m.private_write(Path(args[-4]),json.dumps(candidate).encode());m.m.private_write(Path(args[-3]),json.dumps({**candidate,'sourceSha256':'a'*64}).encode())
                 original_create=m.create_backup_directory
-                for target,key,value in [(m.m,'BASE',base),(m.m,'CONFIG',cfg),(m.m,'DROPIN',dropin),(m.m,'CADDY',caddy),(m,'WORKER_UNIT',worker),(m,'WORKER_ENV',worker_env)]:stack.enter_context(patch.object(target,key,value))
+                for target,key,value in [(m.m,'BASE',base),(m.m,'CONFIG',cfg),(m.m,'DROPIN',dropin),(m.m,'CADDY',caddy),(m,'WORKER_UNIT',worker),(m,'WORKER_ENV',worker_env),(m,'BUDGET_RESTART',root/'restart.json')]:stack.enter_context(patch.object(target,key,value))
                 config={'API_BASE_URL':origin,'DATABASE_URL':'synthetic scoped database'}
-                if mode=='preserved':config['YOOKASSA_ACCESS_TEST_ENABLED']='1'
+                if mode in ('preserved','all','restarted'):config['YOOKASSA_ACCESS_TEST_ENABLED']='1'
                 stack.enter_context(patch.object(m,'load_staging_gate',return_value=gate));stack.enter_context(patch.object(gate,'install'));stack.enter_context(patch.object(m,'settings',return_value=config));stack.enter_context(patch.object(m.m,'run',side_effect=run));stack.enter_context(patch.object(m.m,'docker_database',return_value=('synthetic','owner',sql)));stack.enter_context(patch.object(m.m,'frontend_root',side_effect=lambda v:v['root']));stack.enter_context(patch.object(m,'create_backup_directory',side_effect=lambda parent,sha:original_create(root/'backups',sha)));stack.enter_context(patch.object(m,'prepare_admission',side_effect=admit));stack.enter_context(patch.object(m.time,'sleep'))
                 def health_response(*a,**kw):
                     value={'status':'ok','profile':'finance'}
                     if b'ASSISTANT_ENABLED=1' in dropin.read_bytes():value['assistant']='cashneuro-assistant-workflow/7'
+                    if b'CASHNEURO_ANALYZER_NEXT_ALL=1' in dropin.read_bytes():value['analyzerNext']='all-staging'
                     return io.BytesIO(json.dumps(value).encode())
                 stack.enter_context(patch.object(m.m.urllib.request,'urlopen',side_effect=health_response))
                 output=io.StringIO()
-                with redirect_stdout(output):m.install(source,'b'*40,evidence='synthetic-archive' if mode in ('blocked','renewed') else None,tested_sha='b'*64 if mode in ('blocked','renewed') else None,keep_ai_paused=mode=='paused',resume_ai=mode in ('blocked','renewed'),preserve_active_ai=mode=='preserved')
+                with redirect_stdout(output):m.install(source,'b'*40,evidence='synthetic-archive' if mode in ('blocked','renewed') else None,tested_sha='b'*64 if mode in ('blocked','renewed') else None,keep_ai_paused=mode=='paused',resume_ai=mode in ('blocked','renewed'),preserve_active_ai=mode in ('preserved','all','restarted'),analyzer_next_all=mode in ('all','restarted'),restart_monthly_ai_150=mode=='restarted')
                 result=json.loads(output.getvalue().splitlines()[-1]);self.assertEqual(result['status'],'UPDATED');self.assertEqual(result['paidCalls'],0)
+                self.assertEqual(calls.count(backup_command), 1)
+                if mode in ('all','restarted'):
+                    self.assertEqual(result['analyzerNextAudience'],'all-staging')
+                    self.assertEqual(dropin.read_bytes().count(b'Environment=CASHNEURO_ANALYZER_NEXT_ALL=1'),1)
                 self.assertEqual(sql_calls.count('BEGIN;\n' + allowance + '\nCOMMIT;'),1)
                 expected_caddy,webhook=m.configure_payment_webhook(old_caddy.replace(old_root,str(release/'apps/web/dist')).encode(),config)
                 self.assertEqual(caddy.read_bytes(),gate.configure(expected_caddy))
@@ -247,8 +488,13 @@ class UpdateTests(unittest.TestCase):
                 if mode=='renewed':
                     self.assertEqual(settings['admission']['calls'],57)
                     self.assertNotIn('ASSISTANT_ENABLED=0',dropin.read_text())
-                elif mode=='preserved':
-                    self.assertEqual(settings, {**old,'sourceSha256':'b'*64})
+                elif mode in ('preserved','all','restarted'):
+                    expected = {**old, 'sourceSha256': 'b'*64}
+                    if mode == 'restarted':
+                        marker = json.loads((root/'restart.json').read_text())
+                        expected['monthly'] = {**old['monthly'], 'version': 'cashneuro-staging-monthly/2',
+                                               'limitRub': '150', 'restartedAt': marker['restartedAt']}
+                    self.assertEqual(settings, expected)
                     self.assertNotIn('ASSISTANT_ENABLED=0',dropin.read_text())
                     self.assertEqual(result['assistantAdmission'],'monthly_active_preserved')
                 else:
@@ -257,7 +503,7 @@ class UpdateTests(unittest.TestCase):
                 backup=next((root/'backups').iterdir())
                 if mode in ('blocked','renewed'):
                     self.assertEqual(json.loads((backup/'assistantConfig.original').read_text()),old)
-                if mode=='preserved':
+                if mode in ('preserved','all','restarted'):
                     self.assertEqual(json.loads((backup/'assistantConfig').read_text()),old)
                     self.assertEqual((backup/'dropin').read_bytes(),old_dropin)
                 self.assertFalse(any('classification-smoke-main.ts' in ' '.join(c) for c in calls))

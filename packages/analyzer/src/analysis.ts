@@ -15,19 +15,42 @@ export const analysisOptionsSchema=closed({
  reductionPercent:{type:'integer',minimum:1,maximum:100},
  comparisonPeriod:closed({from:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'},through:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'}},['from','through']),
 });
-export type AnalysisOptions={weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
+export type AnalysisOptions={weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';regularOnly?:boolean;topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
+const resolvedAnalysisOptionsSchema=closed({...analysisOptionsSchema.properties,regularOnly:{type:'boolean'}});
 export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
- assertClosedSchema(raw,analysisOptionsSchema);const r=structuredClone(raw) as AnalysisOptions;
+ assertClosedSchema(raw,resolvedAnalysisOptionsSchema);const r=structuredClone(raw) as AnalysisOptions;
+ if(r.regularOnly!==undefined&&r.purpose!=='recurring')throw new TypeError('ANALYSIS_RECURRING_REQUIRED');
  if(r.comparisonPeriod){for(const date of Object.values(r.comparisonPeriod))dateFact({precision:'day',date});if(r.comparisonPeriod.from>r.comparisonPeriod.through)throw new TypeError('ANALYSIS_PERIOD_INVALID');}
  return r;
 }
-export type AnalysisResult={version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter']}[];recurring?:{merchant:string;count:number;totalMinor:string;typicalMinor:string;firstDate:string;lastDate:string;intervalDays:number|null;regular:boolean;filter:Query['filter']}[]};
+export type GroupChange={label:string;difference:string;filter:Query['filter']};
+type RecurringEstimate={monthlyMinor:string;yearlyMinor:string};
+type RecurringPayment={merchant:string;count:number;totalMinor:string;typicalMinor:string;firstDate:string;lastDate:string;intervalDays:number|null;regular:boolean;filter:Query['filter'];estimate?:RecurringEstimate;nextDate?:string;increase?:{previousMinor:string;lastMinor:string};sameAmountCloseDates?:[string,string];category?:'utilities'|'subscriptions'};
+export type AnalysisResult={version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter'];operationCount?:number;strictSavingMinor?:string}[];recurring?:RecurringPayment[];recurringEstimate?:RecurringEstimate&{count:number}};
 const rounded=(n:bigint,d:bigint)=>n<0n?-((-n+d/2n)/d):(n+d/2n)/d;
 const median=(a:bigint[])=>a.length%2?a[(a.length-1)/2]!:rounded(a[a.length/2-1]!+a[a.length/2]!,2n);
+const calendarMonthIndex=(date:string)=>Number(date.slice(0,4))*12+Number(date.slice(5,7));
+const dayMillis=86400000;
+const utcDay=(date:string)=>new Date(date+'T00:00:00Z');
+function nextRecurringDate(dates:string[],monthly:boolean,interval:number,asOf:string):string|undefined{
+ const last=dates.at(-1)!;
+ if(last>asOf)return;
+ const next=utcDay(last);
+ if(monthly){
+  const sameDay=dates.every(date=>date.slice(8)===last.slice(8));
+  const monthEnd=dates.every(date=>new Date(utcDay(date).valueOf()+dayMillis).getUTCDate()===1);
+  if(!sameDay&&!monthEnd)return;
+  next.setUTCMonth(next.getUTCMonth()+2,0);
+  if(!monthEnd)next.setUTCDate(Math.min(next.getUTCDate(),Number(last.slice(8))));
+ }else next.setUTCDate(next.getUTCDate()+interval);
+ if(next.getUTCFullYear()>9999)return;
+ const date=next.toISOString().slice(0,10);
+ return date>=asOf?date:undefined;
+}
 export const countMetric=(m:Metric)=>m==='attention'||m==='operation_count';
 /** Exactly the same effective parts and metric predicates as Overview. Never
  * read parent amounts in addition to allocated components. No raw text to AI. */
-export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult):AnalysisResult{
+export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string):AnalysisResult{
  const options=query.options??{},metric=query.metric,filter=result.filter,statistic=options.statistic??'sum';
  const selected=queryOperations(rows,catalog,{filter,sort:'date',direction:'asc',group:'none'}).operations;
  const values:bigint[]=[],qualifying:OperationRow[]=[];
@@ -42,35 +65,117 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
  if(result.comparisonFilter&&statistic!=='sum')answer.previousValue=analyzeFinancialRows({...query,comparison:'none',options:{statistic}},rows,catalog,{...result,filter:result.comparisonFilter,comparisonFilter:null,totals:result.previousTotals}).value;
  if(filter.weekdays?.length||filter.timeFrom||filter.timeThrough){const relaxed={...filter,metric:query.metric};delete relaxed.weekdays;delete relaxed.timeFrom;delete relaxed.timeThrough;answer.missingTemporalCount=queryOperations(rows,catalog,{filter:relaxed,sort:'date',direction:'asc',group:'none'}).operations.filter(o=>!temporalInformationKnown(o,filter)).length;if(answer.missingTemporalCount)answer.notes.push('У '+answer.missingTemporalCount+' подходящих операций нет достаточных данных о времени/часовом поясе: они не назначены произвольно времени суток или дню недели. Использовано время, указанное банком.');}
  if(statistic!=='sum')answer.notes.push('Статистика считается по значениям выбранного показателя на операцию, после распределения частей. Среднее = сумма / число подходящих операций; чётная медиана — среднее двух центральных значений. Округление до ближайшей копейки.');
+ if(metric==='turnover')answer.notes.push('Оборот — сумма абсолютных значений движений. Каждая сторона перевода между своими счетами учитывается как отдельная операция, без повторного учёта её частей. Оборот не является доходом.');
+ if(metric==='unresolved')answer.notes.push('Показаны только части, финансовый смысл которых не определён. Они не входят ни в расходы, ни в доходы.');
+ if(filter.inclusion==='excluded')answer.notes.push('В этой выборке показаны исключённые операции. Обычная сводка их не учитывает.');
  if(metric==='difference'||options.purpose==='cashflow')answer.notes.push('Разница доходов и расходов не является остатком на счёте. Для доступных денег нужны начальный остаток, полная история движений и будущие обязательства.');
  const uncertain=selected.filter(o=>o.parts.some(p=>p.role==='unresolved'&&operationPartMatches(p,o,filter)));
  if(uncertain.length)answer.notes.push('Есть операции с неопределённым финансовым смыслом: '+uncertain.length+'. Они не назначены доходами или расходами; итог может измениться после проверки.');
  if(options.purpose==='savings'){
   if(metric!=='expenses'||query.grouping!=='category'||statistic!=='sum')throw new TypeError('SAVINGS_CATEGORY_EXPENSES_REQUIRED');
   const percent=options.reductionPercent??10;
-  answer.savings=result.points.filter(p=>BigInt(p.values.expenses??'0')>0n).slice(0,5).map(p=>({label:p.label,baseMinor:p.values.expenses!,reductionPercent:percent,savingMinor:rounded(BigInt(p.values.expenses!)*BigInt(percent),100n).toString(),filter:p.filter}));
-  answer.notes.push('Сценарий: уменьшение расходов выбранных категорий на '+percent+'% за такой же период. Это не прогноз и не автоматический лимит. Возможность сокращения лекарств, обязательных платежей и других необходимых расходов не предполагается. Эффекты категорий не складываются с другими пересекающимися мерами.');
+  const candidates=new Set(['еда вне дома','кафе и рестораны','рестораны и кафе','развлечения и хобби','развлечения']);
+  const points=result.tablePoints??result.points;
+  // Default suggestions use categories that can be reviewed, not assumptions
+  // about a specific purchase. An explicitly chosen category may be simulated.
+  const explicit=options.reductionPercent!==undefined&&!!(filter.categoryIds?.length||filter.subcategoryIds?.length);
+  answer.savings=points.filter(p=>BigInt(p.values.expenses??'0')>0n&&
+   (explicit||candidates.has(p.label.normalize('NFKC').trim().toLocaleLowerCase('ru-RU'))))
+   .sort((a,b)=>BigInt(a.values.expenses!)===BigInt(b.values.expenses!)?a.key.localeCompare(b.key):BigInt(a.values.expenses!)>BigInt(b.values.expenses!)?-1:1)
+   .slice(0,5).map(p=>{
+    const baseMinor=p.values.expenses!,amount=BigInt(baseMinor);
+    const operationCount=queryOperations(rows,catalog,{filter:{...p.filter,metric:'expenses'},sort:'date',direction:'asc',group:'none'}).total;
+    return {label:p.label,baseMinor,reductionPercent:percent,savingMinor:rounded(amount*BigInt(percent),100n).toString(),filter:p.filter,
+     operationCount,...(options.reductionPercent===undefined?{strictSavingMinor:rounded(amount*20n,100n).toString()}:{})};
+   });
+  answer.notes.push('База расчёта'+(filter.from||filter.through?' — '+[filter.from,filter.through].filter(Boolean).join(' — '):' — выбранные операции')+'. Использованы загруженные операции с учётом возвратов. Наличие записей за период не подтверждает полноту выписки.');
+  answer.notes.push('Суммы показывают, сколько высвободится при заданном сокращении за такой же период. Проверьте состав категории: отдельные платежи могут быть обязательными. Сценарии и пересекающиеся меры нельзя складывать.');
  }
  if(options.purpose==='recurring'){
+  const categoryTypes=new Map<string,'utilities'|'subscriptions'>();
+  for(const category of catalog.categories){
+   const name=category.name.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').trim();
+   if(['коммунальные услуги','коммунальные платежи','жкх','жку'].includes(name))categoryTypes.set(category.id,'utilities');
+   if(['подписки и цифровые сервисы','прочие подписки','подписки'].includes(name))categoryTypes.set(category.id,'subscriptions');
+  }
   const groups=new Map<string,OperationRow[]>();for(const o of qualifying){const key=o.classification.merchant.value.trim();if(!key)continue;const a=groups.get(key)??[];a.push(o);groups.set(key,a);}
-  answer.recurring=[...groups].filter(([,a])=>a.length>=2).map(([merchant,a])=>{
-   const dates=a.map(o=>operationDay(o.date)).sort(),unique=[...new Set(dates)],gaps=unique.slice(1).map((d,i)=>Math.round((Date.parse(d+'T00:00:00Z')-Date.parse(unique[i]!+'T00:00:00Z'))/86400000)).sort((a,b)=>a-b);
-   const amounts=a.map(o=>o.parts.filter(p=>operationPartMatches(p,o,filter)&&(p.included||filter.includeExcluded)&&metricMatches(metric,p,o)).reduce((n,p)=>n+metricAmount(metric,p,o),0n)).sort((a,b)=>a<b?-1:a>b?1:0);
+  answer.recurring=[...groups].filter(([,a])=>a.length>=2).map(([merchant,a]):RecurringPayment=>{
+   const charges=a.map(o=>{
+    const parts=o.parts.filter(p=>operationPartMatches(p,o,filter)&&(p.included||filter.includeExcluded)&&metricMatches(metric,p,o));
+    return {date:operationDay(o.date),amount:parts.reduce((n,p)=>n+metricAmount(metric,p,o),0n),
+     categories:parts.map(part=>categoryTypes.get(part.subcategoryId??'')??categoryTypes.get(part.categoryId??''))};
+   }).sort((left,right)=>left.date.localeCompare(right.date));
+   const dates=charges.map(charge=>charge.date),unique=[...new Set(dates)];
+   const gaps=unique.slice(1).map((d,i)=>(utcDay(d).valueOf()-utcDay(unique[i]!).valueOf())/dayMillis).sort((a,b)=>a-b);
+   const amounts=charges.map(charge=>charge.amount).sort((a,b)=>a<b?-1:a>b?1:0);
    const intervalDays=gaps.length?gaps[Math.floor(gaps.length/2)]!:null;
-   return {merchant,count:a.length,totalMinor:amounts.reduce((n,v)=>n+v,0n).toString(),typicalMinor:median(amounts).toString(),firstDate:dates[0]!,lastDate:dates.at(-1)!,intervalDays,regular:gaps.length>=2&&intervalDays!==null&&gaps.every(g=>Math.abs(g-intervalDays)<=Math.max(3,intervalDays*.15)),filter:{...query.filter,merchant,merchantExact:true}};
-  }).sort((a,b)=>BigInt(a.totalMinor)>BigInt(b.totalMinor)?-1:BigInt(a.totalMinor)<BigInt(b.totalMinor)?1:a.merchant.localeCompare(b.merchant,'ru')).slice(0,50);
+   const regular=gaps.length>=2&&intervalDays!==null&&gaps.every(g=>Math.abs(g-intervalDays)<=Math.max(3,intervalDays*.15));
+   const typical=median(amounts);
+   const payment:RecurringPayment={merchant,count:a.length,totalMinor:amounts.reduce((n,v)=>n+v,0n).toString(),typicalMinor:String(typical),firstDate:dates[0]!,lastDate:dates.at(-1)!,intervalDays,regular,filter:{...query.filter,merchant,merchantExact:true}};
+   const categories=new Set(charges.flatMap(charge=>charge.categories));
+   const [category]=categories;
+   if(categories.size===1&&category)payment.category=category;
+   const lastByAmount=new Map<bigint,string>();
+   for(const charge of charges){
+    const previous=lastByAmount.get(charge.amount);
+    if(charge.amount>0n&&previous&&(utcDay(charge.date).valueOf()-utcDay(previous).valueOf())/dayMillis<=2)payment.sameAmountCloseDates=[previous,charge.date];
+    lastByAmount.set(charge.amount,charge.date);
+   }
+   if(metric==='gross_expenses'&&regular&&intervalDays!==null&&intervalDays>=7&&unique.length===a.length&&amounts[0]!>0n){
+    const monthly=gaps.every(gap=>gap>=28&&gap<=31)&&unique.slice(1).every((date,i)=>calendarMonthIndex(date)-calendarMonthIndex(unique[i]!)===1);
+    const fixedInterval=gaps.every(gap=>gap===intervalDays);
+    if(asOf&&(monthly||fixedInterval)){
+     const nextDate=nextRecurringDate(dates,monthly,intervalDays,asOf);
+     if(nextDate)payment.nextDate=nextDate;
+    }
+    if(amounts[0]===amounts.at(-1)){
+     if(monthly)payment.estimate={monthlyMinor:String(typical),yearlyMinor:String(typical*12n)};
+     else if(fixedInterval){
+      const year=typical*365n,interval=BigInt(intervalDays);
+      payment.estimate={monthlyMinor:String(rounded(year,interval*12n)),yearlyMinor:String(rounded(year,interval))};
+     }
+    }else if(monthly||fixedInterval){
+     const last=charges.at(-1)!.amount,previous=charges.at(-2)!.amount;
+     if(previous===charges.at(-3)!.amount&&last>previous)payment.increase={previousMinor:String(previous),lastMinor:String(last)};
+    }
+   }
+   return payment;
+  }).filter(payment=>!options.regularOnly||payment.regular)
+   .sort((a,b)=>BigInt(a.totalMinor)>BigInt(b.totalMinor)?-1:BigInt(a.totalMinor)<BigInt(b.totalMinor)?1:a.merchant.localeCompare(b.merchant,'ru')).slice(0,50);
+  const estimates=answer.recurring.flatMap(entry=>entry.estimate?[entry.estimate]:[]);
+  if(estimates.length){
+   const sumEstimate=(field:keyof RecurringEstimate)=>String(estimates.reduce((total,entry)=>total+BigInt(entry[field]),0n));
+   answer.recurringEstimate={monthlyMinor:sumEstimate('monthlyMinor'),yearlyMinor:sumEstimate('yearlyMinor'),count:estimates.length};
+   answer.notes.push('Оценка по показанным получателям с одинаковыми суммами и устойчивым интервалом. Для ежемесячных списаний взято 12 платежей в год, для остальных использован год из 365 дней.');
+  }
   answer.notes.push('Повторные платежи — кандидаты для проверки, а не подтверждённые активные подписки. Одно списание не доказывает регулярность; повторные покупки также могут не быть подпиской.');
+  if(answer.recurring.some(p=>p.sameAmountCloseDates))answer.notes.push('Близкие списания — одинаковые суммы одному получателю с разницей не более двух дней. Проверьте их перед выводом о дубле.');
  }
  return answer;
 }
 
 /** Group-level statistics use the exact drill-down filter, including comparison-only buckets. */
-export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult){
- const analysis=analyzeFinancialRows(query,rows,catalog,result),stat=query.options?.statistic;
+export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string){
+ const analysis=analyzeFinancialRows(query,rows,catalog,result,asOf),stat=query.options?.statistic;
  if(stat&&stat!=='sum')for(const p of new Set([...(result.points??[]),...(result.tablePoints??[])])){
   const current=analyzeFinancialRows({...query,comparison:'none',options:{statistic:stat}},rows,catalog,{...result,filter:p.filter,comparisonFilter:null,totals:p.values});
   p.values={...p.values,[query.metric]:current.value??'0'};
   if(p.previousFilter){const previous=analyzeFinancialRows({...query,comparison:'none',options:{statistic:stat}},rows,catalog,{...result,filter:p.previousFilter,comparisonFilter:null,totals:p.previous});p.previous={...p.previous,[query.metric]:previous.value??'0'};}
+ }
+ if(result.comparisonFilter&&analysis.value!==null){
+  const previous=analysis.previousValue===undefined?result.previousTotals[query.metric]??'0':analysis.previousValue;
+  if(previous!==null){
+   analysis.comparison={previousValue:previous,difference:(BigInt(analysis.value)-BigInt(previous)).toString()};
+   if(analysis.statistic==='sum'&&!['none','operation','time'].includes(query.grouping)){
+    // The complete server-side groups include comparison-only buckets and
+    // groups outside the chart's top-N. Never infer maxima from a preview.
+    const points=result.tablePoints??(result.points.length===result.groupCount?result.points:[]);
+    for(const p of points){const difference=BigInt(p.values[query.metric]??'0')-BigInt(p.previous[query.metric]??'0'),change={label:p.label,difference:difference.toString(),filter:p.filter};
+     if(difference>0n&&(!analysis.comparison.largestIncrease||difference>BigInt(analysis.comparison.largestIncrease.difference)))analysis.comparison.largestIncrease=change;
+     if(difference<0n&&(!analysis.comparison.largestDecrease||difference<BigInt(analysis.comparison.largestDecrease.difference)))analysis.comparison.largestDecrease=change;
+    }
+   }
+  }
  }
  return analysis;
 }

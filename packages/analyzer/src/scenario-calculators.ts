@@ -2,6 +2,8 @@ import {planningSchemas,calculatePlanning} from './planning-calculators.ts';
 import type {PlanningInput} from './planning-calculators.ts';
 import {assertClosedSchema} from './closed-schema.ts';
 import type {BasicCalculatorInput,BasicCalculatorResult} from './calculators.ts';
+import {calculateExtraScenario,extraScenarioSchemas,extraCalculatorKinds} from './next/scenario-tools.ts';
+import type {ExtraScenarioInput} from './next/scenario-tools.ts';
 const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
 const k=(v:string)=>({type:'string',enum:[v]}),decimal={type:'string',minLength:1,maxLength:40,pattern:'^[0-9][0-9 \\u00a0\\u202f]*(?:[.,][0-9]{1,2})?$'},months={type:'integer',minimum:1,maximum:600};
 export const scenarioSchemas=[...planningSchemas,
@@ -13,6 +15,7 @@ export const scenarioSchemas=[...planningSchemas,
  closed({kind:k('affordability'),priceRubles:decimal,availableRubles:decimal,monthlyIncomeRubles:decimal,monthlyExpensesRubles:decimal,reserveRubles:decimal,months}),
  closed({kind:k('reserve'),monthlyExpensesRubles:decimal,reserveMonths:months,availableRubles:decimal}),
  closed({kind:k('percentage'),baseRubles:decimal,percent:decimal}),
+ ...extraScenarioSchemas,
 ];
 export type BaseScenarioInput=
  |{kind:'loan_capacity';monthlyPaymentRubles:string;annualRatePercent:string;months:number}
@@ -23,12 +26,15 @@ export type BaseScenarioInput=
  |{kind:'affordability';priceRubles:string;availableRubles:string;monthlyIncomeRubles:string;monthlyExpensesRubles:string;reserveRubles:string;months:number}
  |{kind:'reserve';monthlyExpensesRubles:string;reserveMonths:number;availableRubles:string}
  |{kind:'percentage';baseRubles:string;percent:string};
-export type ScenarioInput=BaseScenarioInput|PlanningInput;
-export type ScenarioResult={version:'cashneuro-scenario/1';kind:ScenarioInput['kind'];input:ScenarioInput;title:string;metrics:{label:string;value:string;unit:'money'|'count'|'percent'}[];rows:{month:number;amountMinor:string;closingMinor:string}[];assumptions:string[];scenarios?:BasicCalculatorResult[]};
+export type ScenarioInput=BaseScenarioInput|PlanningInput|ExtraScenarioInput;
+type ScenarioRow={month:number;amountMinor:string;closingMinor:string};
+export type ScenarioResult={version:'cashneuro-scenario/1';kind:ScenarioInput['kind'];input:ScenarioInput;title:string;metrics:{label:string;value:string;unit:'money'|'count'|'percent'}[];rows:ScenarioRow[];assumptions:string[];scenarios?:BasicCalculatorResult[];
+ debtSchedules?:{label:string;rows:ScenarioRow[]}[];days?:{date:string;amountMinor:string;closingMinor:string}[]};
 export function parseScenarioInput(raw:unknown):ScenarioInput{assertClosedSchema(raw,{anyOf:scenarioSchemas});return structuredClone(raw) as ScenarioInput;}
 const round=(a:bigint,b:bigint)=>(a+b/2n)/b,decimalRubles=(n:bigint)=>(n/100n)+'.'+(n%100n).toString().padStart(2,'0');
 const fail=(code:string):never=>{throw new TypeError(code);};
 export function calculateScenario(rawInput:ScenarioInput,tools:{money:(v:string)=>string;payment:(principal:bigint,rate:bigint,months:number)=>bigint;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
+ if(extraCalculatorKinds.includes(rawInput.kind))return calculateExtraScenario(rawInput as ExtraScenarioInput,tools);
  if(['investment_change','tax_by_rules','insurance_case','savings_schedule'].includes(rawInput.kind))return calculatePlanning(rawInput as PlanningInput,tools.money);
  const input=rawInput as BaseScenarioInput;
  const amount=(s:string)=>BigInt(tools.money(s)),rate=(s:string)=>{const n=amount(s);if(n>100000n)fail('CALCULATOR_INPUT_INVALID');return n;};
@@ -53,7 +59,21 @@ export function calculateScenario(rawInput:ScenarioInput,tools:{money:(v:string)
   r.title='План накопления на цель';metric('Цель',target);metric('Пополнение в конце месяца',addition);metric('Срок, месяцев',BigInt(months),'count');metric('Итог накоплений',balance);r.assumptions.push('Ставка — условие сценария, не гарантированная доходность. Налоги, комиссии и изменение цены цели не включены.');
  }else if(input.kind==='refinance'){
   const principal=amount(input.principalRubles);if(!principal)fail('CALCULATOR_INPUT_INVALID');const old=loan(principal,input.currentRatePercent,input.currentMonths),next=loan(principal,input.newRatePercent,input.newMonths),fees=amount(input.upfrontFeesRubles);
-  r.title='Сравнение рефинансирования';metric('Текущий платёж',BigInt(old.regularPaymentMinor));metric('Новый платёж',BigInt(next.regularPaymentMinor));metric('Снижение платежа',BigInt(old.regularPaymentMinor)-BigInt(next.regularPaymentMinor));metric('Экономия процентов за вычетом разовых расходов',BigInt(old.interestMinor)-BigInt(next.interestMinor)-fees);metric('Разовые расходы',fees);r.scenarios=[old,next];r.assumptions.push('Сравниваются полные оставшиеся сроки. Это не официальная ПСК; дополнительные страховки и комиссии следует включить в разовые расходы. Уменьшение платежа само по себе не означает экономию.');
+  const saving=BigInt(old.totalPaidMinor)-BigInt(next.totalPaidMinor)-fees;
+  r.title='Сравнение рефинансирования';metric('Текущий платёж',BigInt(old.regularPaymentMinor));metric('Новый платёж',BigInt(next.regularPaymentMinor));metric('Снижение платежа',BigInt(old.regularPaymentMinor)-BigInt(next.regularPaymentMinor));metric('Экономия процентов за вычетом разовых расходов',saving);metric('Разовые расходы',fees);r.scenarios=[old,next];r.assumptions.push('Сравниваются полные оставшиеся сроки. Это не официальная ПСК; дополнительные страховки и комиссии следует включить в разовые расходы. Уменьшение платежа само по себе не означает экономию.');
+  if(saving>=0n){
+   // Find the first month after which cumulative savings stay nonnegative.
+   // A temporary benefit can disappear again when the new term is longer.
+   let month=Math.max(old.rows.length,next.rows.length),cumulative=saving;
+   while(month){
+    const index=month-1;
+    cumulative-=BigInt(old.rows[index]?.paymentMinor??'0')-BigInt(next.rows[index]?.paymentMinor??'0');
+    if(cumulative<0n)break;
+    month--;
+   }
+   metric('Срок окупаемости, месяцев',BigInt(month),'count');
+   r.assumptions.push('Окупаемость — первый месяц, после которого накопленная экономия за вычетом разовых расходов остаётся неотрицательной до конца обоих графиков. Ноль означает окупаемость с начала расчёта.');
+  }else r.assumptions.push('Разовые расходы и платежи по новому графику не окупаются за весь срок сравнения.');
  }else if(input.kind==='affordability'){
   const reserve=amount(input.reserveRubles),flow=amount(input.monthlyIncomeRubles)-amount(input.monthlyExpensesRubles);let balance=amount(input.availableRubles)-amount(input.priceRubles);const sufficient=balance>=reserve;
   r.title='Влияние покупки на запас денег';metric('После покупки',balance);metric('Ежемесячный денежный поток',flow);metric('Требуемый резерв',reserve);for(let m=1;m<=input.months;m++){balance+=flow;r.rows.push({month:m,amountMinor:flow.toString(),closingMinor:balance.toString()});}metric('В конце сценария',balance);r.assumptions.push(sufficient&&r.rows.every(p=>BigInt(p.closingMinor)>=reserve)?'В заданном сценарии резерв сохраняется.':'В заданном сценарии резерв нарушается.');r.assumptions.push('Доходы и расходы заданы явно. Неизвестные обязательства и изменения не предсказываются.');

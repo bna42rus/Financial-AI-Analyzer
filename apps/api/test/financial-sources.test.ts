@@ -23,5 +23,5 @@ test('closed source registry forbids arbitrary URLs, personal searches, unsuppor
  await assert.rejects(readFinancialSources({kind:'key_rate'},'2026-11-17',async()=>new Response('a'.repeat(512001)),now),/TOO_LARGE/);
 });
 test('official guidance verifies a fixed source but does not invent legal applicability or numerical tax rules',async()=>{
- const r=await readFinancialSources({kind:'official_guidance',topic:'tax_deductions'},'2026-11-17',async(u)=>{assert.match(String(u),/^https:\/\/www.nalog.gov.ru\//);return new Response('<html><title>Налоговые вычеты</title><script>bad</script></html>');},now);assert.equal(r.sources[0]!.facts[0]!.value,'Налоговые вычеты');assert.match(r.sources[0]!.notice!,/не подтверждает применимость/);
+ const r=await readFinancialSources({kind:'official_guidance',topic:'tax_deductions'},'2026-11-17',async(u)=>{assert.match(String(u),/^https:\/\/www.nalog.gov.ru\//);return new Response('<!doctype html><html><title>Налоговые вычеты</title><script>bad</script></html>');},now);assert.equal(r.sources[0]!.facts[0]!.value,'Налоговые вычеты');assert.match(r.sources[0]!.notice!,/не подтверждает применимость/);
 });

@@ -1,0 +1,103 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {prepareTask,emptyState} from '../src/next/tasks.ts';
+import {intentVersion} from '../src/next/intent.ts';
+import {scope,catalog,id,account} from './fixtures/next-finances.ts';
+import {sourceNameIndex} from '../src/next/source-literals.ts';
+import {localReportIntent} from '../src/next/local-report.ts';
+import {parseUnderstanding} from '../src/next/workflow.ts';
+import {periodExpression} from '../src/next/period.ts';
+// Parameter fields transcribed from the operator's diagnostic screenshot.
+// Presentation was not printed there; both supported forms are tested.
+const question='За октябрь 2025 выведи траты по категориям со счёта «Учебный счёт». Сумма каждой операции строго больше 100 рублей.';
+const raw=(amount='>=100',name='Учебный счет',format='auto')=>({version:intentVersion,action:'read',binding:{mode:'new'},parameters:{metric:'expenses',grouping:'category',comparison:null,conditions:[{field:'period',op:'set',expression:'2025-10-01/2025-10-31'},{field:'accounts',op:'set',expression:name},{field:'amount',op:'set',expression:amount}],options:{}},presentation:{format,detail:'normal'}});
+const env=(text=question)=>({scope,requestId:id(930),question:text,date:'2026-11-25',global:{revision:0,filter:{accountIds:[account]},touched:{}},accessRevision:'synthetic/1',dataRevision:'synthetic/1',catalog});
+test('observed canonical dates and ё spelling never hide a wrong inclusive money bound',()=>{
+ for(const format of ['auto','table'])for(const name of ['Учебный счёт','Учебный счет'])assert.throws(()=>prepareTask(emptyState(scope),env(),raw('>=100',name,format)),/TASK_AMOUNT_LITERAL_REQUIRED/);
+});
+test('source literal keeps the strict one-cent boundary while equivalent account spelling binds the same owned account',()=>{
+ const p=prepareTask(emptyState(scope),env(),raw('строго больше 100 рублей'));
+ assert.equal(p.status,'ready');if(p.status!=='ready'||p.task.kind!=='read')throw Error('read');
+ assert.deepEqual(p.task.node.query.filter,{accountIds:[account],from:'2025-10-01',through:'2025-10-31',amountBasis:'absolute_operation',amountFrom:'10001'});
+});
+test('name normalization accepts only whole catalog names, not fragments, foreign names or a shorter overlapping name',()=>{
+ for(const name of ['Учебный','счет','Чужой счёт'])assert.throws(()=>prepareTask(emptyState(scope),env(),raw('строго больше 100 рублей',name)),/TASK_(?:ENTITY|EVIDENCE)/);
+ const e=env(question.replaceAll('Учебный счёт','Учебный счёт Плюс'));e.catalog=structuredClone(catalog);e.catalog.accounts.push({...catalog.accounts[0]!,id:id(932),name:'Учебный счёт Плюс'});
+ assert.throws(()=>prepareTask(emptyState(scope),e,{...raw('строго больше 100 рублей'),parameters:{...raw().parameters,conditions:[{field:'accounts',op:'set',expression:'Учебный счет'}]}}),/TASK_EVIDENCE_MISSING|TASK_ENTITY/);
+});
+test('duplicate normalized names and a changed year are rejected; a literal negation retains its inclusive upper bound',()=>{
+ const e=env();e.catalog=structuredClone(catalog);e.catalog.accounts.push({...catalog.accounts[0]!,id:id(931),name:'Учебный счет'});
+ assert.throws(()=>prepareTask(emptyState(scope),e,raw('строго больше 100 рублей')),/TASK_ENTITY_AMBIGUOUS/);
+ assert.throws(()=>prepareTask(emptyState(scope),env(question.replace('октябрь 2025','октябрь 2024')),raw('строго больше 100 рублей')),/TASK_PERIOD/);
+ const p=prepareTask(emptyState(scope),env(question.replace('строго больше','не больше')),raw('не больше 100 рублей'));if(p.status!=='ready'||p.task.kind!=='read')throw Error('read');assert.equal(p.task.node.query.filter.amountFrom,undefined);assert.equal(p.task.node.query.filter.amountThrough,'10000');
+});
+test('second observed reply resolves the whole request without changing strictness, account, year or presentation',()=>{
+ for(const format of ['auto','table'])for(const accountPhrase of ['со счёта «Учебный счёт»','со счета "Учебный счет"']){
+  const r=raw('строго больше 100 рублей',accountPhrase,format);r.parameters.conditions[0]!.expression='за октябрь 2025';
+  const p=prepareTask(emptyState(scope),env(),r);assert.equal(p.status,'ready');if(p.status!=='ready'||p.task.kind!=='read')throw Error('read');
+  assert.deepEqual(p.task.node.query.filter,{accountIds:[account],from:'2025-10-01',through:'2025-10-31',amountBasis:'absolute_operation',amountFrom:'10001'});assert.equal(p.task.presentation.format,format);
+ }
+});
+test('all named fields accept only source-backed whole names, quotes and their own finite role wrappers',()=>{
+ const names=['Учебный счёт','Кофе Ёж'];
+ for(const expression of ['Учебный счет','"Учебный СЧЁТ"','со счета «Учебный счёт»','по счету "Учебный счет"','счет «Учебный счёт»'])assert.equal(sourceNameIndex('accounts',expression,'СО СЧЁТА «Учебный счёт», ПО СЧЁТУ «Учебный счёт». СЧЁТ «Учебный счёт».',names),0);
+ for(const [field,expression,question] of [
+  ['categories','по категории «Кофе Еж»','Расходы по категории "Кофе Ёж"'],
+  ['categories','из категории "Кофе Ёж"','Покажи из категории «Кофе Ёж»'],
+  ['counterparties','у контрагента «Кофе Еж»','Доходы у контрагента "Кофе Ёж"'],
+  ['counterparties','от контрагента "Кофе Ёж"','Платежи от контрагента «Кофе Ёж»'],
+ ] as const)assert.equal(sourceNameIndex(field,expression,question,names),1);
+ for(const expression of ['кроме счёта «Учебный счёт»','без счёта «Учебный счёт»','не со счёта «Учебный счёт»','со счетов «Учебный счёт» и «Кофе Ёж»','со счёта «Учебный»'])assert.throws(()=>sourceNameIndex('accounts',expression,expression,names),/TASK_(?:ENTITY|EVIDENCE)/);
+ assert.throws(()=>sourceNameIndex('categories','со счёта «Учебный счёт»','со счёта «Учебный счёт»',names),/TASK_ENTITY/);
+ assert.throws(()=>sourceNameIndex('accounts','счёт Альфа','счёт Альфа',['Счёт Альфа','Альфа']),/TASK_ENTITY_AMBIGUOUS/);
+ assert.equal(sourceNameIndex('accounts','«Счёт Альфа»','«Счёт Альфа»',['Счёт Альфа','Альфа']),0);
+});
+test('natural period spelling ignores case and spaces but never drops an explicit year or narrows a larger range',()=>{
+ for(const [expression,question] of [['за октябрь 2025','За октябрь 2025 выведи расходы'],['ЗА ОКТЯБРЬ 2025','за октябрь 2025 расходы'],['за  октябрь\u00a02025','За октябрь 2025 расходы']] as const)assert.deepEqual(periodExpression(expression,question,'2026-11-25'),{from:'2025-10-01',through:'2025-10-31'});
+ for(const [expression,question] of [['октябрь','За октябрь 2025'],['октябрь 2024','За октябрь 2025'],['с 1 по 3 октября 2025','С 1 по 17 октября 2025'],['октябрь','Расходы в Супероктябрьмагазине']] as const)assert.throws(()=>periodExpression(expression,question,'2026-11-25'),/TASK_(?:EVIDENCE|PERIOD)/);
+});
+
+test('a provider may omit quotation marks around an inflected catalog label, but the original quotation is still required',()=>{
+ const field='counterparties',label='Поставщику';
+ assert.equal(sourceNameIndex(field,label,'Сколько перевёл «Поставщику»?', ['Поставщик']),0);
+ assert.throws(()=>sourceNameIndex(field,label,'Сколько перевёл Поставщику?', ['Поставщик']),/TASK_ENTITY_MISSING/);
+ assert.throws(()=>sourceNameIndex(field,label,'Сколько перевёл «Поставщику»?', ['Поставщик','Поставщику']),/TASK_ENTITY_AMBIGUOUS/);
+});
+
+test('a provider may use a catalog label in the nominative only when the quoted inflection is unique',()=>{
+ const field='counterparties',label='Евгений';
+ assert.equal(sourceNameIndex(field,label,'Сколько перевёл «Евгению»?', ['Евгений']),0);
+ assert.throws(()=>sourceNameIndex(field,label,'Сколько перевёл «Евгению»?', ['Евгений','Евгению']),/TASK_ENTITY_AMBIGUOUS/);
+ assert.throws(()=>sourceNameIndex(field,label,'Сколько перевёл «Евгению С.»?', ['Евгений']),/TASK_EVIDENCE_MISSING/);
+});
+
+test('a misplaced display field can be moved without masking model contradictions or extra filters',()=>{
+ const intent=raw(),envelope=(value:unknown)=>({relevance:'financial',intent:value}),state=emptyState(scope);
+ const mislaid={...intent,parameters:{...intent.parameters,options:{format:'auto',detail:'normal'}}};
+ assert.deepEqual(parseUnderstanding(envelope(mislaid),state,question).intent,intent);
+ const conflict={...mislaid,parameters:{...mislaid.parameters,options:{format:'chart'}}};
+ assert.throws(()=>parseUnderstanding(envelope(conflict),state,question),/INTENT_PROTOTYPE_INVALID/);
+ const extra={...mislaid,parameters:{...mislaid.parameters,options:{format:'auto',ignoredFilter:'bad'}}};
+ assert.throws(()=>parseUnderstanding(envelope(extra),state,question),/INTENT_PROTOTYPE_INVALID/);
+});
+
+test('single period totals compile without a model only when every word belongs to the request',()=>{
+ const state=emptyState(scope);
+ for(const [question,metric,from,through] of [
+  ['Сколько я потратила за ноябрь 2024?', 'expenses','2024-11-01','2024-11-30'],
+  ['За месяц до текущего посчитай сумму доходов', 'income','2026-10-01','2026-10-31'],
+  ['Сколько расходов за полную текущую неделю, включая воскресенье?', 'expenses','2026-11-23','2026-11-29'],
+ ] as const){
+  const e=env(question),intent=localReportIntent(e,state);
+  assert.equal(intent?.action,'read',question);
+  const p=prepareTask(state,e,intent);
+  if(p.status!=='ready'||p.task.kind!=='read')assert.fail('Expected a read for '+question);
+  assert.equal(p.task.node.query.metric,metric);
+  assert.deepEqual(p.task.node.query.filter,{accountIds:[account],from,through});
+ }
+ for(const question of [
+  'Сколько я потратил за ноябрь 2024 без такси?', 'За ноябрь 2024 сколько я потратил по категориям?',
+  'Сколько я потратил за октябрь и ноябрь 2024?', 'Сколько я потратил за ноябрь? И покажи график.',
+  'Сколько я не потратил за ноябрь?', 'За неделю сколько расходов относительно прошлого месяца?',
+ ])assert.equal(localReportIntent(env(question),state),null,question);
+});

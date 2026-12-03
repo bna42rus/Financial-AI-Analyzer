@@ -11,9 +11,13 @@ export const assistantTariffSource = 'https://cdn.cloud.ru/docs/legal/tariffs/ev
 export function checkAssistantStagingSettings(value: unknown, now = new Date()): AssistantStagingSettings {
   if (value && typeof value === 'object' && 'monthly' in value) {
     const { monthly: rawMonthly, ...legacy } = value as Record<string, unknown>;
-    const monthly = object(rawMonthly, ['version','limitRub','activatedAt']);
-    if (monthly.version !== 'cashneuro-staging-monthly/1' || monthly.limitRub !== '100' || typeof monthly.activatedAt !== 'string' ||
-        !Number.isFinite(Date.parse(monthly.activatedAt)) || Date.parse(monthly.activatedAt) > now.getTime()) throw new AssistantError('ASSISTANT_MONTHLY_CONFIGURATION_DENIED');
+    const restarted = !!rawMonthly && typeof rawMonthly === 'object' && 'version' in rawMonthly && rawMonthly.version === 'cashneuro-staging-monthly/2';
+    const monthly = object(rawMonthly, restarted ? ['version','limitRub','activatedAt','restartedAt'] : ['version','limitRub','activatedAt']);
+    const activated = typeof monthly.activatedAt === 'string' ? Date.parse(monthly.activatedAt) : NaN;
+    const restart = typeof monthly.restartedAt === 'string' ? Date.parse(monthly.restartedAt) : NaN;
+    if (!Number.isFinite(activated) || activated > now.getTime() || (restarted ?
+        monthly.limitRub !== '150' || !Number.isFinite(restart) || new Date(restart).toISOString() !== monthly.restartedAt || restart <= activated || restart > now.getTime() :
+        monthly.version !== 'cashneuro-staging-monthly/1' || monthly.limitRub !== '100')) throw new AssistantError('ASSISTANT_MONTHLY_CONFIGURATION_DENIED');
     // Preserve and validate the complete historical permit without making its
     // short trial expiration a permanent operating deadline.
     const historical = new Date(Math.max(Date.parse(String(legacy.tariffCheckedAt)), Date.parse((legacy.cost as CostPolicy)?.projectPeriodStart)) + 1);
