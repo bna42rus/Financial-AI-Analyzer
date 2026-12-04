@@ -375,6 +375,33 @@ test('live routing expectations work through authenticated HTTP with simulated m
  assert.equal(replay.json().result.replayed,true);assert.equal(calls-prev,1);
 });
 
+test('ordinary HTTP skips review only when an independent full parse matches the candidate',async()=>{
+ const period={field:'period',op:'set',expression:'за сентябрь 2026'};
+ const phrase='Хочу узнать: покажи расходы за сентябрь 2026 по категориям';
+ const matched={...await body(),text:phrase};
+ outputs=[read([period])];
+ let response=await run(matched);
+ assert.equal(response.statusCode,200,response.body);
+ assert.equal(response.json().result.status,'completed',response.body);
+ assert.equal(calls,1);
+ assert.equal((await run(matched)).json().result.replayed,true);
+ assert.equal(calls,1);
+
+ reviewAccepted=false;
+ for(const [text,proposal] of [
+  [phrase,intent('read',{metric:'expenses',grouping:'none',comparison:null,conditions:[period],options:{}})],
+  [phrase+' без категории «Продукты»',read([period])],
+  [phrase+' и поясни, почему выросли расходы',read([period])],
+ ] as const){
+  outputs=[proposal];
+  const before=calls;
+  response=await run({...await body(),text});
+  assert.equal(response.statusCode,200,response.body);
+  assert.equal(response.json().result.code,'SEMANTIC_REVIEW_REJECTED',response.body);
+  assert.equal(calls-before,2);
+ }
+});
+
 test('staging routing preparation verifies the cookie session and checks capacity without deleting chats',async()=>{
  const firstChat=await body();
  const funded={spentAtoms:'0',heldAtoms:'0',limitAtoms:'100000000000'};

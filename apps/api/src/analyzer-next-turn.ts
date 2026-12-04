@@ -4,6 +4,7 @@ import {nextModelCall} from './analyzer-next-model-call.ts';
 import {asksToCheckPreviousTotal,previousMerchantReport,reviewNextUnderstanding} from './analyzer-next-review.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
+import {independentlyVerified} from './analyzer-next-verification.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
 import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
@@ -113,7 +114,12 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    return (await nextModelCall(model!,journal,nextUnderstandingCall(input,journal.receipt.calls[0]),0,dispatch)).value;
   }},{
    current:()=>env,authorize,
-   review:async(input,reply,compiled)=>local!==null||reviewNextUnderstanding(input,reply,session.snapshot(),env,model!,journal,dispatch,compiled),
+   review:async(input,reply,compiled)=>{
+    if(local)return true;
+    const snapshot=session.snapshot();
+    if(!journal.receipt.calls[1]&&independentlyVerified(snapshot,env,compiled))return true;
+    return reviewNextUnderstanding(input,reply,snapshot,env,model!,journal,dispatch,compiled);
+   },
    tools:{guard:async task=>{await authorize();prepared=task;},read:async(query,task)=>{
     read=await readTool(query,task,model?.bound.modelVersion??null);
     return read.answer.result!;
