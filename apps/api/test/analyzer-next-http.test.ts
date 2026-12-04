@@ -173,7 +173,11 @@ test('standard S-A HTTP compares two saved periods and leaves different scopes u
   return response.json();
  };
  let completed=0;
- for(const [first,second] of [['октябрь','ноябрь'],['ноябрь','октябрь']]){
+ for(const [first,second,request] of [
+  ['октябрь','ноябрь','Сравни'],
+  ['ноябрь','октябрь','Сопоставь их'],
+  ['октябрь','ноябрь','Сопоставь два последних отчёта.'],
+ ] as const){
   const b=await body();
   const opening=await ask(b,`Сколько потратил за ${first} 2026?`);
   assert.equal(opening.result.status,'completed');
@@ -184,7 +188,7 @@ test('standard S-A HTTP compares two saved periods and leaves different scopes u
   assert.equal(follow.result.understandingCalls,0);
   assert.equal(follow.answer.followUp,true);
   assert.equal(follow.answer.analysis.value,second==='ноябрь'?'740000':'610000');
-  const comparison=await ask(b,first==='октябрь'?'Сравни':'Сопоставь их');
+  const comparison=await ask(b,request);
   assert.equal(comparison.result.status,'completed',comparison.result.code);
   assert.equal(comparison.result.understandingCalls,0);
   assert.equal(comparison.answer.query.metric,'expenses');
@@ -230,10 +234,15 @@ test('standard S-A HTTP compares two saved periods and leaves different scopes u
  assert.equal(calls,0);
  const before=await saved(b);
  outputs=[{relevance:'ambiguous',intent:null}];
- const ambiguous=await ask(b,'Сравни');
+ const ambiguous=await ask(b,'Сопоставь два последних отчёта.');
  assert.equal(ambiguous.result.status,'ambiguous');
  assert.equal(ambiguous.result.understandingCalls,1);
  assert.equal(ambiguous.answer.query,undefined);
+ const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',
+  ['first',ambiguous.id])).rows[0].receipt;
+ assert.deepEqual(receipt.calls.map((call:any)=>[call.phase,call.state,call.usage.modelVersion]),[
+  ['understand','received','openai/gpt-oss-120b'],['check_changes','received','openai/gpt-oss-120b'],
+ ]);
  assert.equal((await saved(b)).active,before.active);
  assert.deepEqual((await saved(b)).history,before.history);
  assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);

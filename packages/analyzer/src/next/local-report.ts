@@ -334,7 +334,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
   }catch(error){if(!(error instanceof TypeError))throw error;return null;}
  }
 
- const compareRecent=/^(?:а )?(?:сравни(?:те)?|сопоставь(?:те)?)(?: (?:их|эти (?:два )?(?:месяца|периода)))?$/u.test(phrase);
+ const compareRecent=/^(?:а )?(?:сравни(?:те)?|сопоставь(?:те)?)(?: (?:их|эти (?:два )?(?:месяца|периода|отчета)|(?:два последних|последние два) (?:месяца|периода|отчета)))?$/u.test(phrase);
  const categoryGrowth=/^(?:сравни|сопоставь) два последних месяца из (?:нашего )?(?:разговора|диалога)[.;] (?:по каким категориям рост|где выросли расходы)$/u.test(phrase);
  if(active&&state.history.at(-1)?.handle===active.handle&&sameCalendarScope&&
     (compareRecent||categoryGrowth&&active.node.query.metric==='expenses'&&active.node.query.grouping==='category')){
