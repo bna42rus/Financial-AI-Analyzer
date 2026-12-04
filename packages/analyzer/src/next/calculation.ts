@@ -1,5 +1,5 @@
 /** Shared non-loan draft contract, backed by the existing closed calculators. */
-import {calculatorCapabilities,parseCalculatorInput} from '../calculators.ts';
+import {calculatorCapabilities,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,CalculatorResult,LoanInput} from '../calculators.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import type {CalculationParameters} from './intent.ts';
@@ -21,6 +21,11 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
   if(!sourceOccurrences(edit.quote,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
   draft.input[edit.field]=structuredClone(edit.value);
  }}
+ // A self-contained change to a saved deposit supplies zero even if the
+ // model omits the optional field. Compound requests still require review.
+ if(params.calculator==='deposit'&&previous&&!params.edits.some(edit=>edit.field==='monthlyAdditionRubles')&&
+  /^(?:(?:а )?(?:если |теперь )|пересчитай(?: вклад)?(?:, если)? )?(?:без (?:(?:ежемесячных|дополнительных) )?пополнений|пополнений (?:нет|не будет)|не пополнять(?: вклад)?)(?:[,.] (?:остальные условия (?:те же|оставь|сохрани)|остальное (?:оставь|не меняй)))?[.!?]*$/u.test(foldSource(question)))
+  draft.input.monthlyAdditionRubles=defaultDepositMonthlyAdditionRubles;
  if(params.calculator==='tax_by_rules'&&!params.edits.some(edit=>edit.field==='rounding')){
   const source=foldSource(question);
   const rounding=/(?:^|[.!?] )(?:(?:итог|налог) )?округл(?:и|ите|ить|яй) до (копейки|копеек|рубля|рублей)(?=[.!?]|$)/u.exec(source);

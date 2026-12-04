@@ -6,11 +6,12 @@ const eq=(a:unknown,b:string)=>typeof a==='string'&&calculatorRublesMinor(a)===c
 const calculations=(a:any):any[]=>[...(a?.calculation?[a.calculation]:[]),...(a?.report?.sections??[]).flatMap((s:any)=>s.calculation?[s.calculation]:[])];
 const loan=(a:any,payment:string,principal:string,rate:string,months:number,prepay=false)=>calculations(a).some(c=>c.kind==='loan'&&c.input.payment===payment&&eq(c.input.principalRubles,principal)&&eq(c.input.annualRatePercent,rate)&&c.input.months===months&&(!prepay||c.input.prepayments?.length===1&&c.input.prepayments[0].month===6&&eq(c.input.prepayments[0].amountRubles,'20000')&&c.input.prepayments[0].strategy==='reduce_term'));
 const period=(a:any,month:string,metric='expenses',group?:string)=>a?.query?.metric===metric&&a.query.filter.from===month+'-01'&&(!group||a.query.grouping===group);
+const routingChatTitles=['Автопроверка: маршрутизация — периоды','Автопроверка: маршрутизация — разные фильтры',
+ 'Автопроверка: маршрутизация — калькулятор','Автопроверка: маршрутизация — границы'] as const;
+export const routingChatCount=routingChatTitles.length;
 export async function routingCases(create:(title:string)=>Promise<LiveChat>):Promise<RoutingCase[]>{
- const reports=await create('Автопроверка: маршрутизация — периоды');
- const different=await create('Автопроверка: маршрутизация — разные фильтры');
- const calculator=await create('Автопроверка: маршрутизация — калькулятор');
- const boundary=await create('Автопроверка: маршрутизация — границы');
+ const reports=await create(routingChatTitles[0]),different=await create(routingChatTitles[1]);
+ const calculator=await create(routingChatTitles[2]),boundary=await create(routingChatTitles[3]);
  const total=(a:any,month:string,lastDay:string,grouping:string)=>period(a,month,'expenses',grouping)&&
   a.query.filter.through===month+'-'+lastDay&&a.analysis?.value==='0';
  const noAction=(a:any)=>!!a&&!a.query&&!a.calculation&&!a.proposal&&!a.report;

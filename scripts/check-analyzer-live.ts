@@ -8,7 +8,7 @@ import {rubAmount} from '../packages/analyzer/src/cost.ts';
 import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases,routingCases} from './analyzer-live-cases.ts';
 import type {LiveCase,RoutingCase} from './analyzer-live-cases.ts';
 import {novelCases} from './analyzer-live-novel-cases.ts';
-import {makeRoutingChatRoom,makeTestChatRoom,resumeFailedTestCases,resumeTestChats} from './analyzer-live-chat-slots.ts';
+import {makeTestChatRoom,resumeFailedTestCases,resumeTestChats} from './analyzer-live-chat-slots.ts';
 import {inspectRoutingWorkspace,verifyRoutingSession} from './analyzer-routing-preflight.ts';
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
 import {performance} from 'node:perf_hooks';
@@ -24,8 +24,8 @@ if(testChatLog&&!novelRetest)throw Error('TEST_CHAT_REMOVAL_SCOPE_INVALID');
 if((resumeRequest||resumeChat)&&(!novelRetest||testChatLog||!resumeRequest||!resumeChat))throw Error('RETEST_RESUME_SCOPE_INVALID');
 if(failedLog&&(!novelRetest||testChatLog||resumeRequest||resumeChat))throw Error('RETEST_TARGET_SCOPE_INVALID');
 const useStdin=process.argv.includes('--credentials-stdin');
-const routingAccount=process.env.CASHNEURO_ROUTING_RESET_ACCOUNT;
-if(routing!==Boolean(routingAccount)||routing&&!useStdin)throw Error('ROUTING_CHAT_RESET_SCOPE_INVALID');
+const routingAccount=process.env.CASHNEURO_ROUTING_ACCOUNT;
+if(routing!==Boolean(routingAccount)||routing&&!useStdin)throw Error('ROUTING_ACCOUNT_SCOPE_INVALID');
 const localOnly=focused||catalogueSuite||!!failedLog;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel,routing].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
 const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing'].includes(v)).join(' '))?.[1];
@@ -88,7 +88,7 @@ try{
  console.log(`RUN_STOP: ${stopRub} RUB; checked before the next question. An in-flight question settles under the ${serverCap} RUB server cap.`);
  checkNovelBudget(accounting);
  const login=await post('/auth/sign-in/email',{email,password});
- const sessionEmail=routingAccount?await verifyRoutingSession(get,login,routingAccount):null;
+ if(routingAccount)await verifyRoutingSession(get,login,routingAccount);
  const prepared=routing?await inspectRoutingWorkspace(post,accounting):null;
  const summary=prepared?.summary??await post('/finance/summary',{compact:true});
  const state=prepared?.state??await post('/finance/analyzer-state',{});
@@ -96,9 +96,8 @@ try{
  const resumed=failedLog?await resumeFailedTestCases(post,state,failedLog):resumeRequest&&resumeChat?await resumeTestChats(post,state,resumeRequest,resumeChat):null;
  if(novelRetest&&!resumed)await makeTestChatRoom(post,state,testChatLog);
  const context=prepared?.context??await post('/finance/analyzer-context',{generation:summary.generation});
- if(routingAccount&&sessionEmail){
+ if(routingAccount){
   console.log('ROUTING_PREFLIGHT '+JSON.stringify({authenticated:true,accountVerified:true,analyzerAccess:true,emptyWorkspace:true,budgetAvailable:true}));
-  await makeRoutingChatRoom(post,state,routingAccount,sessionEmail);
  }
  const create=async(title:string)=>{const id=randomUUID(),c=await post('/finance/analyzer-chat',{id,create:true});await post('/finance/analyzer-chat',{id,title});return {chatId:id,chatEpoch:c.chatEpoch};};
  const dates=catalogueSuite||novel||routing?null:await create('Автопроверка: расходы и контекст'),loan=catalogueSuite||novel||routing?null:await create('Автопроверка: кредит');

@@ -2,7 +2,8 @@
  * financial reads, arbitrary text verdicts or automatic repair calls. */
 import {isDeepStrictEqual} from 'node:util';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
-import {compileTask,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import {compileTask,reportComparisonProjection,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import {defaultDepositMonthlyAdditionRubles} from '../../../packages/analyzer/src/calculators.ts';
 import type {State,Environment,Preparation,Prepared,CompiledTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import type {ProviderInput,Understanding} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -105,7 +106,7 @@ function checkedVerdict(value:unknown,question:string){
  if(verdict.conditions.some(c=>!c.quote.trim()||!sourceOccurrences(c.quote,question).length)||new Set(verdict.conditions.map(c=>foldSource(c.quote))).size!==verdict.conditions.length)throw new TypeError('NEXT_REVIEW_EVIDENCE_INVALID');
  return verdict;
 }
-export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
+function baseReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
  const terminal=reply.relevance==='unrelated'||reply.relevance==='ambiguous';
  const {payload:reviewInput,task,intent}=reviewContext(input,reply,state,env,compiled);
  const legacy:CompletionInput={phase:'check_changes',protocol:nextReviewVersion,prompt:nextReviewPrompt,input:reviewInput,schema:nextReviewSchema};
@@ -176,6 +177,22 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  const counterparty=verifiedCounterpartyQuote(task,intent,env);
  return counterparty?{...existing,input:{...existing.input as object,verifiedCounterpartyQuote:counterparty},prompt:existing.prompt+
   '\nverifiedCounterpartyQuote: сервер подтвердил указанного контрагента или явно запрошенное отсутствие привязки. transfers_in считает только входящие переводы в этой выборке, transfers_out — исходящие, other_transfers_out — исходящие другим людям без собственных переводов. Не требуй дополнительного поля для ограничения, которое уже обеспечивают показатель и фильтр.'}:existing;
+}
+export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
+ const call=baseReviewCall(input,reply,state,env,stored,compiled);
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
+ const payload=call.input as {context:ProviderInput['context'];effect:{kind?:string;input?:{kind?:string;monthlyAdditionRubles?:string}}};
+ if(reply.relevance==='ambiguous'||reply.intent?.action==='compare'){
+  const reportScopes=reportComparisonProjection(state);
+  if(reportScopes.length>1)return {...call,input:{...payload,context:{...payload.context,reportScopes}},prompt:call.prompt+
+   '\nreportScopes: handle ссылается на отчёт из context.tasks. Одинаковый ненулевой scopeClass подтверждает совпадение показателя, группировки и эффективных условий выборки без периода. Разные классы означают разные условия; null означает, что период неполный. Для сравнения сохранённых периодов проверь точные ссылки, разные периоды и совместимость. Если выбраны несовместимые отчёты и пользователь не задал общую выборку, уточнение корректно: нельзя молча менять фильтры. Для совместимых отчётов проверь, осталось ли существенное неизвестное.'};
+ }
+ const parameters=payload.effect.input;
+ if(payload.effect.kind==='calculation'&&parameters?.kind==='deposit')return {
+  ...call,input:{...payload,effect:{...payload.effect,input:{...parameters,monthlyAdditionRubles:parameters.monthlyAdditionRubles??defaultDepositMonthlyAdditionRubles}}},
+  prompt:call.prompt+'\nДля вклада effect.input.monthlyAdditionRubles — фактическое пополнение, в том числе унаследованное значение или применённый ноль. Явное отсутствие пополнений покрыто только нулём. Не требуй дублировать в candidate значение, которое уже применил сервер. Для положительного пополнения проверь сумму и периодичность.',
+ };
+ return call;
 }
 export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null):Promise<boolean>{
  const checked=await nextModelCall(model,journal,nextReviewCall(input,reply,state,env,journal.receipt.calls[1],compiled),1,dispatch);

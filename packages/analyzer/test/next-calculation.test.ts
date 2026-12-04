@@ -41,3 +41,26 @@ test('a generic calculator never borrows another family, UI money filters or an 
  assert.throws(()=>prepareTask(s.snapshot(),env(7202,'Ставка прежняя.'),intent('deposit',[{field:'annualRatePercent',op:'set',value:'12',quote:'12%'}],{mode:'continue',conditions:'pin'})),/TASK_EVIDENCE_MISSING/);
  const r=prepareTask(s.snapshot(),env(7203,'Новый вклад.'),intent('deposit',[]));assert.equal(r.status,'waiting');if(r.status==='waiting')assert.ok(r.missing.includes('capitalization'));
 });
+
+test('an explicit no-contribution continuation clears the old deposit amount without changing unstated terms',async()=>{
+ const original={kind:'deposit',principalRubles:'100000',annualRatePercent:'12',months:2,capitalization:true,monthlyAdditionRubles:'1000'};
+ const first='Вклад 100000 рублей под 12% годовых на 2 месяца с капитализацией и с пополнением 1000 рублей в месяц.';
+ const s=new PrototypeSession(scope);
+ assert.equal((await run(s,7300,first,intent('deposit',edits(original,first)))).status,'completed');
+ const checkpoint=JSON.parse(JSON.stringify(s.snapshot())),pin={mode:'continue',conditions:'pin'};
+ const {monthlyAdditionRubles:_,...terms}=original;
+ for(const [question,changes,addition,ending] of [
+  ['А если без ежемесячных пополнений?',[],'0','10201000'],
+  ['Пополнений не будет, остальное не меняй.',[],'0','10201000'],
+  ['Оставь сумму и ставку. Пересчитай без пополнений.',[{field:'monthlyAdditionRubles',op:'clear'}],undefined,'10201000'],
+  ['Оставь вклад с пополнениями.',[],'1000','10402000'],
+  ['Не без пополнений.',[],'1000','10402000'],
+  ['Что будет без пополнений только в первом месяце?',[],'1000','10402000'],
+ ] as const){
+  const saved=PrototypeSession.fromTrustedCheckpoint(scope,checkpoint);
+  const result=await run(saved,7301,question,intent('deposit',[...changes],pin));
+  if(result.status!=='completed'||result.outcome.kind!=='calculation'||result.outcome.result.kind!=='deposit')assert.fail(question);
+  assert.deepEqual(result.outcome.result.input,{...terms,...(addition===undefined?{}:{monthlyAdditionRubles:addition})},question);
+  assert.equal(result.outcome.result.endingMinor,ending,question);
+ }
+});

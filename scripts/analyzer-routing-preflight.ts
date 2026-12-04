@@ -1,3 +1,6 @@
+import {assertRoutingChatCapacity} from './analyzer-live-chat-slots.ts';
+import {routingChatCount} from './analyzer-live-cases.ts';
+
 type Post=(path:string,body:unknown)=>Promise<any>;
 type ProjectBudget={spentAtoms:string;heldAtoms:string;limitAtoms:string};
 
@@ -20,6 +23,7 @@ export async function inspectRoutingWorkspace(post:Post,budget:ProjectBudget){
  if(!state.assistantProtocol||!state.taskProtocol||state.providerAvailable!==true)throw Error('ROUTING_PROVIDER_UNAVAILABLE');
  if(!state.customerBudget||state.customerBudget.remaining+state.customerBudget.extra<=0||
   BigInt(budget.spentAtoms)>=BigInt(budget.limitAtoms))throw Error('ROUTING_AI_BUDGET_EXHAUSTED');
+ assertRoutingChatCapacity(state,routingChatCount);
  if(workspace.generation!==summary.generation||workspace.revision!==summary.revision)throw Error('ROUTING_WORKSPACE_CHANGED');
  const food=Array.isArray(summary.categories)?summary.categories.filter((cat:any)=>cat.name?.trim().toLowerCase()==='продукты'):[];
  if(food.length!==1||food[0].hidden||!['expense','both'].includes(food[0].role))throw Error('ROUTING_FOOD_CATEGORY_REQUIRED');

@@ -1,12 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {emptyState,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import {emptyState,executeTask,finishTask,prepareTask,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {ProviderInput,Understanding} from '../../../packages/analyzer/src/next/workflow.ts';
 import {parseIntent,intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
-import {scope,catalog,account} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
+import {scope,catalog,account,food,taxi,id,rows} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {nextReviewInput,nextReviewCall,nextReviewPrompt,nextReviewSchema,reviewNextUnderstanding,nextReviewVersion} from '../src/analyzer-next-review.ts';
 import {nextModelCall,nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
+import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import type {AssistantModel,AssistantJournal,CompletionInput} from '../src/assistant-workflow.ts';
 const question='Расходы за октябрь 2025 по категориям, только больше 120 рублей';
 const state=emptyState(scope),env={scope,requestId:scope.chatId,question,date:'2026-11-28',global:{revision:0,filter:{accountIds:[account]},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
@@ -74,5 +76,75 @@ test('source-valid legacy verdicts replay for identical effects; invalid or cont
   const stored={phase:'check_changes' as const,state:'received' as const,fingerprint:nextCallFingerprint(legacy),value:verdict,usage:{modelVersion:'synthetic-review',inputTokens:100,outputTokens:50}};h.journal.receipt.calls.push(stored);
   assert.notEqual(nextCallFingerprint(nextReviewCall(input,reply,state,env,stored)),stored.fingerprint);
   await assert.rejects(reviewNextUnderstanding(input,reply,state,env,h.model,h.journal),/ASSISTANT_REQUEST_CHANGED/);assert.equal(h.calls,1);assert.equal(h.reserves,1);
+ }
+});
+
+test('review receives effective report compatibility without IDs, even for equal-length selections',async()=>{
+ for(const [secondCategory,scopeClass] of [['Продукты',1],['Такси',2],[null,2]] as const){
+  let saved=emptyState(scope);
+  for(const [i,category] of ['Продукты',secondCategory].entries()){
+   const period=i?'октябрь 2025':'сентябрь 2025';
+   const e={...env,requestId:id(100+i),question:'Расходы за '+period+(category?' в категории «'+category+'»':'')};
+   const conditions=[{field:'period',op:'set',expression:period},...(category?[{field:'categories',op:'set',expression:category}]:[])];
+   const p=prepareTask(saved,e,{...reply.intent,binding:{mode:'new'},parameters:{metric:'expenses',grouping:'none',comparison:null,conditions,options:{}}});
+   if(p.status!=='ready')assert.fail(p.status);
+   const result=await executeTask(p.task,{async guard(){},async read(query){
+    return calculateWidget(parseWidget({id:id(90),name:'Тест',metrics:[query.metric],grouping:query.grouping,filter:query.filter,comparison:{kind:'none'},chart:'table',topN:10}),rows,catalog,{},new Date('2026-11-28T12:00:00Z'),'Europe/Moscow',true);
+   }});
+   saved=finishTask(p.state,e,p.task,result).state;
+  }
+  const e={...env,requestId:id(103),question:'Можно сопоставить эти отчёты за разные периоды?'};
+  const original={...input,question:e.question,context:taskProjection(saved)};
+  const terminal:Understanding={relevance:'ambiguous',intent:null};
+  const call=nextReviewCall(original,terminal,saved,e);
+  const {context:{reportScopes,...context},...payload}=call.input as any;
+  assert.deepEqual(reportScopes,[{handle:'t1',scopeClass:1},{handle:'t2',scopeClass}]);
+  const compare={version:intentVersion,action:'compare',binding:{mode:'new'},parameters:{scenarios:['t1','t2'],criterion:'value',objective:'max'},presentation:{format:'auto',detail:'normal'}};
+  if(scopeClass===1)assert.equal(prepareTask(saved,e,compare).status,'ready');
+  else assert.throws(()=>prepareTask(saved,e,compare),/TASK_COMPARISON_SCOPE_MISMATCH/);
+  assert.deepEqual(context,JSON.parse(JSON.stringify(original.context)));
+  for(const secret of [scope.ownerId,scope.chatId,account,food,taxi,'Учебный магазин','Продукты','Такси'])
+   assert.equal(JSON.stringify(call.input).includes(secret),false,secret);
+  assert.match(call.prompt,/несовместимые отчёты/);
+  const legacy={...call,input:{...payload,context},prompt:call.prompt.split('\nreportScopes:')[0]!};
+  const old=await harness({});
+  const verdict={version:nextReviewVersion,decision:'reject',conditions:[{quote:e.question,covered:false}]};
+  old.journal.receipt.calls.push({phase:'check_changes',state:'received',value:verdict,usage:{modelVersion:'synthetic-review',inputTokens:100,outputTokens:50},fingerprint:nextCallFingerprint(legacy)});
+  assert.equal(await reviewNextUnderstanding(original,terminal,saved,e,old.model,old.journal,'replay_only'),false);
+  assert.equal(old.calls,1);
+ }
+});
+
+test('deposit review exposes the applied default and preserves a positive contribution and prior receipts',async()=>{
+ const parameters={principalRubles:'100000',annualRatePercent:'12',months:2,capitalization:true};
+ for(const addition of [undefined,'1000']){
+  const e={...env,question:'Вклад 100000 рублей под 12% годовых на 2 месяца с капитализацией '+(addition?'и пополнением 1000 рублей в месяц.':'и без пополнений.')};
+  const providerInput={...input,question:e.question};
+  const candidate:Understanding={relevance:'financial',intent:parseIntent({version:intentVersion,action:'calculate',binding:{mode:'new'},parameters:{calculator:'deposit',edits:[
+   ...Object.entries(parameters).map(([field,value])=>({field,op:'set',value,quote:e.question})),
+   ...(addition?[{field:'monthlyAdditionRubles',op:'set',value:addition,quote:e.question}]:[]),
+  ]},presentation:{format:'auto',detail:'normal'}})};
+  const call=nextReviewCall(providerInput,candidate,state,e),payload=call.input as any;
+  assert.equal(payload.effect.input.monthlyAdditionRubles,addition??'0');
+  assert.equal(payload.candidate.intent.parameters.edits.some((edit:{field:string})=>edit.field==='monthlyAdditionRubles'),!!addition);
+  const prospective=prepareTask(state,e,candidate.intent);
+  if(prospective.status!=='ready')assert.fail(prospective.status);
+  const result=await executeTask(prospective.task,{async guard(){},async read(){assert.fail('deposit uses no financial data');}});
+  if(result.kind!=='calculation'||result.result.kind!=='deposit')assert.fail(result.kind);
+  assert.equal(result.result.endingMinor,addition?'10402000':'10201000');
+  if(!addition)assert.equal(result.result.interestMinor,'201000');
+  const legacyInput=structuredClone(payload);
+  if(!addition)delete legacyInput.effect.input.monthlyAdditionRubles;
+  const legacy={...call,input:legacyInput,prompt:call.prompt.split('\nДля вклада effect.input.')[0]!};
+  const old=await harness({});
+  const verdict={version:nextReviewVersion,decision:'accept',conditions:[{quote:e.question,covered:true}]};
+  old.journal.receipt.calls.push({phase:'check_changes',state:'received',value:verdict,usage:{modelVersion:'synthetic-review',inputTokens:100,outputTokens:50},fingerprint:nextCallFingerprint(legacy)});
+  assert.equal(await reviewNextUnderstanding(providerInput,candidate,state,e,old.model,old.journal,'replay_only'),true);
+  assert.equal(old.calls,1);
+  const understanding=nextUnderstandingCall(providerInput);
+  assert.match(understanding.prompt,/monthlyAdditionRubles=0/);
+  const oldUnderstanding={...understanding,prompt:understanding.prompt.split('\nДля deposit явно заданное')[0]!};
+  const oldReceipt={...old.journal.receipt.calls[0]!,fingerprint:nextCallFingerprint(oldUnderstanding)};
+  assert.deepEqual(nextUnderstandingCall(providerInput,oldReceipt),oldUnderstanding);
  }
 });

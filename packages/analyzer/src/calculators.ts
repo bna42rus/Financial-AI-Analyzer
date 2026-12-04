@@ -26,6 +26,7 @@ export const calculatorCapabilities=calculatorSchema.anyOf.map(schema=>({
 }));
 export type LoanInput={kind:'loan';principalRubles:string;annualRatePercent:string;months:number;payment:'annuity'|'differentiated';prepayments?:{month:number;amountRubles:string;strategy:'reduce_term'|'reduce_payment'}[];rateChanges?:{month:number;annualRatePercent:string}[]};
 export type BasicCalculatorInput=LoanInput|{kind:'deposit';principalRubles:string;annualRatePercent:string;months:number;capitalization:boolean;monthlyAdditionRubles?:string}|{kind:'real_return';netReturnPercent:string;inflationPercent:string};
+export const defaultDepositMonthlyAdditionRubles='0';
 export type CalculatorInput=BasicCalculatorInput|ScenarioInput;
 export type LoanRow={month:number;openingMinor:string;annualRateBps:number;interestMinor:string;principalMinor:string;paymentMinor:string;extraMinor:string;unusedExtraMinor:string;closingMinor:string};
 export function uniformPrepaymentStrategy(input:LoanInput){
@@ -108,7 +109,7 @@ export function calculateFinancial(raw:unknown):CalculatorResult{
   return {version:calculatorVersion,kind:input.kind,input,realReturnPercent:(difference<0n&&absolute?'-':'')+(absolute/100n)+'.'+(absolute%100n).toString().padStart(2,'0'),assumptions:['Реальная доходность = (1 + чистая номинальная доходность) / (1 + инфляция) − 1.','Чистая доходность уже учитывает комиссии и налоги; оба процента относятся к одному периоду. Это введённые условия, не текущие рыночные данные.']};
  }
  if(input.kind==='deposit'){
-  let balance=amount(input.principalRubles,true),contributed=balance,totalInterest=0n;const bps=rate(input.annualRatePercent),addition=amount(input.monthlyAdditionRubles??'0'),rows:DepositRow[]=[];
+  let balance=amount(input.principalRubles,true),contributed=balance,totalInterest=0n;const bps=rate(input.annualRatePercent),addition=amount(input.monthlyAdditionRubles??defaultDepositMonthlyAdditionRubles),rows:DepositRow[]=[];
   for(let m=1;m<=input.months;m++){
    const opening=balance,interest=round(balance*bps,monthlyDenominator);totalInterest+=interest;contributed+=addition;
    balance+=addition+(input.capitalization?interest:0n);

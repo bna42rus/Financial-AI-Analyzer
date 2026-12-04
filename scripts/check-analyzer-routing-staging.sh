@@ -21,5 +21,5 @@ sudo -v
 sudo /usr/bin/python3 -B "$work/scripts/update-staging-release.py" --inspect-next-release "$active_sha"
 server_limit=$(sudo /usr/bin/python3 -B "$work/scripts/diagnose-analyzer-cost-staging.py" --server-limit)
 printf 'Using the existing %s RUB server cap.\n' "$server_limit"
-CASHNEURO_ROUTING_RESET_ACCOUNT="$account" /usr/bin/node --experimental-transform-types \
+CASHNEURO_ROUTING_ACCOUNT="$account" /usr/bin/node --experimental-transform-types \
   "$work/scripts/check-analyzer-live.ts" --live "--within-server-cap-rub=$server_limit" --routing --credentials-stdin

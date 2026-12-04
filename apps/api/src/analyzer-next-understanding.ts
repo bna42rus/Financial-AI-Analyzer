@@ -8,6 +8,14 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
+ const call=previousUnderstandingCall(input,stored,profile);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(call))return call;
+ const active=input.context.tasks.find(task=>task.handle===input.context.active);
+ if(active?.calculator!=='deposit'&&input.context.pending?.calculator!=='deposit'&&!/вклад/iu.test(input.question))return call;
+ return {...call,prompt:call.prompt+'\nДля deposit явно заданное отсутствие пополнений передавай как monthlyAdditionRubles=0 с цитатой. В новом вкладе без указаний пополнение по умолчанию нулевое. В продолжении без новых указаний сохраняется прежнее пополнение.'};
+}
+
+function previousUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
  // Profiled calls have their own final fingerprint, including the role prompt.
  const base=buildUnderstandingCall(input,profile?undefined:stored);
  const previous=profile?profile(base):base;

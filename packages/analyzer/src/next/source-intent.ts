@@ -313,9 +313,13 @@ function readRequestedStructure(intent:Intent,state:State,env:Environment):Inten
  return {...intent,parameters:{...p,comparison:'custom',options:{...p.options,comparisonPeriod:{from:baseline.from,through:baseline.through}},
   conditions:[...p.conditions.filter(edit=>edit.field!=='period'),{field:'period',op:'set',expression:periods[target]!.source}]}};
 }
-export function readScopeWithoutPeriod(task:ReadTask){
+export function readScopeWithoutPeriod(task:ReadTask,normalizeDefaults=true){
  const q=task.node.query,filter={...q.filter},options={...q.options};delete filter.from;delete filter.through;delete options.comparisonPeriod;
- if(options.statistic==='sum')delete options.statistic;if(options.purpose==='summary')delete options.purpose;if(options.dateBasis==='operation')delete options.dateBasis;
+ if(normalizeDefaults){
+  if(options.statistic==='sum')delete options.statistic;
+  if(options.purpose==='summary')delete options.purpose;
+  if(options.dateBasis==='operation')delete options.dateBasis;
+ }
  return stable({metric:q.metric,grouping:q.grouping,filter,options});
 }
 /** A named return selects the latest report of that metric in this chat.

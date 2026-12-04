@@ -9,40 +9,11 @@ const chatLimit=100;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const recordPrefix='RESULT_JSON ';
 
-export async function makeRoutingChatRoom(post:Post,state:ChatState,authorizedEmail:string,sessionEmail:string){
- if(sessionEmail.toLowerCase()!==authorizedEmail.toLowerCase())throw Error('ROUTING_ACCOUNT_MISMATCH');
- if(!Array.isArray(state.chats)||state.chats.length>chatLimit||
-  state.chats.some(chat=>typeof chat?.id!=='string'||!uuid.test(chat.id)))
-  throw Error('ROUTING_CHAT_LIST_INVALID');
- const ids=new Set(state.chats.map(chat=>chat.id));
- if(ids.size!==state.chats.length)throw Error('ROUTING_CHAT_LIST_INVALID');
- console.log('ROUTING_CHAT_SLOTS '+JSON.stringify({used:ids.size,limit:chatLimit}));
- if(ids.size===0)return;
-
- let deleted=0;
- let waits=0;
- try{
-  for(const id of ids){
-   const body={id,delete:true};
-   let reply;
-   try{
-    reply=await post('/finance/analyzer-chat',body);
-   }catch(error){
-    if(!(error instanceof Error)||error.message!=='RATE_LIMITED'||waits===2)throw error;
-    waits++;
-    console.log('ROUTING_CHAT_RATE_LIMIT: waiting 60 seconds before resuming');
-    await new Promise(resolve=>setTimeout(resolve,60_000));
-    reply=await post('/finance/analyzer-chat',body);
-   }
-   if(reply.id!==id||reply.deleted!==true)throw Error('ROUTING_CHAT_NOT_REMOVED');
-   deleted++;
-  }
- }finally{
-  console.log('ROUTING_CHAT_CLEANUP '+JSON.stringify({requested:ids.size,confirmed:deleted}));
- }
- const after=await post('/finance/analyzer-state',{});
- if(!Array.isArray(after.chats)||after.chats.length!==0)throw Error('ROUTING_CHAT_CLEANUP_NOT_EMPTY');
- console.log('ROUTING_CHAT_SLOTS '+JSON.stringify({used:after.chats.length,limit:chatLimit}));
+export function assertRoutingChatCapacity(state:ChatState,required:number){
+ if(!Array.isArray(state.chats)||state.chats.length>chatLimit)throw Error('ROUTING_CHAT_LIST_INVALID');
+ const used=state.chats.length,free=chatLimit-used;
+ console.log('ROUTING_CHAT_SLOTS '+JSON.stringify({used,free,required,limit:chatLimit}));
+ if(free<required)throw Error('ROUTING_CHAT_SLOTS_REQUIRED');
 }
 
 export async function resumeTestChats(post:Post,state:ChatState,requestId:string,firstChatId:string){

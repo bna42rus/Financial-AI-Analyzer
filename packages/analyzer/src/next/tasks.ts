@@ -22,7 +22,7 @@ import {matchedMonthPeriods,periodExpression,periodFacts,requestsMatchedMonths} 
 import {sourceNameIndex,sourceOccurrences} from './source-literals.ts';
 import {normalizeReadBinding} from './read-binding.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
-import {asksForCapitalizationComparison,asksForRecentRecurringPayments,asksForRegularSubscriptions,normalizeSourceIntent,sourcePeriodEdit} from './source-intent.ts';
+import {asksForCapitalizationComparison,asksForRecentRecurringPayments,asksForRegularSubscriptions,normalizeSourceIntent,readScopeWithoutPeriod,sourcePeriodEdit} from './source-intent.ts';
 import {assistantAmountLiteral} from '../assistant-money.ts';
 import {calculateFinancial,parseCalculatorInput,calculatorRublesMinor} from '../calculators.ts';
 import type {LoanInput,CalculatorResult} from '../calculators.ts';
@@ -288,8 +288,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    try{order=comparisonPeriodOrder([reads[0]!.node.query.filter,reads[1]!.node.query.filter],env.question,env.date);}
    catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
    const a=reads[order[0]]!,b=reads[order[1]]!,base=clone(a.node.query),target=clone(b.node.query);
-   const signature=(query:Query)=>{const filter={...query.filter};delete filter.from;delete filter.through;const options={...query.options};delete options.comparisonPeriod;return canonical({metric:query.metric,grouping:query.grouping,filter,options});};
-   if(signature(base)!==signature(target)||!base.filter.from||!base.filter.through||!target.filter.from||!target.filter.through)fail('TASK_COMPARISON_SCOPE_MISMATCH');
+   if(readScopeWithoutPeriod(a,false)!==readScopeWithoutPeriod(b,false)||!base.filter.from||!base.filter.through||!target.filter.from||!target.filter.through)fail('TASK_COMPARISON_SCOPE_MISMATCH');
    const node=readBase(state,env,b!,true,target.metric,target.grouping,'custom',[]);
    node.query={...node.query,options:{...target.options,comparisonPeriod:{from:base.filter.from,through:base.filter.through}}};
    return start(state,env,{kind:'read',node},intent.presentation,b!.handle);
@@ -497,4 +496,17 @@ export function taskProjection(state:State){
   task.kind==='deposit_comparison'||task.kind==='calculation_comparison'?{handle:task.handle,kind:task.kind,scenarios:[...task.scenarios]}:
   task.kind==='budgets'?{handle:task.handle,kind:task.kind,view:task.request.view,date:task.request.date,named:!!task.request.names}:
   task.kind==='calculation'?{handle:task.handle,kind:task.kind,calculator:task.calculator,input:clone(task.input)}:{handle:task.handle,kind:task.kind,variants:task.results.map((r,i)=>({handle:task.handle+'_v'+(i+1),input:clone(r.input)}))})};
+}
+/** Equality is proven using effective server filters. Only chat-local classes
+ * and existing handles travel to the reviewer, never the scope signature. */
+export function reportComparisonProjection(state:State){
+ const classes=new Map<string,number>();
+ return state.history.flatMap<{handle:string;scopeClass:number|null}>(task=>{
+  if(task.kind!=='read')return [];
+  const {from,through}=task.node.query.filter;
+  if(!from||!through)return [{handle:task.handle,scopeClass:null}];
+  const key=readScopeWithoutPeriod(task,false),scopeClass=classes.get(key)??classes.size+1;
+  classes.set(key,scopeClass);
+  return [{handle:task.handle,scopeClass}];
+ });
 }

@@ -23,7 +23,6 @@ import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
 import {catalogueA14toA19Cases,catalogueA20toA24Cases,extendedCases,routingCases} from '../../../scripts/analyzer-live-cases.ts';
-import {makeRoutingChatRoom} from '../../../scripts/analyzer-live-chat-slots.ts';
 import {inspectRoutingWorkspace,verifyRoutingSession} from '../../../scripts/analyzer-routing-preflight.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
@@ -358,10 +357,12 @@ test('live routing expectations work through authenticated HTTP with simulated m
   assert.equal(result.status,c.status,c.name+' '+result.code);
   assert.equal(c.check(answer),true,c.name+' '+response.body);
   assert.equal(calls-prev,c.route==='model'?2:0,c.name);
+  if(c.name==='route-gpt-scope-conflict')assert.deepEqual(outgoing.at(-1).context.reportScopes,[{handle:'t1',scopeClass:1},{handle:'t2',scopeClass:2}]);
+  if(c.name==='route-gpt-deposit')assert.equal(outgoing.at(-1).effect.input.monthlyAdditionRubles,'0');
  }
 });
 
-test('staging routing preparation verifies the cookie session and clears only the selected account',async()=>{
+test('staging routing preparation verifies the cookie session and checks capacity without deleting chats',async()=>{
  const firstChat=await body();
  const funded={spentAtoms:'0',heldAtoms:'0',limitAtoms:'100000000000'};
  let secondCookie='';
@@ -381,20 +382,18 @@ test('staging routing preparation verifies the cookie session and clears only th
  const login=await post('/auth/sign-in/email',{email:'second@example.test',password});
  assert.deepEqual(login,{status:'authenticated'});
  await assert.rejects(verifyRoutingSession(get,login,'first@example.test'),/ROUTING_ACCOUNT_MISMATCH/);
- const session=await verifyRoutingSession(get,login,'second@example.test');
+ assert.equal(await verifyRoutingSession(get,login,'second@example.test'),'second@example.test');
  await assert.rejects(inspectRoutingWorkspace(async(url,payload)=>(await request(url,payload)).json(),funded),/ROUTING_EMPTY_TEST_WORKSPACE_REQUIRED/);
 
  const oldIds=[randomUUID(),randomUUID()];
  for(const id of oldIds)await post('/finance/analyzer-chat',{id,create:true});
  await assert.rejects(inspectRoutingWorkspace(post,{...funded,heldAtoms:'1'}),/AI_COST_RECONCILIATION_REQUIRED/);
+ await pg.owner.query("INSERT INTO finance.analyzer_chat(user_id,id) SELECT 'second',gen_random_uuid() FROM generate_series(1,95)");
+ await assert.rejects(inspectRoutingWorkspace(post,funded),/ROUTING_CHAT_SLOTS_REQUIRED/);
+ assert.equal((await post('/finance/analyzer-state',{})).chats.length,97);
+ await pg.owner.query("DELETE FROM finance.analyzer_chat WHERE user_id='second' AND NOT(id=ANY($1::uuid[]))",[oldIds]);
  const before=await inspectRoutingWorkspace(post,funded);
  assert.deepEqual(new Set(before.state.chats.map((chat:{id:string})=>chat.id)),new Set(oldIds));
- await makeRoutingChatRoom(post,before.state,'second@example.test',session);
- const after=await inspectRoutingWorkspace(post,funded);
- assert.deepEqual(after.state.chats,[]);
- assert.deepEqual(after.summary,before.summary);
- assert.deepEqual(after.context,before.context);
- assert.deepEqual(after.state.customerBudget,before.state.customerBudget);
  const foreign=(await request('/finance/analyzer-state')).json();
  assert(foreign.chats.some((chat:{id:string})=>chat.id===firstChat.chatId));
  const cases=await routingCases(async title=>{
@@ -406,6 +405,12 @@ test('staging routing preparation verifies the cookie session and clears only th
  assert.equal(new Set(cases.map(item=>item.chat.chatId)).size,4);
  assert.equal(cases.filter(item=>item.route==='local').length,6);
  assert.equal(cases.filter(item=>item.route==='model').length,4);
+ const after=await inspectRoutingWorkspace(post,funded);
+ assert(oldIds.every(id=>after.state.chats.some((chat:{id:string})=>chat.id===id)));
+ assert.equal(after.state.chats.length,6);
+ assert.deepEqual(after.summary,before.summary);
+ assert.deepEqual(after.context,before.context);
+ assert.deepEqual(after.state.customerBudget,before.state.customerBudget);
  assert.equal(calls,0);
 });
 
