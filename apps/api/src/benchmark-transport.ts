@@ -82,7 +82,7 @@ export function transportDiagnostic(error: unknown): TransportDiagnostic | undef
 export type BenchmarkResult = { value: unknown; usage: Usage; fingerprint: string | null; cachedTokens: number | null; reasoningTokens: number | null; responseShape?: ResponseShape };
 export type BenchmarkTransport = { candidate: Candidate; price: TokenPrice; bound: DispatchBound; replayOnly?: boolean; responseContract?: typeof correctedResponseContractVersion;
   requestBody?(prompt: string, input: unknown, schema: unknown): string;
-  complete(prompt: string, input: unknown, schema: unknown, reserve: () => Promise<void>): Promise<BenchmarkResult> };
+  complete(prompt: string, input: unknown, schema: unknown, reserve: () => Promise<void>,observeBytes?:(bytes:number)=>void): Promise<BenchmarkResult> };
 
 /** Exact request body, shared with offline forensic reconstruction.
  * Credentials belong only in transport headers and are never part of it. */
@@ -148,9 +148,11 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
   const bound = {...limits,modelVersion:model};
   const requestBody = (prompt: string, input: unknown, schema: unknown) => bodyBuilder(bound,prompt,input,schema);
   return {price: spec.price, bound, ...contractFields(contract), requestBody,
-    async complete(prompt, input, schema, reserve) {
+    async complete(prompt, input, schema, reserve,observeBytes) {
       const body = requestBody(prompt, input, schema);
-      if (Buffer.byteLength(body) > maximumRequestBytes) throw new BenchmarkFailure('BENCH_CONTEXT_LIMIT');
+      const requestBytes=Buffer.byteLength(body);
+      observeBytes?.(requestBytes);
+      if (requestBytes > maximumRequestBytes) throw new BenchmarkFailure('BENCH_CONTEXT_LIMIT');
       await reserve(); // durable reservation must precede every possible dispatch
       const started = performance.now();
       const elapsed = () => Math.min(86400000, Math.max(0, Math.round(performance.now() - started)));

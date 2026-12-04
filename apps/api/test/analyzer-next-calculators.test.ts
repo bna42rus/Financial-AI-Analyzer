@@ -496,6 +496,17 @@ test('the HTTP engine executes all fourteen calculators through ordinary model r
   assert.equal((await run(new PrototypeSession(scope),true)).result.status,'completed');assert.equal(calls,2);assert.equal(h.counts.reserves,2);
  }
 });
+test('whole deposit clauses handle zero contributions locally and leave additional conditions visible',()=>{
+ const state=new PrototypeSession(scope).snapshot();
+ const question='Посчитай вклад 75000 рублей под 10% годовых на 2 месяца с капитализацией и без ежемесячных пополнений.';
+ const plan=localCalculatorIntent(question,state);
+ const prepared=prepareTask(state,environment(7400,question),plan);
+ if(prepared.status!=='ready'||prepared.task.kind!=='calculation'||prepared.task.input.kind!=='deposit')assert.fail('expected a deposit');
+ assert.equal(prepared.task.input.monthlyAdditionRubles,'0');
+ for(const added of [' в первом месяце',' и комиссией 500 рублей',' либо с пополнением 500 рублей']){
+  assert.equal(localCalculatorIntent(question.slice(0,-1)+added+'.',state),null);
+ }
+});
 test('complete help and definitions use no model, reserve or tool, preserve active state and still recheck access',async()=>{
  for(const [i,q]of ['Что ты умеешь?','А какие функции у тебя пока недоступны?','Что означает капитализация процентов?','Ты умеешь посчитать вклад с капитализацией?'].entries()){
   const h=journal(),session=new PrototypeSession(scope),before=session.snapshot();let guards=0;

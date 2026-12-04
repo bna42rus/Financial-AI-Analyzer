@@ -46,7 +46,9 @@ test('oracle cannot authorize execution: a permissive reviewer executes the cont
 test('a reviewer rejection cannot be bypassed by correct numerical expectations; correct totals cannot hide a missing chart',async()=>{
  const rejected=harness(undefined,'reject-all'),r=await rejected.run(0);assert.equal(r.matches,false);assert.equal(r.reads,0);assert.equal(r.result.status,'failed');
  const ignored=harness(undefined,'ignore-chart');assert.equal((await ignored.run(2)).matches,true);const c=reviewPilotCases[3]!,state=ignored.sessions.get(c.chain)!.snapshot(),env={scope,requestId:id(803),question:c.question,date:'2026-11-25',global:createPilotSuite('review',catalog).global(c),accessRevision:'synthetic/1',dataRevision:'synthetic/1',catalog};
- const reply=parseUnderstanding(payload(3),state,c.question),prepared=prepareTask(state,env,reply.intent);if(prepared.status!=='ready')throw Error('ready');prepared.task.presentation.format='auto';assert.equal(reviewPilotPreparationMatches(c,prepared,reply,catalog),false);
+ const reply=parseUnderstanding(payload(3),state,c.question),prepared=prepareTask(state,env,reply.intent);if(prepared.status!=='ready')throw Error('ready');
+ const withoutChart={...prepared,task:{...prepared.task,presentation:{...prepared.task.presentation,format:'auto' as const}}};
+ assert.equal(reviewPilotPreparationMatches(c,withoutChart,reply,catalog),false);
  const chart=await ignored.run(3);assert.equal(chart.result.status,'completed');assert.equal(chart.matches,true);
 });
 test('replay after fresh sessions uses all ten saved replies without reserve or model calls; a missing review stays free',async()=>{

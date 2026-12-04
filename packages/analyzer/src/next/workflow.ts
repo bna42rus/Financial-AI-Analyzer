@@ -23,6 +23,7 @@ export type Services={
  current:()=>AccessContext;
  authorize:(context:AccessContext)=>Promise<void>;
  review:(input:ProviderInput,reply:Understanding,compiled:CompiledTask|null)=>Promise<boolean>;
+ observe?:(stage:'prepare'|'execute',ms:number)=>void;
  tools:Parameters<typeof executeTask>[1];
 };
 type WithoutState<T>=T extends unknown?Omit<T,'state'>:never;
@@ -135,6 +136,7 @@ export class PrototypeSession {
    phase='PREPARATION_FAILED';
    const current=this.current(env,services);asOf=current.dataRevision;
    let compiled:CompiledTask|null;
+   const prepareStarted=performance.now();
    try{compiled=reply.intent?compileTask(this.state,current,reply.intent):null;}
    catch(error){
     // A proven incompatible report scope is a safe clarification, not an
@@ -145,7 +147,7 @@ export class PrototypeSession {
     const checked=this.current(env,services);
     if(checked.dataRevision!==current.dataRevision||checked.accessRevision!==current.accessRevision)fail('TASK_RESULT_STALE');
     return result({status:'ambiguous',code:error.code});
-   }
+   }finally{services.observe?.('prepare',performance.now()-prepareStarted);}
    phase='SEMANTIC_REVIEW_FAILED';
    if(!await services.review(clone(input),clone(reply),clone(compiled)))return result({status:'failed',code:'SEMANTIC_REVIEW_REJECTED'});
    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});
@@ -167,6 +169,7 @@ export class PrototypeSession {
     if(now.accessRevision!==prepared.accessRevision||now.dataRevision!==prepared.dataRevision)fail('TASK_RESULT_STALE');
    };
    phase='TOOL_FAILED';
+   const executeStarted=performance.now();
    const outcome=await executeTask(task,{
     guard:async prepared=>{ensureCurrent(prepared);await services.tools.guard(prepared);ensureCurrent(prepared);},
     read:async (query,prepared)=>{ensureCurrent(prepared);return services.tools.read(query,prepared);},
@@ -174,7 +177,7 @@ export class PrototypeSession {
     budgets:services.tools.budgets?async request=>{ensureCurrent(task!);return services.tools.budgets!(request);}:undefined,
     propose:services.tools.propose?async (change,source)=>{ensureCurrent(task!);return services.tools.propose!(change,source);}:undefined,
     source:services.tools.source?async request=>{ensureCurrent(task!);return services.tools.source!(request);}:undefined,
-   });
+   }).finally(()=>services.observe?.('execute',performance.now()-executeStarted));
    const completed=finishTask(this.state,this.current(env,services),task,outcome);this.state=completed.state;
    if(!completed.applied)return result({status:'discarded',code:'TASK_SUPERSEDED'});
    if(this.state.failure)return result({status:'failed',code:this.state.failure});

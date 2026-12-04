@@ -83,7 +83,13 @@ SELECT json_build_object('version','analyzer-cost-diagnostic/1','paidCalls',0,'p
    'heldAtoms',(SELECT COALESCE(sum(reserved_atoms) FILTER(WHERE state IN ('reserved','unknown')),0)::text FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
    'inputTokens',(SELECT COALESCE(sum(reported_input_tokens),0) FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
    'outputTokens',(SELECT COALESCE(sum(reported_output_tokens),0) FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
+   'billing',(SELECT COALESCE(json_agg(json_build_object('slot',c.step,'state',c.state,'model',c.quoted_model_version,
+    'priceVersion',c.price->>'version','inputTokens',c.reported_input_tokens,'outputTokens',c.reported_output_tokens,
+    'reservedAtoms',c.reserved_atoms::text,'settledAtoms',c.settled_atoms::text) ORDER BY c.step),'[]'::json)
+    FROM project_costs c WHERE c.request_id=q.id AND c.user_id IN (SELECT id FROM owners)),
    'transport',(SELECT COALESCE(json_agg(json_build_object('phase',j->>'phase','code',j->'transport'->>'code',
+    'responsePhase',CASE WHEN j->'transport'->>'responsePhase' ~ '^[A-Z_]{1,24}$' THEN j->'transport'->>'responsePhase' END,
+    'finishReason',CASE WHEN j->'transport'->>'finishReason' IN ('length','content_filter','tool_calls','function_call','other','missing') THEN j->'transport'->>'finishReason' END,
     'networkCode',CASE WHEN j->'transport'->>'networkCode' ~ '^[A-Z0-9_]{1,60}$' THEN j->'transport'->>'networkCode' END)),'[]'::json)
     FROM finance.assistant_run a CROSS JOIN LATERAL jsonb_array_elements(
      CASE WHEN jsonb_typeof(a.receipt->'calls')='array' THEN a.receipt->'calls' ELSE '[]'::jsonb END) j

@@ -64,11 +64,15 @@ function depositClarification(state:State,question:string):SimpleIntent|null{
 /** Same ordinary engine for HTTP and synthetic acceptance. The caller owns
  * authorization/read transactions; expectations are never execution services. */
 type ReadExecution={answer:Answer;dependencyIds?:string[]};
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{strongSynthetic?:()=>AssistantModel;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>}){
+export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{strongSynthetic?:()=>AssistantModel;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>}){
+  const routeStarted=performance.now();
+  const recordRoutingTime=()=>additional?.observe?.('route',performance.now()-routeStarted);
   const localOnly=localOnlyQuestion(env.question);
   const localText=localOnly??env.question;
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   if(!hasRoute&&needsDailyDepositTerms(localText)){
+   recordRoutingTime();
    await authorize();
    const code='TASK_DEPOSIT_DAILY_INPUT_REQUIRED';
    const result:TurnResult={status:'ambiguous',code,replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
@@ -79,12 +83,14 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const state=independent||hasRoute?null:session.snapshot();
   const information=independent??(state?localContextInformation(localText,state):null);
   if(information){
+   recordRoutingTime();
    await authorize();
    const result:TurnResult={status:'explanation',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false,preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
    const answer:Answer={registryVersion,mode:'ai',text:information};return {result,answer};
   }
   const inspection=state&&additional?.inspect?changeInspection(localText):null;
   if(inspection){
+   recordRoutingTime();
    await authorize();
    const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
    const active=state!.history.find(task=>task.handle===state!.active);
@@ -102,6 +108,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }
   const clarification=state?depositClarification(state,localText):null;
   const local=clarification??(state?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
+  recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();
    const code='TASK_NO_AI_UNSUPPORTED';
@@ -121,11 +128,11 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const result=await session.run(env,{async understand(input){
    if(local)return {relevance:'financial',intent:local};
    const strong=additional?.strongSynthetic;
-   if(strong&&!hasRoute&&dispatch==='allow'&&requiresIndependentStrongInterpretation(input.question))await recordRoute('complex_scope');
+   if(strong&&!input.context.pending&&!hasRoute&&dispatch==='allow'&&requiresIndependentStrongInterpretation(input.question))await recordRoute('complex_scope');
    if(!journal.receipt.route){
     try{return (await nextModelCall(model!,journal,nextUnderstandingCall(input,journal.receipt.calls[0]),0,dispatch)).value;}
     catch(error){
-     if(!strong||dispatch!=='allow'||!confirmedTruncation(journal.receipt.calls[0]))throw error;
+     if(!strong||input.context.pending||dispatch!=='allow'||!confirmedTruncation(journal.receipt.calls[0]))throw error;
      await recordRoute('confirmed_truncation');
     }
    }
@@ -136,11 +143,16 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    return (await nextModelCall(selected,journal,strongPilotUnderstanding(input,journal.receipt.calls[index]),index,dispatch)).value;
   }},{
    current:()=>env,authorize,
+   observe:additional?.observe,
    review:async(input,reply,compiled)=>{
-    if(local)return true;
+    if(local){additional?.reviewDecision?.('local_grammar');return true;}
+    const verifyStarted=performance.now();
     const snapshot=session.snapshot();
     const index=journal.receipt.route?.reason==='confirmed_truncation'?2:1;
-    if(!journal.receipt.calls[index]&&independentlyVerified(snapshot,env,compiled))return true;
+    const proof=!journal.receipt.calls[index]&&independentlyVerified(snapshot,env,compiled);
+    additional?.observe?.('verify',performance.now()-verifyStarted);
+    if(proof){additional?.reviewDecision?.('server_proof');return true;}
+    additional?.reviewDecision?.('model_review');
     return reviewNextUnderstanding(input,reply,snapshot,env,model!,journal,dispatch,compiled,index);
    },
    tools:{guard:async task=>{await authorize();prepared=task;},read:async(query,task)=>{
@@ -172,7 +184,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }
   if(prepared)answer.presentation=prepared.presentation;
   if(local&&answer.mode==='ai')answer.mode='deterministic';
-  return {result:local?{...result,understandingCalls:0}:result,answer,
+  const recordedUnderstands=journal.receipt.route&&journal.receipt.calls.filter(call=>call.phase==='understand').length;
+  return {result:local?{...result,understandingCalls:0}:recordedUnderstands&&!result.replayed?
+   {...result,understandingCalls:recordedUnderstands}:result,answer,
    dependencyIds:result.status==='completed'&&report?report.flatMap(entry=>entry.dependencyIds??[]):read?.dependencyIds??budgets?.dependencyIds??proposalDependencies,
    localClarification:clarification!==null};
 }

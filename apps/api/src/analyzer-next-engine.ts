@@ -3,6 +3,7 @@ import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 import {runNextRequest} from './analyzer-next-store.ts';
 import type {NextTimings} from './analyzer-next-store.ts';
 import {executeNextTurn} from './analyzer-next-turn.ts';
+import type {AssistantModel} from './assistant-workflow.ts';
 import {prepareAssistantChange} from './assistant-changes.ts';
 import {ledgerEvidence} from './analyzer-next-ledger-evidence.ts';
 import {inspectAnalyzerChange} from './analyzer-next-inspection.ts';
@@ -17,12 +18,21 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
 /** The only HTTP engine assembly: mandatory semantic review before private read,
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
 export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>){
+ const received=performance.now();
  return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,within})=>{
-  const timings:NextTimings={understandMs:0,reviewMs:0,readMs:0};
-  const timed=async<T>(stage:keyof NextTimings,action:()=>Promise<T>)=>{
+  const timings:NextTimings={version:'cashneuro-next-timings/2',understandMs:0,reviewMs:0,readMs:0,
+   routeMs:0,prepareMs:0,verifyMs:0,executeMs:0,serverWallBeforeCommitMs:0,route:'server',reviewDecision:'not_reached',calls:[]};
+  const timed=async<T>(stage:'understandMs'|'reviewMs'|'readMs',action:()=>Promise<T>)=>{
    const start=performance.now();
    try{return await action();}finally{timings[stage]+=Math.round(performance.now()-start);}
   };
+  const observed=(model:AssistantModel):AssistantModel=>({bound:model.bound,complete:(input,beforeDispatch)=>
+   timed(input.phase==='understand'?'understandMs':'reviewMs',async()=>{
+    const started=performance.now();
+    let bytes:number|null=null,reserved=false;
+    try{return await model.complete(input,async()=>{await beforeDispatch();reserved=true;},value=>{bytes=value;});}
+    finally{timings.calls.push({phase:input.phase,model:model.bound.modelVersion,bytes,reserved,ms:Math.round(performance.now()-started)});}
+   })});
   const read=async(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,dataset?:Awaited<ReturnType<typeof operationsDataset>>)=>{
    const result=await timed('readMs',()=>calculateAnalyzerQuery(db,userId,query,calendar.now,{
     mode:modelVersion?'ai':'deterministic',timezone:calendar.timezone,
@@ -41,13 +51,11 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    }
    return result;
   };
-  const execution=await executeNextTurn(session,env,()=>{
-   const model=provider.forNextRequest();
-   return {bound:model.bound,complete:(input,beforeDispatch)=>
-    timed(input.phase==='understand'?'understandMs':'reviewMs',()=>model.complete(input,beforeDispatch))};
-  },journal,()=>within(async()=>{}),
+  const execution=await executeNextTurn(session,env,()=>observed(provider.forNextRequest()),journal,()=>within(async()=>{}),
    (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
-    ...(provider.environment==='test'&&provider.strongSynthetic?{strongSynthetic:provider.strongSynthetic.model}:{}),
+    ...(provider.environment==='test'&&provider.strongSynthetic?{strongSynthetic:()=>observed(provider.strongSynthetic!.model())}:{}),
+    observe:(stage,ms)=>{timings[stage+'Ms' as 'routeMs'|'prepareMs'|'verifyMs'|'executeMs']+=Math.round(ms);},
+    reviewDecision:decision=>{timings.reviewDecision=decision;},
     readReport:(queries,modelVersion)=>within(async db=>{
      const dataset=await timed('readMs',()=>operationsDataset(db,userId));
      const results=[];
@@ -74,6 +82,9 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
      return {proposal,dependencyIds:dependencies?.rows.map(row=>row.transaction_id)??[]};
     }),
    });
+  timings.serverWallBeforeCommitMs=Math.round(performance.now()-received);
+  timings.route=journal.receipt.route?.reason==='complex_scope'?'strong_direct':journal.receipt.route?.reason==='confirmed_truncation'?
+   'strong_escalated':timings.calls.length||journal.receipt.calls.length?'primary':'server';
   return {...execution,timings};
  });
 }

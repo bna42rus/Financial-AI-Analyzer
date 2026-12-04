@@ -443,6 +443,10 @@ test('ordinary HTTP bounds synthetic strong routing, accounts each rate and pres
   ]);
   const journal=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[fallback.id])).rows[0].receipt;
   assert.equal(journal.route.reason,'confirmed_truncation');
+  assert.equal(journal.result.timings.route,'strong_escalated');
+  assert.equal(journal.result.timings.reviewDecision,'model_review');
+  assert.deepEqual(journal.result.timings.calls.map((call:{model:string})=>call.model),receipts.map(receipt=>receipt.model));
+  assert(journal.result.timings.calls.every((call:{bytes:number;ms:number})=>call.bytes>0&&call.ms>=0));
   assert.equal((await run(fallback,routed)).json().result.replayed,true);
   assert.deepEqual([weakUnderstands,strongCalls,reviewCalls],[1,1,1]);
 

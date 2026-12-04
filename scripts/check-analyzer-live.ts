@@ -143,6 +143,7 @@ try{
    ok,mode:r.answer?.mode,code,route:c.route,calls:receipt.calls,inputTokens:receipt.inputTokens,outputTokens:receipt.outputTokens,
    ...(routing?{status:r.result?.status,actualRoute:Number(receipt.calls)>0?'model':'no_model_call',models:receipt.models,routeOk,modelOk}:{}),
    spentRub:rub(receipt.spentAtoms),timings:receipt.timings,ms,
+   ...(routing?{billing:receipt.billing}:{}),
    chart:r.answer?.result?{type:r.answer.result.chart,points:r.answer.result.points?.length,operations:r.answer.result.operationCount}:null}));
   if(novel&&r.answer?.presentation?.format==='chart'&&r.answer?.result?.operationCount===0)
    console.log(`OBSERVATION ${c.name}: no matching rows in this account; empty-series behavior checked`);
