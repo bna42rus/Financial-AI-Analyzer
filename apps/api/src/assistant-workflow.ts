@@ -58,7 +58,8 @@ export type CompletionInput = { phase: Phase; prompt: string; input: unknown; sc
 export type ModelReply = { value: unknown; usage: Usage };
 export type AssistantModel = { bound: DispatchBound; complete(input: CompletionInput, beforeDispatch: () => Promise<void>): Promise<ModelReply> };
 export type CallReceipt = { fingerprint: string; phase: Phase; state: 'sent' | 'received' | 'unknown' | 'failed'; value?: unknown; usage?: Usage; code?: string; transport?: import('./benchmark-transport.ts').TransportDiagnostic };
-export type RunReceipt = { fingerprint: string; calls: CallReceipt[]; result?: AssistantReply; conversation?: Conversation; replayedCalls?: number };
+export type NextModelRoute = {version:'cashneuro-next-model-route/1';reason:'complex_scope'|'confirmed_truncation'};
+export type RunReceipt = { fingerprint: string; calls: CallReceipt[]; result?: AssistantReply; conversation?: Conversation; replayedCalls?: number;route?:NextModelRoute };
 export type AssistantTimings={version:'assistant-timings/1';preparedMs:number;modelMs:number;calculationMs:number;catalogMs:number;calls:{phase:Phase;durationMs:number;replayed:boolean}[]};
 export type AssistantReply = { timings?:AssistantTimings; status: 'query' | 'answer' | 'redirect' | 'clarification' | 'unsupported' | 'error'; code: string; text: string; query?: Query; result?: unknown; calculation?: CalculatorResult; sources?:FinancialSourcesResult; report?:ReportResult; reportDependencyIds?:string[]; proposal?: AssistantProposal; modelCalls: number; usage: Usage[] };
 /** The journal lock must be held for the entire workflow. Writes and budget

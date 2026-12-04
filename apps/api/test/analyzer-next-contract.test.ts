@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {emptyState,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import {workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
+import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {expandedUnderstandingCall,nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import {understandingFamily} from '../src/analyzer-next-contract.ts';
@@ -9,7 +10,7 @@ import {assistantWireBody} from '../src/assistant-transport.ts';
 import {nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
 
 const bound={modelVersion:'openai/gpt-oss-120b',outputTokens:2400};
-const input=(question:string)=>({version:workflowPrototypeVersion,question,date:'2026-12-04',context:taskProjection(emptyState(scope))});
+const input=(question:string):ProviderInput=>({version:workflowPrototypeVersion,question,date:'2026-12-04',context:taskProjection(emptyState(scope))});
 const bytes=(call:ReturnType<typeof nextUnderstandingCall>)=>Buffer.byteLength(assistantWireBody(call,bound,'cashneuro-intent-prototype/1'));
 const examples=[
  ['read','Сколько потратил за осень на такси?','read'],

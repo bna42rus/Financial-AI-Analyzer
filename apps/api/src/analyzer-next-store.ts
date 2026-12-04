@@ -14,7 +14,9 @@ import {sealNextSession,restoreNextSessionForStore,nextCheckpointVersion} from '
 import {assistantWorkflowVersion} from './assistant-workflow.ts';
 import type {AssistantJournal,RunReceipt} from './assistant-workflow.ts';
 import {checkedAssistantReceipt} from './assistant-journal.ts';
-import {reserveAssistantCall,settleAssistantCall} from './assistant-db-accounting.ts';
+import {assistantCallStep,reserveAssistantCall,settleAssistantCall} from './assistant-db-accounting.ts';
+import {validNextReceiptRoute} from './analyzer-next-routing.ts';
+import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {isAssistantProvider} from './analyzer-assistant-provider.ts';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 import {prepareFinance} from './finance.ts';
@@ -109,16 +111,30 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
   const initial=await within(async()=>{await guard();return {checkpoint:await savedContext(),catalog:await yandexCatalog(db,userId,true),run:(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0]};});
   if(initial.run&&initial.run.workflow!==nextStoreVersion)fail('AI_CHAT_PROTOCOL_CHANGED');
   const receipt:RunReceipt=initial.run?checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:initial.run.receipt},fingerprint):{fingerprint,calls:[]};
-  if(receipt.calls.length>2||receipt.calls.some((c,i)=>c.phase!==(i===0?'understand':'check_changes'))||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
+  const strong=provider.environment==='test'?provider.strongSynthetic:undefined;
+  const assertReceipt=()=>{
+   if(!validNextReceiptRoute(receipt)||receipt.route&&!strong||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
+  };
+  assertReceipt();
   const persist=async()=>{
-   if(receipt.calls.length>2||receipt.calls.some((c,i)=>c.phase!==(i===0?'understand':'check_changes'))||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
+   assertReceipt();
    if(Buffer.byteLength(JSON.stringify(receipt))>2097152)fail('ASSISTANT_JOURNAL_TOO_LARGE');
    checkedAssistantReceipt({version:assistantWorkflowVersion,receipt},fingerprint);
    await within(async()=>{await guard();await db.query(`INSERT INTO finance.assistant_run(user_id,request_id,workflow,receipt) VALUES($1,$2,$3,$4)
     ON CONFLICT(user_id,request_id) DO UPDATE SET receipt=EXCLUDED.receipt`,[userId,body.id,nextStoreVersion,JSON.stringify(receipt)]);});
   };
   const journal:AssistantJournal={receipt,persist,
-   reserve:(index,bound)=>within(async()=>{await guard();if(index>1)fail('ASSISTANT_CALL_LIMIT');await reserveAssistantCall(db,userId,body.id,index,fingerprint,bound,claim.row,provider,'cashneuro-analyzer-next/1');}),
+   reserve:(index,bound)=>within(async()=>{
+    await guard();
+    assertReceipt();
+    const strongIndex=receipt.route?.reason==='confirmed_truncation'?1:receipt.route?0:null;
+    if(index!==receipt.calls.length||index>(receipt.route?.reason==='confirmed_truncation'?2:1))fail('ASSISTANT_CALL_LIMIT');
+    const policy=index===strongIndex?strong?.policy:provider.policy;
+    const expectedBound=index===strongIndex?{modelVersion:deepSeekStrongPilotProfile.model,
+     inputTokens:deepSeekStrongPilotProfile.inputTokens,outputTokens:deepSeekStrongPilotProfile.outputTokens}:provider.model.bound;
+    if(!policy||!isDeepStrictEqual(bound,expectedBound))return fail('ASSISTANT_MODEL_CHANGED');
+    await reserveAssistantCall(db,userId,body.id,index,fingerprint,bound,claim.row,provider,'cashneuro-analyzer-next/1',policy);
+   }),
    async settle(index,usage){const changed=await within(()=>settleAssistantCall(db,userId,body.id,index,usage));if(changed)throw new AssistantError('ASSISTANT_PROVIDER_CHANGED');},
   };
   await persist();
@@ -152,7 +168,8 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    if(receipt.calls.length&&(result.status==='completed'||result.status==='explanation')){
     const billed=await db.query(`INSERT INTO commerce.analyzer_usage(user_id,request_id,anchor_at,period_start,units,input_tokens,output_tokens,provider,model,provider_version)
      SELECT user_id,request_id,anchor_at,period_start,1,(SELECT sum(input_tokens)::int FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2),(SELECT sum(output_tokens)::int FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2),provider,model,$3
-     FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step='assistant_0' AND state='received' AND usage_state='reported'`,[userId,body.id,nextStoreVersion]);if(billed.rowCount!==1)fail('AI_STATE_CHANGED');
+     FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step=$4 AND state='received' AND usage_state='reported'`,
+    [userId,body.id,nextStoreVersion,assistantCallStep(receipt.route?.reason==='confirmed_truncation'?1:0)]);if(billed.rowCount!==1)fail('AI_STATE_CHANGED');
    }
    await db.query("UPDATE commerce.analyzer_request SET state='completed',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=$2 AND state='received'",[userId,body.id]);
    const reply:NextReply={id:body.id,answer,result,quota:await analyzerQuota(db,userId,true)};

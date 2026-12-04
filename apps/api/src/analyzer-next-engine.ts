@@ -47,6 +47,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     timed(input.phase==='understand'?'understandMs':'reviewMs',()=>model.complete(input,beforeDispatch))};
   },journal,()=>within(async()=>{}),
    (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
+    ...(provider.environment==='test'&&provider.strongSynthetic?{strongSynthetic:provider.strongSynthetic.model}:{}),
     readReport:(queries,modelVersion)=>within(async db=>{
      const dataset=await timed('readMs',()=>operationsDataset(db,userId));
      const results=[];

@@ -394,12 +394,73 @@ test('ordinary HTTP skips review only when an independent full parse matches the
   [phrase+' и поясни, почему выросли расходы',read([period])],
  ] as const){
   outputs=[proposal];
-  const before=calls;
+  const before:number=calls;
   response=await run({...await body(),text});
   assert.equal(response.statusCode,200,response.body);
   assert.equal(response.json().result.code,'SEMANTIC_REVIEW_REJECTED',response.body);
   assert.equal(calls-before,2);
  }
+});
+
+test('ordinary HTTP bounds synthetic strong routing, accounts each rate and preserves unknown delivery',async()=>{
+ const period={field:'period',op:'set',expression:'сентябрь 2026'};
+ const candidate=read([period]);
+ let weakFailure:'length'|'unknown'|null='length',strongCalls=0,weakUnderstands=0,reviewCalls=0;
+ const primary:typeof fetch=async(url,options)=>{
+  const outbound=JSON.parse(JSON.parse(String(options?.body)).messages[1].content);
+  if(outbound.version===nextReviewVersion){reviewCalls++;return fetcher(url,options);}
+  weakUnderstands++;
+  if(weakFailure==='unknown')throw Error('synthetic-network-failure');
+  if(weakFailure!=='length')return fetcher(url,options);
+  return new Response(JSON.stringify({model:'openai/gpt-oss-120b',usage:{prompt_tokens:500,completion_tokens:2400,total_tokens:2900},
+   choices:[{finish_reason:'length',message:{role:'assistant',content:'{"intent":'}}]}));
+ };
+ const strong:typeof fetch=async(_url,options)=>{
+  const body=JSON.parse(String(options?.body)),data=JSON.parse(body.messages[1].content);
+  assert.equal(body.model,'deepseek-ai/DeepSeek-V4-Pro');
+  assert.ok(Object.keys(data).every(key=>['calendarEvidence','context','date','question','version'].includes(key)));
+  assert.equal(JSON.stringify(data).includes(account),false);
+  assert.equal((await pg.owner.query("SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n,1);
+  strongCalls++;
+  return new Response(JSON.stringify({model:body.model,usage:{prompt_tokens:700,completion_tokens:80,total_tokens:780},
+   choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(candidate)}}]}));
+ };
+ const make=async(limit:string,id:string)=>createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,primary,
+  {projectId:'test/'+id,projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:limit},undefined,strong)});
+ const routed=await make('45','strong-routing');
+ const constrained=await make('3','strong-budget');
+ try{
+  const fallback=await body();
+  const result=await run(fallback,routed);
+  assert.equal(result.statusCode,200,result.body);
+  assert.equal(result.json().result.status,'completed',result.body);
+  assert.deepEqual([weakUnderstands,strongCalls,reviewCalls],[1,1,1]);
+  const receipts=(await pg.owner.query("SELECT step,reported_model_version AS model,price->>'inputRubPerMillion' AS price,state FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[fallback.id])).rows;
+  assert.deepEqual(receipts,[
+   {step:'assistant_0',model:'openai/gpt-oss-120b',price:'15.86',state:'settled'},
+   {step:'assistant_1',model:'deepseek-ai/DeepSeek-V4-Pro',price:'183',state:'settled'},
+   {step:'assistant_2',model:'openai/gpt-oss-120b',price:'15.86',state:'settled'},
+  ]);
+  const journal=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[fallback.id])).rows[0].receipt;
+  assert.equal(journal.route.reason,'confirmed_truncation');
+  assert.equal((await run(fallback,routed)).json().result.replayed,true);
+  assert.deepEqual([weakUnderstands,strongCalls,reviewCalls],[1,1,1]);
+
+  reviewAccepted=false;
+  const direct={...await body(),text:'Поясни почему расходы за сентябрь 2026 по дате покупки и проводки различаются, сгруппируй отдельно'};
+  const checked=await run(direct,routed);
+  assert.equal(checked.json().result.code,'SEMANTIC_REVIEW_REJECTED',checked.body);
+  assert.deepEqual([weakUnderstands,strongCalls,reviewCalls],[1,2,2]);
+  assert.deepEqual((await pg.owner.query('SELECT receipt->\'route\'->>\'reason\' AS reason FROM finance.assistant_run WHERE request_id=$1',[direct.id])).rows[0],{reason:'complex_scope'});
+
+  const noBudget=await run(await body(),constrained);
+  assert.match(noBudget.json().result.code,/BUDGET|COST/,noBudget.body);
+  assert.deepEqual([weakUnderstands,strongCalls,reviewCalls],[2,2,2]);
+  weakFailure='unknown';
+  const unknown=await run(await body(),routed);
+  assert.equal(unknown.json().result.code,'ASSISTANT_DELIVERY_UNKNOWN',unknown.body);
+  assert.deepEqual([weakUnderstands,strongCalls,reviewCalls],[3,2,2]);
+ }finally{await constrained.close();await routed.close();}
 });
 
 test('staging routing preparation verifies the cookie session and checks capacity without deleting chats',async()=>{

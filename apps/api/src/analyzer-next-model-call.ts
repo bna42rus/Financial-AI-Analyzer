@@ -6,15 +6,18 @@ import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 import type {AssistantJournal,AssistantModel,CompletionInput} from './assistant-workflow.ts';
 import type {Usage} from '../../../packages/analyzer/src/cost.ts';
 import {transportDiagnostic} from './benchmark-transport.ts';
+import {nextReceiptPhases,validNextReceiptRoute} from './analyzer-next-routing.ts';
 export function nextCallFingerprint(input:CompletionInput){
  // PostgreSQL jsonb may reorder object keys. Array order and explicit nulls
  // retain their meaning; equivalent object key order never means a new call.
  const stable=JSON.stringify(input,(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0)):value);
  return createHash('sha256').update('cashneuro-next-call/1\0'+stable).digest('hex');
 }
-export async function nextModelCall(model:AssistantModel,journal:AssistantJournal,input:CompletionInput,index:0|1=0,dispatch:'allow'|'replay_only'='allow',legacyPilot=false){
- if(![0,1].includes(index)||!['allow','replay_only'].includes(dispatch)||typeof legacyPilot!=='boolean'||legacyPilot&&index!==0||input.phase!==(index===0?'understand':'check_changes')||journal.receipt.calls.length>2||journal.receipt.calls.length<index)throw new AssistantError('ASSISTANT_CALL_LIMIT');
- if(index===1&&(journal.receipt.calls[0]?.state!=='received'||journal.receipt.calls[0].phase!=='understand'||!journal.receipt.calls[0].usage))throw new AssistantError('ASSISTANT_REVIEW_PREREQUISITE');
+export async function nextModelCall(model:AssistantModel,journal:AssistantJournal,input:CompletionInput,index:0|1|2=0,dispatch:'allow'|'replay_only'='allow',legacyPilot=false){
+ if(![0,1,2].includes(index)||!['allow','replay_only'].includes(dispatch)||typeof legacyPilot!=='boolean'||legacyPilot&&index!==0||
+   !validNextReceiptRoute(journal.receipt)||input.phase!==nextReceiptPhases(journal.receipt)[index]||journal.receipt.calls.length<index)throw new AssistantError('ASSISTANT_CALL_LIMIT');
+ if(input.phase==='check_changes'&&(journal.receipt.calls[index-1]?.state!=='received'||journal.receipt.calls[index-1]?.phase!=='understand'||
+   !journal.receipt.calls[index-1]?.usage))throw new AssistantError('ASSISTANT_REVIEW_PREREQUISITE');
  const fingerprint=legacyPilot?createHash('sha256').update(JSON.stringify(input)).digest('hex'):nextCallFingerprint(input),old=journal.receipt.calls[index];
  if(old){
   if(old.fingerprint!==fingerprint||old.phase!==input.phase)throw new AssistantError('ASSISTANT_REQUEST_CHANGED');

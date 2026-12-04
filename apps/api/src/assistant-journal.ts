@@ -31,11 +31,15 @@ async function syncDirectory(directory: string) {
 export function checkedAssistantReceipt(raw: unknown, fingerprint: string): RunReceipt {
   const r = object(raw, ['version', 'receipt']);
   if (r.version !== assistantWorkflowVersion) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
-  const v = object(r.receipt, ['fingerprint', 'calls', 'result', 'conversation', 'replayedCalls']);
+  const v = object(r.receipt, ['fingerprint', 'calls', 'result', 'conversation', 'replayedCalls','route']);
   if (v.fingerprint !== fingerprint) throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
   if (!Array.isArray(v.calls) || v.calls.length > 3) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
   if (v.replayedCalls !== undefined && (!Number.isInteger(v.replayedCalls) || Number(v.replayedCalls) < 0 || Number(v.replayedCalls) > v.calls.length)) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
   if (Boolean(v.result) !== Boolean(v.conversation)) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
+  if(v.route!==undefined){
+    const route=object(v.route,['version','reason']);
+    if(route.version!=='cashneuro-next-model-route/1'||!['complex_scope','confirmed_truncation'].includes(String(route.reason)))throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
+  }
   for (const call of v.calls) {
     const c = object(call, ['fingerprint', 'phase', 'state', 'value', 'usage', 'code', 'transport']);
     if (typeof c.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(c.fingerprint) || !['understand', 'repair', 'check_changes', 'categories', 'explain'].includes(String(c.phase)) ||

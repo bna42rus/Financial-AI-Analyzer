@@ -7,13 +7,15 @@ import type { AssistantModel } from './assistant-workflow.ts';
 import { assistantWorkflowVersion } from './assistant-workflow.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
 import { createCloudAssistantModel } from './assistant-transport.ts';
-import { candidates } from './benchmark-transport.ts';
+import { candidates,deepSeekStrongPilotProfile } from './benchmark-transport.ts';
+import {createStrongSyntheticModel} from './analyzer-next-strong-pilot.ts';
 import { costPolicy } from './analyzer-cost.ts';
 import type { CostPolicy } from './analyzer-cost.ts';
 import { monthlyPolicy, prepareMonthlyDispatch, authorizeMonthlyDispatch, monthlyBudgetState } from './assistant-monthly.ts';
 import type { MonthlyBudgetState } from './assistant-monthly.ts';
 
-export type AssistantProvider = { readonly pool: Pool; readonly environment: 'test' | 'staging'; readonly costPeriod?: 'project'; allowed(email: string): boolean; budgetState?(db: PoolClient): Promise<MonthlyBudgetState | undefined>; prepareDispatch?(db: PoolClient, policy: CostPolicy): Promise<void>; authorizeDispatch(db: PoolClient, policy?: CostPolicy): Promise<void>; readonly model: AssistantModel; forRequest(purpose?: 'assistant'|'classification'): AssistantModel; forNextRequest():AssistantModel; readonly policy: CostPolicy; readonly binding: unknown };
+export type AssistantProvider = { readonly pool: Pool; readonly environment: 'test' | 'staging'; readonly costPeriod?: 'project'; allowed(email: string): boolean; budgetState?(db: PoolClient): Promise<MonthlyBudgetState | undefined>; prepareDispatch?(db: PoolClient, policy: CostPolicy): Promise<void>; authorizeDispatch(db: PoolClient, policy?: CostPolicy): Promise<void>; readonly model: AssistantModel; forRequest(purpose?: 'assistant'|'classification'): AssistantModel; forNextRequest():AssistantModel; readonly policy: CostPolicy; readonly binding: unknown;
+ readonly strongSynthetic?:{model:()=>AssistantModel;policy:CostPolicy}; };
 const providers = new WeakSet<object>();
 export class AssistantModelAdmissionError extends AssistantError {
   readonly diagnostic: unknown;
@@ -22,14 +24,21 @@ export class AssistantModelAdmissionError extends AssistantError {
 export const isAssistantProvider = (value: unknown): value is AssistantProvider => !!value && typeof value === 'object' && providers.has(value);
 /** Isolated HTTP/DB acceptance only. No key loader, default fetch or live switch.
  * The explicit fetcher receives a synthetic key; it must be a test transport. */
-export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, policy: Omit<CostPolicy, 'price'>, allowedEmails?:readonly string[]): AssistantProvider {
+export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, policy: Omit<CostPolicy, 'price'>, allowedEmails?:readonly string[],strongSyntheticFetcher?:typeof fetch): AssistantProvider {
   if (typeof fetcher !== 'function') throw new Error('ASSISTANT_PROVIDER_CONFIGURATION_DENIED');
   const model = createCloudAssistantModel({ apiKey: 'synthetic-assistant-key-for-tests-only' }, fetcher);
   const cost = costPolicy({ ...policy, price: candidates['cloud-oss'].price });
+  if(strongSyntheticFetcher&&!policy.projectId.startsWith('test/'))throw Error('STRONG_SYNTHETIC_PROJECT_REQUIRED');
+  const strongSynthetic=strongSyntheticFetcher?Object.freeze({
+   model:()=>createStrongSyntheticModel({apiKey:'synthetic-strong-assistant-key-for-tests-only'},strongSyntheticFetcher),
+   policy:costPolicy({...policy,price:deepSeekStrongPilotProfile.price}),
+  }):undefined;
   const provider = Object.freeze({ pool, environment: 'test' as const, model, policy: cost, allowed: (email: string) => !allowedEmails||allowedEmails.includes(email.toLowerCase()), async authorizeDispatch(_db: PoolClient) {},
     forRequest: (purpose: 'assistant'|'classification' = 'assistant') => createCloudAssistantModel({ apiKey: 'synthetic-assistant-key-for-tests-only' }, fetcher,purpose),
     forNextRequest:()=>createCloudAssistantModel({apiKey:'synthetic-assistant-key-for-tests-only'},fetcher,'assistant','cashneuro-intent-prototype/1'),
-    binding: { workflow: assistantWorkflowVersion, plan: assistantVersion, bound: model.bound, cost } });
+    ...(strongSynthetic?{strongSynthetic}:{}),
+    binding: { workflow: assistantWorkflowVersion, plan: assistantVersion, bound: model.bound, cost,
+     ...(strongSynthetic?{strongProfile:deepSeekStrongPilotProfile.version,strongPolicy:strongSynthetic.policy}:{}) } });
   providers.add(provider); return provider;
 }
 

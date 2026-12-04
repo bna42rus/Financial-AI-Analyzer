@@ -63,6 +63,10 @@ export async function admitStrongPilot(credentials:unknown,fetcher:typeof fetch,
       fields.max_output_tokens!==undefined&&fields.max_output_tokens<profile.outputTokens){
     throw Error('STRONG_CATALOG_LIMITS_CHANGED');
   }
+  return {model:createStrongSyntheticModel(credentials,fetcher),profile,metadata};
+}
+
+export function createStrongSyntheticModel(credentials:unknown,fetcher:typeof fetch):AssistantModel{
   const transport=createDeepSeekStrongPilotTransport(credentials,fetcher,(bound,prompt,input,schema)=>JSON.stringify({
     model:bound.modelVersion,
     messages:[
@@ -73,11 +77,10 @@ export async function admitStrongPilot(credentials:unknown,fetcher:typeof fetch,
     max_completion_tokens:bound.outputTokens,
     response_format:{type:'json_object'},
   }));
-  const model:AssistantModel=Object.freeze({bound:Object.freeze(transport.bound),
+  return Object.freeze({bound:Object.freeze(transport.bound),
     async complete(call:CompletionInput,beforeDispatch:()=>Promise<void>){
       if(call.protocol!==strongPilotProtocol||call.phase!=='understand')throw Error('STRONG_PHASE_DENIED');
       return transport.complete(call.prompt,call.input,call.schema,beforeDispatch);
     },
   });
-  return {model,profile,metadata};
 }
