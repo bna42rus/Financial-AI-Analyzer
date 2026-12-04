@@ -46,7 +46,7 @@ def main():
     parser.add_argument('--gap-recheck', action='store_true', help='Verify first-party corrections in a distinct journal')
     parser.add_argument('--gap-probe', action='store_true', help='Run representative ledger cases using the same receipts as the first party recheck')
     parser.add_argument('--gap-batch', type=int, choices=range(1, 10), help='Run one of the nine coverage-gap batches')
-    parser.add_argument('--screen-batch', type=int, choices=range(1, 9), help='1–2 compare models; 3 probes strong follow-ups; 4 probes baseline challenges; 5–6 retest baseline failures; 7–8 check raw report references and period evidence')
+    parser.add_argument('--screen-batch', type=int, choices=range(1, 10), help='1–2 compare models; 3 probes strong follow-ups; 4 probes baseline challenges; 5–6 retest baseline failures; 7–9 check raw report references and period evidence')
     parser.add_argument('--attest-unbilled-screen-boundary', action='store_true', help='Release the confirmed unbilled baseline boundary call from batch 1')
     parser.add_argument('--stress-wave', choices=['amounts', 'remaining', 'final'], help='Review only the selected stress repair wave')
     parser.add_argument('--attest-unbilled-bank-review', action='store_true', help='Release the confirmed unbilled 500 and resume its review once')
@@ -59,7 +59,7 @@ def main():
     mode.add_argument('--replay-only', action='store_true', help='Never dispatch a model request; require all saved replies')
     args = parser.parse_args()
     if (args.screen_batch is not None) != (args.suite == 'strong-screen'):
-        parser.error('--suite strong-screen requires --screen-batch 1–8')
+        parser.error('--suite strong-screen requires --screen-batch 1–9')
     if args.attest_unbilled_screen_boundary and (args.suite != 'strong-screen' or args.screen_batch != 3 or not args.live):
         parser.error('--attest-unbilled-screen-boundary requires --suite strong-screen --screen-batch 3 --live')
     if (args.gap_batch is not None) != (args.suite == 'gaps') or args.suite == 'gaps' and args.resume:

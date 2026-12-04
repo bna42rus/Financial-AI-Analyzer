@@ -32,7 +32,7 @@ function invalidFields(value, schema, assertSchema, path = 'intent') {
 
 async function main() {
   const [sha, batchArg] = process.argv.slice(2);
-  if (process.getuid?.() !== 0 || !/^[a-f0-9]{40}$/.test(sha ?? '') || !/^[1-8]$/.test(batchArg ?? '')) throw Error('SCREEN_ROOT_SHA_AND_BATCH_REQUIRED');
+  if (process.getuid?.() !== 0 || !/^[a-f0-9]{40}$/.test(sha ?? '') || !/^[1-9]$/.test(batchArg ?? '')) throw Error('SCREEN_ROOT_SHA_AND_BATCH_REQUIRED');
   const archived = join(base, sha);
   await privateDirectory(base, 0o700);
   await privateDirectory(archived, 0o700);

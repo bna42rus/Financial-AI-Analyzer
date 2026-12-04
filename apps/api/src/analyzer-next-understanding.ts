@@ -62,8 +62,22 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  }
  // Standalone calendar hints may resolve a bare month relative to today.
  // Here the year belongs to the report the model has yet to select.
- return {...supported,input,prompt:supported.prompt.replace(/\ncalendarEvidence —[^\n]+/u,'')+
+ const grounded={...supported,input,prompt:supported.prompt.replace(/\ncalendarEvidence —[^\n]+/u,'')+
   '\nВопрос явно возвращает к сохранённому отчёту. Сопоставь показатель и группировку с context.tasks. Выбери reference или уточни, если подходят несколько отчётов. Для изменения периода скопируй буквальный фрагмент question в period/set. Год и границы периода вычисляет сервер по выбранному отчёту.'};
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(grounded))return grounded;
+
+ // JSON mode does not enforce the schema. Send just the relevant variant of
+ // the shared intent and the reports the model can actually reference.
+ const financial=schema.anyOf[0]!;
+ const compact={...grounded,
+  schema:{anyOf:[{...financial,properties:{...financial.properties,intent:{anyOf:[read]}}},schema.anyOf[1]!]},
+  input:{...input,context:{...input.context,active:null,tasks:reports}},
+  prompt:`Определи, к какому сохранённому финансовому отчёту относится question и какие изменения запрошены. Верни только JSON по схеме.
+Сначала сопоставь описание отчёта с его свойствами в context.tasks. grouping=category означает разбивку по категориям, grouping=none — один общий итог. Если пользователь просит изменить период, не используй новый период для выбора исходного отчёта. Если ссылка не определена однозначно, верни {"relevance":"ambiguous","intent":null}.
+Для выбранного отчёта верни relevance=financial, action=read, binding={"mode":"reference","handle":<handle выбранного отчёта>,"conditions":"pin"}. Сохрани его условия. Если показатель, группировку или сравнение не просят поменять, передай metric, grouping или comparison как null соответственно. В conditions и options включай только явно запрошенные изменения.
+Для conditions с op=set копируй expression дословно из question, включая отрицания и границы. Месяц без года передай как месяц без года. Явно запрошенный формат укажи в presentation. Год, даты, фильтры и вычисления определяет сервер. Не вычисляй ответ.`,
+ };
+ return profile?profile(compact):compact;
 }
 
 /** Use this only to constrain the model schema for an explicit, single report return. */

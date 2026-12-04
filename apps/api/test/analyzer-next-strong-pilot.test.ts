@@ -6,6 +6,7 @@ import type {PairedScreenCase} from '../src/analyzer-next-pilot-suite.ts';
 import {candidates,checkedTransportDiagnostic,deepSeekStrongPilotProfile as profile} from '../src/benchmark-transport.ts';
 import {nextCallFingerprint,nextModelCall} from '../src/analyzer-next-model-call.ts';
 import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
+import {compactUnderstandingWireSchema} from '../src/assistant-transport.ts';
 import type {AssistantJournal} from '../src/assistant-workflow.ts';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
@@ -238,22 +239,26 @@ test('screening pairs the same eight cases into two batches and isolates the mod
     }
   }
   assert.equal(questions.size,8);
-  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,9),/STRONG_SCREEN_BATCH_INVALID/);
+  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,10),/STRONG_SCREEN_BATCH_INVALID/);
 });
 
 test('baseline and report-reference screens reconstruct synthetic histories and check their results',async()=>{
   const baseline=createPilotSuite('strong-screen',catalog,undefined,false,4);
   const references=createPilotSuite('strong-screen',catalog,undefined,false,8);
+  const reordered=createPilotSuite('strong-screen',catalog,undefined,false,9);
   assert.equal(baseline.limitRub,'6');
   assert.equal(references.limitRub,'5');
   const cases=baseline.cases as PairedScreenCase[];
   const referenceCases=references.cases as PairedScreenCase[];
+  const reorderedCases=reordered.cases as PairedScreenCase[];
   assert.deepEqual(cases.map(item=>item.id),['months-growth','months-explicit-base','filters-clear-money',
     'loan-tied-comparison','mixed-back-to-read','mixed-back-to-loan']);
   assert.deepEqual(referenceCases.map(item=>item.id),['mixed-back-to-read','mixed-back-to-grouped-report']);
+  assert.deepEqual(reorderedCases.map(item=>item.readReference),['t1','t2']);
+  assert.equal(reordered.limitRub,'5');
   assert.equal(new Set(cases.map(item=>item.chain)).size,6);
   let turn=11000;
-  for(const item of [...cases,...referenceCases]){
+  for(const item of [...cases,...referenceCases,reorderedCases[1]!]){
     const screen=item.readReference?references:baseline;
     assert.equal(item.screenRole,'baseline');
     assert.ok(item.prerequisites?.length);
@@ -263,20 +268,27 @@ test('baseline and report-reference screens reconstruct synthetic histories and 
         dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
       const result=await session.run(env,{async understand(input){
         assert.deepEqual(Object.keys(input).sort(),['context','date','question','version']);
-        const fixture=scriptedAdditionalReplies[entry.id==='mixed-back-to-grouped-report'?'mixed-back-to-read':entry.id];
+        const fixture=scriptedAdditionalReplies[entry===item&&item.readReference?'mixed-back-to-read':entry.id];
         const reply={relevance:'financial',intent:fixture};
         if(item.readReference&&entry===item){
           const intent=parseIntent(fixture);
           if(intent.action!=='read')throw Error('read expected');
-          const withPeriod=(expression:string)=>({...intent,parameters:{...intent.parameters,conditions:[{field:'period',op:'set',expression}]}});
+          const withPeriod=(expression:string)=>({...intent,binding:{mode:'reference',handle:item.readReference,conditions:'pin'},
+            parameters:{...intent.parameters,conditions:[{field:'period',op:'set',expression}]}});
           reply.intent=withPeriod(item.readPeriodSource!);
           const call=nextUnderstandingCall(input);
           assert.doesNotThrow(()=>assertClosedSchema(reply,call.schema));
-          assert.ok(!('calendarEvidence' in (call.input as object)));
+          assert.deepEqual(call.input,{...input,context:{...input.context,active:null,tasks:input.context.tasks.filter(task=>task.kind==='read')}});
+          assert.doesNotThrow(()=>assertClosedSchema({relevance:'ambiguous',intent:null},call.schema));
+          const wire=JSON.stringify(compactUnderstandingWireSchema(call.schema));
+          assert.ok(!wire.includes('"new"')&&!wire.includes('"continue"')&&!wire.includes('"calculate"'));
+          const general=nextUnderstandingCall({...input,question:'Покажи отчёт по тратам за сентябрь.'});
+          const wireBytes=(c:typeof call)=>Buffer.byteLength(c.prompt+JSON.stringify(c.input)+JSON.stringify(compactUnderstandingWireSchema(c.schema)));
+          assert.ok(wireBytes(call)<wireBytes(general)/4);
           const withBinding=(binding:unknown)=>({...reply,intent:{...withPeriod(item.readPeriodSource!),binding}});
           const continued=withBinding({mode:'continue',conditions:'pin'});
           const newReport=withBinding({mode:'new'});
-          const wrongReport=withBinding({mode:'reference',handle:'t2',conditions:'pin'});
+          const wrongReport=withBinding({mode:'reference',handle:item.readReference==='t1'?'t2':'t1',conditions:'pin'});
           assert.throws(()=>assertClosedSchema(continued,call.schema));
           assert.throws(()=>assertClosedSchema(newReport,call.schema));
           assert.equal(screenReadReferenceMatches(item,continued),false);
@@ -298,7 +310,7 @@ test('baseline and report-reference screens reconstruct synthetic histories and 
           }
           const loanHandle=input.context.active;
           assert.throws(()=>assertClosedSchema(withBinding({mode:'reference',handle:loanHandle,conditions:'pin'}),call.schema));
-          if(item.id==='mixed-back-to-grouped-report')assert.doesNotThrow(()=>assertClosedSchema(wrongReport,call.schema));
+          if(item.prerequisites!.length>2)assert.doesNotThrow(()=>assertClosedSchema(wrongReport,call.schema));
         }
         return reply;
       }},{current:()=>env,async authorize(){},async review(_input,reply,compiled){
