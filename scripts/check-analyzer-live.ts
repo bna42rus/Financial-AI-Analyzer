@@ -5,8 +5,8 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readFileSync} from 'node:fs';
 import {rubAmount} from '../packages/analyzer/src/cost.ts';
-import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases} from './analyzer-live-cases.ts';
-import type {LiveCase} from './analyzer-live-cases.ts';
+import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases,routingCases} from './analyzer-live-cases.ts';
+import type {LiveCase,RoutingCase} from './analyzer-live-cases.ts';
 import {novelCases} from './analyzer-live-novel-cases.ts';
 import {makeTestChatRoom,resumeFailedTestCases,resumeTestChats} from './analyzer-live-chat-slots.ts';
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
@@ -15,6 +15,7 @@ const extended=process.argv.includes('--extended'),focused=process.argv.includes
 const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
 const novelRetest=process.argv.includes('--novel-retest');
 const novel=process.argv.includes('--novel')||novelRetest;
+const routing=process.argv.includes('--routing');
 const testChatLog=process.env.CASHNEURO_CONFIRMED_TEST_CHAT_LOG;
 const resumeRequest=process.env.CASHNEURO_RETEST_REQUEST, resumeChat=process.env.CASHNEURO_RETEST_CHAT;
 const failedLog=process.env.CASHNEURO_RETEST_RESULT_LOG;
@@ -23,8 +24,8 @@ if((resumeRequest||resumeChat)&&(!novelRetest||testChatLog||!resumeRequest||!res
 if(failedLog&&(!novelRetest||testChatLog||resumeRequest||resumeChat))throw Error('RETEST_TARGET_SCOPE_INVALID');
 const useStdin=process.argv.includes('--credentials-stdin');
 const localOnly=focused||catalogueSuite||!!failedLog;
-if([extended,focused,efficiency,catalogue,finalCatalogue,novel].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
-const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin'].includes(v)).join(' '))?.[1];
+if([extended,focused,efficiency,catalogue,finalCatalogue,novel,routing].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
+const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing'].includes(v)).join(' '))?.[1];
 if(!serverCap)throw Error('Use the authorized live wrapper');
 const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??'5',stopAtoms=rubAmount(stopRub);
 if(stopAtoms<=0n||stopAtoms>rubAmount(serverCap))throw Error('RUN_STOP_INVALID');
@@ -79,16 +80,18 @@ try{
  console.log(`RUN_STOP: ${stopRub} RUB; checked before the next question. An in-flight question settles under the ${serverCap} RUB server cap.`);
  checkNovelBudget(accounting);
  await post('/auth/sign-in/email',{email,password});
+ if(routing&&(await post('/finance/operations-page',{limit:1})).workspaceTotal!==0)throw Error('ROUTING_EMPTY_TEST_WORKSPACE_REQUIRED');
+ if(routing&&BigInt(accounting.heldAtoms)!==0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
  const summary=await post('/finance/summary',{compact:true}),state=await post('/finance/analyzer-state',{});
  if(!state.assistantProtocol||!state.taskProtocol)throw Error('ASSISTANT_NOT_ACTIVE');
  const resumed=failedLog?await resumeFailedTestCases(post,state,failedLog):resumeRequest&&resumeChat?await resumeTestChats(post,state,resumeRequest,resumeChat):null;
  if(novelRetest&&!resumed)await makeTestChatRoom(post,state,testChatLog);
  const context=await post('/finance/analyzer-context',{generation:summary.generation});
  const create=async(title:string)=>{const id=randomUUID(),c=await post('/finance/analyzer-chat',{id,create:true});await post('/finance/analyzer-chat',{id,title});return {chatId:id,chatEpoch:c.chatEpoch};};
- const dates=catalogueSuite||novel?null:await create('Автопроверка: расходы и контекст'),loan=catalogueSuite||novel?null:await create('Автопроверка: кредит');
+ const dates=catalogueSuite||novel||routing?null:await create('Автопроверка: расходы и контекст'),loan=catalogueSuite||novel||routing?null:await create('Автопроверка: кредит');
  const query=(month:string,group?:string)=>(a:any)=>a?.query?.metric==='expenses'&&a.query.filter.from===`2026-${month}-01`&&(!group||a.query.grouping===group);
  const calc=(payment:string,rate='22')=>(a:any)=>a?.calculation?.kind==='loan'&&calculatorRublesMinor(a.calculation.input.principalRubles)==='50000000'&&a.calculation.input.months===60&&a.calculation.input.payment===payment&&calculatorRublesMinor(a.calculation.input.annualRatePercent)===calculatorRublesMinor(rate);
- const cases:(LiveCase&{route?:'model'|'local'})[]=novel?(resumed??await novelCases(create,!novelRetest)):dates&&loan?[
+ const cases:(LiveCase&Partial<Pick<RoutingCase,'route'|'status'>>)[]=routing?await routingCases(create):novel?(resumed??await novelCases(create,!novelRetest)):dates&&loan?[
   {name:'expenses-october',chat:dates,text:'Сколько я потратил за октябрь 2026 года?',check:query('10')},
   {name:'group-followup',chat:dates,text:'А по категориям?',check:query('10','category')},
   {name:'month-followup',chat:dates,text:'А за сентябрь?',check:query('09','category')},
@@ -108,22 +111,27 @@ try{
   if(failedChats.has(c.chat.chatId)&&!c.independent){console.log(`SKIP ${c.name}: prior dependent case failed; no request sent`);continue;}
   if(runSpent(accounting)>=stopAtoms||BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms)-initialOccupied>=stopAtoms){stopped=true;console.log('STOP: RUN_COST_THRESHOLD; remaining questions were not sent.');break;}
   if(novel)checkNovelBudget(cost());
+  if(routing&&(await post('/finance/operations-page',{limit:1})).revision!==summary.revision)throw Error('ROUTING_WORKSPACE_CHANGED');
   const id=randomUUID();requestIds.push(id);const started=performance.now(),r=await post('/finance/analyzer-task',{id,...c.chat,generation:summary.generation,globalRevision:context.revision,text:c.text});
   const ms=Math.round(performance.now()-started);accounting=cost();
   const receipt=accounting.requests.find((v:any)=>v.id===id);if(!receipt)throw Error('COST_RECEIPT_MISSING');
   const code=r.code??r.result?.code??r.answer?.notice?.code;
   const routeOk=c.route==='model'?Number(receipt.calls)>0:!(localOnly||c.route==='local')||Number(receipt.calls)===0;
-  const ok=c.check(r.answer)&&routeOk;failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
+  const modelOk=!routing||Array.isArray(receipt.models)&&receipt.models.length===Number(receipt.calls)&&
+   receipt.models.every((model:unknown)=>model==='openai/gpt-oss-120b')&&Number(receipt.calls)<=2&&BigInt(receipt.heldAtoms)===0n;
+  const ok=c.check(r.answer)&&routeOk&&modelOk&&(!c.status||r.result?.status===c.status);failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
   checked.set(c.name,{ok,ms,cost:BigInt(receipt.spentAtoms)});
   console.log(`${ok?'PASS':'FAIL'} ${c.name}: ${code??r.answer?.mode}, ${ms} ms, ${rub(receipt.spentAtoms)} RUB, ${receipt.calls} model calls, ${receipt.inputTokens}/${receipt.outputTokens} tokens`);
   if(receipt.transport?.length)console.log('TRANSPORT_DIAGNOSTIC '+JSON.stringify({case:c.name,requestId:id,heldRub:rub(receipt.heldAtoms),calls:receipt.transport}));
-  if(novel)console.log('RESULT_JSON '+JSON.stringify({case:c.name,requestId:id,
+  if(novel||routing)console.log('RESULT_JSON '+JSON.stringify({case:c.name,requestId:id,
    ok,mode:r.answer?.mode,code,route:c.route,calls:receipt.calls,inputTokens:receipt.inputTokens,outputTokens:receipt.outputTokens,
+   ...(routing?{status:r.result?.status,models:receipt.models,routeOk,modelOk}:{}),
    spentRub:rub(receipt.spentAtoms),timings:receipt.timings,ms,
    chart:r.answer?.result?{type:r.answer.result.chart,points:r.answer.result.points?.length,operations:r.answer.result.operationCount}:null}));
   if(novel&&r.answer?.presentation?.format==='chart'&&r.answer?.result?.operationCount===0)
    console.log(`OBSERVATION ${c.name}: no matching rows in this account; empty-series behavior checked`);
   if(localOnly&&Number(receipt.calls)>0){stopped=true;console.log('STOP: FOCUSED_UNEXPECTED_MODEL_CALL');break;}
+  if(routing&&(!modelOk||c.route==='local'&&Number(receipt.calls)>0)){stopped=true;console.log('STOP: ROUTING_MODEL_OR_RECEIPT_MISMATCH');break;}
   if(!ok)console.log(JSON.stringify({case:c.name,requestId:id,mode:r.answer?.mode,code,query:r.answer?.query?{metric:r.answer.query.metric,grouping:r.answer.query.grouping,from:r.answer.query.filter.from,through:r.answer.query.filter.through,comparison:r.answer.query.comparison}:undefined,calculation:r.answer?.calculation?.input,sections:r.answer?.report?.sections.map((s:any)=>({label:s.label,input:s.calculation?.input,error:s.error?.code}))}));
   if(/COST|QUOTA|DELIVERY|PROVIDER|AUTH|ACCESS|REQUEST_FAILED/.test(code??''))throw Error(code);
  }

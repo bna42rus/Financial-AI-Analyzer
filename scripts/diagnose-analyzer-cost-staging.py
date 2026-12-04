@@ -76,6 +76,9 @@ SELECT json_build_object('version','analyzer-cost-diagnostic/1','paidCalls',0,'p
     CASE WHEN jsonb_typeof(receipt->'result'->'result')='object' AND jsonb_typeof(receipt->'calls')='array' THEN jsonb_array_length(receipt->'calls') END)
     FROM finance.assistant_run WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
    'calls',(SELECT count(*) FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
+   'models',(SELECT COALESCE(json_agg(r.model_version ORDER BY r.step),'[]'::json) FROM commerce.analyzer_request r
+    WHERE r.request_id=q.id AND r.user_id IN (SELECT id FROM owners) AND r.step IN ('assistant_0','assistant_1','assistant_2')
+    AND r.model_version ~ '^[A-Za-z0-9._/-]{1,120}$'),
    'spentAtoms',(SELECT COALESCE(sum(settled_atoms),0)::text FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
    'heldAtoms',(SELECT COALESCE(sum(reserved_atoms) FILTER(WHERE state IN ('reserved','unknown')),0)::text FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),
    'inputTokens',(SELECT COALESCE(sum(reported_input_tokens),0) FROM project_costs WHERE request_id=q.id AND user_id IN (SELECT id FROM owners)),

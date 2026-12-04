@@ -1,10 +1,45 @@
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
 export type LiveChat={chatId:string;chatEpoch:string};
 export type LiveCase={independent?:boolean;name:string;chat:LiveChat;text:string;check:(a:any)=>boolean};
+export type RoutingCase=LiveCase&{route:'local'|'model';status:'completed'|'ambiguous'|'unrelated'};
 const eq=(a:unknown,b:string)=>typeof a==='string'&&calculatorRublesMinor(a)===calculatorRublesMinor(b);
 const calculations=(a:any):any[]=>[...(a?.calculation?[a.calculation]:[]),...(a?.report?.sections??[]).flatMap((s:any)=>s.calculation?[s.calculation]:[])];
 const loan=(a:any,payment:string,principal:string,rate:string,months:number,prepay=false)=>calculations(a).some(c=>c.kind==='loan'&&c.input.payment===payment&&eq(c.input.principalRubles,principal)&&eq(c.input.annualRatePercent,rate)&&c.input.months===months&&(!prepay||c.input.prepayments?.length===1&&c.input.prepayments[0].month===6&&eq(c.input.prepayments[0].amountRubles,'20000')&&c.input.prepayments[0].strategy==='reduce_term'));
 const period=(a:any,month:string,metric='expenses',group?:string)=>a?.query?.metric===metric&&a.query.filter.from===month+'-01'&&(!group||a.query.grouping===group);
+export async function routingCases(create:(title:string)=>Promise<LiveChat>):Promise<RoutingCase[]>{
+ const reports=await create('Автопроверка: маршрутизация — периоды');
+ const different=await create('Автопроверка: маршрутизация — разные фильтры');
+ const calculator=await create('Автопроверка: маршрутизация — калькулятор');
+ const boundary=await create('Автопроверка: маршрутизация — границы');
+ const total=(a:any,month:string,lastDay:string,grouping:string)=>period(a,month,'expenses',grouping)&&
+  a.query.filter.through===month+'-'+lastDay&&a.analysis?.value==='0';
+ const noAction=(a:any)=>!!a&&!a.query&&!a.calculation&&!a.proposal&&!a.report;
+ return [
+  {name:'route-local-october',chat:reports,text:'Покажи расходы за октябрь 2026 по категориям',route:'local',status:'completed',
+   check:a=>total(a,'2026-10','31','category')},
+  {name:'route-local-november',chat:reports,text:'А за ноябрь?',route:'local',status:'completed',
+   check:a=>total(a,'2026-11','30','category')&&a.followUp===true},
+  {name:'route-local-compare',chat:reports,text:'Сопоставь два последних отчёта.',route:'local',status:'completed',
+   check:a=>total(a,'2026-11','30','category')&&a.query.comparison==='custom'&&a.result?.comparisonFilter?.from==='2026-10-01'&&
+    a.result.comparisonFilter.through==='2026-10-31'&&a.result.previousTotals.expenses==='0'},
+  {name:'route-local-unfiltered',chat:different,text:'Расходы за октябрь 2026',route:'local',status:'completed',
+   check:a=>total(a,'2026-10','31','none')&&!a.query.filter.categoryIds?.length},
+  {name:'route-local-food',chat:different,text:'Покажи расходы по категории «Продукты» за ноябрь 2026',route:'local',status:'completed',
+   check:a=>total(a,'2026-11','30','none')&&a.query.filter.categoryIds?.length===1},
+  {name:'route-gpt-scope-conflict',chat:different,text:'Сопоставь два последних отчёта.',route:'model',status:'ambiguous',
+   check:a=>noAction(a)&&a.mode==='clarification'},
+  {name:'route-local-percentage',chat:calculator,text:'Посчитай 12,5% от 2800 рублей.',route:'local',status:'completed',independent:true,
+   check:a=>calculations(a).some(c=>c.kind==='percentage'&&c.metrics?.find((m:any)=>m.unit==='money'&&m.value==='35000'))},
+  {name:'route-gpt-deposit',chat:calculator,text:'Разбери задачу со всеми её условиями. Вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией и без пополнений. Сколько получится?',
+   route:'model',status:'completed',independent:true,
+   check:a=>calculations(a).some(c=>c.kind==='deposit'&&eq(c.input.principalRubles,'100000')&&eq(c.input.annualRatePercent,'12')&&
+    c.input.months===2&&c.input.capitalization===true&&eq(c.input.monthlyAdditionRubles??'0','0')&&c.endingMinor==='10201000'&&c.interestMinor==='201000')},
+  {name:'route-gpt-ambiguous',chat:boundary,text:'Сколько?',route:'model',status:'ambiguous',independent:true,
+   check:a=>noAction(a)&&a.mode==='clarification'},
+  {name:'route-gpt-unrelated',chat:boundary,text:'Напиши стихотворение про снег.',route:'model',status:'unrelated',independent:true,
+   check:a=>noAction(a)&&a.mode==='redirect'},
+ ];
+}
 export async function extendedCases(create:(title:string)=>Promise<LiveChat>):Promise<LiveCase[]>{
  const variant=await create('Автопроверка: нестандартный кредит'),early=await create('Автопроверка: досрочный платёж'),dates=await create('Автопроверка: другой год'),filters=await create('Автопроверка: составные условия'),deposit=await create('Автопроверка: вклад'),facts=await create('Автопроверка: понятия и границы');
  const cases:LiveCase[]=[

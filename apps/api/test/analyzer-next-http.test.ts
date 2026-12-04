@@ -22,7 +22,7 @@ import {nextEmailSetting,nextAllSetting} from '../src/analyzer-next-config.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
-import {catalogueA14toA19Cases,catalogueA20toA24Cases,extendedCases} from '../../../scripts/analyzer-live-cases.ts';
+import {catalogueA14toA19Cases,catalogueA20toA24Cases,extendedCases,routingCases} from '../../../scripts/analyzer-live-cases.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
 let cookie: string, generation: string, account: string, operationIds: string[], calls = 0, outputs: unknown[], outgoing: any[], behavior = 'normal';
@@ -335,6 +335,28 @@ test('standard S-A HTTP batch includes S-B calculator scenarios and saved loan e
  assert.equal(calls,0);
  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
  t.diagnostic('Standard S-B calculators and follow-ups: 10/10');
+});
+
+test('live routing expectations work through authenticated HTTP with simulated model responses',async()=>{
+ const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
+ const cases=await routingCases(async()=>{
+  const b=await body();chats.set(b.chatId,b);return b;
+ });
+ for(const c of cases){
+  const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text};
+  const prev=calls;
+  if(c.name==='route-gpt-deposit')outputs=[intent('calculate',{calculator:'deposit',edits:[
+   setLoan('principalRubles','100000','100000 рублей'),setLoan('annualRatePercent','12','12% годовых'),
+   setLoan('months',2,'2 месяца'),setLoan('capitalization',true,'с ежемесячной капитализацией'),
+  ]})];
+  if(c.status==='ambiguous'||c.status==='unrelated')outputs=[{relevance:c.status,intent:null}];
+  const response=await run(b);
+  assert.equal(response.statusCode,200,response.body);
+  const {answer,result}=response.json();
+  assert.equal(result.status,c.status,c.name+' '+result.code);
+  assert.equal(c.check(answer),true,c.name+' '+response.body);
+  assert.equal(calls-prev,c.route==='model'?2:0,c.name);
+ }
 });
 
 test('an explicitly selected disabled account retains its excluded history through the authenticated route',async()=>{
