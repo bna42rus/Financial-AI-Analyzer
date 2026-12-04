@@ -28,7 +28,7 @@ import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.t
 import {prepareTask,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import {parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import {pilotSchema,pilotPrompt} from '../../../packages/analyzer/src/next/pilot.ts';
-import {createPilotSuite,pilotIntentDiagnostic,screenReadReferenceMatches} from './analyzer-next-pilot-suite.ts';
+import {createPilotSuite,pilotIntentDiagnostic,screenReadReferenceMatches,screenReadPeriodMatches} from './analyzer-next-pilot-suite.ts';
 import type {PairedScreenCase} from './analyzer-next-pilot-suite.ts';
 import {savingsPilotPlan} from './analyzer-next-savings-pilot.ts';
 import {loansPilotPlan} from './analyzer-next-loans-pilot.ts';
@@ -400,7 +400,8 @@ async function main(){
    journalMs+=performance.now()-actionEndedAt;
    const serverPassed=semantic&&suite.outcomeMatches(c,result);
    const modelBindingPassed=screenCase?screenReadReferenceMatches(screenCase,receipt?.calls[0]?.value):undefined;
-   const ok=serverPassed&&modelBindingPassed!==false,isGapTarget=!gaps||!!gaps[index]!.approved;
+   const modelPeriodPassed=screenCase?screenReadPeriodMatches(screenCase,receipt?.calls[0]?.value):undefined;
+   const ok=serverPassed&&modelBindingPassed!==false&&modelPeriodPassed!==false,isGapTarget=!gaps||!!gaps[index]!.approved;
    if(isGapTarget){
     tested++;
     if(gapAssessment?.status==='REVIEW')gapReviewCount++;
@@ -418,8 +419,9 @@ async function main(){
     console.log('SCREEN_ITEM '+JSON.stringify({caseId:c.id,role:screenCase.screenRole,model:usage?.modelVersion??null,
      receipt:call?.state??null,passed:ok,replayed,elapsedMs,inputTokens:usage?.inputTokens??null,outputTokens:usage?.outputTokens??null,
      ...(modelBindingPassed===undefined?{}:{modelBindingPassed,serverPassed}),
+     ...(modelPeriodPassed===undefined?{}:{modelPeriodPassed}),
      costRub:cost===null?null:rub(cost),code:ok?null:providerCode||reviewCode||('code'in result?result.code:
-      modelBindingPassed===false?'PILOT_MODEL_BINDING_MISMATCH':'PILOT_OUTCOME_MISMATCH')}));
+      modelBindingPassed===false?'PILOT_MODEL_BINDING_MISMATCH':modelPeriodPassed===false?'PILOT_MODEL_PERIOD_MISMATCH':'PILOT_OUTCOME_MISMATCH')}));
     if(call?.state!=='received'){
      if(call?.transport)console.log('TRANSPORT_DIAGNOSTIC '+c.id+' '+JSON.stringify({phase:call.phase,...call.transport}));
      console.log('STOP: paired screening has no received model response.');

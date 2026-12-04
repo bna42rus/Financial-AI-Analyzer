@@ -35,7 +35,8 @@ const pairedScreenBatches=[
  ['months-start','months-short','loan-two-variants','boundary-unrelated'],
  ['filters-start','filters-month','filters-strict-money','boundary-ambiguous'],
 ] as const;
-export type PairedScreenCase=AdditionalCase&{screenRole:'baseline'|'strong';screenChain:string;setup?:AdditionalCase;prerequisites?:readonly AdditionalCase[];readReference?:string};
+export type PairedScreenCase=AdditionalCase&{screenRole:'baseline'|'strong';screenChain:string;setup?:AdditionalCase;
+ prerequisites?:readonly AdditionalCase[];readReference?:string;readPeriodSource?:string};
 const screenFollowups=[['months-start','months-short'],['filters-start','filters-month']] as const;
 const baselineChallenges=['months-growth','months-explicit-base','filters-clear-money',
  'loan-tied-comparison','mixed-back-to-read','mixed-back-to-loan'] as const;
@@ -46,14 +47,15 @@ function screenScenario(id:string){
  return scenario;
 }
 
-function readReferenceCases():PairedScreenCase[]{
+function readReferenceCases(checkPeriod:boolean):PairedScreenCase[]{
  const original=screenScenario('mixed-back-to-read');
  const grouped={...original,id:'mixed-back-to-grouped-report',question:'Верни сводку трат по категориям и покажи её за сентябрь.'};
  return [original,grouped].map(scenario=>{
   const chain='baseline:'+scenario.id;
   const reports=scenario===original?['mixed-read']:['months-start','filters-start'];
   return {...scenario,screenRole:'baseline',screenChain:chain,chain,readReference:'t1',
-   prerequisites:[...reports,'mixed-new-loan'].map(screenScenario)};
+   prerequisites:[...reports,'mixed-new-loan'].map(screenScenario),
+   ...(checkPeriod?{readPeriodSource:scenario===original?'сентябрь':'за сентябрь'}:{})};
  });
 }
 
@@ -65,10 +67,18 @@ export function screenReadReferenceMatches(scenario:PairedScreenCase,raw:unknown
  }catch{return false;}
 }
 
+export function screenReadPeriodMatches(scenario:PairedScreenCase,raw:unknown):boolean|undefined{
+ if(!scenario.readPeriodSource)return;
+ try{
+  const intent=parseIntent((raw as {intent?:unknown}|null)?.intent);
+  return intent.action==='read'&&intent.parameters.conditions.some(edit=>edit.field==='period'&&edit.op==='set'&&edit.expression===scenario.readPeriodSource);
+ }catch{return false;}
+}
+
 export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown,gapRecheck=false,screenBatch?:unknown){
  if(name==='strong-screen'){
-  if(screenBatch!==1&&screenBatch!==2&&screenBatch!==3&&screenBatch!==4&&screenBatch!==5&&screenBatch!==6&&screenBatch!==7)throw Error('STRONG_SCREEN_BATCH_INVALID');
-  const cases:PairedScreenCase[]=screenBatch===7?readReferenceCases():screenBatch>=4?(screenBatch===4?baselineChallenges:failedBaselineChallenges).map(caseId=>{
+  if(screenBatch!==1&&screenBatch!==2&&screenBatch!==3&&screenBatch!==4&&screenBatch!==5&&screenBatch!==6&&screenBatch!==7&&screenBatch!==8)throw Error('STRONG_SCREEN_BATCH_INVALID');
+  const cases:PairedScreenCase[]=screenBatch>=7?readReferenceCases(screenBatch===8):screenBatch>=4?(screenBatch===4?baselineChallenges:failedBaselineChallenges).map(caseId=>{
    const scenario=screenScenario(caseId),screenRole=screenBatch===5?'strong':'baseline',chain=screenRole+':'+caseId;
    const prerequisites=additionalCases.slice(0,additionalCases.indexOf(scenario)).filter(entry=>entry.chain===scenario.chain);
    return {...scenario,screenRole,screenChain:chain,chain,prerequisites};
@@ -81,7 +91,7 @@ export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown,
     chain:screenRole+':'+scenario.chain}));
   });
   const version='cashneuro-strong-screen/1:'+screenBatch;
-  const limitRub=({1:'100',2:'100',3:'34',4:'6',5:'34',6:'5',7:'5'})[screenBatch];
+  const limitRub=({1:'100',2:'100',3:'34',4:'6',5:'34',6:'5',7:'5',8:'5'})[screenBatch];
   return {name,version,cases,limitRub,
    caseSignature:createHash('sha256').update(JSON.stringify({version,cases,profile:deepSeekStrongPilotProfile})).digest('hex'),
    global(c:SuiteCase):GlobalSnapshot{

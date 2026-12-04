@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {admitStrongPilot,strongPilotCatalogInspector,strongPilotUnderstanding} from '../src/analyzer-next-strong-pilot.ts';
-import {createPilotSuite,screenReadReferenceMatches} from '../src/analyzer-next-pilot-suite.ts';
+import {createPilotSuite,screenReadPeriodMatches,screenReadReferenceMatches} from '../src/analyzer-next-pilot-suite.ts';
 import type {PairedScreenCase} from '../src/analyzer-next-pilot-suite.ts';
 import {candidates,checkedTransportDiagnostic,deepSeekStrongPilotProfile as profile} from '../src/benchmark-transport.ts';
 import {nextCallFingerprint,nextModelCall} from '../src/analyzer-next-model-call.ts';
@@ -238,12 +238,12 @@ test('screening pairs the same eight cases into two batches and isolates the mod
     }
   }
   assert.equal(questions.size,8);
-  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,8),/STRONG_SCREEN_BATCH_INVALID/);
+  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,9),/STRONG_SCREEN_BATCH_INVALID/);
 });
 
 test('baseline and report-reference screens reconstruct synthetic histories and check their results',async()=>{
   const baseline=createPilotSuite('strong-screen',catalog,undefined,false,4);
-  const references=createPilotSuite('strong-screen',catalog,undefined,false,7);
+  const references=createPilotSuite('strong-screen',catalog,undefined,false,8);
   assert.equal(baseline.limitRub,'6');
   assert.equal(references.limitRub,'5');
   const cases=baseline.cases as PairedScreenCase[];
@@ -263,20 +263,39 @@ test('baseline and report-reference screens reconstruct synthetic histories and 
         dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
       const result=await session.run(env,{async understand(input){
         assert.deepEqual(Object.keys(input).sort(),['context','date','question','version']);
-        const reply={relevance:'financial',intent:scriptedAdditionalReplies[entry.id==='mixed-back-to-grouped-report'?'mixed-back-to-read':entry.id]};
+        const fixture=scriptedAdditionalReplies[entry.id==='mixed-back-to-grouped-report'?'mixed-back-to-read':entry.id];
+        const reply={relevance:'financial',intent:fixture};
         if(item.readReference&&entry===item){
+          const intent=parseIntent(fixture);
+          if(intent.action!=='read')throw Error('read expected');
+          const withPeriod=(expression:string)=>({...intent,parameters:{...intent.parameters,conditions:[{field:'period',op:'set',expression}]}});
+          reply.intent=withPeriod(item.readPeriodSource!);
           const call=nextUnderstandingCall(input);
           assert.doesNotThrow(()=>assertClosedSchema(reply,call.schema));
-          const intent=parseIntent(reply.intent);
-          const withBinding=(binding:unknown)=>({...reply,intent:{...intent,binding}});
+          assert.ok(!('calendarEvidence' in (call.input as object)));
+          const withBinding=(binding:unknown)=>({...reply,intent:{...withPeriod(item.readPeriodSource!),binding}});
           const continued=withBinding({mode:'continue',conditions:'pin'});
+          const newReport=withBinding({mode:'new'});
           const wrongReport=withBinding({mode:'reference',handle:'t2',conditions:'pin'});
           assert.throws(()=>assertClosedSchema(continued,call.schema));
+          assert.throws(()=>assertClosedSchema(newReport,call.schema));
           assert.equal(screenReadReferenceMatches(item,continued),false);
           assert.equal(screenReadReferenceMatches(item,wrongReport),false);
           assert.equal(screenReadReferenceMatches(item,reply),true);
+          assert.equal(screenReadPeriodMatches(item,reply),true);
+          const inventedYear={...reply,intent:withPeriod('2026-09-01 – 2026-09-30')};
+          assert.throws(()=>assertClosedSchema(inventedYear,call.schema));
+          assert.equal(screenReadPeriodMatches(item,inventedYear),false);
           const liveReport={...input,context:{...input.context,active:'t1'}};
           assert.doesNotThrow(()=>assertClosedSchema(continued,nextUnderstandingCall(liveReport).schema));
+          for(const question of ['Покажи отчёт по тратам за сентябрь.','Верни прошлую сводку и отдельно покажи траты за сентябрь.']){
+            assert.doesNotThrow(()=>assertClosedSchema(newReport,nextUnderstandingCall({...input,question}).schema));
+          }
+          for(const question of ['Повтори прежнюю сводку за март 2024.','Покажи предыдущий отчёт за март 2024.']){
+            const explicitYear=nextUnderstandingCall({...input,question});
+            assert.throws(()=>assertClosedSchema(newReport,explicitYear.schema));
+            assert.doesNotThrow(()=>assertClosedSchema({...reply,intent:withPeriod('за март 2024')},explicitYear.schema));
+          }
           const loanHandle=input.context.active;
           assert.throws(()=>assertClosedSchema(withBinding({mode:'reference',handle:loanHandle,conditions:'pin'}),call.schema));
           if(item.id==='mixed-back-to-grouped-report')assert.doesNotThrow(()=>assertClosedSchema(wrongReport,call.schema));

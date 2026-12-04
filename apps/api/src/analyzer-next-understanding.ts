@@ -4,6 +4,7 @@ import type {CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {understandingPrompt,understandingSchema} from '../../../packages/analyzer/src/next/understanding.ts';
 import {periodFacts,requestsMatchedMonths} from '../../../packages/analyzer/src/next/period.ts';
+import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
@@ -27,7 +28,7 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
 
  // A read continuation cannot use a calculation or another non-read task.
  // Offer only report handles already present in the authorized projection.
- const reports=input.context.tasks.filter(task=>task.kind==='read').map(task=>task.handle);
+ const reports=input.context.tasks.filter(task=>task.kind==='read');
  const schema=structuredClone(contextual.schema) as typeof groupedCalculationSchema;
  const read=schema.anyOf[0]!.properties.intent!.anyOf.find((action:any)=>action.properties.action.enum[0]==='read');
  const binding=read.properties.binding;
@@ -36,9 +37,42 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
   return mode!=='continue'&&(mode!=='reference'||reports.length>0);
  });
  const reference=binding.anyOf.find((branch:any)=>branch.properties.mode.enum[0]==='reference');
- if(reference)reference.properties.handle={...reference.properties.handle,enum:reports};
- return {...contextual,schema,prompt:contextual.prompt+
+ if(reference)reference.properties.handle={...reference.properties.handle,enum:reports.map(task=>task.handle)};
+ const supported={...contextual,schema,prompt:contextual.prompt+
   '\nАктивная задача не является отчётом. Для read недоступен continue. Возврат к отчёту — read с binding.mode=reference и conditions=pin. Выбери handle из context.tasks по указанному отчёту и передай только запрошенные изменения. Если ссылка не определена однозначно, верни предусмотренное уточнение.'};
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(supported))return supported;
+ if(!reports.length||!explicitReportReturn(input.question))return supported;
+
+ // This affordance applies only to a single explicit return. The model still
+ // has to choose the report by its meaning; no handle is inferred from wording.
+ binding.anyOf=binding.anyOf.filter((branch:any)=>branch.properties.mode.enum[0]!=='new');
+ let periodSources:string[]=[];
+ try{
+  periodSources=periodFacts(input.question,input.date,reports.at(-1)!.period).map(fact=>fact.source);
+ }catch{/* Leave unrecognized and ambiguous expressions to the ordinary evidence check. */}
+ if(periodSources.length===1){
+  const conditions=read.properties.parameters.properties.conditions.items;
+  const [set,...otherEdits]=conditions.anyOf;
+  const fields=set.properties.field.enum as string[];
+  conditions.anyOf=[
+   {...set,properties:{...set.properties,field:{...set.properties.field,enum:['period']},expression:{...set.properties.expression,enum:periodSources}}},
+   {...set,properties:{...set.properties,field:{...set.properties.field,enum:fields.filter(field=>field!=='period')}}},
+   ...otherEdits,
+  ];
+ }
+ // Standalone calendar hints may resolve a bare month relative to today.
+ // Here the year belongs to the report the model has yet to select.
+ return {...supported,input,prompt:supported.prompt.replace(/\ncalendarEvidence —[^\n]+/u,'')+
+  '\nВопрос явно возвращает к сохранённому отчёту. Сопоставь показатель и группировку с context.tasks. Выбери reference или уточни, если подходят несколько отчётов. Для изменения периода скопируй буквальный фрагмент question в period/set. Год и границы периода вычисляет сервер по выбранному отчёту.'};
+}
+
+/** Use this only to constrain the model schema for an explicit, single report return. */
+function explicitReportReturn(question:string){
+ const words=foldSource(question);
+ const match=/^(?:пожалуйста[, ]+)?(верни(?:сь|те|тесь)?|возврати(?:сь|те|тесь)?|восстанови(?:те)?|повтори(?:те)?|открой(?:те)?|покажи(?:те)?) (?:к )?(?:(снова) )?(?:((?:предыдущ|прошл|прежн|сохраненн|стар)\p{L}+) )?(?:отчет|сводк)\p{L}*(?=$|[^\p{L}\p{N}])/u.exec(words);
+ if(!match||/^(?:покажи|открой)/u.test(match[1]!)&&!match[2]&&!match[3])return false;
+ const suffix=words.slice(match[0].length);
+ return !/(?<!\p{L})(?:затем|заодно|отдельно|а также|нов(?:ый|ую|ое|ого) |еще один |сравни\p{L}* |посчитай\p{L}* |рассчитай\p{L}* |(?:покажи|выведи) (?!ее(?:$|[^\p{L}])|его(?:$|[^\p{L}])))/u.test(suffix);
 }
 
 function buildUnderstandingCall(input:ProviderInput,stored?:CallReceipt):CompletionInput{
