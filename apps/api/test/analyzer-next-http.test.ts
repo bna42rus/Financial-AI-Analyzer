@@ -199,6 +199,28 @@ test('standard S-A HTTP compares two saved periods and leaves different scopes u
   assert.equal(comparison.answer.analysis.comparison.difference,'130000');
   completed+=3;
  }
+ const grouped=await ask(await body(),'Покажи расходы за октябрь 2026 по категориям');
+ assert.equal(grouped.result.status,'completed');
+ assert.equal(grouped.result.understandingCalls,0);
+ assert.equal(grouped.answer.query.grouping,'category');
+ assert.equal(grouped.answer.analysis.value,'610000');
+ assert.deepEqual(grouped.answer.result.points.map((point:any)=>point.values.expenses).sort(),
+  ['400000','60000','100000','50000'].sort());
+ for(const [text,metric,target,base,difference] of [
+  ['Сравни траты за октябрь 2026 и ноябрь 2026','expenses','740000','610000','130000'],
+  ['Сравни доходы за октябрь 2026 и ноябрь 2026','income','4700000','4530000','170000'],
+ ] as const){
+  const compared=await ask(await body(),text);
+  assert.equal(compared.result.status,'completed',compared.result.code);
+  assert.equal(compared.result.understandingCalls,0);
+  assert.equal(compared.answer.query.metric,metric);
+  assert.equal(compared.answer.query.comparison,'custom');
+  assert.equal(compared.answer.result.filter.from,'2026-11-01');
+  assert.equal(compared.answer.result.comparisonFilter.from,'2026-10-01');
+  assert.equal(compared.answer.analysis.value,target);
+  assert.equal(compared.answer.result.previousTotals[metric],base);
+  assert.equal(compared.answer.analysis.comparison.difference,difference);
+ }
  assert.equal(calls,0);
  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
 
@@ -215,7 +237,95 @@ test('standard S-A HTTP compares two saved periods and leaves different scopes u
  assert.equal((await saved(b)).active,before.active);
  assert.deepEqual((await saved(b)).history,before.history);
  assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
- t.diagnostic(`Standard S-A dialogue: ${completed} local turns, 3 mixed-scope turns with a simulated ambiguity response`);
+ t.diagnostic(`Standard S-A dialogue: ${completed} local turns, 3 mixed-scope turns with a simulated ambiguity response, 3 standalone grouping/comparison checks`);
+});
+
+test('standard S-A HTTP verifies the monthly food budgets against the ledger',async t=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const food=await within(async db=>(await financeView(db,'first')).categories.find(c=>c.name==='Продукты'&&c.parentId===null)!.id);
+ const b=await body();
+ for(const [month,end,limit,used,remaining] of [
+  ['10','31','500000','400000','100000'],['11','30','450000','460000','-10000'],
+ ]){
+  const name=`Продукты ${month}.2026`,from=`2026-${month}-01`,through=`2026-${month}-${end}`;
+  const definition={filter:{categoryIds:[food]},basis:'net',period:{kind:'fixed',from,through},timezone:'Europe/Moscow'};
+  await pg.owner.query('INSERT INTO finance.budget(user_id,id,name,definition,limits) VALUES($1,$2,$3,$4,$5)',
+   ['first',randomUUID(),name,JSON.stringify(definition),JSON.stringify([{from,limitMinor:limit}])]);
+  const reply=await run({...b,id:randomUUID(),text:`Сколько осталось по бюджету «${name}» на ${through}?`});
+  assert.equal(reply.statusCode,200,reply.body);
+  const {answer,result}=reply.json();
+  assert.equal(result.status,'completed',result.code);
+  assert.equal(result.understandingCalls,0);
+  const items=answer.report.sections[0].budgets.items;
+  assert.equal(items.length,1);
+  assert.equal(items[0].indicator.limitMinor,limit);
+  assert.equal(items[0].indicator.usedMinor,used);
+  assert.equal(items[0].indicator.remainingMinor,remaining);
+ }
+ assert.equal(calls,0);
+ t.diagnostic('Standard S-A budgets: 2/2');
+});
+
+test('standard S-A HTTP batch includes S-B calculator scenarios and saved loan edits',async t=>{
+ const ask=async(b:Awaited<ReturnType<typeof body>>,text:string)=>{
+  const response=await run({...b,id:randomUUID(),text});
+  assert.equal(response.statusCode,200,response.body);
+  const {answer,result}=response.json();
+  assert.equal(result.status,'completed',text+' '+(result.code??''));
+  assert.equal(result.understandingCalls,0,text);
+  assert.equal(answer.mode,'deterministic',text);
+  return answer;
+ };
+ const checkLoan=(calc:any,payment:string,months:number,monthly:string)=>{
+  assert.equal(calc.input.payment,payment);
+  assert.equal(calc.input.annualRatePercent,'0');
+  assert.equal(calc.principalMinor,'12000000');
+  assert.equal(calc.totalPaidMinor,'12000000');
+  assert.equal(calc.interestMinor,'0');
+  assert.equal(calc.rows.length,months);
+  assert.equal(calc.regularPaymentMinor,monthly);
+  assert.ok(calc.rows.every((row:any)=>row.paymentMinor===monthly&&row.interestMinor==='0'));
+  assert.equal(calc.rows.at(-1).closingMinor,'0');
+ };
+ for(const [name,payment] of [['аннуитетный','annuity'],['дифференцированный','differentiated']] as const){
+  const answer=await ask(await body(),`Кредит 120000 рублей под 0% на 1 год, ${name} платёж.`);
+  checkLoan(answer.calculation,payment,12,'1000000');
+ }
+ const loanChat=await body();
+ const both=await ask(loanChat,'Кредит 120000 рублей под 0% на 1 год.');
+ assert.equal(both.report.sections.length,2);
+ checkLoan(both.report.sections[0].calculation,'annuity',12,'1000000');
+ checkLoan(both.report.sections[1].calculation,'differentiated',12,'1000000');
+ checkLoan((await ask(loanChat,'Аннуитетный')).calculation,'annuity',12,'1000000');
+ checkLoan((await ask(loanChat,'А если на 2 года?')).calculation,'annuity',24,'500000');
+
+ const deposit=await body();
+ const capitalized=(await ask(deposit,'Вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией.')).calculation;
+ assert.equal(capitalized.endingMinor,'10201000');
+ assert.equal(capitalized.interestMinor,'201000');
+ assert.equal(capitalized.input.capitalization,true);
+ for(const simple of [
+  (await ask(deposit,'Без капитализации.')).calculation,
+  (await ask(await body(),'Вклад 100000 рублей под 12% годовых на 2 месяца без капитализации.')).calculation,
+ ]){
+  assert.equal(simple.endingMinor,'10200000');
+  assert.equal(simple.interestMinor,'200000');
+  assert.equal(simple.input.capitalization,false);
+  assert.equal(simple.input.principalRubles,'100000');
+  assert.equal(simple.input.annualRatePercent,'12');
+  assert.equal(simple.input.months,2);
+ }
+ const savings=(await ask(await body(),'Ежемесячный взнос на цель: цель 120000 рублей, начальная сумма 20000 рублей, ставка 0%, срок 10 месяцев.')).calculation;
+ assert.equal(savings.kind,'savings_goal');
+ assert.equal(savings.metrics[1].value,'1000000');
+ assert.equal(savings.metrics[3].value,'12000000');
+ assert.equal(savings.rows.length,10);
+ const percent=(await ask(await body(),'Посчитай 10% от 20000 рублей.')).calculation;
+ assert.equal(percent.kind,'percentage');
+ assert.equal(percent.metrics[1].value,'200000');
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+ t.diagnostic('Standard S-B calculators and follow-ups: 10/10');
 });
 
 test('an explicitly selected disabled account retains its excluded history through the authenticated route',async()=>{
