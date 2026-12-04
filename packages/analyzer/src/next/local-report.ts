@@ -213,7 +213,7 @@ function simpleActive(state:State):ReadTask|undefined{
 }
 /** Cheap, complete clauses only. Remain on the reviewed path for anything
  * with an unrecognized condition, ambiguous binding, or unsupported period. */
-export function localReportIntent(env:Environment,state:State):ReadIntent|Extract<Intent,{action:'report'}>|null{
+export function localReportIntent(env:Environment,state:State):ReadIntent|Extract<Intent,{action:'report'|'compare'}>|null{
  const phrase=foldSource(env.question).replace(/[?!.]+$/u,'').trimEnd()
   .replace(/^(?:скажи|подскажи),?\s+/u,'').replace(/^(?:начнем )?новый вопрос:\s*/u,'');
  const active=simpleActive(state);
@@ -335,6 +335,16 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  }
 
  const compareRecent=/^(?:а )?(?:сравни(?:те)?|сопоставь(?:те)?)(?: (?:их|эти (?:два )?(?:месяца|периода|отчета)|(?:два последних|последние два) (?:месяца|периода|отчета)))?$/u.test(phrase);
+ const compareSaved=/^(?:сравни(?:те)?|сопоставь(?:те)?) (?:два последних|последние два) сохраненных отчета$/u.test(phrase);
+ if(compareSaved&&!state.pending&&!state.running&&!state.failure){
+  const [first,second]=state.history.filter(task=>task.kind==='read'||task.kind==='read_report').slice(-2);
+  if(first?.kind==='read'&&second?.kind==='read'&&[first,second].every(task=>task.node.query.comparison==='none')){
+   try{comparisonPeriodOrder([first.node.query.filter,second.node.query.filter],env.question,env.date);}
+   catch(error){if(error instanceof TypeError)return null;throw error;}
+   return {version:intentVersion,action:'compare',binding:newReport,parameters:{scenarios:[first.handle,second.handle],criterion:'value',objective:'max'},
+    presentation:{format:'auto',detail:'normal'}};
+  }
+ }
  const categoryGrowth=/^(?:сравни|сопоставь) два последних месяца из (?:нашего )?(?:разговора|диалога)[.;] (?:по каким категориям рост|где выросли расходы)$/u.test(phrase);
  if(active&&state.history.at(-1)?.handle===active.handle&&sameCalendarScope&&
     (compareRecent||categoryGrowth&&active.node.query.metric==='expenses'&&active.node.query.grouping==='category')){

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {PrototypeSession} from '../src/next/workflow.ts';
 import {prepareTask,taskProjection} from '../src/next/tasks.ts';
 import {intentVersion} from '../src/next/intent.ts';
+import {localCalculatorIntent} from '../src/next/local-calculators.ts';
 import {calculatorExamples,exampleMatches} from './fixtures/next-calculators.ts';
 import {scope,catalog,account,id} from './fixtures/next-finances.ts';
 const env=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-29',global:{revision:0,filter:{accountIds:[account],amountFrom:'999999999'},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
@@ -62,5 +63,17 @@ test('an explicit no-contribution continuation clears the old deposit amount wit
   if(result.status!=='completed'||result.outcome.kind!=='calculation'||result.outcome.result.kind!=='deposit')assert.fail(question);
   assert.deepEqual(result.outcome.result.input,{...terms,...(addition===undefined?{}:{monthlyAdditionRubles:addition})},question);
   assert.equal(result.outcome.result.endingMinor,ending,question);
+ }
+});
+
+test('whole deposit clauses handle zero contributions locally and leave additional conditions visible',()=>{
+ const state=new PrototypeSession(scope).snapshot();
+ const question='Посчитай вклад 75000 рублей под 10% годовых на 2 месяца с капитализацией и без ежемесячных пополнений.';
+ const plan=localCalculatorIntent(question,state);
+ const prepared=prepareTask(state,env(7400,question),plan);
+ if(prepared.status!=='ready'||prepared.task.kind!=='calculation'||prepared.task.input.kind!=='deposit')assert.fail('expected a deposit');
+ assert.equal(prepared.task.input.monthlyAdditionRubles,'0');
+ for(const added of [' в первом месяце',' и комиссией 500 рублей',' либо с пополнением 500 рублей']){
+  assert.equal(localCalculatorIntent(question.slice(0,-1)+added+'.',state),null);
  }
 });

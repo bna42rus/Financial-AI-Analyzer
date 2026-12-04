@@ -1,4 +1,4 @@
-import {calculatorRublesMinor,parseCalculatorInput} from '../calculators.ts';
+import {calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {localLoanMonths,localLoanRate,localLoanTerms} from '../local-plan.ts';
@@ -8,7 +8,7 @@ import type {State} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {asksForCapitalizationComparison} from './source-intent.ts';
-import {requiredCalculatorFields} from './calculation.ts';
+import {explicitlyWithoutDepositContributions,requiredCalculatorFields} from './calculation.ts';
 
 type Values=Record<string,unknown>;
 type Parse=(literal:string)=>unknown;
@@ -205,10 +205,10 @@ function calculation(kind:CalculatorInput['kind'],values:Values,quote:string,bin
  return {version:intentVersion,action:'calculate',binding,parameters,presentation:{format:'auto',detail:'normal'}};
 }
 function naturalDeposit(phrase:string,quote:string):SimpleIntent|null{
- const match=/^вклад (.+?) под (.+?) на (.+?)(?: (с (?:ежемесячной )?капитализацией|без капитализации))?(?: и пополнением (.+?) в конце каждого месяца)?$/u.exec(phrase);
+ const match=/^вклад (.+?) под (.+?) на (.+?)(?: (с (?:ежемесячной )?капитализацией|без капитализации))?(?: и пополнением (.+?) в конце каждого месяца|(?:,| и)? (без (?:ежемесячных )?пополнений))?$/u.exec(phrase);
  if(!match)return null;
  const principalRubles=money(match[1]!),annualRatePercent=localLoanRate(match[2]!),duration=months(match[3]!);
- const monthlyAddition=match[5]?money(match[5]):undefined;
+ const monthlyAddition=match[5]?money(match[5]):match[6]?defaultDepositMonthlyAdditionRubles:undefined;
  if(principalRubles===null||annualRatePercent===null||duration===null||monthlyAddition===null)return null;
  return calculation('deposit',{principalRubles,annualRatePercent,months:duration,
   ...(match[4]?{capitalization:match[4].startsWith('с ')}:{}),
@@ -378,6 +378,7 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   if(change)return calculation('secured_loan',change,quote,{mode:'continue',conditions:'pin'});
  }
  if(active.calculator==='deposit'){
+  if(explicitlyWithoutDepositContributions(phrase))return calculation('deposit',{monthlyAdditionRubles:defaultDepositMonthlyAdditionRubles},quote,{mode:'continue',conditions:'pin'});
   if(asksForCapitalizationComparison(quote)&&!active.unresolvedFields?.length)return calculation('deposit',{},quote,{mode:'continue',conditions:'pin'});
   const addition=/^(?:(?:а )?если |теперь )пополнять (?:вклад )?по (.+?) в конце каждого месяца$/u.exec(phrase);
   const amount=addition?money(addition[1]!):null;

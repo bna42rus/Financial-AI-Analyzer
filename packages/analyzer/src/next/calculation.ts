@@ -13,6 +13,9 @@ export function requiredCalculatorFields(kind:GeneralCalculatorKind):string[]{
  if(!capability)throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
  return capability.requiredFields;
 }
+export function explicitlyWithoutDepositContributions(question:string){
+ return /^(?:(?:а )?(?:если |теперь )|пересчитай(?: вклад)?(?:, если)? )?(?:без (?:(?:ежемесячных|дополнительных) )?пополнений|пополнений (?:нет|не будет)|не пополня(?:ть|й)(?: вклад)?)(?:[,.] (?:остальные условия (?:те же|оставь|сохрани)|остальное (?:оставь|не меняй)))?[.!?]*$/u.test(foldSource(question));
+}
 export function calculatorDraft(params:CalculationParameters,question:string,previous?:CalculationDraft){
  if(params.calculator==='loan')throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
  if(previous&&previous.calculator!==params.calculator)throw new TypeError('TASK_CONTEXT_INCOMPATIBLE');
@@ -24,7 +27,7 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  // A self-contained change to a saved deposit supplies zero even if the
  // model omits the optional field. Compound requests still require review.
  if(params.calculator==='deposit'&&previous&&!params.edits.some(edit=>edit.field==='monthlyAdditionRubles')&&
-  /^(?:(?:а )?(?:если |теперь )|пересчитай(?: вклад)?(?:, если)? )?(?:без (?:(?:ежемесячных|дополнительных) )?пополнений|пополнений (?:нет|не будет)|не пополнять(?: вклад)?)(?:[,.] (?:остальные условия (?:те же|оставь|сохрани)|остальное (?:оставь|не меняй)))?[.!?]*$/u.test(foldSource(question)))
+    explicitlyWithoutDepositContributions(question))
   draft.input.monthlyAdditionRubles=defaultDepositMonthlyAdditionRubles;
  if(params.calculator==='tax_by_rules'&&!params.edits.some(edit=>edit.field==='rounding')){
   const source=foldSource(question);

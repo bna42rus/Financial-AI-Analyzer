@@ -4,6 +4,7 @@ import {calculateWidget,parseWidget} from '../../finance-core/src/overview.ts';
 import {emptyState,prepareTask,executeTask,finishTask,taskProjection} from '../src/next/tasks.ts';
 import type {State,Environment,Prepared,Preparation} from '../src/next/tasks.ts';
 import {intentVersion} from '../src/next/intent.ts';
+import {localReportIntent} from '../src/next/local-report.ts';
 
 import {id,scope,account,food,taxi,catalog,rows} from './fixtures/next-finances.ts';
 const envelope=(action:string,parameters:unknown,binding:unknown={mode:'new'},format='auto')=>({version:intentVersion,action,binding,parameters,presentation:{format,detail:'normal'}});
@@ -37,6 +38,23 @@ test('expense chain preserves prior year, grouping and accounts; comparison rere
  const differences=result.outcome.result.points.map(p=>({label:p.label,delta:BigInt(p.values.expenses??'0')-BigInt(p.previous.expenses??'0')}));
  assert.equal(differences.sort((a,b)=>a.delta>b.delta?-1:1)[0]?.label,'Продукты');
  assert.equal(h.state.history.at(-1)?.dataRevision,'r2');
+});
+test('the explicit saved-report reference selects the last two reports and preserves the scope guard',async()=>{
+ for(const category of [null,'Такси']){
+  const h=harness();
+  await h.turn('Расходы за октябрь 2025',read('expenses',[{field:'period',op:'set',expression:'октябрь 2025'}]));
+  await h.turn('Расходы за сентябрь 2025'+(category?' в категории «Такси»':''),read('expenses',[
+   {field:'period',op:'set',expression:'сентябрь 2025'},...(category?[{field:'categories',op:'set',expression:category}]:[]),
+  ]));
+  const question='Сопоставьте последние два сохранённых отчёта';
+  const plan=localReportIntent({...h.env,question},h.state);
+  assert.equal(plan?.action,'compare');
+  if(plan?.action!=='compare')assert.fail();
+  assert.deepEqual(plan.parameters.scenarios,['t1','t2']);
+  assert.equal(localReportIntent({...h.env,question:question+' по продуктам и такси'},h.state),null);
+  if(category)assert.throws(()=>h.prepare(question,plan),/TASK_COMPARISON_SCOPE_MISMATCH/);
+  else assert.equal(ready(h.prepare(question,plan)).kind,'read');
+ }
 });
 test('explanation keeps pending loan; a short answer resumes exactly that clarification',async()=>{
  const h=harness();const first=await h.turn('120000 на 12 месяцев',loan([set('principalRubles','120000','120000'),set('months',12,'12 месяцев')]));
