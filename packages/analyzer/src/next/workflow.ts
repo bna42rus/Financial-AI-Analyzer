@@ -134,7 +134,18 @@ export class PrototypeSession {
    phase='PROVIDER_REPLY_INVALID';const reply=parseUnderstanding(raw,this.state,env.question);
    phase='PREPARATION_FAILED';
    const current=this.current(env,services);asOf=current.dataRevision;
-   const compiled=reply.intent?compileTask(this.state,current,reply.intent):null;
+   let compiled:CompiledTask|null;
+   try{compiled=reply.intent?compileTask(this.state,current,reply.intent):null;}
+   catch(error){
+    // A proven incompatible report scope is a safe clarification, not an
+    // executable plan. Do not retry the model or read financial data.
+    if(!(error instanceof PreparationError)||error.code!=='TASK_COMPARISON_SCOPE_MISMATCH'||reply.intent?.action!=='compare')throw error;
+    phase='ACCESS_DENIED';await services.authorize(this.current(env,services));
+    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});
+    const checked=this.current(env,services);
+    if(checked.dataRevision!==current.dataRevision||checked.accessRevision!==current.accessRevision)fail('TASK_RESULT_STALE');
+    return result({status:'ambiguous',code:error.code});
+   }
    phase='SEMANTIC_REVIEW_FAILED';
    if(!await services.review(clone(input),clone(reply),clone(compiled)))return result({status:'failed',code:'SEMANTIC_REVIEW_REJECTED'});
    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});

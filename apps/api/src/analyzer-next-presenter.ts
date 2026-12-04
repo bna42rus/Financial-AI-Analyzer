@@ -161,7 +161,10 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   return unavailable('Уточните, какой термин или сохранённый результат нужно объяснить. Сейчас доступны объяснения типов кредитных платежей и выполненных расчётов.','NEXT_EXPLANATION_UNSUPPORTED',true);
  }
  if(result.status==='unrelated')return {registryVersion,mode:'redirect',text:'Я помогаю разбираться в финансах. Спросите о расходах, доходах или кредитном расчёте.'};
- if(result.status==='ambiguous')return unavailable('Уточните, что нужно посчитать или сравнить и за какой период.','MEANING_UNCLEAR',true);
+ if(result.status==='ambiguous'){
+  if(result.code==='TASK_COMPARISON_SCOPE_MISMATCH')return unavailable('У этих отчётов разные условия выборки или не указан полный период. Уточните, какие общие фильтры, показатель и периоды использовать для сравнения.',result.code,true);
+  return unavailable('Уточните, что нужно посчитать или сравнить и за какой период.','MEANING_UNCLEAR',true);
+ }
  const code='code'in result?result.code:result.preparation.status==='unsupported'?result.preparation.code:'NEXT_RESULT_INVALID';
  if(code==='TASK_NO_AI_UNSUPPORTED')return unavailable('Для этой формулировки нужен разбор модели. Можно задать один показатель и период, например «Мои расходы за октябрь 2025».',code);
  if(code==='FINANCIAL_SOURCE_FUTURE_DATE')return unavailable('Официальное значение на будущую дату ещё не опубликовано.',code,true);

@@ -87,6 +87,21 @@ test('semantic rejection blocks structurally valid intent before financial reads
 test('unrelated and ambiguous replies perform no financial read or new task transition',async()=>{
  for(const relevance of ['unrelated','ambiguous']){const h=harness();h.reply=async()=>({relevance,intent:null});const before=h.session.snapshot();const r=await h.session.run(h.env('Вопрос без финансовой задачи'),h.provider,h.services);assert.equal(r.status,relevance);assert.deepEqual(h.session.snapshot(),before);assert.equal(h.reads,0);}
 });
+test('incompatible report comparison becomes a guarded clarification without review, reads or state mutation',async()=>{
+ const h=harness();
+ assert.equal((await h.turn('Расходы за октябрь 2025',read('октябрь 2025'))).status,'completed');
+ assert.equal((await h.turn('Расходы за сентябрь 2025 по категории «Продукты»',base('read',{metric:'expenses',grouping:null,comparison:null,conditions:[{field:'period',op:'set',expression:'сентябрь 2025'},{field:'categories',op:'set',expression:'Продукты'}],options:{}}))).status,'completed');
+ const before=h.session.snapshot(),reads=h.reads;
+ const compare=base('compare',{scenarios:['t1','t2'],criterion:'value',objective:'max'});
+ h.services.review=async()=>{assert.fail('no executable plan to review');};
+ const r=await h.turn('Сопоставь два последних отчёта.',compare);
+ assert.equal(r.status,'ambiguous');if(r.status==='ambiguous')assert.equal(r.code,'TASK_COMPARISON_SCOPE_MISMATCH');
+ assert.equal(h.reads,reads);assert.deepEqual(h.session.snapshot(),before);
+ let checks=0;h.services.authorize=async()=>{if(++checks===2)throw Error('access revoked');};
+ const denied=await h.turn('Сравни эти два отчёта.',compare);
+ assert.equal(denied.status,'failed');if(denied.status==='failed')assert.equal(denied.code,'ACCESS_DENIED');
+ assert.equal(h.reads,reads);assert.deepEqual(h.session.snapshot(),before);
+});
 test('late understanding is discarded before preparation and does not run a financial tool',async()=>{
  const h=harness(),gate=deferred<unknown>(),started=deferred<void>();h.reply=async()=>{started.resolve();return gate.promise;};
  const old=h.session.run(h.env('октябрь 2025'),h.provider,h.services);await started.promise;

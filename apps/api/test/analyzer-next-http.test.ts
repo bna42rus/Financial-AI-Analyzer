@@ -360,6 +360,19 @@ test('live routing expectations work through authenticated HTTP with simulated m
   if(c.name==='route-gpt-scope-conflict')assert.deepEqual(outgoing.at(-1).context.reportScopes,[{handle:'t1',scopeClass:1},{handle:'t2',scopeClass:2}]);
   if(c.name==='route-gpt-deposit')assert.equal(outgoing.at(-1).effect.input.monthlyAdditionRubles,'0');
  }
+ // The live model can instead propose an incompatible comparison. Exercise
+ // that alternative without weakening the original ambiguous+review branch.
+ const conflict=cases.find(c=>c.name==='route-gpt-scope-conflict')!;
+ const b={...chats.get(conflict.chat.chatId)!,id:randomUUID(),text:conflict.text};
+ const before=await saved(b),prev=calls;
+ outputs=[intent('compare',{scenarios:['t1','t2'],criterion:'value',objective:'max'})];
+ const response=await run(b);assert.equal(response.statusCode,200,response.body);
+ const {answer,result}=response.json();
+ assert.equal(result.status,'ambiguous');assert.equal(result.code,'TASK_COMPARISON_SCOPE_MISMATCH');
+ assert.equal(conflict.check(answer),true);assert.match(answer.text,/условия выборки/);
+ assert.equal(calls-prev,1);assert.deepEqual(await saved(b),before);
+ const replay=await run(b);assert.equal(replay.statusCode,200,replay.body);
+ assert.equal(replay.json().result.replayed,true);assert.equal(calls-prev,1);
 });
 
 test('staging routing preparation verifies the cookie session and checks capacity without deleting chats',async()=>{
