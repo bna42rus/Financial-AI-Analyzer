@@ -35,7 +35,8 @@ export async function routingCases(create:(title:string)=>Promise<LiveChat>):Pro
    route:'model',status:'completed',independent:true,
    check:a=>calculations(a).some(c=>c.kind==='deposit'&&eq(c.input.principalRubles,'100000')&&eq(c.input.annualRatePercent,'12')&&
     c.input.months===2&&c.input.capitalization===true&&eq(c.input.monthlyAdditionRubles??'0','0')&&c.endingMinor==='10201000'&&c.interestMinor==='201000')},
-  {name:'route-gpt-ambiguous',chat:boundary,text:'Сколько?',route:'model',status:'ambiguous',independent:true,
+  // Historical name retained for longitudinal comparison; now proven locally.
+  {name:'route-gpt-ambiguous',chat:boundary,text:'Сколько?',route:'local',status:'ambiguous',independent:true,
    check:a=>noAction(a)&&a.mode==='clarification'},
   {name:'route-gpt-unrelated',chat:boundary,text:'Напиши стихотворение про снег.',route:'model',status:'unrelated',independent:true,
    check:a=>noAction(a)&&a.mode==='redirect'},
@@ -56,7 +57,7 @@ export async function routingCanaryCases(create:(title:string)=>Promise<LiveChat
    check:a=>period(a,'2026-10','expenses','category')&&a.analysis?.value==='0'},
   {name:'canary-one-weak',chat:finance,text:'Помогите с расчётом. Вклад 50000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией и без пополнений. Каков итог?',
    route:'model',status:'completed',path:'one_weak',check:depositResult('50000',2,'12','5100500')},
-  {name:'canary-two-weak-ambiguous',chat:boundary,text:'Сколько?',route:'model',status:'ambiguous',path:'two_weak',independent:true,
+  {name:'canary-local-ambiguous',chat:boundary,text:'Сколько?',route:'local',status:'ambiguous',path:'server',independent:true,
    check:a=>noAction(a)&&a.mode==='clarification'},
   {name:'canary-no-escalation-unrelated',chat:boundary,text:'Придумай рифму к слову «диалог».',route:'model',status:'unrelated',path:'two_weak',independent:true,
    check:a=>noAction(a)&&a.mode==='redirect'},

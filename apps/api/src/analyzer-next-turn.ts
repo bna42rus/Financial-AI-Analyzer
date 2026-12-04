@@ -48,6 +48,14 @@ function localOnlyQuestion(question:string):string|null{
  return text.replace(/^[\s,;:.!?]+|[\s,;:.!?]+$/gu,'').replace(/\s{2,}/gu,' ');
 }
 
+/** A bare quantitative reference has no subject in a fresh conversation.
+ * Never intercept a contextual continuation, pending field or source result. */
+function missingQuantitativeSubject(state:State,question:string){
+ if(state.history.length||state.active||state.pending||state.running||state.failure||state.lastSource)return false;
+ const phrase=foldSource(question).replace(/[.!?…]+$/u,'').trimEnd();
+ return /^(?:(?:а |и )?сколько(?: всего| в итоге| получилось| получится)?|на сколько|каков итог|какой итог|какая сумма)$/u.test(phrase);
+}
+
 function depositClarification(state:State,question:string):SimpleIntent|null{
  const pending=state.pending;
  if(!pending||pending.draft.kind!=='calculation'||pending.draft.calculator!=='deposit')return null;
@@ -88,6 +96,15 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    await authorize();
    const result:TurnResult={status:'explanation',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false,preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
    const answer:Answer={registryVersion,mode:'ai',text:information};return {result,answer};
+  }
+  // Explicit no-AI policy retains its existing unsupported response.
+  if(state&&localOnly===null&&missingQuantitativeSubject(state,localText)){
+   recordRoutingTime();
+   await authorize();
+   additional?.reviewDecision?.('local_grammar');
+   const result:TurnResult={status:'ambiguous',code:'MEANING_UNCLEAR',replayed:false,
+    understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
+   return {result,answer:presentNextResult(result,undefined)};
   }
   const inspection=state&&additional?.inspect?changeInspection(localText):null;
   if(inspection){

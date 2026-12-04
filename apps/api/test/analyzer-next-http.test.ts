@@ -383,6 +383,44 @@ test('live routing expectations work through authenticated HTTP with simulated m
  assert.equal(replay.json().result.replayed,true);assert.equal(calls-prev,1);
 });
 
+test('bare quantitative questions clarify locally only without task context',async()=>{
+ const b=await body();
+ for(const text of ['Сколько?','А сколько всего?','Какая сумма?','На сколько?','Каков итог?']){
+  const q={...b,id:randomUUID(),text};
+  const response=await run(q);
+  assert.equal(response.statusCode,200,response.body);
+  const {result,answer}=response.json();
+  assert.equal(result.status,'ambiguous',text);
+  assert.equal(result.code,'MEANING_UNCLEAR',text);
+  assert.equal(result.understandingCalls,0,text);
+  assert.equal(answer.mode,'clarification',text);
+  assert.ok(!answer.query&&!answer.calculation&&!answer.proposal&&!answer.report);
+  assert.equal((await run(q)).json().result.replayed,true);
+ }
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+
+ const established=await run({...b,id:randomUUID(),text:'Покажи расходы за сентябрь 2026 по категориям'});
+ assert.equal(established.json().result.status,'completed',established.body);
+ const before=await saved(b);
+ assert.equal(calls,0);
+ outputs=[{relevance:'ambiguous',intent:null}];
+ const follow=await run({...b,id:randomUUID(),text:'Сколько?'});
+ assert.equal(follow.json().result.status,'ambiguous',follow.body);
+ assert.equal(calls,2);
+ assert.deepEqual(await saved(b),before);
+
+ const pending=await body();
+ const waiting=await run({...pending,text:'Вклад 1000 рублей под 12% на 2 месяца.'});
+ assert.equal(waiting.json().result.status,'waiting',waiting.body);
+ const draft=await saved(pending),previousCalls=calls;
+ outputs=[{relevance:'ambiguous',intent:null}];
+ const unresolved=await run({...pending,id:randomUUID(),text:'Сколько?'});
+ assert.equal(unresolved.json().result.status,'ambiguous',unresolved.body);
+ assert.equal(calls,previousCalls+2);
+ assert.deepEqual(await saved(pending),draft);
+});
+
 test('ordinary HTTP skips review only when an independent full parse matches the candidate',async()=>{
  const period={field:'period',op:'set',expression:'за сентябрь 2026'};
  const phrase='Хочу узнать: покажи расходы за сентябрь 2026 по категориям';
@@ -515,7 +553,7 @@ test('ordinary HTTP escalates only a proven complete contradiction and checks De
   assert.equal(strongCalls,1);assert.equal(calls,3);
   assert.equal((await getReceipt(compound.id)).result.timings.reviewDecision,'model_review');
 
-  const ambiguous={...await body(),text:'Сколько?'};outputs=[{relevance:'ambiguous',intent:null}];reviewAccepted=true;
+  const ambiguous={...await body(),text:'Сравни расходы за сентябрь 2025 и октябрь'};outputs=[{relevance:'ambiguous',intent:null}];reviewAccepted=true;
   const clarified=await run(ambiguous,serverWithStrong);
   assert.equal(clarified.json().result.status,'ambiguous');assert.equal(strongCalls,1);assert.equal(calls,5);
 
