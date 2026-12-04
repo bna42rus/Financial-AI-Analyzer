@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {admitStrongPilot,strongPilotCatalogInspector,strongPilotUnderstanding} from '../src/analyzer-next-strong-pilot.ts';
-import {createPilotSuite} from '../src/analyzer-next-pilot-suite.ts';
+import {createPilotSuite,screenReadReferenceMatches} from '../src/analyzer-next-pilot-suite.ts';
 import type {PairedScreenCase} from '../src/analyzer-next-pilot-suite.ts';
 import {candidates,checkedTransportDiagnostic,deepSeekStrongPilotProfile as profile} from '../src/benchmark-transport.ts';
 import {nextCallFingerprint,nextModelCall} from '../src/analyzer-next-model-call.ts';
@@ -238,18 +238,23 @@ test('screening pairs the same eight cases into two batches and isolates the mod
     }
   }
   assert.equal(questions.size,8);
-  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,7),/STRONG_SCREEN_BATCH_INVALID/);
+  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,8),/STRONG_SCREEN_BATCH_INVALID/);
 });
 
-test('baseline challenge reconstructs each prerequisite and checks six independent GPT-OSS turns',async()=>{
-  const screen=createPilotSuite('strong-screen',catalog,undefined,false,4);
-  assert.equal(screen.limitRub,'6');
-  const cases=screen.cases as PairedScreenCase[];
+test('baseline and report-reference screens reconstruct synthetic histories and check their results',async()=>{
+  const baseline=createPilotSuite('strong-screen',catalog,undefined,false,4);
+  const references=createPilotSuite('strong-screen',catalog,undefined,false,7);
+  assert.equal(baseline.limitRub,'6');
+  assert.equal(references.limitRub,'5');
+  const cases=baseline.cases as PairedScreenCase[];
+  const referenceCases=references.cases as PairedScreenCase[];
   assert.deepEqual(cases.map(item=>item.id),['months-growth','months-explicit-base','filters-clear-money',
     'loan-tied-comparison','mixed-back-to-read','mixed-back-to-loan']);
+  assert.deepEqual(referenceCases.map(item=>item.id),['mixed-back-to-read','mixed-back-to-grouped-report']);
   assert.equal(new Set(cases.map(item=>item.chain)).size,6);
   let turn=11000;
-  for(const item of cases){
+  for(const item of [...cases,...referenceCases]){
+    const screen=item.readReference?references:baseline;
     assert.equal(item.screenRole,'baseline');
     assert.ok(item.prerequisites?.length);
     const session=new PrototypeSession(scope);
@@ -258,7 +263,25 @@ test('baseline challenge reconstructs each prerequisite and checks six independe
         dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
       const result=await session.run(env,{async understand(input){
         assert.deepEqual(Object.keys(input).sort(),['context','date','question','version']);
-        return {relevance:'financial',intent:scriptedAdditionalReplies[entry.id]};
+        const reply={relevance:'financial',intent:scriptedAdditionalReplies[entry.id==='mixed-back-to-grouped-report'?'mixed-back-to-read':entry.id]};
+        if(item.readReference&&entry===item){
+          const call=nextUnderstandingCall(input);
+          assert.doesNotThrow(()=>assertClosedSchema(reply,call.schema));
+          const intent=parseIntent(reply.intent);
+          const withBinding=(binding:unknown)=>({...reply,intent:{...intent,binding}});
+          const continued=withBinding({mode:'continue',conditions:'pin'});
+          const wrongReport=withBinding({mode:'reference',handle:'t2',conditions:'pin'});
+          assert.throws(()=>assertClosedSchema(continued,call.schema));
+          assert.equal(screenReadReferenceMatches(item,continued),false);
+          assert.equal(screenReadReferenceMatches(item,wrongReport),false);
+          assert.equal(screenReadReferenceMatches(item,reply),true);
+          const liveReport={...input,context:{...input.context,active:'t1'}};
+          assert.doesNotThrow(()=>assertClosedSchema(continued,nextUnderstandingCall(liveReport).schema));
+          const loanHandle=input.context.active;
+          assert.throws(()=>assertClosedSchema(withBinding({mode:'reference',handle:loanHandle,conditions:'pin'}),call.schema));
+          if(item.id==='mixed-back-to-grouped-report')assert.doesNotThrow(()=>assertClosedSchema(wrongReport,call.schema));
+        }
+        return reply;
       }},{current:()=>env,async authorize(){},async review(_input,reply,compiled){
         return screen.preparationMatches(entry,compiled?.preparation??null,reply);
       },tools:{async guard(){},async read(query){

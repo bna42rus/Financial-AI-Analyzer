@@ -14,13 +14,31 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  const readOptions={...previous,prompt:previous.prompt.replace('Null оставляет прежнее значение.',
   'В read наследование через null только для metric, grouping и comparison. options — объект явно запрошенных изменений, иначе {}.')};
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(readOptions))return readOptions;
- return {...readOptions,prompt:readOptions.prompt
+ const contextual={...readOptions,prompt:readOptions.prompt
   .replace('прежняя выборка — continue/pin, обновлённые условия экрана — continue/merge_ui.',
    'текущая задача — continue/pin, обновлённые условия экрана — continue/merge_ui, возврат к другой задаче — reference с её handle и conditions=pin.')
   .replace('Для двух периодов — read/custom; в options.comparisonPeriod укажи обе границы базы.',
    'Для двух периодов, явно заданных в вопросе, — read/custom; в options.comparisonPeriod укажи обе границы базы.')
   .replace('Сравнение двух периодов — action=read, а не compare (compare только для сохранённых сценариев). Передай точную цитату выбранного периода и границы базы.',
    'Для сравнения двух сохранённых отчётов используй compare с их handles из context, criterion=value. Для наибольшего роста objective=max. Сервер определяет порядок периодов. Для read/custom передай точную цитату выбранного периода и границы базы.')};
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(contextual))return contextual;
+ const active=input.context.tasks.find(task=>task.handle===input.context.active);
+ if(!active||active.kind==='read'||input.context.pending)return contextual;
+
+ // A read continuation cannot use a calculation or another non-read task.
+ // Offer only report handles already present in the authorized projection.
+ const reports=input.context.tasks.filter(task=>task.kind==='read').map(task=>task.handle);
+ const schema=structuredClone(contextual.schema) as typeof groupedCalculationSchema;
+ const read=schema.anyOf[0]!.properties.intent!.anyOf.find((action:any)=>action.properties.action.enum[0]==='read');
+ const binding=read.properties.binding;
+ binding.anyOf=binding.anyOf.filter((branch:any)=>{
+  const mode=branch.properties.mode.enum[0];
+  return mode!=='continue'&&(mode!=='reference'||reports.length>0);
+ });
+ const reference=binding.anyOf.find((branch:any)=>branch.properties.mode.enum[0]==='reference');
+ if(reference)reference.properties.handle={...reference.properties.handle,enum:reports};
+ return {...contextual,schema,prompt:contextual.prompt+
+  '\nАктивная задача не является отчётом. Для read недоступен continue. Возврат к отчёту — read с binding.mode=reference и conditions=pin. Выбери handle из context.tasks по указанному отчёту и передай только запрошенные изменения. Если ссылка не определена однозначно, верни предусмотренное уточнение.'};
 }
 
 function buildUnderstandingCall(input:ProviderInput,stored?:CallReceipt):CompletionInput{
