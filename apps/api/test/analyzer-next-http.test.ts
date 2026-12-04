@@ -103,39 +103,119 @@ const loanBody=async()=>({...await body(),text:'Сколько в итоге в�
 const initialLoan=()=>loan([setLoan('principalRubles','100000','100000 рублей'),setLoan('annualRatePercent','10','10%'),setLoan('months',24,'24 месяца')]);
 const saved=async(b:Awaited<ReturnType<typeof body>>)=>restoreNextSession({ownerId:'first',chatId:b.chatId,chatEpoch:b.chatEpoch,generation:b.generation},(await pg.owner.query("SELECT conversation FROM finance.assistant_conversation WHERE user_id='first' AND chat_id=$1",[b.chatId])).rows[0].conversation,config.wrappingKey).snapshot();
 
-test('standard S-A HTTP baseline resolves monthly expenses and income without AI',async()=>{
+test('standard S-A HTTP baseline resolves financial reads without AI',async(t)=>{
  const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const october=['2026-10-01','2026-10-31'] as const, november=['2026-11-01','2026-11-30'] as const;
+ const both=[october[0],november[1]] as const, monthStart=[november[0],'2026-11-05'] as const;
  const cases=[
-  ['S01','Сколько я потратил за октябрь 2026?','expenses','10','31','610000',[1,2,3,4,8]],
-  ['S02','Какие у меня доходы за октябрь 2026?','income','10','31','4530000',[5,9]],
-  ['S03','Сколько потратил за ноябрь 2026?','expenses','11','30','740000',[10,11,12,13,15,16,17]],
-  ['S04','Сколько заработал в ноябре 2026?','income','11','30','4700000',[14]],
+  ['S01','Сколько я потратил за октябрь 2026?','expenses',october,'610000',[1,2,3,4,8]],
+  ['S02','Какие у меня доходы за октябрь 2026?','income',october,'4530000',[5,9]],
+  ['S03','Сколько потратил за ноябрь 2026?','expenses',november,'740000',[10,11,12,13,15,16,17]],
+  ['S04','Сколько заработал в ноябре 2026?','income',november,'4700000',[14]],
+  ['S05','Посчитай доходы минус расходы за октябрь 2026','difference',october,'3920000',[1,2,3,4,5,8,9]],
+  ['S06','Сколько потратил с 1 октября по 30 ноября 2026?','expenses',both,'1350000',[1,2,3,4,8,10,11,12,13,15,16,17]],
+  ['S09','Покажи переводы между своими счетами за октябрь 2026','own_transfers',october,'500000',[6]],
+  ['S10','Покажи оборот по операциям за октябрь 2026','turnover',october,'6140000',[1,2,3,4,5,6,7,8,9]],
+  ['S12','Какова средняя сумма покупки за октябрь 2026?','gross_expenses',october,'122000',[1,2,3,4,8],{statistic:'mean'}],
+  ['S13','Какова медианная сумма покупки за октябрь 2026?','gross_expenses',october,'100000',[1,2,3,4,8],{statistic:'median'}],
+  ['S16','Покажи расходы по категории «Продукты» за октябрь 2026','expenses',october,'400000',[1,3]],
+  ['S17','Покажи расходы по категории «Продукты» за ноябрь 2026','expenses',november,'460000',[10,12,13]],
+  ['S18','Покажи расходы по категории «Такси» за октябрь 2026','expenses',october,'60000',[2]],
+  ['S19','Покажи расходы по категории «Рестораны и кафе» за ноябрь 2026','expenses',november,'120000',[16]],
+  ['S20','Покажи расходы с 1 октября по 30 ноября 2026 по категории «Мобильная связь»','expenses',both,'100000',[8,15]],
+  ['S21','Покажи расходы по Т-Банку за октябрь 2026','expenses',october,'350000',[1,2,8]],
+  ['S22','Покажи расходы по Сберу за октябрь 2026','expenses',october,'260000',[3,4]],
+  ['S23','Покажи расходы по Т-Банку за ноябрь 2026','expenses',november,'380000',[10,13,16]],
+  ['S24','Покажи расходы по Сберу за ноябрь 2026','expenses',november,'360000',[11,12,15,17]],
+  ['S32','Покажи возвраты за ноябрь 2026','refunds',november,'40000',[13]],
+  ['S33','Покажи расходы до возвратов за ноябрь 2026','gross_expenses',november,'780000',[10,11,12,15,16,17]],
+  ['S39','Расходы с 1 по 5 ноября 2026 включительно','expenses',monthStart,'390000',[10,11]],
+  ['S40','За октябрь 2026 покажи только покупки, которые строго дороже 1000 рублей.','expenses',october,'400000',[1,3],{amountFrom:'100001'}],
  ] as const;
  const revision=await within(async db=>(await financeView(db,'first')).revision);
- for(const [id,text,metric,month,lastDay,total,selected] of cases){
+ const failures:string[]=[];
+ for(const [id,text,metric,[from,through],total,selected,detail] of cases)try{
   const b={...await body(),text},response=await run(b);
-  assert.equal(response.statusCode,200,id+' '+response.body);
+  assert.equal(response.statusCode,200,response.body);
   const {answer,result}=response.json();
-  assert.equal(result.status,'completed',response.body);
+  assert.equal(result.status,'completed',result.code??answer.notice?.code);
   assert.equal(result.understandingCalls,0);
   assert.equal(answer.mode,'deterministic');
   assert.equal(answer.query.metric,metric);
   assert.equal(answer.query.grouping,'none');
   assert.equal(answer.query.comparison,'none');
-  assert.equal(answer.query.filter.from,`2026-${month}-01`);
-  assert.equal(answer.query.filter.through,`2026-${month}-${lastDay}`);
-  assert.equal(answer.analysis.value,total,id);
-  assert.equal(answer.actionOperationCount,selected.length,id);
+  assert.equal(answer.query.filter.from,from);
+  assert.equal(answer.query.filter.through,through);
+  assert.equal(answer.analysis.value,total);
+  if(detail&&'statistic' in detail)assert.equal(answer.analysis.statistic,detail.statistic);
+  if(detail&&'amountFrom' in detail)assert.equal(answer.query.filter.amountFrom,detail.amountFrom);
+  assert.equal(answer.actionOperationCount,selected.length);
   const operations=await request('/finance/operations-selection',{
    generation:b.generation,revision,query:{filter:{...answer.query.filter,metric}},
   });
   assert.equal(operations.statusCode,200,operations.body);
-  assert.deepEqual(operations.json().operationIds.sort(),selected.map(entry=>transactions.get(entry)).sort(),id);
+  assert.deepEqual(operations.json().operationIds.sort(),selected.map(entry=>transactions.get(entry)).sort());
   assert.equal((await saved(b)).history.at(-1)?.kind,'read');
- }
+ }catch(error){failures.push(`${id}: ${error instanceof Error?error.message:String(error)}`);}
+ t.diagnostic(`Standard S-A reads: ${cases.length-failures.length}/${cases.length}`);
+ assert.deepEqual(failures,[]);
  assert.equal(calls,0);
  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
  assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
+});
+
+test('standard S-A HTTP compares two saved periods and leaves different scopes unresolved',async t=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const revision=await within(async db=>(await financeView(db,'first')).revision);
+ const ask=async(b:Awaited<ReturnType<typeof body>>,text:string)=>{
+  const response=await run({...b,id:randomUUID(),text});
+  assert.equal(response.statusCode,200,response.body);
+  return response.json();
+ };
+ let completed=0;
+ for(const [first,second] of [['октябрь','ноябрь'],['ноябрь','октябрь']]){
+  const b=await body();
+  const opening=await ask(b,`Сколько потратил за ${first} 2026?`);
+  assert.equal(opening.result.status,'completed');
+  assert.equal(opening.result.understandingCalls,0);
+  assert.equal(opening.answer.analysis.value,first==='октябрь'?'610000':'740000');
+  const follow=await ask(b,`А за ${second}?`);
+  assert.equal(follow.result.status,'completed',follow.result.code);
+  assert.equal(follow.result.understandingCalls,0);
+  assert.equal(follow.answer.followUp,true);
+  assert.equal(follow.answer.analysis.value,second==='ноябрь'?'740000':'610000');
+  const comparison=await ask(b,first==='октябрь'?'Сравни':'Сопоставь их');
+  assert.equal(comparison.result.status,'completed',comparison.result.code);
+  assert.equal(comparison.result.understandingCalls,0);
+  assert.equal(comparison.answer.query.metric,'expenses');
+  assert.equal(comparison.answer.query.comparison,'custom');
+  assert.equal(comparison.answer.query.grouping,'none');
+  assert.equal(comparison.answer.result.filter.from,'2026-11-01');
+  assert.equal(comparison.answer.result.filter.through,'2026-11-30');
+  assert.equal(comparison.answer.result.comparisonFilter.from,'2026-10-01');
+  assert.equal(comparison.answer.result.comparisonFilter.through,'2026-10-31');
+  assert.equal(comparison.answer.analysis.value,'740000');
+  assert.equal(comparison.answer.result.previousTotals.expenses,'610000');
+  assert.equal(comparison.answer.analysis.comparison.difference,'130000');
+  completed+=3;
+ }
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+
+ const b=await body();
+ assert.equal((await ask(b,'Расходы за октябрь 2026')).result.status,'completed');
+ assert.equal((await ask(b,'Покажи расходы по категории «Продукты» за ноябрь 2026')).result.status,'completed');
+ assert.equal(calls,0);
+ const before=await saved(b);
+ outputs=[{relevance:'ambiguous',intent:null}];
+ const ambiguous=await ask(b,'Сравни');
+ assert.equal(ambiguous.result.status,'ambiguous');
+ assert.equal(ambiguous.result.understandingCalls,1);
+ assert.equal(ambiguous.answer.query,undefined);
+ assert.equal((await saved(b)).active,before.active);
+ assert.deepEqual((await saved(b)).history,before.history);
+ assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
+ t.diagnostic(`Standard S-A dialogue: ${completed} local turns, 3 mixed-scope turns with a simulated ambiguity response`);
 });
 
 test('an explicitly selected disabled account retains its excluded history through the authenticated route',async()=>{

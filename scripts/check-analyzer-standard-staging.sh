@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Run the standard HTTP batch against a disposable database on the staging host.
+set -euo pipefail
+repo=$1
+sha=$2
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
+
+api=$(systemctl show cashneuro-staging-api@finance.service -p WorkingDirectory --value)
+if [[ ! "$api" =~ ^/srv/cashneuro/staging/backend-releases/[0-9a-f]{40}/apps/api$ ]]; then
+  echo 'STAGING_API_RELEASE_UNAVAILABLE' >&2
+  exit 1
+fi
+release=${api%/apps/api}
+sudo -v
+tmp=$(mktemp -d)
+db=''
+cleanup() {
+  if [ -n "$db" ]; then sudo docker rm -f "$db" >/dev/null 2>&1 || true; fi
+  rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+
+git -C "$repo" archive "$sha" | tar --no-same-owner -xf - -C "$tmp"
+if ! sudo cmp -s "$tmp/pnpm-lock.yaml" "$release/pnpm-lock.yaml"; then
+  echo 'STAGING_DEPENDENCY_LOCK_MISMATCH' >&2
+  exit 1
+fi
+for rel in . apps/api packages/database packages/imports; do
+  if ! sudo test -d "$release/$rel/node_modules"; then
+    echo "STAGING_DEPENDENCIES_MISSING: $rel" >&2
+    exit 1
+  fi
+  ln -s "$release/$rel/node_modules" "$tmp/$rel/node_modules"
+done
+
+password=$(openssl rand -hex 24)
+db=$(sudo docker run --rm -d --pull=never \
+  -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$password" postgres:18)
+binding=$(sudo docker port "$db" 5432/tcp)
+[[ "$binding" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+port=${binding##*:}
+
+for attempt in $(seq 1 30); do
+  if sudo docker exec "$db" pg_isready -h 127.0.0.1 -q; then break; fi
+  sleep 1
+done
+sudo docker exec "$db" pg_isready -h 127.0.0.1 -q
+
+cd "$tmp/apps/api"
+sudo env "SECURITY_TEST_DATABASE_URL=postgresql://postgres:$password@127.0.0.1:$port/postgres" \
+  /usr/bin/node --import tsx --test \
+  --test-name-pattern='standard S-A HTTP' test/analyzer-next-http.test.ts
