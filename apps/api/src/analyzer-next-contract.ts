@@ -32,7 +32,7 @@ const common=[
 ].join('\n');
 
 export function understandingFamily(raw:string):Family|'expanded'{
- const question=foldSource(raw.replace(/«[^»]*»|"[^"]*"|“[^”]*”/gu,' '));
+ const question=foldSource(raw.replace(/«[^»]*»|"[^"]*"|“[^”]*”/gu,' ')).replace(newTaskLead,'');
  // Branch on explicit goals. Compound and doubtful requests keep all actions.
  if(/(?:;|[.!?]\s+\p{L}|\bhttps?:|(?:^|\s)(?:затем|заодно|отдельно|а также|вдобавок|по отдельности)(?:$|[\s,]))/u.test(question))return 'expanded';
  const matched=(Object.keys(families) as Family[]).filter(family=>families[family].signal.test(question));
@@ -46,6 +46,18 @@ export function understandingFamily(raw:string):Family|'expanded'{
  if(family==='source'&&!/(?:какая|какой|сколько|на дату|сегодн|покажи|узнай)/u.test(question))return 'expanded';
  if(family==='proposal'&&!/(?:правил|категори|операци|контрагент|комментар)/u.test(question))return 'expanded';
  return family;
+}
+
+const newTaskLead=/^(?:новый (?:вопрос|расчет|отчет)|отдельная задача):\s*/u;
+export function projectExplicitNewTask(call:CompletionInput,input:ProviderInput){
+ const question=foldSource(input.question);
+ if(!input.context.tasks.length||input.context.pending||!newTaskLead.test(question)||
+   !['read','loan','savings','calculator'].includes(understandingFamily(question)))return call;
+ // Keep every handle when any part of the wording might point to history.
+ if(/прежн|предыдущ|прошл\p{L}* (?:отчет|расчет)|сохраненн|снова|повтор|условия|как раньше|как в|то(?:т|й|м) же|те же|эт(?:и|от|ого) (?:отчет|расчет|вариант)|выше|наш(?:ем|его) разговор/u.test(question))
+  return call;
+ const payload=call.input as ProviderInput;
+ return {...call,input:{...payload,context:{active:null,pending:null,tasks:[]}}};
 }
 
 export function specializedUnderstanding(call:CompletionInput,input:ProviderInput){

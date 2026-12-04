@@ -42,3 +42,16 @@ test('mixed, unclassified and open clarification requests retain the expanded co
  pending.context.pending={handle:'c1',kind:'calculation',calculator:'deposit',missing:['months']};
  assert.deepEqual(nextUnderstandingCall(pending),expandedUnderstandingCall(pending));
 });
+test('only an explicit independent task omits history, with replay of the old projection',()=>{
+ const previous=input('Новый расчёт: посчитай кредит 365000 рублей на два года под 18%.');
+ previous.context.tasks.push({handle:'t1',kind:'calculation',calculator:'deposit',input:{principalRubles:'12000'}});
+ previous.context.active='t1';
+ const current=nextUnderstandingCall(previous);
+ assert.deepEqual((current.input as ProviderInput).context,{active:null,pending:null,tasks:[]});
+ const old=expandedUnderstandingCall(previous);
+ assert.deepEqual(nextUnderstandingCall(previous,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(old)}),old);
+ for(const question of ['Новый расчёт: посчитай тот же кредит под 18%.','Посчитай 365000 рублей под 18%.','Новый вопрос: сопоставь кредит и сохранённый вклад.']){
+  const call=nextUnderstandingCall({...previous,question});
+  assert.equal((call.input as ProviderInput).context.tasks.length,1,question);
+ }
+});

@@ -6,12 +6,14 @@ import {understandingPrompt,understandingSchema} from '../../../packages/analyze
 import {periodFacts,requestsMatchedMonths} from '../../../packages/analyzer/src/next/period.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
-import {specializedUnderstanding} from './analyzer-next-contract.ts';
+import {projectExplicitNewTask,specializedUnderstanding} from './analyzer-next-contract.ts';
 
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
  const previous=expandedUnderstandingCall(input,stored,profile);
  if(profile||stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
- return specializedUnderstanding(previous,input);
+ const specialized=specializedUnderstanding(previous,input);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(specialized))return specialized;
+ return projectExplicitNewTask(specialized,input);
 }
 
 export function expandedUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
