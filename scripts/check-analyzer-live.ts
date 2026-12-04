@@ -8,7 +8,7 @@ import {rubAmount} from '../packages/analyzer/src/cost.ts';
 import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases,routingCases} from './analyzer-live-cases.ts';
 import type {LiveCase,RoutingCase} from './analyzer-live-cases.ts';
 import {novelCases} from './analyzer-live-novel-cases.ts';
-import {makeTestChatRoom,resumeFailedTestCases,resumeTestChats} from './analyzer-live-chat-slots.ts';
+import {makeRoutingChatRoom,makeTestChatRoom,resumeFailedTestCases,resumeTestChats} from './analyzer-live-chat-slots.ts';
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
 import {performance} from 'node:perf_hooks';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
@@ -23,6 +23,8 @@ if(testChatLog&&!novelRetest)throw Error('TEST_CHAT_REMOVAL_SCOPE_INVALID');
 if((resumeRequest||resumeChat)&&(!novelRetest||testChatLog||!resumeRequest||!resumeChat))throw Error('RETEST_RESUME_SCOPE_INVALID');
 if(failedLog&&(!novelRetest||testChatLog||resumeRequest||resumeChat))throw Error('RETEST_TARGET_SCOPE_INVALID');
 const useStdin=process.argv.includes('--credentials-stdin');
+const routingAccount=process.env.CASHNEURO_ROUTING_RESET_ACCOUNT;
+if(routingAccount&&(!routing||!useStdin))throw Error('ROUTING_CHAT_RESET_SCOPE_INVALID');
 const localOnly=focused||catalogueSuite||!!failedLog;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel,routing].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
 const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing'].includes(v)).join(' '))?.[1];
@@ -36,6 +38,7 @@ const password=credentials?.[1]??process.env.CASHNEURO_SMOKE_PASSWORD;
 credentials?.fill('');
 delete process.env.CASHNEURO_SMOKE_EMAIL;delete process.env.CASHNEURO_SMOKE_PASSWORD;
 if(!email||!password)throw Error('LOGIN_REQUIRED');
+if(routingAccount&&email.toLowerCase()!==routingAccount.toLowerCase())throw Error('ROUTING_ACCOUNT_MISMATCH');
 const origin='https://test.cashneuro.ru',base='http://127.0.0.1:3000',cookies=new Map<string,string>();
 async function post(path:string,body:unknown){
  const r=await fetch(base+path,{method:'POST',headers:{origin,'content-type':'application/json',cookie:[...cookies].map(([k,v])=>k+'='+v).join('; ')},body:JSON.stringify(body),signal:AbortSignal.timeout(180000),redirect:'error'});
@@ -79,14 +82,23 @@ try{
  console.log(`PREVIOUS_DIAGNOSTIC: ${accounting.previousDiagnostic.requests} requests, ${accounting.previousDiagnostic.calls} model calls, ${rub(accounting.previousDiagnostic.spentAtoms)} RUB; separate from the monthly total.`);
  console.log(`RUN_STOP: ${stopRub} RUB; checked before the next question. An in-flight question settles under the ${serverCap} RUB server cap.`);
  checkNovelBudget(accounting);
- await post('/auth/sign-in/email',{email,password});
- if(routing&&(await post('/finance/operations-page',{limit:1})).workspaceTotal!==0)throw Error('ROUTING_EMPTY_TEST_WORKSPACE_REQUIRED');
+ const login=await post('/auth/sign-in/email',{email,password});
+ const workspace=routing?await post('/finance/operations-page',{limit:1}):null;
+ if(routing&&workspace?.workspaceTotal!==0)throw Error('ROUTING_EMPTY_TEST_WORKSPACE_REQUIRED');
  if(routing&&BigInt(accounting.heldAtoms)!==0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
  const summary=await post('/finance/summary',{compact:true}),state=await post('/finance/analyzer-state',{});
  if(!state.assistantProtocol||!state.taskProtocol)throw Error('ASSISTANT_NOT_ACTIVE');
  const resumed=failedLog?await resumeFailedTestCases(post,state,failedLog):resumeRequest&&resumeChat?await resumeTestChats(post,state,resumeRequest,resumeChat):null;
  if(novelRetest&&!resumed)await makeTestChatRoom(post,state,testChatLog);
  const context=await post('/finance/analyzer-context',{generation:summary.generation});
+ if(routing){
+  if(state.providerAvailable!==true)throw Error('ROUTING_PROVIDER_UNAVAILABLE');
+  if(!state.customerBudget||state.customerBudget.remaining+state.customerBudget.extra<=0||
+   initialOccupied>=BigInt(accounting.limitAtoms))throw Error('ROUTING_AI_BUDGET_EXHAUSTED');
+  if(workspace.revision!==summary.revision)throw Error('ROUTING_WORKSPACE_CHANGED');
+  if(routingAccount)await makeRoutingChatRoom(post,state,routingAccount,login?.user?.email);
+  console.log('ROUTING_PREFLIGHT '+JSON.stringify({authenticated:true,analyzerAccess:true,emptyWorkspace:true,budgetAvailable:true}));
+ }
  const create=async(title:string)=>{const id=randomUUID(),c=await post('/finance/analyzer-chat',{id,create:true});await post('/finance/analyzer-chat',{id,title});return {chatId:id,chatEpoch:c.chatEpoch};};
  const dates=catalogueSuite||novel||routing?null:await create('Автопроверка: расходы и контекст'),loan=catalogueSuite||novel||routing?null:await create('Автопроверка: кредит');
  const query=(month:string,group?:string)=>(a:any)=>a?.query?.metric==='expenses'&&a.query.filter.from===`2026-${month}-01`&&(!group||a.query.grouping===group);
@@ -125,7 +137,7 @@ try{
   if(receipt.transport?.length)console.log('TRANSPORT_DIAGNOSTIC '+JSON.stringify({case:c.name,requestId:id,heldRub:rub(receipt.heldAtoms),calls:receipt.transport}));
   if(novel||routing)console.log('RESULT_JSON '+JSON.stringify({case:c.name,requestId:id,
    ok,mode:r.answer?.mode,code,route:c.route,calls:receipt.calls,inputTokens:receipt.inputTokens,outputTokens:receipt.outputTokens,
-   ...(routing?{status:r.result?.status,models:receipt.models,routeOk,modelOk}:{}),
+   ...(routing?{status:r.result?.status,actualRoute:Number(receipt.calls)>0?'model':'no_model_call',models:receipt.models,routeOk,modelOk}:{}),
    spentRub:rub(receipt.spentAtoms),timings:receipt.timings,ms,
    chart:r.answer?.result?{type:r.answer.result.chart,points:r.answer.result.points?.length,operations:r.answer.result.operationCount}:null}));
   if(novel&&r.answer?.presentation?.format==='chart'&&r.answer?.result?.operationCount===0)
@@ -149,5 +161,5 @@ try{
  const sum=runSpent(accounting);console.log(`RUN_COST: ${rub(sum)} RUB; MONTH_SPENT: ${rub(accounting.spentAtoms)} RUB; MONTH_HELD: ${rub(accounting.heldAtoms)} RUB`);
  for(const kind of ['local','model'] as const){const values=measurements.filter(v=>(v.calls>0)===(kind==='model')).map(v=>v.ms).sort((a,b)=>a-b);if(values.length)console.log(`LATENCY ${kind}: n=${values.length}, p50=${values[Math.floor((values.length-1)*.5)]} ms, p95=${values[Math.ceil((values.length-1)*.95)]} ms`);}
  process.exitCode=failed||stopped?1:0;
-}catch(e){if(novel&&total&&!completedSummary)console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}`);console.error(e instanceof Error&&/^[A-Z0-9_]+$/.test(e.message)?e.message:'LIVE_CHECK_STOPPED');process.exitCode=1;}
+}catch(e){if((novel||routing)&&total&&!completedSummary)console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}`);console.error(e instanceof Error&&/^[A-Z0-9_]+$/.test(e.message)?e.message:'LIVE_CHECK_STOPPED');process.exitCode=1;}
 finally{if(requestIds.length){try{const r=cost();console.log(`ACCOUNTING: run ${rub(runSpent(r))} RUB, monthly available ${rub(BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms)>0n?BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms):0n)} RUB`);}catch{console.error('COST_DIAGNOSTIC_FAILED');process.exitCode=1;}}if(cookies.size)await post('/auth/sign-out',{}).catch(()=>{});cookies.clear();}
