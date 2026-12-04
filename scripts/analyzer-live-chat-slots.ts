@@ -3,27 +3,24 @@ import {novelCases} from './analyzer-live-novel-cases.ts';
 
 type Chat={id:string;chatEpoch:string;title:string;pinned:boolean;createdAt:string;modifiedAt:string;
  messages:{id:string;question:string;actionId:string|null;answer?:{notice?:{code?:string}}}[]};
-type ChatState={chats:Chat[]};
 type Post=(path:string,body:unknown)=>Promise<any>;
+type ChatState={chats:Chat[]};
 const chatLimit=100;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const recordPrefix='RESULT_JSON ';
 
-export async function makeRoutingChatRoom(post:Post,state:ChatState,authorizedEmail:string,sessionEmail:unknown){
- if(typeof sessionEmail!=='string'||sessionEmail.toLowerCase()!==authorizedEmail.toLowerCase())
-  throw Error('ROUTING_ACCOUNT_MISMATCH');
- const required=4;
+export async function makeRoutingChatRoom(post:Post,state:ChatState,authorizedEmail:string,sessionEmail:string){
+ if(sessionEmail.toLowerCase()!==authorizedEmail.toLowerCase())throw Error('ROUTING_ACCOUNT_MISMATCH');
  if(!Array.isArray(state.chats)||state.chats.length>chatLimit||
   state.chats.some(chat=>typeof chat?.id!=='string'||!uuid.test(chat.id)))
   throw Error('ROUTING_CHAT_LIST_INVALID');
  const ids=new Set(state.chats.map(chat=>chat.id));
  if(ids.size!==state.chats.length)throw Error('ROUTING_CHAT_LIST_INVALID');
- console.log('ROUTING_CHAT_SLOTS '+JSON.stringify({used:ids.size,limit:chatLimit,required}));
- if(ids.size<=chatLimit-required)return;
- if(ids.size!==chatLimit)throw Error('ROUTING_CHAT_SLOTS_REQUIRED');
+ console.log('ROUTING_CHAT_SLOTS '+JSON.stringify({used:ids.size,limit:chatLimit}));
+ if(ids.size===0)return;
 
  let deleted=0;
- let waitedForRateLimit=false;
+ let waits=0;
  try{
   for(const id of ids){
    const body={id,delete:true};
@@ -31,8 +28,8 @@ export async function makeRoutingChatRoom(post:Post,state:ChatState,authorizedEm
    try{
     reply=await post('/finance/analyzer-chat',body);
    }catch(error){
-    if(!(error instanceof Error)||error.message!=='RATE_LIMITED'||waitedForRateLimit)throw error;
-    waitedForRateLimit=true;
+    if(!(error instanceof Error)||error.message!=='RATE_LIMITED'||waits===2)throw error;
+    waits++;
     console.log('ROUTING_CHAT_RATE_LIMIT: waiting 60 seconds before resuming');
     await new Promise(resolve=>setTimeout(resolve,60_000));
     reply=await post('/finance/analyzer-chat',body);
@@ -45,6 +42,7 @@ export async function makeRoutingChatRoom(post:Post,state:ChatState,authorizedEm
  }
  const after=await post('/finance/analyzer-state',{});
  if(!Array.isArray(after.chats)||after.chats.length!==0)throw Error('ROUTING_CHAT_CLEANUP_NOT_EMPTY');
+ console.log('ROUTING_CHAT_SLOTS '+JSON.stringify({used:after.chats.length,limit:chatLimit}));
 }
 
 export async function resumeTestChats(post:Post,state:ChatState,requestId:string,firstChatId:string){
@@ -59,7 +57,7 @@ export async function resumeTestChats(post:Post,state:ChatState,requestId:string
    return chat.title===title&&at>=since&&at<=through;
   });
   const chat=matches[0];
-  if(matches.length!==1||chat.pinned||!uuid.test(chat.id)||!uuid.test(chat.chatEpoch))throw Error('RETEST_CHAT_NOT_UNIQUE');
+  if(matches.length!==1||!chat||chat.pinned||!uuid.test(chat.id)||!uuid.test(chat.chatEpoch))throw Error('RETEST_CHAT_NOT_UNIQUE');
   selected.push(chat);
   return {chatId:chat.id,chatEpoch:chat.chatEpoch};
  },false);

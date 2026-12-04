@@ -9,6 +9,7 @@ import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalo
 import type {LiveCase,RoutingCase} from './analyzer-live-cases.ts';
 import {novelCases} from './analyzer-live-novel-cases.ts';
 import {makeRoutingChatRoom,makeTestChatRoom,resumeFailedTestCases,resumeTestChats} from './analyzer-live-chat-slots.ts';
+import {inspectRoutingWorkspace,verifyRoutingSession} from './analyzer-routing-preflight.ts';
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
 import {performance} from 'node:perf_hooks';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
@@ -24,7 +25,7 @@ if((resumeRequest||resumeChat)&&(!novelRetest||testChatLog||!resumeRequest||!res
 if(failedLog&&(!novelRetest||testChatLog||resumeRequest||resumeChat))throw Error('RETEST_TARGET_SCOPE_INVALID');
 const useStdin=process.argv.includes('--credentials-stdin');
 const routingAccount=process.env.CASHNEURO_ROUTING_RESET_ACCOUNT;
-if(routingAccount&&(!routing||!useStdin))throw Error('ROUTING_CHAT_RESET_SCOPE_INVALID');
+if(routing!==Boolean(routingAccount)||routing&&!useStdin)throw Error('ROUTING_CHAT_RESET_SCOPE_INVALID');
 const localOnly=focused||catalogueSuite||!!failedLog;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel,routing].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
 const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing'].includes(v)).join(' '))?.[1];
@@ -40,13 +41,17 @@ delete process.env.CASHNEURO_SMOKE_EMAIL;delete process.env.CASHNEURO_SMOKE_PASS
 if(!email||!password)throw Error('LOGIN_REQUIRED');
 if(routingAccount&&email.toLowerCase()!==routingAccount.toLowerCase())throw Error('ROUTING_ACCOUNT_MISMATCH');
 const origin='https://test.cashneuro.ru',base='http://127.0.0.1:3000',cookies=new Map<string,string>();
-async function post(path:string,body:unknown){
- const r=await fetch(base+path,{method:'POST',headers:{origin,'content-type':'application/json',cookie:[...cookies].map(([k,v])=>k+'='+v).join('; ')},body:JSON.stringify(body),signal:AbortSignal.timeout(180000),redirect:'error'});
+async function request(method:'GET'|'POST',path:string,body?:unknown){
+ const headers=new Headers({origin,cookie:[...cookies].map(([k,v])=>k+'='+v).join('; ')});
+ if(method==='POST')headers.set('content-type','application/json');
+ const r=await fetch(base+path,{method,headers,body:JSON.stringify(body),signal:AbortSignal.timeout(180000),redirect:'error'});
  for(const raw of r.headers.getSetCookie()){const pair=raw.split(';')[0]!,i=pair.indexOf('=');if(i>0)cookies.set(pair.slice(0,i),pair.slice(i+1));}
  const data=await r.json() as any;
  if(!r.ok)throw Error(typeof data.code==='string'?data.code:'HTTP_'+r.status);
  return data;
 }
+const post=(path:string,body:unknown)=>request('POST',path,body);
+const get=(path:string)=>request('GET',path);
 const requestIds:string[]=[],measurements:{ms:number;calls:number}[]=[];
 const rub=(atoms:string|bigint)=>{const n=BigInt(atoms);return (n/1000000000n)+'.'+(n%1000000000n).toString().padStart(9,'0');};
 function cost(){
@@ -83,21 +88,17 @@ try{
  console.log(`RUN_STOP: ${stopRub} RUB; checked before the next question. An in-flight question settles under the ${serverCap} RUB server cap.`);
  checkNovelBudget(accounting);
  const login=await post('/auth/sign-in/email',{email,password});
- const workspace=routing?await post('/finance/operations-page',{limit:1}):null;
- if(routing&&workspace?.workspaceTotal!==0)throw Error('ROUTING_EMPTY_TEST_WORKSPACE_REQUIRED');
- if(routing&&BigInt(accounting.heldAtoms)!==0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
- const summary=await post('/finance/summary',{compact:true}),state=await post('/finance/analyzer-state',{});
+ const sessionEmail=routingAccount?await verifyRoutingSession(get,login,routingAccount):null;
+ const prepared=routing?await inspectRoutingWorkspace(post,accounting):null;
+ const summary=prepared?.summary??await post('/finance/summary',{compact:true});
+ const state=prepared?.state??await post('/finance/analyzer-state',{});
  if(!state.assistantProtocol||!state.taskProtocol)throw Error('ASSISTANT_NOT_ACTIVE');
  const resumed=failedLog?await resumeFailedTestCases(post,state,failedLog):resumeRequest&&resumeChat?await resumeTestChats(post,state,resumeRequest,resumeChat):null;
  if(novelRetest&&!resumed)await makeTestChatRoom(post,state,testChatLog);
- const context=await post('/finance/analyzer-context',{generation:summary.generation});
- if(routing){
-  if(state.providerAvailable!==true)throw Error('ROUTING_PROVIDER_UNAVAILABLE');
-  if(!state.customerBudget||state.customerBudget.remaining+state.customerBudget.extra<=0||
-   initialOccupied>=BigInt(accounting.limitAtoms))throw Error('ROUTING_AI_BUDGET_EXHAUSTED');
-  if(workspace.revision!==summary.revision)throw Error('ROUTING_WORKSPACE_CHANGED');
-  if(routingAccount)await makeRoutingChatRoom(post,state,routingAccount,login?.user?.email);
-  console.log('ROUTING_PREFLIGHT '+JSON.stringify({authenticated:true,analyzerAccess:true,emptyWorkspace:true,budgetAvailable:true}));
+ const context=prepared?.context??await post('/finance/analyzer-context',{generation:summary.generation});
+ if(routingAccount&&sessionEmail){
+  console.log('ROUTING_PREFLIGHT '+JSON.stringify({authenticated:true,accountVerified:true,analyzerAccess:true,emptyWorkspace:true,budgetAvailable:true}));
+  await makeRoutingChatRoom(post,state,routingAccount,sessionEmail);
  }
  const create=async(title:string)=>{const id=randomUUID(),c=await post('/finance/analyzer-chat',{id,create:true});await post('/finance/analyzer-chat',{id,title});return {chatId:id,chatEpoch:c.chatEpoch};};
  const dates=catalogueSuite||novel||routing?null:await create('Автопроверка: расходы и контекст'),loan=catalogueSuite||novel||routing?null:await create('Автопроверка: кредит');
@@ -123,7 +124,11 @@ try{
   if(failedChats.has(c.chat.chatId)&&!c.independent){console.log(`SKIP ${c.name}: prior dependent case failed; no request sent`);continue;}
   if(runSpent(accounting)>=stopAtoms||BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms)-initialOccupied>=stopAtoms){stopped=true;console.log('STOP: RUN_COST_THRESHOLD; remaining questions were not sent.');break;}
   if(novel)checkNovelBudget(cost());
-  if(routing&&(await post('/finance/operations-page',{limit:1})).revision!==summary.revision)throw Error('ROUTING_WORKSPACE_CHANGED');
+  if(routing){
+   const current=await post('/finance/operations-page',{limit:1});
+   if(current.generation!==summary.generation||current.revision!==summary.revision||current.workspaceTotal!==0)
+    throw Error('ROUTING_WORKSPACE_CHANGED');
+  }
   const id=randomUUID();requestIds.push(id);const started=performance.now(),r=await post('/finance/analyzer-task',{id,...c.chat,generation:summary.generation,globalRevision:context.revision,text:c.text});
   const ms=Math.round(performance.now()-started);accounting=cost();
   const receipt=accounting.requests.find((v:any)=>v.id===id);if(!receipt)throw Error('COST_RECEIPT_MISSING');

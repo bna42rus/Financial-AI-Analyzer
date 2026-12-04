@@ -10,7 +10,7 @@ account=${4:?authorized test account required}
 [[ $# = 4 && "$sha" =~ ^[a-f0-9]{40}$ && "$active_sha" =~ ^[a-f0-9]{40}$ ]]
 test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
 test "$(git -C "$repo" rev-parse "$active_sha^{commit}")" = "$active_sha"
-if ! git -C "$repo" diff --quiet "$active_sha" "$sha" -- . ':!scripts' ':!docs'; then
+if ! git -C "$repo" diff --quiet "$active_sha" "$sha" -- . ':!scripts' ':!docs' ':!apps/api/test'; then
   echo 'ROUTING_RUNNER_RELEASE_MISMATCH' >&2
   exit 1
 fi

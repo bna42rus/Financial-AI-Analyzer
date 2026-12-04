@@ -23,6 +23,8 @@ import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
 import {catalogueA14toA19Cases,catalogueA20toA24Cases,extendedCases,routingCases} from '../../../scripts/analyzer-live-cases.ts';
+import {makeRoutingChatRoom} from '../../../scripts/analyzer-live-chat-slots.ts';
+import {inspectRoutingWorkspace,verifyRoutingSession} from '../../../scripts/analyzer-routing-preflight.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
 let cookie: string, generation: string, account: string, operationIds: string[], calls = 0, outputs: unknown[], outgoing: any[], behavior = 'normal';
@@ -357,6 +359,54 @@ test('live routing expectations work through authenticated HTTP with simulated m
   assert.equal(c.check(answer),true,c.name+' '+response.body);
   assert.equal(calls-prev,c.route==='model'?2:0,c.name);
  }
+});
+
+test('staging routing preparation verifies the cookie session and clears only the selected account',async()=>{
+ const firstChat=await body();
+ const funded={spentAtoms:'0',heldAtoms:'0',limitAtoms:'100000000000'};
+ let secondCookie='';
+ const secondRequest=async(method:'GET'|'POST',url:string,payload?:Record<string,unknown>)=>{
+  const response=await server.fastify.inject({method,url,payload,headers:{
+   origin:config.origin,cookie:secondCookie,...(method==='POST'?{'content-type':'application/json'}:{}),
+  }});
+  assert.equal(response.statusCode,200,response.body);
+  if(response.cookies.length)secondCookie=response.cookies.map(c=>c.name+'='+c.value).join('; ');
+  return response.json();
+ };
+ const get=(url:string)=>secondRequest('GET',url);
+ const post=(url:string,payload:unknown)=>secondRequest('POST',url,payload as Record<string,unknown>);
+ await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) SELECT 'second-account','second','second',provider_id,password,now(),now() FROM identity.auth_account WHERE id='first-account'");
+ await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) SELECT 'second',anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy FROM commerce.access_cycle WHERE user_id='first'");
+ await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT 'second',starts_at,ends_at,kind,quota,allowance_anchor FROM commerce.access_paid_window WHERE user_id='first'");
+ const login=await post('/auth/sign-in/email',{email:'second@example.test',password});
+ assert.deepEqual(login,{status:'authenticated'});
+ await assert.rejects(verifyRoutingSession(get,login,'first@example.test'),/ROUTING_ACCOUNT_MISMATCH/);
+ const session=await verifyRoutingSession(get,login,'second@example.test');
+ await assert.rejects(inspectRoutingWorkspace(async(url,payload)=>(await request(url,payload)).json(),funded),/ROUTING_EMPTY_TEST_WORKSPACE_REQUIRED/);
+
+ const oldIds=[randomUUID(),randomUUID()];
+ for(const id of oldIds)await post('/finance/analyzer-chat',{id,create:true});
+ await assert.rejects(inspectRoutingWorkspace(post,{...funded,heldAtoms:'1'}),/AI_COST_RECONCILIATION_REQUIRED/);
+ const before=await inspectRoutingWorkspace(post,funded);
+ assert.deepEqual(new Set(before.state.chats.map((chat:{id:string})=>chat.id)),new Set(oldIds));
+ await makeRoutingChatRoom(post,before.state,'second@example.test',session);
+ const after=await inspectRoutingWorkspace(post,funded);
+ assert.deepEqual(after.state.chats,[]);
+ assert.deepEqual(after.summary,before.summary);
+ assert.deepEqual(after.context,before.context);
+ assert.deepEqual(after.state.customerBudget,before.state.customerBudget);
+ const foreign=(await request('/finance/analyzer-state')).json();
+ assert(foreign.chats.some((chat:{id:string})=>chat.id===firstChat.chatId));
+ const cases=await routingCases(async title=>{
+  const id=randomUUID();
+  const created=await post('/finance/analyzer-chat',{id,create:true});
+  await post('/finance/analyzer-chat',{id,title});
+  return {chatId:id,chatEpoch:created.chatEpoch};
+ });
+ assert.equal(new Set(cases.map(item=>item.chat.chatId)).size,4);
+ assert.equal(cases.filter(item=>item.route==='local').length,6);
+ assert.equal(cases.filter(item=>item.route==='model').length,4);
+ assert.equal(calls,0);
 });
 
 test('an explicitly selected disabled account retains its excluded history through the authenticated route',async()=>{
