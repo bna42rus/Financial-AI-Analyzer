@@ -272,7 +272,7 @@ test('comparison screen gives both models independent histories and rejects an i
       const matches=entry!==item||(item.expected.kind==='ambiguous'?reply===ambiguous:reply===compared);
       assert.equal(screen.outcomeMatches(entry,result),matches,entry.id+' '+JSON.stringify(result));
       if(entry===item&&item.expected.kind==='ambiguous'&&reply===compared){
-        assert.equal(result.status,'failed');
+        assert.equal(result.status,'ambiguous');
         assert.equal('code' in result&&result.code,'TASK_COMPARISON_SCOPE_MISMATCH');
       }
     }

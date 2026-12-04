@@ -9,11 +9,7 @@ export function createCloudAssistantModel(credentials: unknown, fetcher: typeof 
   let expected: CompletionInput | undefined;
   const transport = createBenchmarkTransport('cloud-oss', credentials, fetcher, 'empty-tools', (_candidate, bound, prompt, input, schema) => {
     if (!expected || prompt !== expected.prompt || input !== expected.input || schema !== expected.schema) throw Error('ASSISTANT_TRANSPORT_CHANGED');
-    return JSON.stringify({ model: bound.modelVersion, messages: [
-      { role: 'system', content: 'Protocol ' + (expected.protocol??experimentalProtocol??assistantVersion) + '\n' + prompt + '\nJSON Schema:\n'+JSON.stringify(
-        experimentalProtocol&&expected.phase==='understand'?compactUnderstandingWireSchema(schema):compactAssistantSchema(schema)) },
-      { role: 'user', content: JSON.stringify(input) },
-    ], temperature: 0, stream: false, n: 1, max_completion_tokens: bound.outputTokens, response_format: { type: 'json_object' } });
+    return assistantWireBody(expected,bound,experimentalProtocol);
   }, 90000, purpose === 'assistant' ? 98304 : 65536);
   // Reserve exactly the same output ceiling sent to HTTP. Classification
   // batches need more space than the bounded multi-step assistant plan.
@@ -27,6 +23,14 @@ export function createCloudAssistantModel(credentials: unknown, fetcher: typeof 
     try { const r = await transport.complete(input.prompt, input.input, input.schema, beforeDispatch); return { value: r.value, usage: r.usage }; }
     finally { expected = undefined; running = false; }
   } };
+}
+
+export function assistantWireBody(call:CompletionInput,bound:{modelVersion:string;outputTokens:number},protocol?:'cashneuro-intent-prototype/1'){
+ return JSON.stringify({model:bound.modelVersion,messages:[
+  {role:'system',content:'Protocol '+(call.protocol??protocol??assistantVersion)+'\n'+call.prompt+'\nJSON Schema:\n'+JSON.stringify(
+   protocol&&call.phase==='understand'?compactUnderstandingWireSchema(call.schema):compactAssistantSchema(call.schema))},
+  {role:'user',content:JSON.stringify(call.input)},
+ ],temperature:0,stream:false,n:1,max_completion_tokens:bound.outputTokens,response_format:{type:'json_object'}});
 }
 
 /** Deduplicate identical schema nodes, including calculator continuations.

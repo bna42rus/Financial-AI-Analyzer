@@ -131,7 +131,9 @@ export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown,
     }
     return additionalPreparationMatches(scenario,p,reply,catalog);
    },
-   outcomeMatches:(c:SuiteCase,r:TurnResult)=>additionalOutcomeMatches(c as PairedScreenCase,r)};
+   outcomeMatches:(c:SuiteCase,r:TurnResult)=>!(
+    r.status==='ambiguous'&&r.code==='TASK_COMPARISON_SCOPE_MISMATCH'
+   )&&additionalOutcomeMatches(c as PairedScreenCase,r)};
  }
 
  if(name==='gaps'){

@@ -8,7 +8,7 @@ import {parseIntent,intentVersion} from '../../../packages/analyzer/src/next/int
 import {scope,catalog,account,food,taxi,id,rows} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {nextReviewInput,nextReviewCall,nextReviewPrompt,nextReviewSchema,reviewNextUnderstanding,nextReviewVersion} from '../src/analyzer-next-review.ts';
 import {nextModelCall,nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
-import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
+import {expandedUnderstandingCall,nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import type {AssistantModel,AssistantJournal,CompletionInput} from '../src/assistant-workflow.ts';
 const question='Расходы за октябрь 2025 по категориям, только больше 120 рублей';
 const state=emptyState(scope),env={scope,requestId:scope.chatId,question,date:'2026-11-28',global:{revision:0,filter:{accountIds:[account]},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
@@ -143,7 +143,7 @@ test('deposit review exposes the applied default and preserves a positive contri
   assert.equal(old.calls,1);
   const understanding=nextUnderstandingCall(providerInput);
   assert.match(understanding.prompt,/monthlyAdditionRubles=0/);
-  const oldUnderstanding={...understanding,prompt:understanding.prompt.split('\nДля deposit явно заданное')[0]!};
+  const oldUnderstanding=expandedUnderstandingCall(providerInput);
   const oldReceipt={...old.journal.receipt.calls[0]!,fingerprint:nextCallFingerprint(oldUnderstanding)};
   assert.deepEqual(nextUnderstandingCall(providerInput,oldReceipt),oldUnderstanding);
  }
