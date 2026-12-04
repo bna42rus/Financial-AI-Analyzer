@@ -350,12 +350,12 @@ export async function createServer(config: Config) {
           await db.query('COMMIT');db.release();db=undefined;
           const authorize=async (connection:PoolClient)=>{
             const session=await current(makeAuth(config,connection,seal),request);
-            if(!session||!session.user.emailVerified||session.user.id!==s.user.id)throw new HttpError(401,'AUTH_REQUIRED');
+            if(!session||!session.user.emailVerified||session.user.id!==s.user.id||session.user.email!==s.user.email)throw new HttpError(401,'AUTH_REQUIRED');
             if(config.assistantProvider&&!(await analyzerAccess(connection,session.user.id,session.user.email,config.assistantProvider)))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
             if(nextSelected&&!nextAccountEnabled(session.user.email,nextEmails,config.analyzerNextAll===true))throw new HttpError(403,'ASSISTANT_PILOT_ACCESS_DENIED');
           };
           const result=nextSelected
-            ?await nextEngine!.executeNextRequest(config.pool,s.user.id,request.body,config.assistantProvider!,config.wrappingKey,authorize)
+            ?await nextEngine!.executeNextRequest(config.pool,s.user.id,request.body,config.assistantProvider!,config.wrappingKey,authorize,s.user.email)
             :assistant
             ?await assistant.executeAssistant(config.pool,s.user.id,request.body,config.assistantProvider!,authorize)
             :await tasks.executeAnalyzerTask(config.pool,s.user.id,request.body,config.taskProvider!,authorize);

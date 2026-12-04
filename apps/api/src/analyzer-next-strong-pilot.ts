@@ -1,4 +1,4 @@
-/** Synthetic admission probe. Only the root Staging pilot owns this model. */
+/** DeepSeek interpretation profile for isolated synthetic Staging. */
 import {setTimeout as delay} from 'node:timers/promises';
 import {object} from '../../../packages/finance-core/src/model.ts';
 import {compactUnderstandingWireSchema} from './assistant-transport.ts';
@@ -58,7 +58,7 @@ export async function admitStrongPilot(credentials:unknown,fetcher:typeof fetch,
   const profile=deepSeekStrongPilotProfile;
   const metadata=await inspectModel(credentials,fetcher,profile.model);
   const fields=metadata.numericMetadata;
-  if(fields.context_length!==profile.contextTokens||fields.max_model_len!==profile.contextTokens||
+  if(metadata.model!==profile.model||fields.context_length!==profile.contextTokens||fields.max_model_len!==profile.contextTokens||
       fields.max_input_tokens!==undefined&&fields.max_input_tokens<profile.inputTokens||
       fields.max_output_tokens!==undefined&&fields.max_output_tokens<profile.outputTokens){
     throw Error('STRONG_CATALOG_LIMITS_CHANGED');

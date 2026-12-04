@@ -6,6 +6,7 @@ const eq=(a:unknown,b:string)=>typeof a==='string'&&calculatorRublesMinor(a)===c
 const calculations=(a:any):any[]=>[...(a?.calculation?[a.calculation]:[]),...(a?.report?.sections??[]).flatMap((s:any)=>s.calculation?[s.calculation]:[])];
 const loan=(a:any,payment:string,principal:string,rate:string,months:number,prepay=false)=>calculations(a).some(c=>c.kind==='loan'&&c.input.payment===payment&&eq(c.input.principalRubles,principal)&&eq(c.input.annualRatePercent,rate)&&c.input.months===months&&(!prepay||c.input.prepayments?.length===1&&c.input.prepayments[0].month===6&&eq(c.input.prepayments[0].amountRubles,'20000')&&c.input.prepayments[0].strategy==='reduce_term'));
 const period=(a:any,month:string,metric='expenses',group?:string)=>a?.query?.metric===metric&&a.query.filter.from===month+'-01'&&(!group||a.query.grouping===group);
+const noAction=(a:any)=>!!a&&!a.query&&!a.calculation&&!a.proposal&&!a.report;
 const routingChatTitles=['Автопроверка: маршрутизация — периоды','Автопроверка: маршрутизация — разные фильтры',
  'Автопроверка: маршрутизация — калькулятор','Автопроверка: маршрутизация — границы'] as const;
 export const routingChatCount=routingChatTitles.length;
@@ -14,7 +15,6 @@ export async function routingCases(create:(title:string)=>Promise<LiveChat>):Pro
  const calculator=await create(routingChatTitles[2]),boundary=await create(routingChatTitles[3]);
  const total=(a:any,month:string,lastDay:string,grouping:string)=>period(a,month,'expenses',grouping)&&
   a.query.filter.through===month+'-'+lastDay&&a.analysis?.value==='0';
- const noAction=(a:any)=>!!a&&!a.query&&!a.calculation&&!a.proposal&&!a.report;
  return [
   {name:'route-local-october',chat:reports,text:'Покажи расходы за октябрь 2026 по категориям',route:'local',status:'completed',
    check:a=>total(a,'2026-10','31','category')},
@@ -40,6 +40,53 @@ export async function routingCases(create:(title:string)=>Promise<LiveChat>):Pro
   {name:'route-gpt-unrelated',chat:boundary,text:'Напиши стихотворение про снег.',route:'model',status:'unrelated',independent:true,
    check:a=>noAction(a)&&a.mode==='redirect'},
  ];
+}
+export const routingCanaryChatCount=2;
+type CanaryPath='server'|'one_weak'|'two_weak'|'direct_strong'|'conditional_semantic';
+export type RoutingCanaryCase=LiveCase&{route:'local'|'model';status:'completed'|'ambiguous'|'unrelated'|'unsupported';path:CanaryPath};
+const depositResult=(principal:string,months:number,rate:string,ending:string)=>(a:any)=>calculations(a).some(c=>
+ c.kind==='deposit'&&eq(c.input.principalRubles,principal)&&eq(c.input.annualRatePercent,rate)&&c.input.months===months&&
+ c.input.capitalization===true&&eq(c.input.monthlyAdditionRubles??'0','0')&&c.endingMinor===ending);
+
+export async function routingCanaryCases(create:(title:string)=>Promise<LiveChat>):Promise<RoutingCanaryCase[]>{
+ const finance=await create('Автопроверка: маршруты новой архитектуры');
+ const boundary=await create('Автопроверка: границы эскалации');
+ return [
+  {name:'canary-server',chat:finance,text:'Покажи расходы за октябрь 2026 по категориям',route:'local',status:'completed',path:'server',
+   check:a=>period(a,'2026-10','expenses','category')&&a.analysis?.value==='0'},
+  {name:'canary-one-weak',chat:finance,text:'Помогите с расчётом. Вклад 50000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией и без пополнений. Каков итог?',
+   route:'model',status:'completed',path:'one_weak',check:depositResult('50000',2,'12','5100500')},
+  {name:'canary-two-weak-ambiguous',chat:boundary,text:'Сколько?',route:'model',status:'ambiguous',path:'two_weak',independent:true,
+   check:a=>noAction(a)&&a.mode==='clarification'},
+  {name:'canary-no-escalation-unrelated',chat:boundary,text:'Придумай рифму к слову «диалог».',route:'model',status:'unrelated',path:'two_weak',independent:true,
+   check:a=>noAction(a)&&a.mode==='redirect'},
+  {name:'canary-no-ai',chat:boundary,text:'Без ИИ. Сколько?',route:'local',status:'unsupported',path:'server',independent:true,check:noAction},
+  {name:'canary-semantic-opportunity',chat:finance,text:'Реши эту задачу. Вклад 75000 рублей под 12% годовых на 3 месяца с ежемесячной капитализацией и без пополнений. Сколько получится в итоге?',
+   route:'model',status:'completed',path:'conditional_semantic',independent:true,check:depositResult('75000',3,'12','7727258')},
+  {name:'canary-strong-direct',chat:boundary,text:'Поясни, почему расходы по дате покупки и проводки различаются. Покажи раздельно два прежних отчёта, но я не указал, какие отчёты и за какие периоды.',
+   route:'model',status:'ambiguous',path:'direct_strong',independent:true,check:a=>noAction(a)&&a.mode==='clarification'},
+ ];
+}
+
+/** Actual sends only: compare the journal, billing and route semantics. */
+export function checkCanaryPath(path:CanaryPath,receipt:any){
+ const calls=receipt.timings?.calls,route=receipt.timings?.route,reason=receipt.timings?.routeReason;
+ const weak='openai/gpt-oss-120b',strong='deepseek-ai/DeepSeek-V4-Pro';
+ if(!Array.isArray(calls)||!Array.isArray(receipt.billing)||Number(receipt.calls)!==calls.length||
+    receipt.billing.length!==calls.length||BigInt(receipt.heldAtoms)!==0n||
+    calls.some((c:any,i:number)=>c.reserved!==true||!Number.isSafeInteger(c.bytes)||c.bytes<=0||
+     receipt.billing[i]?.slot!=='assistant_'+i||receipt.billing[i]?.state!=='settled'||receipt.billing[i]?.model!==c.model))
+  return {ok:false,semanticObserved:false};
+ const trace=calls.map((c:any)=>c.phase+':'+c.model).join(',');
+ const weakFirst='understand:'+weak,weakReview='check_changes:'+weak,strongFirst='understand:'+strong;
+ const verified=receipt.timings.reviewDecision==='server_proof';
+ const one=trace===weakFirst&&route==='primary'&&!reason&&verified;
+ const semantic=trace===weakFirst+','+strongFirst&&route==='strong_escalated'&&reason==='semantic_contradiction'&&verified;
+ const ok=path==='server'?trace===''&&route==='server':
+  path==='one_weak'?one:
+  path==='two_weak'?trace===weakFirst+','+weakReview&&route==='primary'&&!reason:
+  path==='direct_strong'?trace===strongFirst+','+weakReview&&route==='strong_direct'&&reason==='complex_scope':one||semantic;
+ return {ok,semanticObserved:path==='conditional_semantic'&&semantic};
 }
 export async function extendedCases(create:(title:string)=>Promise<LiveChat>):Promise<LiveCase[]>{
  const variant=await create('Автопроверка: нестандартный кредит'),early=await create('Автопроверка: досрочный платёж'),dates=await create('Автопроверка: другой год'),filters=await create('Автопроверка: составные условия'),deposit=await create('Автопроверка: вклад'),facts=await create('Автопроверка: понятия и границы');

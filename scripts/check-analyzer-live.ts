@@ -5,8 +5,8 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readFileSync} from 'node:fs';
 import {rubAmount} from '../packages/analyzer/src/cost.ts';
-import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases,routingCases} from './analyzer-live-cases.ts';
-import type {LiveCase,RoutingCase} from './analyzer-live-cases.ts';
+import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases,routingCases,routingCanaryCases,routingCanaryChatCount,checkCanaryPath} from './analyzer-live-cases.ts';
+import type {LiveCase,RoutingCase,RoutingCanaryCase} from './analyzer-live-cases.ts';
 import {novelCases} from './analyzer-live-novel-cases.ts';
 import {makeTestChatRoom,resumeFailedTestCases,resumeTestChats} from './analyzer-live-chat-slots.ts';
 import {inspectRoutingWorkspace,verifyRoutingSession} from './analyzer-routing-preflight.ts';
@@ -16,7 +16,10 @@ const extended=process.argv.includes('--extended'),focused=process.argv.includes
 const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
 const novelRetest=process.argv.includes('--novel-retest');
 const novel=process.argv.includes('--novel')||novelRetest;
-const routing=process.argv.includes('--routing');
+const canary=process.argv.includes('--routing-canary');
+const comparison=process.argv.includes('--routing');
+if(canary&&comparison)throw Error('ONE_SUITE_REQUIRED');
+const routing=canary||comparison;
 const testChatLog=process.env.CASHNEURO_CONFIRMED_TEST_CHAT_LOG;
 const resumeRequest=process.env.CASHNEURO_RETEST_REQUEST, resumeChat=process.env.CASHNEURO_RETEST_CHAT;
 const failedLog=process.env.CASHNEURO_RETEST_RESULT_LOG;
@@ -28,7 +31,7 @@ const routingAccount=process.env.CASHNEURO_ROUTING_ACCOUNT;
 if(routing!==Boolean(routingAccount)||routing&&!useStdin)throw Error('ROUTING_ACCOUNT_SCOPE_INVALID');
 const localOnly=focused||catalogueSuite||!!failedLog;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel,routing].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
-const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing'].includes(v)).join(' '))?.[1];
+const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing','--routing-canary'].includes(v)).join(' '))?.[1];
 if(!serverCap)throw Error('Use the authorized live wrapper');
 const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??'5',stopAtoms=rubAmount(stopRub);
 if(stopAtoms<=0n||stopAtoms>rubAmount(serverCap))throw Error('RUN_STOP_INVALID');
@@ -78,7 +81,7 @@ function checkNovelBudget(report:any){
  if(runSpent(report)+remaining>stopAtoms)throw Error('RUN_BUDGET_CANNOT_BE_ENFORCED');
 }
 let failed=0,tested=0,total=0,stopped=false;
-let completedSummary=false;
+let completedSummary=false,semanticObserved=false;
 
 try{
  let accounting=cost();const initialOccupied=BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms);
@@ -89,7 +92,7 @@ try{
  checkNovelBudget(accounting);
  const login=await post('/auth/sign-in/email',{email,password});
  if(routingAccount)await verifyRoutingSession(get,login,routingAccount);
- const prepared=routing?await inspectRoutingWorkspace(post,accounting):null;
+ const prepared=routing?await inspectRoutingWorkspace(post,accounting,canary?routingCanaryChatCount:undefined):null;
  const summary=prepared?.summary??await post('/finance/summary',{compact:true});
  const state=prepared?.state??await post('/finance/analyzer-state',{});
  if(!state.assistantProtocol||!state.taskProtocol)throw Error('ASSISTANT_NOT_ACTIVE');
@@ -103,7 +106,7 @@ try{
  const dates=catalogueSuite||novel||routing?null:await create('Автопроверка: расходы и контекст'),loan=catalogueSuite||novel||routing?null:await create('Автопроверка: кредит');
  const query=(month:string,group?:string)=>(a:any)=>a?.query?.metric==='expenses'&&a.query.filter.from===`2026-${month}-01`&&(!group||a.query.grouping===group);
  const calc=(payment:string,rate='22')=>(a:any)=>a?.calculation?.kind==='loan'&&calculatorRublesMinor(a.calculation.input.principalRubles)==='50000000'&&a.calculation.input.months===60&&a.calculation.input.payment===payment&&calculatorRublesMinor(a.calculation.input.annualRatePercent)===calculatorRublesMinor(rate);
- const cases:(LiveCase&Partial<Pick<RoutingCase,'route'|'status'>>)[]=routing?await routingCases(create):novel?(resumed??await novelCases(create,!novelRetest)):dates&&loan?[
+ const cases:(LiveCase&Partial<Pick<RoutingCase,'route'>> & Partial<Pick<RoutingCanaryCase,'status'|'path'>>)[]=canary?await routingCanaryCases(create):comparison?await routingCases(create):novel?(resumed??await novelCases(create,!novelRetest)):dates&&loan?[
   {name:'expenses-october',chat:dates,text:'Сколько я потратил за октябрь 2026 года?',check:query('10')},
   {name:'group-followup',chat:dates,text:'А по категориям?',check:query('10','category')},
   {name:'month-followup',chat:dates,text:'А за сентябрь?',check:query('09','category')},
@@ -133,7 +136,9 @@ try{
   const receipt=accounting.requests.find((v:any)=>v.id===id);if(!receipt)throw Error('COST_RECEIPT_MISSING');
   const code=r.code??r.result?.code??r.answer?.notice?.code;
   const routeOk=c.route==='model'?Number(receipt.calls)>0:!(localOnly||c.route==='local')||Number(receipt.calls)===0;
-  const modelOk=!routing||Array.isArray(receipt.models)&&receipt.models.length===Number(receipt.calls)&&
+  const path=c.path?checkCanaryPath(c.path,receipt):null;
+  semanticObserved||=path?.semanticObserved===true;
+  const modelOk=path?path.ok:!routing||Array.isArray(receipt.models)&&receipt.models.length===Number(receipt.calls)&&
    receipt.models.every((model:unknown)=>model==='openai/gpt-oss-120b')&&Number(receipt.calls)<=2&&BigInt(receipt.heldAtoms)===0n;
   const ok=c.check(r.answer)&&routeOk&&modelOk&&(!c.status||r.result?.status===c.status);failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
   checked.set(c.name,{ok,ms,cost:BigInt(receipt.spentAtoms)});
@@ -141,7 +146,7 @@ try{
   if(receipt.transport?.length)console.log('TRANSPORT_DIAGNOSTIC '+JSON.stringify({case:c.name,requestId:id,heldRub:rub(receipt.heldAtoms),calls:receipt.transport}));
   if(novel||routing)console.log('RESULT_JSON '+JSON.stringify({case:c.name,requestId:id,
    ok,mode:r.answer?.mode,code,route:c.route,calls:receipt.calls,inputTokens:receipt.inputTokens,outputTokens:receipt.outputTokens,
-   ...(routing?{status:r.result?.status,actualRoute:Number(receipt.calls)>0?'model':'no_model_call',models:receipt.models,routeOk,modelOk}:{}),
+   ...(routing?{status:r.result?.status,actualRoute:Number(receipt.calls)>0?'model':'no_model_call',models:receipt.models,routeOk,modelOk,...(path?{expectedPath:c.path,semanticObserved:path.semanticObserved}:{})}:{}),
    spentRub:rub(receipt.spentAtoms),timings:receipt.timings,ms,
    ...(routing?{billing:receipt.billing}:{}),
    chart:r.answer?.result?{type:r.answer.result.chart,points:r.answer.result.points?.length,operations:r.answer.result.operationCount}:null}));
@@ -153,6 +158,7 @@ try{
   if(/COST|QUOTA|DELIVERY|PROVIDER|AUTH|ACCESS|REQUEST_FAILED/.test(code??''))throw Error(code);
  }
  completedSummary=true;
+ if(canary)console.log('SEMANTIC_ESCALATION '+(semanticObserved?'OBSERVED':'NOT_OBSERVED'));
  console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}; no financial data changed; diagnostic chats retained.`);
  if(novel||finalCatalogue)for(const block of [...(novel?['A14','A15','A16','A17','A18','A19']:[]),'A20','A21','A22','A23','A24']){
   const targets=cases.filter(c=>c.name.startsWith(block+'-'));

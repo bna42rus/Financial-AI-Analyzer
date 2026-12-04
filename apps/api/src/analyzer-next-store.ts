@@ -12,13 +12,13 @@ import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import {AssistantError,cleanAssistantQuestion,profileCalendar} from '../../../packages/analyzer/src/assistant-plan.ts';
 import {sealNextSession,restoreNextSessionForStore,nextCheckpointVersion} from './analyzer-next-checkpoint.ts';
 import {assistantWorkflowVersion} from './assistant-workflow.ts';
-import type {AssistantJournal,RunReceipt} from './assistant-workflow.ts';
+import type {AssistantJournal,NextModelRoute,RunReceipt} from './assistant-workflow.ts';
 import {checkedAssistantReceipt} from './assistant-journal.ts';
 import {assistantCallStep,reserveAssistantCall,settleAssistantCall} from './assistant-db-accounting.ts';
-import {validNextReceiptRoute} from './analyzer-next-routing.ts';
+import {nextReceiptPhases,strongUnderstandingIndex,validNextReceiptRoute} from './analyzer-next-routing.ts';
 import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {isAssistantProvider} from './analyzer-assistant-provider.ts';
-import type {AssistantProvider} from './analyzer-assistant-provider.ts';
+import type {AssistantProvider,StrongNextProvider} from './analyzer-assistant-provider.ts';
 import type {NextReviewDecision} from './analyzer-next-turn.ts';
 import {prepareFinance} from './finance.ts';
 import {analyzerTaskContext} from './analyzer-task-store.ts';
@@ -31,16 +31,16 @@ export const nextStoreVersion='cashneuro-next-store/1';
 export type NextReply={id:string;answer:Answer;result:TurnResult;quota:Quota};
 export type NextTimings={version:'cashneuro-next-timings/2';understandMs:number;reviewMs:number;readMs:number;
  routeMs:number;prepareMs:number;verifyMs:number;executeMs:number;serverWallBeforeCommitMs:number;
- route:'server'|'primary'|'strong_direct'|'strong_escalated';reviewDecision:NextReviewDecision;
+ route:'server'|'primary'|'strong_direct'|'strong_escalated';routeReason?:NextModelRoute['reason'];reviewDecision:NextReviewDecision;
  calls:{phase:string;model:string;ms:number;bytes:number|null;reserved:boolean}[]};
 export type NextExecution={answer:Answer;result:TurnResult;dependencyIds?:string[];timings?:NextTimings};
-export type NextStoreContext={session:PrototypeSession;environment:Environment;calendar:{now:Date;timezone:string};journal:AssistantJournal;
+export type NextStoreContext={session:PrototypeSession;environment:Environment;calendar:{now:Date;timezone:string};journal:AssistantJournal;strong?:StrongNextProvider;
  within<T>(action:(db:PoolClient)=>Promise<T>):Promise<T>};
 type Expected={checkpointMac:string|null;globalRevision:number;dataRevision:string;accessRevision:string;timezone:string};
 const fail=(code:string):never=>{throw new HttpError(409,code);};
 const integer=(value:unknown)=>{if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0)fail('TASK_REVISION_INVALID');return value as number;};
 
-export async function runNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>,execute:(context:NextStoreContext)=>Promise<NextExecution>):Promise<NextReply>{
+export async function runNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>,execute:(context:NextStoreContext)=>Promise<NextExecution>,email?:string):Promise<NextReply>{
  if(!isAssistantProvider(provider)||provider.pool!==pool)throw new HttpError(503,'AI_UNAVAILABLE');
  const b=object(value,['id','chatId','chatEpoch','generation','globalRevision','text']);
  const body={id:uuid(b.id),chatId:uuid(b.chatId),chatEpoch:uuid(b.chatEpoch),generation:uuid(b.generation),globalRevision:integer(b.globalRevision),text:cleanAssistantQuestion(b.text)};
@@ -112,10 +112,13 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    if(((await savedContext())?.mac??null)!==expected.checkpointMac)fail('AI_STATE_CHANGED');
    const cycle=await analyzerCycle(db,userId);if(cycle?.anchorExact!==claim.row.anchorExact||cycle?.startExact!==claim.row.periodExact)fail('AI_QUOTA_PERIOD_CHANGED');
   };
-  const initial=await within(async()=>{await guard();return {checkpoint:await savedContext(),catalog:await yandexCatalog(db,userId,true),run:(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0]};});
+  const admittedStrong=provider.strongForNextRequest?.(email);
+  const emptyForStrong=async()=>provider.environment==='test'||!(await db.query(
+   'SELECT 1 FROM finance.transaction WHERE user_id=$1 LIMIT 1',[userId])).rowCount;
+  const initial=await within(async()=>{await guard();return {strong:admittedStrong&&await emptyForStrong()?admittedStrong:undefined,checkpoint:await savedContext(),catalog:await yandexCatalog(db,userId,true),run:(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0]};});
   if(initial.run&&initial.run.workflow!==nextStoreVersion)fail('AI_CHAT_PROTOCOL_CHANGED');
   const receipt:RunReceipt=initial.run?checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:initial.run.receipt},fingerprint):{fingerprint,calls:[]};
-  const strong=provider.environment==='test'?provider.strongSynthetic:undefined;
+  const strong=initial.strong;
   const assertReceipt=()=>{
    if(!validNextReceiptRoute(receipt)||receipt.route&&!strong||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
   };
@@ -131,8 +134,9 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    reserve:(index,bound)=>within(async()=>{
     await guard();
     assertReceipt();
-    const strongIndex=receipt.route?.reason==='confirmed_truncation'?1:receipt.route?0:null;
-    if(index!==receipt.calls.length||index>(receipt.route?.reason==='confirmed_truncation'?2:1))fail('ASSISTANT_CALL_LIMIT');
+    const strongIndex=strongUnderstandingIndex(receipt);
+    if(index!==receipt.calls.length||index>=nextReceiptPhases(receipt).length)fail('ASSISTANT_CALL_LIMIT');
+    if(index===strongIndex&&!await emptyForStrong())fail('ASSISTANT_PILOT_ACCESS_DENIED');
     const policy=index===strongIndex?strong?.policy:provider.policy;
     const expectedBound=index===strongIndex?{modelVersion:deepSeekStrongPilotProfile.model,
      inputTokens:deepSeekStrongPilotProfile.inputTokens,outputTokens:deepSeekStrongPilotProfile.outputTokens}:provider.model.bound;
@@ -144,7 +148,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
   await persist();
   const session=initial.checkpoint?restoreNextSessionForStore(scope,initial.checkpoint,key,body.generation):new PrototypeSession(scope);
   const environment:Environment={scope,requestId:body.id,question:body.text,date:claim.row.input.date,global:claim.row.input.global,dataRevision:expected.dataRevision,accessRevision:expected.accessRevision,catalog:initial.catalog};
-  const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,within:action=>within(async()=>{await guard();return action(db);})}));
+  const execution=structuredClone(await execute({session,environment:structuredClone(environment),calendar:{now:new Date(claim.row.input.now),timezone:expected.timezone},journal,strong,within:action=>within(async()=>{await guard();return action(db);})}));
   const checkpoint=sealNextSession(session,key),result=execution.result;
   if(result.asOfRevision!==expected.dataRevision||result.status==='discarded')fail('AI_STATE_CHANGED');
   const completed=result.status==='completed'?result.outcome:null;

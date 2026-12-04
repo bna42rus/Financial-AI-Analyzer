@@ -17,9 +17,9 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
 
 /** The only HTTP engine assembly: mandatory semantic review before private read,
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
-export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>){
+export function executeNextRequest(pool:Pool,userId:string,value:unknown,provider:AssistantProvider,key:Uint8Array,authorize:(db:PoolClient)=>Promise<void>,email?:string){
  const received=performance.now();
- return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,within})=>{
+ return runNextRequest(pool,userId,value,provider,key,authorize,async({session,environment:env,calendar,journal,strong,within})=>{
   const timings:NextTimings={version:'cashneuro-next-timings/2',understandMs:0,reviewMs:0,readMs:0,
    routeMs:0,prepareMs:0,verifyMs:0,executeMs:0,serverWallBeforeCommitMs:0,route:'server',reviewDecision:'not_reached',calls:[]};
   const timed=async<T>(stage:'understandMs'|'reviewMs'|'readMs',action:()=>Promise<T>)=>{
@@ -53,7 +53,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
   };
   const execution=await executeNextTurn(session,env,()=>observed(provider.forNextRequest()),journal,()=>within(async()=>{}),
    (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
-    ...(provider.environment==='test'&&provider.strongSynthetic?{strongSynthetic:()=>observed(provider.strongSynthetic!.model())}:{}),
+    strong:strong?()=>observed(strong.model()):undefined,
     observe:(stage,ms)=>{timings[stage+'Ms' as 'routeMs'|'prepareMs'|'verifyMs'|'executeMs']+=Math.round(ms);},
     reviewDecision:decision=>{timings.reviewDecision=decision;},
     readReport:(queries,modelVersion)=>within(async db=>{
@@ -83,8 +83,9 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     }),
    });
   timings.serverWallBeforeCommitMs=Math.round(performance.now()-received);
-  timings.route=journal.receipt.route?.reason==='complex_scope'?'strong_direct':journal.receipt.route?.reason==='confirmed_truncation'?
+  if(journal.receipt.route)timings.routeReason=journal.receipt.route.reason;
+  timings.route=journal.receipt.route?.reason==='complex_scope'?'strong_direct':journal.receipt.route?
    'strong_escalated':timings.calls.length||journal.receipt.calls.length?'primary':'server';
   return {...execution,timings};
- });
+ },email);
 }

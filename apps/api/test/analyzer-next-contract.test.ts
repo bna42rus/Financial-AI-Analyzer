@@ -5,7 +5,7 @@ import {workflowPrototypeVersion} from '../../../packages/analyzer/src/next/work
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {expandedUnderstandingCall,nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
-import {understandingFamily} from '../src/analyzer-next-contract.ts';
+import {specializedUnderstanding,understandingFamily} from '../src/analyzer-next-contract.ts';
 import {assistantWireBody} from '../src/assistant-transport.ts';
 import {nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
 
@@ -54,4 +54,29 @@ test('only an explicit independent task omits history, with replay of the old pr
   const call=nextUnderstandingCall({...previous,question});
   assert.equal((call.input as ProviderInput).context.tasks.length,1,question);
  }
+});
+
+test('classification separates framing and conditions from additional actions',()=>{
+ const oneTask=[
+  'Разбери задачу со всеми её условиями. Вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией и без пополнений. Сколько получится?',
+  'Нужна помощь с расчётом. Депозит 75 000 рублей под 11% годовых. Срок: 3 месяца. Капитализация ежемесячная. Пополнений нет. Каков итог?',
+  'Помогите с расчётом. Рассчитай кредит 300 000 рублей под 17% годовых на 2 года. Каков результат?',
+  'Решите эту задачу, пожалуйста. Вклад 85000 рублей под 9% годовых на 3 месяца без капитализации. Какая сумма получится в конце?',
+ ];
+ for(const [index,question] of oneTask.entries()){
+  assert.equal(understandingFamily(question),index===2?'loan':'savings',question);
+  assert.ok(bytes(nextUnderstandingCall(input(question)))<bytes(expandedUnderstandingCall(input(question)))*0.75);
+  assert.equal((nextUnderstandingCall(input(question)).input as ProviderInput).question,question);
+ }
+ const deposit='Рассчитай вклад 85000 рублей под 9% годовых на 3 месяца без пополнений';
+ for(const extra of [' и объясни условия.',' и поясни, что изменит капитализация.',' с пояснением условий.',
+  ' и хочу понять, что значит капитализация.','. Сравни с другим вкладом под 8%.','. Пополнять можно не всегда.']){
+  const question=deposit+extra, base=expandedUnderstandingCall(input(question));
+  assert.equal(understandingFamily(question),'expanded',question);
+  assert.deepEqual(nextUnderstandingCall(input(question)),base);
+ }
+ const old=input(deposit+' и объясни условия.');
+ const call=specializedUnderstanding(expandedUnderstandingCall(old),old,true);
+ assert.notDeepEqual(call,nextUnderstandingCall(old));
+ assert.deepEqual(nextUnderstandingCall(old,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
 });

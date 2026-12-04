@@ -165,3 +165,30 @@ test('Staging-wide admission sees another account reserve through shared project
  const db={async query(sql:string){queries.push(sql);return {rows:[],rowCount:sql.includes('ai_project_budget')&&sql.includes('reserved_atoms>0')?1:0};}} as unknown as PoolClient;
  await assert.rejects(prepareMonthlyDispatch(db,policy),/RECONCILIATION_REQUIRED/);assert.ok(queries.some(sql=>sql.includes('reserved_atoms>0')));assert.ok(!queries.some(sql=>sql.includes('UPDATE')||sql.includes('DELETE')));
 });
+
+test('ordinary Staging enables the admitted strong profile only for its configured synthetic account',async()=>{
+ const settings=monthlyClassificationAdmission(legacy(),totals,'d'.repeat(64),at);
+ const email=settings.allowedEmails[0]!;
+ const pool={async query(sql:string){return {rows:sql.includes('current_user')?[{role:'finance_api',name:'finance_staging'}]:[]};}} as unknown as Pool;
+ let gets=0;
+ const model={id:'deepseek-ai/DeepSeek-V4-Pro',context_length:1048576,max_model_len:1048576};
+ let strong=[model];
+ const fetcher:typeof fetch=async(_url,options)=>{
+  assert.equal(options?.method,'GET');gets++;
+  return Response.json({data:[{id:'openai/gpt-oss-120b',context_length:131072,max_model_len:131072},...strong]});
+ };
+ const off=await createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at);
+ assert.equal(off.strongForNextRequest?.(email),undefined);
+ const on=await createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email);
+ assert.equal(gets,2);assert.deepEqual(on.binding,off.binding);
+ assert.equal(on.strongForNextRequest?.('different@example.test'),undefined);
+ const selected=on.strongForNextRequest?.(email)!;
+ assert.equal(selected.model().bound.modelVersion,model.id);
+ assert.equal(selected.policy.price.inputRubPerMillion,'183');
+ assert.equal(selected.policy.price.outputRubPerMillion,'732');
+ assert.deepEqual({...selected.policy,price:on.policy.price},on.policy);
+ await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,'different@example.test'),/CONFIGURATION_DENIED/);
+ assert.equal(gets,2);
+ strong=[];await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email));
+ strong=[{...model,max_model_len:2000}];await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email),/STRONG_CATALOG_LIMITS_CHANGED/);
+});

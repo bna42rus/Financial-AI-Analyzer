@@ -8,14 +8,15 @@ import { assistantWorkflowVersion } from './assistant-workflow.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
 import { createCloudAssistantModel } from './assistant-transport.ts';
 import { candidates,deepSeekStrongPilotProfile } from './benchmark-transport.ts';
-import {createStrongSyntheticModel} from './analyzer-next-strong-pilot.ts';
+import {admitStrongPilot,createStrongSyntheticModel, strongPilotCatalogInspector} from './analyzer-next-strong-pilot.ts';
 import { costPolicy } from './analyzer-cost.ts';
 import type { CostPolicy } from './analyzer-cost.ts';
 import { monthlyPolicy, prepareMonthlyDispatch, authorizeMonthlyDispatch, monthlyBudgetState } from './assistant-monthly.ts';
 import type { MonthlyBudgetState } from './assistant-monthly.ts';
 
+export type StrongNextProvider={model:()=>AssistantModel;policy:CostPolicy};
 export type AssistantProvider = { readonly pool: Pool; readonly environment: 'test' | 'staging'; readonly costPeriod?: 'project'; allowed(email: string): boolean; budgetState?(db: PoolClient): Promise<MonthlyBudgetState | undefined>; prepareDispatch?(db: PoolClient, policy: CostPolicy): Promise<void>; authorizeDispatch(db: PoolClient, policy?: CostPolicy): Promise<void>; readonly model: AssistantModel; forRequest(purpose?: 'assistant'|'classification'): AssistantModel; forNextRequest():AssistantModel; readonly policy: CostPolicy; readonly binding: unknown;
- readonly strongSynthetic?:{model:()=>AssistantModel;policy:CostPolicy}; };
+ strongForNextRequest?(email:string|undefined):StrongNextProvider|undefined; };
 const providers = new WeakSet<object>();
 export class AssistantModelAdmissionError extends AssistantError {
   readonly diagnostic: unknown;
@@ -36,7 +37,7 @@ export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, p
   const provider = Object.freeze({ pool, environment: 'test' as const, model, policy: cost, allowed: (email: string) => !allowedEmails||allowedEmails.includes(email.toLowerCase()), async authorizeDispatch(_db: PoolClient) {},
     forRequest: (purpose: 'assistant'|'classification' = 'assistant') => createCloudAssistantModel({ apiKey: 'synthetic-assistant-key-for-tests-only' }, fetcher,purpose),
     forNextRequest:()=>createCloudAssistantModel({apiKey:'synthetic-assistant-key-for-tests-only'},fetcher,'assistant','cashneuro-intent-prototype/1'),
-    ...(strongSynthetic?{strongSynthetic}:{}),
+    ...(strongSynthetic?{strongForNextRequest:()=>strongSynthetic}:{}),
     binding: { workflow: assistantWorkflowVersion, plan: assistantVersion, bound: model.bound, cost,
      ...(strongSynthetic?{strongProfile:deepSeekStrongPilotProfile.version,strongPolicy:strongSynthetic.policy}:{}) } });
   providers.add(provider); return provider;
@@ -44,15 +45,18 @@ export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, p
 
 /** Explicit, short-lived Staging pilot. It cannot be constructed from a test
  * provider, activate Production, select arbitrary endpoints or retry a POST. */
-export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel): Promise<AssistantProvider> {
+export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel, strongEmail?:string): Promise<AssistantProvider> {
   const settings = checkAssistantStagingSettings(raw,now());
   if (sourceSha256 !== settings.sourceSha256) throw new AssistantError('ASSISTANT_RELEASE_CHANGED');
+  if(strongEmail!==undefined&&(!settings.monthly||!settings.allowedEmails.includes(strongEmail)))
+    throw new AssistantError('ASSISTANT_STAGING_CONFIGURATION_DENIED');
   const identity = (await pool.query('SELECT current_user AS role,current_database() AS name')).rows[0];
   if (identity?.role !== 'finance_api' || identity.name !== 'finance_staging') throw new AssistantError('ASSISTANT_DATABASE_DENIED');
   await pool.query('SELECT 1 FROM finance.assistant_run LIMIT 0');
   await pool.query('SELECT 1 FROM commerce.ai_cost_reservation LIMIT 0');
   const credentials = { apiKey: settings.apiKey };
-  const metadata = await inspectModel(credentials,fetcher);
+  const catalog=strongEmail&&inspectModel===inspectCloudTaskModel?strongPilotCatalogInspector(()=>{}):inspectModel;
+  const metadata = await catalog(credentials,fetcher);
   const model = createCloudAssistantModel(credentials,fetcher), snapshot = structuredClone(settings);
   const classification = createCloudAssistantModel(credentials,fetcher,'classification');
   const hashMatches=metadata.modelMetadataSha256===settings.modelMetadataSha256;
@@ -68,6 +72,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
   const modelAdmission={model:metadata.model,hashMatches,versioned,limitsMatch,monthlyContract,
     expectedHash:settings.modelMetadataSha256,actualHash:metadata.modelMetadataSha256,numericMetadata:n,immutableModelVersionVerified:false};
   if(!limitsMatch||!hashMatches&&!monthlyContract)throw new AssistantModelAdmissionError(modelAdmission);
+  const strong=strongEmail?await admitStrongPilot(credentials,fetcher,catalog):undefined;
   // Owner-managed price schedule. Monthly verification is manual; no tariff
   // PDF, parser, quote refresh or freshness dependency is on the request path.
   const requestModel = (purpose: 'assistant'|'classification' = 'assistant') =>
@@ -78,6 +83,10 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
     allowed: (email: string) => settings.allowedEmails.includes(email.toLowerCase()),
     async budgetState(db: PoolClient) { return settings.monthly ? monthlyBudgetState(db, provider.policy) : undefined; },
     forRequest: requestModel,
+    strongForNextRequest(email:string|undefined) {
+      if(!strong||email?.toLowerCase()!==strongEmail)return undefined;
+      return {model:()=>strong.model,policy:costPolicy({...provider.policy,price:strong.profile.price})};
+    },
     forNextRequest:()=>createCloudAssistantModel(credentials,fetcher,'assistant','cashneuro-intent-prototype/1'),
     async prepareDispatch(db: PoolClient, policy: CostPolicy) { if (settings.monthly) await prepareMonthlyDispatch(db, policy); },
     async authorizeDispatch(db: PoolClient, policy = provider.policy) {

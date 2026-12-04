@@ -14,12 +14,18 @@ export function requiresIndependentStrongInterpretation(question:string){
  return signals.filter(signal=>signal.test(text)).length>=3;
 }
 
+export function strongUnderstandingIndex(receipt:RunReceipt){
+ return !receipt.route?null:receipt.route.reason==='complex_scope'?0:1;
+}
+
 export function nextReceiptPhases(receipt:RunReceipt){
+ if(receipt.route?.reason==='semantic_contradiction')return ['understand','understand'];
  return receipt.route?.reason==='confirmed_truncation'?['understand','understand','check_changes']:['understand','check_changes'];
 }
 
 export function validNextReceiptRoute(receipt:RunReceipt){
  const phases=nextReceiptPhases(receipt),route=receipt.route;
  if(receipt.calls.length>phases.length||receipt.calls.some((call,i)=>call.phase!==phases[i]))return false;
+ if(route?.reason==='semantic_contradiction')return receipt.calls[0]?.state==='received'&&!!receipt.calls[0].usage;
  return route?.reason!=='confirmed_truncation'||confirmedTruncation(receipt.calls[0]);
 }

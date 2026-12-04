@@ -11,6 +11,12 @@ import {projectExplicitNewTask,specializedUnderstanding} from './analyzer-next-c
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
  const previous=expandedUnderstandingCall(input,stored,profile);
  if(profile||stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
+ if(stored?.phase==='understand'){
+  const legacy=specializedUnderstanding(previous,input,true);
+  for(const candidate of [legacy,projectExplicitNewTask(legacy,input,true)]){
+   if(stored.fingerprint===nextCallFingerprint(candidate))return candidate;
+  }
+ }
  const specialized=specializedUnderstanding(previous,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(specialized))return specialized;
  return projectExplicitNewTask(specialized,input);

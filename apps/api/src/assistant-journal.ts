@@ -38,7 +38,8 @@ export function checkedAssistantReceipt(raw: unknown, fingerprint: string): RunR
   if (Boolean(v.result) !== Boolean(v.conversation)) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
   if(v.route!==undefined){
     const route=object(v.route,['version','reason']);
-    if(route.version!=='cashneuro-next-model-route/1'||!['complex_scope','confirmed_truncation'].includes(String(route.reason)))throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
+    if(!(route.version==='cashneuro-next-model-route/1'&&['complex_scope','confirmed_truncation'].includes(String(route.reason)))&&
+       !(route.version==='cashneuro-next-model-route/2'&&route.reason==='semantic_contradiction'))throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
   }
   for (const call of v.calls) {
     const c = object(call, ['fingerprint', 'phase', 'state', 'value', 'usage', 'code', 'transport']);

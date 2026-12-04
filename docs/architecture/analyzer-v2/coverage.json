@@ -11,6 +11,16 @@
     "scope": "Синтетические операции, локальный PostgreSQL и запрограммированные ответы модели. Без независимой языковой и Staging-приёмки.",
     "cases": [
       {
+        "tasks": [],
+        "test": "live routing expectations work through authenticated HTTP with simulated model responses",
+        "verified": "Десять исходных маршрутов, реальные сериализованные тела синтетических запросов, независимая проверка вклада и несовместимость двух отчётов."
+      },
+      {
+        "tasks": [],
+        "test": "ordinary HTTP escalates only a proven complete contradiction and checks DeepSeek independently",
+        "verified": "Раздельно учитываемые вызовы, отказ при неполном плане или неверном DeepSeek, отсутствие повторной отправки при неизвестной доставке."
+      },
+      {
         "tasks": ["A07-01", "A07-05", "A07-06", "A16-01"],
         "test": "local savings uses real expense categories, preserves linked operations and never calls the model",
         "verified": "Две суммы экономии за один и тот же период, число операций, сохранение исходного периода при исключении категории, повторные платежи без утверждения об активной подписке, ноль обращений к модели для однозначных вопросов."
