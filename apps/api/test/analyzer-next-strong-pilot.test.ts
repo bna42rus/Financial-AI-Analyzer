@@ -239,7 +239,44 @@ test('screening pairs the same eight cases into two batches and isolates the mod
     }
   }
   assert.equal(questions.size,8);
-  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,10),/STRONG_SCREEN_BATCH_INVALID/);
+  assert.throws(()=>createPilotSuite('strong-screen',catalog,undefined,false,11),/STRONG_SCREEN_BATCH_INVALID/);
+});
+
+test('comparison screen gives both models independent histories and rejects an incorrect scope',async()=>{
+  const screen=createPilotSuite('strong-screen',catalog,undefined,false,10);
+  const cases=screen.cases as PairedScreenCase[];
+  assert.equal(screen.limitRub,'40');
+  assert.deepEqual(cases.map(item=>item.screenRole),['baseline','strong','baseline','strong']);
+  assert.equal(new Set(cases.map(item=>item.chain)).size,4);
+  assert.equal(new Set(cases.map(item=>item.question)).size,1);
+  assert.deepEqual(cases[0]!.prerequisites,cases[1]!.prerequisites);
+  assert.deepEqual(cases[2]!.prerequisites,cases[3]!.prerequisites);
+  const compared={relevance:'financial',intent:scriptedAdditionalReplies['months-growth']};
+  const ambiguous={relevance:'ambiguous',intent:null};
+  let turn=12000;
+  for(const item of [cases[0]!,cases[2]!])for(const reply of [compared,ambiguous]){
+    const session=new PrototypeSession(scope);
+    for(const entry of [...item.prerequisites!,item]){
+      const env={scope,requestId:id(turn++),question:entry.question,date,global:screen.global(entry),
+        dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
+      const result=await session.run(env,{async understand(){
+        return entry===item?reply:{relevance:'financial',intent:scriptedAdditionalReplies[entry.id]};
+      }},{current:()=>env,async authorize(){},async review(_input,plan,compiled){
+        return screen.preparationMatches(entry,compiled?.preparation??null,plan);
+      },tools:{async guard(){},async read(query){
+        return calculateWidget(parseWidget({id:scope.chatId,name:'Синтетическое сравнение',metrics:[query.metric],
+          grouping:query.grouping,filter:query.filter,comparison:query.comparison==='custom'?
+            {kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},chart:'table',topN:50}),
+          rows,catalog,{},new Date(date+'T12:00:00Z'),'Europe/Moscow',true);
+      }}});
+      const matches=entry!==item||(item.expected.kind==='ambiguous'?reply===ambiguous:reply===compared);
+      assert.equal(screen.outcomeMatches(entry,result),matches,entry.id+' '+JSON.stringify(result));
+      if(entry===item&&item.expected.kind==='ambiguous'&&reply===compared){
+        assert.equal(result.status,'failed');
+        assert.equal('code' in result&&result.code,'TASK_COMPARISON_SCOPE_MISMATCH');
+      }
+    }
+  }
 });
 
 test('baseline and report-reference screens reconstruct synthetic histories and check their results',async()=>{

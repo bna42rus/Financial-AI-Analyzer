@@ -36,7 +36,7 @@ const pairedScreenBatches=[
  ['filters-start','filters-month','filters-strict-money','boundary-ambiguous'],
 ] as const;
 export type PairedScreenCase=AdditionalCase&{screenRole:'baseline'|'strong';screenChain:string;setup?:AdditionalCase;
- prerequisites?:readonly AdditionalCase[];readReference?:string;readPeriodSource?:string};
+ prerequisites?:readonly AdditionalCase[];readReference?:string;readPeriodSource?:string;compareReferences?:readonly [string,string]};
 const screenFollowups=[['months-start','months-short'],['filters-start','filters-month']] as const;
 const baselineChallenges=['months-growth','months-explicit-base','filters-clear-money',
  'loan-tied-comparison','mixed-back-to-read','mixed-back-to-loan'] as const;
@@ -81,10 +81,28 @@ export function screenReadPeriodMatches(scenario:PairedScreenCase,raw:unknown):b
  }catch{return false;}
 }
 
+function comparisonScopeCases():PairedScreenCase[]{
+ const question='Сопоставь два последних отчёта.';
+ const september={...screenScenario('months-short'),question:'Разложи траты за сентябрь 2025 по категориям.'};
+ const october=screenScenario('months-start');
+ if(september.expected.kind!=='read'||october.expected.kind!=='read')throw Error('STRONG_SCREEN_FIXTURE_MISSING');
+ const same='reports-comparable',different='reports-different-scope';
+ const cases:PairedScreenCase[]=[
+  {id:same,chain:same,screenChain:same,screenRole:'baseline',question,prerequisites:[september,october],
+   compareReferences:['t1','t2'],expected:{...october.expected,baseline:{from:'2025-09-01',through:'2025-09-30',total:september.expected.total}}},
+  {id:different,chain:different,screenChain:different,screenRole:'baseline',question,
+   prerequisites:[september,screenScenario('filters-start')],expected:{kind:'ambiguous'}},
+ ];
+ return cases.flatMap(scenario=>(['baseline','strong'] as const).map(screenRole=>{
+  const chain=screenRole+':'+scenario.id;
+  return {...scenario,screenRole,chain,screenChain:chain};
+ }));
+}
+
 export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown,gapRecheck=false,screenBatch?:unknown){
  if(name==='strong-screen'){
-  if(screenBatch!==1&&screenBatch!==2&&screenBatch!==3&&screenBatch!==4&&screenBatch!==5&&screenBatch!==6&&screenBatch!==7&&screenBatch!==8&&screenBatch!==9)throw Error('STRONG_SCREEN_BATCH_INVALID');
-  const cases:PairedScreenCase[]=screenBatch>=7?readReferenceCases(screenBatch>=8,screenBatch===9):screenBatch>=4?(screenBatch===4?baselineChallenges:failedBaselineChallenges).map(caseId=>{
+  if(screenBatch!==1&&screenBatch!==2&&screenBatch!==3&&screenBatch!==4&&screenBatch!==5&&screenBatch!==6&&screenBatch!==7&&screenBatch!==8&&screenBatch!==9&&screenBatch!==10)throw Error('STRONG_SCREEN_BATCH_INVALID');
+  const cases:PairedScreenCase[]=screenBatch===10?comparisonScopeCases():screenBatch>=7?readReferenceCases(screenBatch>=8,screenBatch===9):screenBatch>=4?(screenBatch===4?baselineChallenges:failedBaselineChallenges).map(caseId=>{
    const scenario=screenScenario(caseId),screenRole=screenBatch===5?'strong':'baseline',chain=screenRole+':'+caseId;
    const prerequisites=additionalCases.slice(0,additionalCases.indexOf(scenario)).filter(entry=>entry.chain===scenario.chain);
    return {...scenario,screenRole,screenChain:chain,chain,prerequisites};
@@ -97,14 +115,22 @@ export function createPilotSuite(name:unknown,catalog:Catalog,gapBatch?:unknown,
     chain:screenRole+':'+scenario.chain}));
   });
   const version='cashneuro-strong-screen/1:'+screenBatch;
-  const limitRub=({1:'100',2:'100',3:'34',4:'6',5:'34',6:'5',7:'5',8:'5',9:'5'})[screenBatch];
+  const limitRub=({1:'100',2:'100',3:'34',4:'6',5:'34',6:'5',7:'5',8:'5',9:'5',10:'40'})[screenBatch];
   return {name,version,cases,limitRub,
    caseSignature:createHash('sha256').update(JSON.stringify({version,cases,profile:deepSeekStrongPilotProfile})).digest('hex'),
    global(c:SuiteCase):GlobalSnapshot{
     return {revision:c.ui?.revision??0,filter:additionalFilter(c.ui?.filter??{},catalog),
      touched:c.ui?.revision?{period:c.ui.revision,categories:c.ui.revision}:{}};
    },
-   preparationMatches:(c:SuiteCase,p:Preparation|null,reply:Understanding)=>additionalPreparationMatches(c as PairedScreenCase,p,reply,catalog),
+   preparationMatches(c:SuiteCase,p:Preparation|null,reply:Understanding){
+    const scenario=c as PairedScreenCase,refs=scenario.compareReferences;
+    if(refs){
+     const intent=reply.intent;
+     if(intent?.action!=='compare'||intent.parameters.criterion!=='value'||intent.parameters.scenarios.length!==2||
+        !refs.every(ref=>intent.parameters.scenarios.includes(ref)))return false;
+    }
+    return additionalPreparationMatches(scenario,p,reply,catalog);
+   },
    outcomeMatches:(c:SuiteCase,r:TurnResult)=>additionalOutcomeMatches(c as PairedScreenCase,r)};
  }
 
