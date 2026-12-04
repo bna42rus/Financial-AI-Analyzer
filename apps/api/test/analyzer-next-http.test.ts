@@ -7,6 +7,7 @@ import { randomBytes, randomUUID, createHash, generateKeyPairSync } from 'node:c
 import type { PoolClient } from 'pg';
 import { postgresFixture } from './postgres.ts';
 import { syntheticOperations } from './operations-fixture.ts';
+import {seedAnalyzerStandardLedger} from './analyzer-standard-fixture.ts';
 import { createServer } from '../src/server.ts';
 import type { Config } from '../src/types.ts';
 import { token, hashPassword } from '../src/crypto.ts';
@@ -101,6 +102,41 @@ const loan=(edits:unknown[],binding:unknown={mode:'new'},format='auto')=>intent(
 const loanBody=async()=>({...await body(),text:'Сколько в итоге верну, если банк выдаст 100000 рублей под 10% на 24 месяца?'});
 const initialLoan=()=>loan([setLoan('principalRubles','100000','100000 рублей'),setLoan('annualRatePercent','10','10%'),setLoan('months',24,'24 месяца')]);
 const saved=async(b:Awaited<ReturnType<typeof body>>)=>restoreNextSession({ownerId:'first',chatId:b.chatId,chatEpoch:b.chatEpoch,generation:b.generation},(await pg.owner.query("SELECT conversation FROM finance.assistant_conversation WHERE user_id='first' AND chat_id=$1",[b.chatId])).rows[0].conversation,config.wrappingKey).snapshot();
+
+test('standard S-A HTTP baseline resolves monthly expenses and income without AI',async()=>{
+ const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const cases=[
+  ['S01','Сколько я потратил за октябрь 2026?','expenses','10','31','610000',[1,2,3,4,8]],
+  ['S02','Какие у меня доходы за октябрь 2026?','income','10','31','4530000',[5,9]],
+  ['S03','Сколько потратил за ноябрь 2026?','expenses','11','30','740000',[10,11,12,13,15,16,17]],
+  ['S04','Сколько заработал в ноябре 2026?','income','11','30','4700000',[14]],
+ ] as const;
+ const revision=await within(async db=>(await financeView(db,'first')).revision);
+ for(const [id,text,metric,month,lastDay,total,selected] of cases){
+  const b={...await body(),text},response=await run(b);
+  assert.equal(response.statusCode,200,id+' '+response.body);
+  const {answer,result}=response.json();
+  assert.equal(result.status,'completed',response.body);
+  assert.equal(result.understandingCalls,0);
+  assert.equal(answer.mode,'deterministic');
+  assert.equal(answer.query.metric,metric);
+  assert.equal(answer.query.grouping,'none');
+  assert.equal(answer.query.comparison,'none');
+  assert.equal(answer.query.filter.from,`2026-${month}-01`);
+  assert.equal(answer.query.filter.through,`2026-${month}-${lastDay}`);
+  assert.equal(answer.analysis.value,total,id);
+  assert.equal(answer.actionOperationCount,selected.length,id);
+  const operations=await request('/finance/operations-selection',{
+   generation:b.generation,revision,query:{filter:{...answer.query.filter,metric}},
+  });
+  assert.equal(operations.statusCode,200,operations.body);
+  assert.deepEqual(operations.json().operationIds.sort(),selected.map(entry=>transactions.get(entry)).sort(),id);
+  assert.equal((await saved(b)).history.at(-1)?.kind,'read');
+ }
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+ assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
+});
 
 test('an explicitly selected disabled account retains its excluded history through the authenticated route',async()=>{
  await within(db=>db.query("UPDATE finance.account SET display_name='Запасной счёт',analytics_enabled=false WHERE user_id='first' AND id=$1",[account]));

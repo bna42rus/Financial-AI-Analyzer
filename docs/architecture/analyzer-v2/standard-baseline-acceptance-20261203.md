@@ -116,3 +116,16 @@ Case IDs are separate from synthetic transaction IDs above; implementation use n
 ## 5. Новая проверка после оптимизации
 Run this entire baseline at initial implementation, after root-cause fixes affecting it, and post-optimization release gate. Compare exact canonical tasks, selected parts, facts, context/side effects, actual route and receipts. Local complete ordinary queries should cost 0 AI; no live call just because test ID is in suite. For model-required baseline questions verify fresh actual behavior, not replay. If an ordinary case uses strong unexpectedly, investigate routing/projection instead of automatically treating it as success or defect. Record cost and p50/p95 by route with separate cold/warm/replay. Standard suite must pass before extensive unusual tests; regressions after optimization block release.
 This doc 60 standard cases+8 dialogues, all planned. Main independent acceptance adds full catalog, X01–X60, independently generated open scope cases and holdouts, adversarial/property/finance/security/receipt tests. Not a fixed maximum and not runtime whitelist. No code, tests, paid calls or deployment performed in this documentation step.
+
+## 6. Первый локальный прогон S-A через HTTP
+
+4 декабря 2026 года выполнены четыре проверки через авторизованный HTTP-обработчик чата на отдельном PostgreSQL. В S02–S04 к вопросам добавлен явный 2026 год для воспроизводимости при любой дате запуска. Эталонных сумм модель не получала. Расход на модели 0 ₽, внешний провайдер не вызывался.
+
+| Проверка | Сумма | Операции в финансовой выборке | Результат |
+| --- | ---: | --- | --- |
+| S01, расходы октября | 6100 ₽ | txn.S01/S02/S03/S04/S08 | PASS локального HTTP |
+| S02, доходы октября | 45 300 ₽ | txn.S05/S09 | PASS локального HTTP для варианта с годом |
+| S03, расходы ноября | 7400 ₽ | txn.S10/S11/S12/S13/S15/S16/S17 | PASS локального HTTP для варианта с годом |
+| S04, доходы ноября | 47 000 ₽ | txn.S14 | PASS локального HTTP для варианта с годом |
+
+Проверены показатель, обе границы периода, группировка, сумма, точный отбор через HTTP операций, запись прочитанного отчёта в истории, отсутствие финансовых изменений и резервов на вызовы моделей. Внутренний перевод исключён из доходов и расходов. Подтверждённый возврат учтён в ноябре, а ноябрьский расход без категории остался в итоговой сумме. Исходные формулировки S02–S04 без года, S05–S60, SD01–SD08 и пользовательский интерфейс этой партией ещё не проверены.
