@@ -25,3 +25,13 @@ export function independentReportClauses(question:string):string[]|null{
  else if(question.trimEnd().endsWith(';'))return null;
  return parts.length>=2&&parts.length<=5?parts:null;
 }
+
+/** A reference to a preceding result is an affordance, not semantic proof.
+ * Quoted merchant/category names must not create dependencies. */
+export function compositionReference(clause:string):boolean{
+ const text=clause.toLocaleLowerCase('ru-RU').replace(/ё/g,'е').replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' ');
+ return /(?<!\p{L})(?:на (?:основе|основании)|исходя из|от (?:этой|полученной|рассчитанной) суммы|по (?:этому|полученному|рассчитанному) результату|использу(?:й|йте|я) (?:эт[иуо]|полученн|рассчитанн)|возьми (?:эту|полученную|рассчитанную|этот) (?:сумм|результат|итог|значени)|с учетом (?:этого|полученного|рассчитанного))(?=$|[\s\p{L},.!?])/u.test(text);
+}
+export function dependentCompositionSignal(question:string):boolean{
+ return independentReportClauses(question)?.slice(1).some(compositionReference)??false;
+}

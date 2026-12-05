@@ -1,0 +1,117 @@
+/** Bounded report fact dependencies. The model names a semantic fact;
+ * only the existing financial executor supplies its value. No inferred
+ * bank balance, placeholder money, arbitrary formula, or runtime tool. */
+import {bindReportValues,deriveReportFact,factDisplay,sectionFacts} from '../report.ts';
+import type {Fact,ReportSection} from '../report.ts';
+import {readCapability,registryVersion} from '../registry.ts';
+import type {Query} from '../registry.ts';
+import {parseCalculatorInput} from '../calculators.ts';
+import type {GeneralCalculatorInput,GeneralCalculatorKind} from './calculation.ts';
+import type {CompositionSection,CompositionResult} from './tasks.ts';
+import type {Presentation,ReportStep} from './intent.ts';
+
+export const compositionBindingFields=['baseRubles','monthlyExpensesRubles','monthlyIncomeRubles','targetRubles','reserveRubles'] as const;
+export const compositionFactKeys=['total','monthly_average','ending','interest','contributed','principal','payment','total_paid','target','shortfall','share'] as const;
+export type CompositionBinding=ReportStep['bindings'][number];
+export type BoundCalculationSection={key:string;kind:'bound_calculation';presentation:Presentation;calculator:GeneralCalculatorKind;
+ input:Record<string,unknown>;bindings:CompositionBinding[];asOf:string};
+
+function completedMonths(query:Query,asOf:string):number|null{
+ const {from,through,postedFrom,postedThrough}=query.filter;
+ if(!from||!through||postedFrom||postedThrough||query.options?.dateBasis==='posted'||through>=asOf||!from.endsWith('-01'))return null;
+ const year=Number(through.slice(0,4)),month=Number(through.slice(5,7));
+ if(through!==new Date(Date.UTC(year,month,0)).toISOString().slice(0,10))return null;
+ const months=(year-Number(from.slice(0,4)))*12+month-Number(from.slice(5,7))+1;
+ return Number.isSafeInteger(months)&&months>0&&months<=600?months:null;
+}
+type Descriptor={key:string;label:string;monthly?:true};
+const financialFacts:Partial<Record<GeneralCalculatorKind,Record<string,Descriptor>>>={
+ deposit:{ending:{key:'ending',label:'Итог вклада'},interest:{key:'interest',label:'Проценты по вкладу'},contributed:{key:'contributed',label:'Внесено во вклад'}},
+ reserve:{target:{key:'metric1',label:'Целевой финансовый резерв'},shortfall:{key:'metric3',label:'Недостающая сумма резерва'}},
+ percentage:{share:{key:'metric2',label:'Доля от суммы'}},
+};
+const loanFacts:Record<string,Descriptor>={
+ principal:{key:'principal',label:'Сумма кредита'},payment:{key:'payment',label:'Обычный платёж'},
+ interest:{key:'interest',label:'Проценты по кредиту'},total_paid:{key:'total_paid',label:'Всего выплат по кредиту'},
+};
+/** Static fact/type/role check. Unknown output capabilities fail closed.
+ * Generic money is not automatically an available balance or monthly flow. */
+function descriptor(section:CompositionSection,binding:CompositionBinding,asOf:string):Descriptor|null{
+ const {field,fact}=binding;
+ if(!(compositionBindingFields as readonly string[]).includes(field)||!(compositionFactKeys as readonly string[]).includes(fact))return null;
+ if(section.kind==='read'){
+  const q=section.query;
+  if(q.grouping!=='none'||q.comparison!=='none'||q.options?.statistic&&q.options.statistic!=='sum'||
+   q.options?.purpose&&q.options.purpose!=='summary'||readCapability.factUnit(q.metric)!=='minor_rub')return null;
+  if(fact==='total'&&field==='baseRubles')return {key:'total',label:'Сумма по выбранным операциям'};
+  if(fact!=='monthly_average'||!completedMonths(q,asOf))return null;
+  const expense=q.metric==='expenses'||q.metric==='gross_expenses',income=q.metric==='income';
+  if(!expense&&!income||field!=='baseRubles'&&!(expense&&field==='monthlyExpensesRubles')&&!(income&&field==='monthlyIncomeRubles'))return null;
+  return {key:'monthly_average',label:expense?'Среднемесячные расходы':'Среднемесячные доходы',monthly:true};
+ }
+ if(section.kind==='loan'){
+  if(section.inputs.length!==1||field!=='baseRubles')return null;
+  return Object.hasOwn(loanFacts,fact)?loanFacts[fact]!:null;
+ }
+ const kind=section.kind==='bound_calculation'?section.calculator:section.input.kind;
+ if(field!=='baseRubles'&&!(kind==='reserve'&&fact==='target'&&['targetRubles','reserveRubles'].includes(field)))return null;
+ const supported=financialFacts[kind];
+ return supported&&Object.hasOwn(supported,fact)?supported[fact]!:null;
+}
+export function supportsCompositionBinding(section:CompositionSection,binding:CompositionBinding,asOf:string):boolean{
+ return descriptor(section,binding,asOf)!==null;
+}
+const unavailable=():never=>{throw new TypeError('TASK_COMPOSITION_FACT_UNAVAILABLE');};
+function sourceFact(section:CompositionSection,result:CompositionResult,binding:CompositionBinding,index:number,asOf:string):Fact{
+ const d=descriptor(section,binding,asOf);
+ if(!d||result.key!==section.key||result.kind!==section.kind)return unavailable();
+ const prefix='s'+index+'.';
+ let report:ReportSection;
+ if(section.kind==='read'&&result.kind==='read'){
+  const value=result.result.totals[section.query.metric];
+  if(typeof value!=='string'||! /^-?(?:0|[1-9]\d*)$/u.test(value)||result.result.comparisonFilter!==null)return unavailable();
+  // Check returned period before trusting a flow. Empty ledger coverage is
+  // not evidence of a complete month's spending.
+  if(result.result.filter.from!==section.query.filter.from||result.result.filter.through!==section.query.filter.through||
+   result.result.filter.postedFrom!==section.query.filter.postedFrom||result.result.filter.postedThrough!==section.query.filter.postedThrough)return unavailable();
+  if(d.monthly&&result.result.operationCount===0)return unavailable();
+  report={index,label:d.label,answer:{registryVersion,mode:'deterministic',text:'',query:section.query,result:result.result}};
+ }else if(result.kind==='loan'){
+  if(result.results.length!==1)return unavailable();
+  report={index,label:d.label,calculation:result.results[0]!};
+ }else if(result.kind==='calculation'||result.kind==='bound_calculation'){
+  if(section.kind!=='calculation'&&section.kind!=='bound_calculation'||result.result.kind!==(section.kind==='calculation'?section.input.kind:section.calculator))return unavailable();
+  report={index,label:d.label,calculation:result.result};
+ }else return unavailable();
+ const facts=sectionFacts(report);
+ let fact:Fact|undefined;
+ if(d.monthly){
+  const months=facts.find(f=>f.ref===prefix+'full_months'),total=facts.find(f=>f.ref===prefix+'sum');
+  if(!months||!total||!total.flow||total.periodMonths!==Number(months.value)||!Number(months.value))return unavailable();
+  // Existing exact minor-unit arithmetic and monthly period propagation.
+  fact=deriveReportFact({kind:'derive',label:d.label,operation:'divide',left:total.ref,right:{ref:months.ref}},index,facts);
+  if(fact.periodMonths!==1)return unavailable();
+ }else fact=facts.find(f=>f.ref===prefix+d.key);
+ if(!fact||fact.unit!=='money'||! /^-?(?:0|[1-9]\d*)$/u.test(fact.value))return unavailable();
+ return {...fact,ref:prefix+binding.fact,label:d.label,display:factDisplay(fact.value,'money')};
+}
+/** Called on already completed preceding sections only. All facts remain
+ * server-owned; the final calculator uses the original closed schema. */
+export function resolveBoundCompositionInput(section:BoundCalculationSection,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
+ const facts:Fact[]=[],bindings:{field:string;ref:string}[]=[];
+ for(const binding of section.bindings){
+  const index=previous.findIndex(part=>part.key===binding.step);
+  const source=previous[index],result=results[index];
+  if(!source||!result||Object.hasOwn(section.input,binding.field))return unavailable();
+  const fact=sourceFact(source,result,binding,index+1,section.asOf);
+  facts.push(fact);bindings.push({field:binding.field,ref:fact.ref});
+ }
+ try{
+  const input=parseCalculatorInput(bindReportValues({kind:section.calculator,...section.input},bindings,facts));
+  if(input.kind==='loan'||input.kind!==section.calculator)throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
+  return {input:input as GeneralCalculatorInput,facts};
+ }catch(error){
+  if(error instanceof TypeError)throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
+  throw error;
+ }
+}

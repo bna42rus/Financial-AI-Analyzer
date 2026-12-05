@@ -17,6 +17,7 @@ import {localReportIntent} from '../../../packages/analyzer/src/next/local-repor
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {localSourceIntent} from '../../../packages/analyzer/src/next/local-source.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {dependentCompositionSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
@@ -73,8 +74,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const recordRoutingTime=()=>additional?.observe?.('route',performance.now()-routeStarted);
   const localOnly=localOnlyQuestion(env.question);
   const localText=localOnly??env.question;
+  const dependent=dependentCompositionSignal(localText);
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
-  if(!hasRoute&&needsDailyDepositTerms(localText)){
+  if(!hasRoute&&!dependent&&needsDailyDepositTerms(localText)){
    recordRoutingTime();
    await authorize();
    const code='TASK_DEPOSIT_DAILY_INPUT_REQUIRED';
@@ -82,9 +84,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const answer:Answer={registryVersion,mode:'clarification',notice:{kind:'clarification',code},text:'Для точного расчёта нужны даты открытия и закрытия, даты пополнений и правила банка для ежедневного начисления, капитализации и округления. Укажите эти условия. По месячной модели можно дать только отдельную оценку.'};
    return {result,answer};
   }
-  const independent=hasRoute?null:nextInformationText(localText);
+  const independent=hasRoute||dependent?null:nextInformationText(localText);
   const state=independent||hasRoute?null:session.snapshot();
-  const information=independent??(state?localContextInformation(localText,state):null);
+  const information=independent??(state&&!dependent?localContextInformation(localText,state):null);
   if(information){
    recordRoutingTime();
    await authorize();
@@ -108,7 +110,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    return {result,answer:presentNextResult(result,undefined)};
   }
-  const inspection=state&&additional?.inspect?changeInspection(localText):null;
+  const inspection=state&&!dependent&&additional?.inspect?changeInspection(localText):null;
   if(inspection){
    recordRoutingTime();
    await authorize();
@@ -126,10 +128,10 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:presentNextResult(result,undefined)};
    }
   }
-  const clarification=state?localCalculatorClarification(localText,state):null;
-  const composed=state&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
-  const directLocal=composed?.intent??clarification??(state?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
-  const localProof=state&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
+  const clarification=state&&!dependent?localCalculatorClarification(localText,state):null;
+  const composed=state&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
+  const directLocal=composed?.intent??clarification??(state&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
+  const localProof=state&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
   const local=directLocal??localProof?.intent;
   recordRoutingTime();
   if(localOnly!==null&&!local){

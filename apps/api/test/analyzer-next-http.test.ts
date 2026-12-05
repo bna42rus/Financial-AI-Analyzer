@@ -2143,3 +2143,29 @@ test('R11 invalid weak review recovers only through admitted independent synthet
   assert.equal(unknown.json().result.code,'ASSISTANT_DELIVERY_UNKNOWN',unknown.body);assert.deepEqual([weakCalls,strongCalls],[8,2]);
  }finally{await target.close();}
 });
+
+test('R11 dependent calculation uses the guarded ledger and retains its real input and dependencies',async()=>{
+ const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const text='Расходы с 1 октября по 30 ноября 2026 года. На основе среднемесячных расходов рассчитай финансовую подушку на 6 месяцев, доступно 5000 рублей.';
+ const presentation={format:'auto',detail:'normal'};
+ const step=(action:string,parameters:unknown)=>({version:intentVersion,action,binding:{mode:'new'},parameters,presentation});
+ const candidate={relevance:'financial',intent:step('report',{steps:[
+  {key:'ledger',after:[],bindings:[],intent:step('read',{metric:'expenses',grouping:'none',comparison:'none',
+   conditions:[{field:'period',op:'set',expression:'с 1 октября по 30 ноября 2026 года'}],options:{}})},
+  {key:'reserve',after:['ledger'],bindings:[{field:'monthlyExpensesRubles',step:'ledger',fact:'monthly_average'}],
+   intent:step('calculate',{calculator:'reserve',edits:[setLoan('reserveMonths',6,'6 месяцев'),setLoan('availableRubles','5000','5000 рублей')]})},
+ ]})};
+ const revision=await within(async db=>(await financeView(db,'first')).revision);
+ const b={...await body(),text};outputs=[candidate];
+ const response=await run(b);assert.equal(response.statusCode,200,response.body);
+ const {answer,result}=response.json();assert.equal(result.status,'completed',response.body);
+ assert.equal(calls,2);assert.equal(answer.report.sections[0].answer.result.totals.expenses,'1350000');
+ const reserve=answer.report.sections[1].calculation;
+ assert.equal(reserve.input.monthlyExpensesRubles,'6750.00');
+ assert.equal(reserve.metrics[0].value,'4050000');assert.equal(reserve.metrics[2].value,'3550000');
+ assert.ok(answer.report.facts.some((f:any)=>f.ref==='s1.monthly_average'&&f.value==='675000'));
+ const deps=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',['first',b.id])).rows.map(r=>r.transaction_id);
+ assert.ok(deps.includes(transactions[0]));assert.ok(deps.length>=12);
+ assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
+ assert.equal((await run(b)).json().result.replayed,true);assert.equal(calls,2);
+});

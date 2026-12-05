@@ -8,7 +8,8 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 import {sharedReportEvidence} from './analyzer-next-report-proof.ts';
 import {projectExplicitNewTask,specializedUnderstanding,understandingFamily} from './analyzer-next-contract.ts';
-import {independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {dependentCompositionSignal,independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {compositionBindingFields,compositionFactKeys} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
  const previous=expandedUnderstandingCall(input,stored,profile);
@@ -25,7 +26,11 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
   '\nВнешний объект имеет ровно два ключа. Для финансового запроса: {"relevance":"financial","intent":{...поля плана...}}. Для неоднозначного: {"relevance":"ambiguous","intent":null}. Для постороннего: {"relevance":"unrelated","intent":null}. Никогда не возвращай поля плана в корне.'};
 
  if(stored?.fingerprint===nextCallFingerprint(envelope))return envelope;
- if(input.context.pending||!sharedReportEvidence(input.question,input.date))return withIndependentComposition(envelope,input);
+ if(input.context.pending||!sharedReportEvidence(input.question,input.date)){
+  const previousComposition=withIndependentComposition(envelope,input);
+  if(stored?.fingerprint===nextCallFingerprint(previousComposition))return previousComposition;
+  return dependentCompositionSignal(input.question)&&!input.context.pending?withDependentComposition(envelope,input):previousComposition;
+ }
  return {...envelope,
   schema:{anyOf:[{type:'object',additionalProperties:false,required:['relevance','intent'],
    properties:{relevance:{enum:['financial']},intent:independentReadReportSchema}},understandingSchema.anyOf[1]!]},
@@ -63,6 +68,27 @@ function withIndependentComposition(call:CompletionInput,input:ProviderInput):Co
  schema.anyOf[0].properties.intent.anyOf=actions.filter(action=>action.properties.action.enum[0]!=='report').concat(combined);
  return {...call,schema,prompt:call.prompt+
   '\nДля самостоятельных новых чтений и гипотетических расчётов, явно разделённых на отдельные фразы, report может содержать read и calculate в исходном порядке. Один шаг на самостоятельную фразу, у каждого binding.mode=new, after и bindings пустые. Условия и дословные цитаты каждого шага только из его фразы. Не разделяй одну задачу с несколькими условиями, не теряй общие ограничения и не выдавай зависимые расчёты за независимые. Если нужна неподдерживаемая композиция, не подменяй её одной частью.'};
+}
+
+/** Add the bounded dependency vocabulary to the existing semantic report
+ * frame only when the source explicitly refers to a preceding result. */
+function withDependentComposition(call:CompletionInput,input:ProviderInput):CompletionInput{
+ const schema=structuredClone(call.schema) as {anyOf:[{properties:{intent:{anyOf:any[]}}},unknown]};
+ const actions=schema.anyOf[0].properties.intent.anyOf;
+ const calculate=actions.find(action=>action.properties.action.enum[0]==='calculate');
+ const report=actions.find(action=>action.properties.action.enum[0]==='report');
+ if(!calculate||!report||!actions.some(action=>action.properties.action.enum[0]==='read'))return call;
+ const graph=structuredClone(independentReadReportSchema) as any;
+ const step=graph.properties.parameters.properties.steps.items.properties,binding=step.intent.properties.binding;
+ const key=step.key;
+ step.after={type:'array',maxItems:4,items:key};
+ step.bindings={type:'array',maxItems:5,items:{type:'object',additionalProperties:false,required:['field','step','fact'],properties:{
+  field:{type:'string',enum:[...compositionBindingFields]},step:key,fact:{type:'string',enum:[...compositionFactKeys]},
+ }}};
+ step.intent={anyOf:[step.intent,{...calculate,properties:{...calculate.properties,binding}}]};
+ schema.anyOf[0].properties.intent.anyOf=actions.filter(action=>action.properties.action.enum[0]!=='report').concat(graph);
+ return {...call,schema,prompt:call.prompt+
+  '\nДля явно зависимых расчётов используй report, 2–5 шагов в исходном порядке самостоятельных фраз, binding.mode=new. Read — независимая выборка, calculate — сценарий. У каждого шага уникальный key. В after перечисли только более ранние шаги, результат которых нужен. В bindings укажи field, step и fact. Не записывай вымышленное числовое значение в edits для связанного поля. Несвязанные параметры должны иметь буквальные цитаты из своей фразы. Read: total для baseRubles; monthly_average для baseRubles или monthlyExpensesRubles / monthlyIncomeRubles — сумма расходов или доходов за полные завершённые календарные месяцы, grouping=none, statistic=sum, comparison=none. Не используй среднюю покупку вместо среднемесячной суммы. Резерв: reserve.target и reserve.shortfall; вклад: ending, interest, contributed; процент: share; один вариант кредита: principal, payment, interest, total_paid. baseRubles может брать допустимый денежный факт; targetRubles и reserveRubles — только reserve.target. Фактический остаток, уже доступные накопления и неизвестные суммы нельзя выводить из движения денег: нужны явно заданные данные. Если существенная связь или отдельная просьба не поддерживается, не заменяй её независимым расчётом.'};
 }
 
 export function expandedUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{

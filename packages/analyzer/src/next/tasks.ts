@@ -33,7 +33,10 @@ import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
 import {asksForSourceDate,resolveFinancialSource} from './local-source.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import {reportFollowUp} from './report-followup.ts';
-import {independentReportClauses} from './independent-composition.ts';
+import {compositionReference,dependentCompositionSignal,independentReportClauses} from './independent-composition.ts';
+import {resolveBoundCompositionInput,supportsCompositionBinding} from './composition-bindings.ts';
+import type {BoundCalculationSection} from './composition-bindings.ts';
+import type {Fact} from '../report.ts';
 
 type LoanResult=Extract<CalculatorResult,{kind:'loan'}>;
 type DepositResult=Extract<GeneralCalculatorResult,{kind:'deposit'}>;
@@ -65,10 +68,11 @@ type Work=
   {kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]};
 export type Prepared=Header&Work;
 export type ReportRead={query:Query;presentation:Presentation};
-export type CompositionSection={key:string;presentation:Presentation}&(
- {kind:'read';query:Query}|{kind:'calculation';input:GeneralCalculatorInput}|{kind:'loan';inputs:LoanInput[]});
+export type CompositionSection=BoundCalculationSection|({key:string;presentation:Presentation}&(
+ {kind:'read';query:Query}|{kind:'calculation';input:GeneralCalculatorInput}|{kind:'loan';inputs:LoanInput[]}));
 export type CompositionResult={key:string}&(
- {kind:'read';result:WidgetResult}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]});
+ {kind:'read';result:WidgetResult}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]}|
+ {kind:'bound_calculation';result:GeneralCalculatorResult;facts:Fact[]});
 export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
   {kind:'source';result:FinancialSourcesResult}|{kind:'calculation_comparison';results:GeneralCalculatorResult[]}|
   {kind:'read_report';results:WidgetResult[]}|{kind:'composed_report';sections:CompositionResult[]}|
@@ -249,6 +253,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  try{intent=normalizeReadBinding(intent,active?.kind==='read'?active.node.query:null,env.question,env.date,!!(state.pending||state.running),{accounts:env.catalog.accounts.map(v=>v.name),categories:env.catalog.categories.map(v=>v.name),counterparties:env.catalog.counterparties.map(v=>v.name),merchant:active?.kind==='read'?(active.node.query.grouping==='merchant'?active.result.points.map(p=>p.label):active.node.query.filter.merchant?[active.node.query.filter.merchant]:[]):[]});}
  catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
+ if(dependentCompositionSignal(env.question)&&intent.action!=='report'&&intent.action!=='clarify')
+  return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
  if(intent.action==='explain'){
   const subject=intent.parameters.subject;
   if(subject.kind!=='concept'&&subject.kind!=='result'){
@@ -273,15 +279,18 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    if(!queries.length)fail('TASK_REPORT_READ_INCOMPLETE');
    return start(state,env,{kind:'read_report',queries},intent.presentation,previous.handle);
   }
+  const dependent=steps.some(step=>step.after.length||step.bindings.length);
   if(intent.binding.mode!=='new'||steps.length<2||steps.length>5||
-     steps.some(step=>step.after.length||step.bindings.length||!['read','calculate'].includes(step.intent.action)||step.intent.binding.mode!=='new'))
+     steps.some(step=>!['read','calculate'].includes(step.intent.action)||step.intent.binding.mode!=='new'))
    return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
-  if(steps.some(step=>step.intent.action==='calculate')){
-   // The existing report envelope is already a bounded graph. This slice
-   // executes only independent new read/calculator goals; a dependency or
-   // unavailable adapter is never silently discarded. Bind each step to its
-   // own source clause so money, dates and conditions cannot migrate between
-   // independent goals. Every child uses the ordinary registry/compiler.
+  if(dependentCompositionSignal(env.question)&&!dependent)
+   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
+  if(dependent&&(state.pending||state.running||state.failure||!dependentCompositionSignal(env.question)))
+   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+  if(steps.some(step=>step.intent.action==='calculate')||dependent){
+   // Every child uses the ordinary compiler. Ordered, typed edges can
+   // supply missing required calculator fields, never overwrite literals
+   // or expand a read filter at execution time.
    const clauses=independentReportClauses(env.question);
    if(!clauses||clauses.length!==steps.length)
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
@@ -289,7 +298,30 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'};
    const sections:CompositionSection[]=[];
    for(const [index,step] of steps.entries()){
-    const p=prepareTask(state,{...env,question:clauses[index]!},step.intent);
+    const question=clauses[index]!;
+    if(dependent&&compositionReference(question)!==!!step.bindings.length)
+     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
+    if(step.after.length||step.bindings.length){
+     const dependencies=[...new Set(step.bindings.map(binding=>binding.step))];
+     if(!step.bindings.length||dependencies.length!==step.after.length||step.after.some(key=>!dependencies.includes(key))||
+       step.intent.action!=='calculate'||step.intent.parameters.calculator==='loan'||
+       step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal'||
+       step.bindings.some(binding=>{
+        const source=sections.find(section=>section.key===binding.step);
+        return !source||!supportsCompositionBinding(source,binding,env.date);
+       }))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
+     const boundFields=step.bindings.map(binding=>binding.field);
+     if(step.intent.parameters.edits.some(edit=>boundFields.includes(edit.field)))
+      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_CONFLICT'};
+     const p=prepareTask(state,{...env,question},step.intent);
+     if(p.status!=='waiting'||p.code!=='TASK_INPUT_REQUIRED'||p.state.pending?.draft.kind!=='calculation'||p.state.pending.parent!==null||
+       p.state.pending.draft.unresolvedFields?.length||p.missing.length!==boundFields.length||p.missing.some(field=>!boundFields.includes(field)))
+      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
+     const draft=p.state.pending.draft;
+     sections.push({key:step.key,kind:'bound_calculation',calculator:draft.calculator,input:draft.input,bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});
+     continue;
+    }
+    const p=prepareTask(state,{...env,question},step.intent);
     if(p.status==='waiting')return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
     if(p.status!=='ready'||p.task.parent!==null)
      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
@@ -301,6 +333,10 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
      sections.push(task.kind==='calculation'?{...header,kind:'calculation',input:task.input}:{...header,kind:'loan',inputs:task.inputs});
     }else return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
    }
+   // For dependent reports each graph key has exactly one visible section.
+   // Multi-variant loans require an explicit variant reference, not a guess.
+   if(dependent&&sections.some(section=>section.kind==='loan'&&section.inputs.length!==1))
+    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
    // The existing report renderer/fact namespace is bounded to five sections.
    if(sections.reduce((count,s)=>count+(s.kind==='loan'?s.inputs.length:1),0)>5)
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_LIMIT'};
@@ -467,8 +503,22 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
   const reads=queries.length?await services.readReport!(clone(queries)):[];
   if(reads.length!==queries.length)fail('TASK_RESULT_KIND_MISMATCH');
   let readIndex=0;
-  const sections:CompositionResult[]=task.sections.map((section,index)=>section.kind==='read'?
-   {key:section.key,kind:'read',result:clone(reads[readIndex++]!)}:calculations[index]!);
+  const sections:CompositionResult[]=[];
+  // All reads are independent and already share a guarded snapshot.
+  // Subsequent calculations consume only preceding typed facts, in order.
+  if(task.sections.some(section=>section.kind==='bound_calculation'))await services.guard(clone(task));
+  for(const [index,section] of task.sections.entries()){
+   if(section.kind==='read'){sections.push({key:section.key,kind:'read',result:clone(reads[readIndex++]!)});continue;}
+   if(section.kind!=='bound_calculation'){sections.push(calculations[index]!);continue;}
+   try{
+    const resolved=resolveBoundCompositionInput(section,task.sections.slice(0,index),sections);
+    const result=calculateFinancial(resolved.input) as GeneralCalculatorResult;
+    sections.push({key:section.key,kind:'bound_calculation',result,facts:resolved.facts});
+   }catch(error){
+    if(error instanceof TypeError)fail(error.message==='TASK_COMPOSITION_FACT_UNAVAILABLE'?error.message:'TASK_COMPOSITION_VALUE_INVALID');
+    throw error;
+   }
+  }
   await services.guard(clone(task));
   return {kind:'composed_report',sections:clone(sections)};
  }

@@ -185,8 +185,14 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  const call=baseReviewCall(input,reply,state,env,stored,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
  const payload=call.input as {context:ProviderInput['context'];effect:{kind?:string;input?:{kind?:string;monthlyAdditionRubles?:string}}};
- if(payload.effect.kind==='composed_report')return {...call,prompt:call.prompt+
+ if(payload.effect.kind==='composed_report'){
+  const ordinary= {...call,prompt:call.prompt+
   '\nВ составном отчёте effect.sections расположены в исходном порядке самостоятельных просьб. Сверь каждую секцию с её отдельной исходной фразой: все действия, условия, числа, даты, фильтры, требуемые варианты и представление должны быть покрыты. Reject при потерянной зависимости, общей существенной оговорке, лишнем шаге или переносе условия из другой части. Не считай две фразы одной задачи двумя независимыми задачами. Никаких изменений данных.'};
+  if(stored?.fingerprint===nextCallFingerprint(ordinary))return ordinary;
+  const sections=(payload.effect as {sections?:{kind:string}[]}).sections;
+  return sections?.some(section=>section.kind==='bound_calculation')?{...ordinary,prompt:ordinary.prompt+
+   '\nДля bound_calculation проверь связь каждого field со смыслом указанного более раннего step и fact, а не только наличие поля. input содержит только явно заданные параметры; вычисляемый связанный параметр появится после чтения. monthly_average — сумма за полные завершённые месяцы, делённая на их число, а не средняя операция. Проверь требуемый период, вид расходов/доходов, сохранённые фильтры, исходную доступную сумму и сроки; не считай исторические расходы остатком. Reject при замене зависимости числовым предположением, пропуске цели или неверном источнике. Не требуй от candidate заранее вычислить связанную сумму.'}:ordinary;
+ }
  if(reply.relevance==='ambiguous'||reply.intent?.action==='compare'){
   const reportScopes=reportComparisonProjection(state);
   if(reportScopes.length>1)return {...call,input:{...payload,context:{...payload.context,reportScopes}},prompt:call.prompt+

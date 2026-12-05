@@ -1,0 +1,128 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
+import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
+import {compileTask,emptyState,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {Environment,ReportRead} from '../../../packages/analyzer/src/next/tasks.ts';
+import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
+import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
+import {account,catalog,id,rows,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
+import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
+import {dependentCompositionSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {executeNextTurn} from '../src/analyzer-next-turn.ts';
+import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
+import {nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
+import {nextReviewInput,nextReviewVersion} from '../src/analyzer-next-review.ts';
+import {assistantWireBody} from '../src/assistant-transport.ts';
+import type {AssistantJournal,AssistantModel} from '../src/assistant-workflow.ts';
+
+const question='Расходы с 1 сентября по 31 октября 2025 года. На основе среднемесячных расходов рассчитай финансовую подушку на 6 месяцев, доступно 50 рублей.';
+const env:Environment={scope,requestId:id(1990),question,date:'2026-12-05',global:{revision:0,filter:{accountIds:[account]},touched:{}},catalog,dataRevision:'1',accessRevision:'1'};
+const presentation={format:'auto',detail:'normal'};
+const envelope=(action:string,parameters:unknown)=>({version:intentVersion,action,binding:{mode:'new'},parameters,presentation});
+const edit=(field:string,value:unknown,quote:string)=>({field,op:'set',value,quote});
+const read=envelope('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'с 1 сентября по 31 октября 2025 года'}],options:{}});
+const reserve=envelope('calculate',{calculator:'reserve',edits:[edit('reserveMonths',6,'6 месяцев'),edit('availableRubles','50','50 рублей')]});
+const candidate=envelope('report',{steps:[
+ {key:'ledger',after:[],bindings:[],intent:read},
+ {key:'reserve',after:['ledger'],bindings:[{field:'monthlyExpensesRubles',step:'ledger',fact:'monthly_average'}],intent:reserve},
+]});
+const chain={...env,question:question+' Посчитай 25% от полученной суммы резерва.'};
+const chained=structuredClone(candidate);
+(chained.parameters as any).steps.push({key:'share',after:['reserve'],bindings:[{field:'baseRubles',step:'reserve',fact:'target'}],
+ intent:envelope('calculate',{calculator:'percentage',edits:[edit('percent','25','25%')]})});
+function readResult({query}:ReportRead,empty=false){
+ return calculateWidget(parseWidget({id:id(1991),name:'Учебный отчёт',metrics:[query.metric],grouping:query.grouping,filter:query.filter,
+ comparison:{kind:'none'},chart:'table'}),empty?[]:rows,catalog,{},new Date(env.date+'T12:00:00Z'),'Europe/Moscow',true);
+}
+
+test('dependency contract uses a closed fact vocabulary and retains exact fingerprint',()=>{
+ assert.equal(dependentCompositionSignal(question),true);
+ assert.equal(dependentCompositionSignal('Расходы за октябрь. Посчитай 10% от 1000 рублей.'),false);
+ const input:ProviderInput={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(emptyState(scope))};
+ const call=nextUnderstandingCall(input),schema=call.schema as any;
+ const props=schema.anyOf[0].properties.intent.anyOf.find((action:any)=>action.properties.action.enum[0]==='report').properties.parameters.properties.steps.items.properties;
+ assert.equal(props.after.maxItems,4);assert.ok(props.bindings.items.properties.fact.enum.includes('monthly_average'));
+ assert.ok(props.bindings.items.properties.field.enum.includes('monthlyExpensesRubles'));
+ assert.ok(!props.bindings.items.properties.field.enum.includes('availableRubles'));
+ assert.ok(Buffer.byteLength(assistantWireBody(call,{modelVersion:'openai/gpt-oss-120b',outputTokens:2400},'cashneuro-intent-prototype/1'))<=65536);
+ assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
+});
+
+test('compiler admits a typed required input without a fabricated numeric literal',()=>{
+ const state=emptyState(scope),compiled=compileTask(state,env,candidate);
+ assert.equal(compiled.preparation.status,'ready');
+ if(compiled.preparation.status!=='ready'||compiled.preparation.task.kind!=='composed_report')assert.fail('report');
+ const [first,second]=compiled.preparation.task.sections;
+ if(first?.kind!=='read'||second?.kind!=='bound_calculation')assert.fail('bound calculation');
+ assert.equal(first.query.filter.from,'2025-09-01');assert.equal(first.query.filter.through,'2025-10-31');
+ assert.equal(Object.hasOwn(second.input,'monthlyExpensesRubles'),false);
+ assert.deepEqual(second.bindings,[{field:'monthlyExpensesRubles',step:'ledger',fact:'monthly_average'}]);
+ assert.deepEqual(state,emptyState(scope));
+ const input:ProviderInput={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(state)};
+ const safe=nextReviewInput(input,{relevance:'financial',intent:compiled.intent},state,env);
+ assert.match(JSON.stringify(safe),/"kind":"bound_calculation"/u);
+ assert.ok(!JSON.stringify(safe).includes(account));
+});
+
+test('wrong units/roles, incomplete or future months, missing/overwritten inputs and lost dependency do not compile',()=>{
+ const state=emptyState(scope);
+ function check(mutate:(raw:any)=>void,questionText=question){
+  const raw=structuredClone(candidate) as any;mutate(raw);
+  assert.equal(compileTask(state,{...env,question:questionText},raw).preparation.status,'unsupported');
+ }
+ check(r=>{r.parameters.steps[1].bindings[0].fact='total';});
+ check(r=>{r.parameters.steps[0].intent.parameters.metric='operation_count';});
+ check(r=>{r.parameters.steps[0].intent.parameters.metric='income';});
+ check(r=>{r.parameters.steps[0].intent.parameters.options.statistic='mean';});
+ check(r=>{r.parameters.steps[1].bindings[0].field='availableRubles';});
+ check(r=>{r.parameters.steps[1].intent.parameters.edits.pop();});
+ check(r=>{r.parameters.steps[1].intent.parameters.edits.push(edit('monthlyExpensesRubles','50','50 рублей'));});
+ check(r=>{r.parameters.steps[1].after=[];r.parameters.steps[1].bindings=[];});
+ check(r=>{r.parameters.steps[0].intent.parameters.conditions[0].expression='с 2 сентября по 31 октября 2025 года';},
+  question.replace('с 1 сентября','с 2 сентября'));
+ check(r=>{r.parameters.steps[0].intent.parameters.conditions[0].expression='декабрь 2026';},
+  question.replace('с 1 сентября по 31 октября 2025 года','за декабрь 2026'));
+ check(r=>{r.parameters.steps[1].after=[];r.parameters.steps[1].bindings=[];},question);
+ assert.equal(compileTask(state,env,read).preparation.status,'unsupported');
+ assert.deepEqual(state,emptyState(scope));
+});
+
+async function run(options:{empty?:boolean;accept?:boolean;chained?:boolean;noAI?:boolean}={}){
+ const chosen=options.chained?chain:env,raw=options.chained?chained:candidate;
+ const actual=options.noAI?{...chosen,question:'Без ИИ. '+chosen.question}:chosen;
+ const journal:AssistantJournal={receipt:{fingerprint:'a'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}};
+ let sends=0,batches=0;
+ const model:AssistantModel={bound:{modelVersion:'synthetic',inputTokens:131072,outputTokens:2400},async complete(call,before){
+  await before();sends++;
+  const accept=options.accept!==false;
+  return {value:call.phase==='understand'?{relevance:'financial',intent:raw}:{version:nextReviewVersion,decision:accept?'accept':'reject',conditions:[{quote:actual.question,covered:accept}]},usage:{modelVersion:'synthetic',inputTokens:100,outputTokens:50}};
+ }};
+ const session=new PrototypeSession(scope);
+ const reply=await executeNextTurn(session,actual,()=>model,journal,async()=>{},async()=>assert.fail('separate read forbidden'),'allow',{
+  readReport:async queries=>{batches++;return queries.map(q=>({answer:{registryVersion,mode:'ai',text:'Учебный отчёт',query:q.query,result:readResult(q,options.empty)},dependencyIds:rows.map(r=>r.id)}));},
+ });
+ return {reply,sends,batches,session};
+}
+test('real ledger total becomes monthly flow, then reserve, then a second derived calculator',async()=>{
+ const {reply,sends,batches,session}=await run({chained:true});
+ assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));assert.equal(sends,2);assert.equal(batches,1);
+ const report=reply.answer.report!;assert.equal(report.sections.length,3);
+ const reserve=report.sections[1]!.calculation,share=report.sections[2]!.calculation;
+ if(reserve?.kind!=='reserve'||share?.kind!=='percentage')assert.fail('typed results');
+ assert.equal(reserve.input.monthlyExpensesRubles,'144.00');
+ assert.equal(reserve.metrics[0]!.value,'86400');assert.equal(reserve.metrics[2]!.value,'81400');
+ assert.equal(share.input.baseRubles,'864.00');assert.equal(share.metrics[1]!.value,'21600');
+ assert.ok(report.facts.some(f=>f.ref==='s1.monthly_average'&&f.value==='14400'&&f.periodMonths===1));
+ assert.ok(report.facts.some(f=>f.ref==='s2.target'&&f.value==='86400'));
+ assert.ok(report.narrative.some(n=>n.text.includes('сохранённым операциям')));
+ assert.deepEqual(reply.dependencyIds,rows.map(r=>r.id));
+ assert.equal(session.snapshot().history.at(-1)?.kind,'composed_report');
+});
+test('failed review, empty flow coverage and explicit no-AI do not publish partial success',async()=>{
+ const rejected=await run({accept:false});assert.equal(rejected.reply.result.status,'failed');assert.equal(rejected.batches,0);
+ const empty=await run({empty:true});assert.equal(empty.reply.result.status,'failed');assert.ok(!empty.reply.answer.report);
+ if(empty.reply.result.status==='failed')assert.equal(empty.reply.result.code,'TASK_COMPOSITION_FACT_UNAVAILABLE');
+ assert.equal(empty.session.snapshot().history.length,0);
+ const noAI=await run({noAI:true});assert.equal(noAI.reply.result.status,'unsupported');assert.equal(noAI.sends,0);assert.equal(noAI.batches,0);
+});

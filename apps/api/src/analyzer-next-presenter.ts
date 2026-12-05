@@ -5,7 +5,8 @@ import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {deriveReportFact,factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
-import type {ReportSection} from '../../../packages/analyzer/src/report.ts';
+import type {Fact,ReportSection} from '../../../packages/analyzer/src/report.ts';
+import {resolveBoundCompositionInput} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 import {weekdayLabel} from '../../../packages/analyzer/src/next/weekdays.ts';
 import {asksForLoanOverpaymentDifference} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {calculatorText,uniformPrepaymentStrategy} from '../../../packages/analyzer/src/calculators.ts';
@@ -66,7 +67,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     throw new TypeError('NEXT_RESULT_INVALID');
    const expectedReads=prepared.sections.filter(section=>section.kind==='read').length;
    if((reportAnswers?.length??0)!==expectedReads)throw new TypeError('NEXT_RESULT_INVALID');
-   const sections:ReportSection[]=[];
+   const sections:ReportSection[]=[],boundFacts:Fact[]=[],narrative:NonNullable<Answer['report']>['narrative']=[];
    let readIndex=0;
    for(const [i,result] of out.sections.entries()){
     const expected=prepared.sections[i]!;
@@ -78,13 +79,32 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      sections.push(readReportSection(answer,sections.length+1));
     }else if(result.kind==='calculation'){
      sections.push({index:sections.length+1,label:'Расчёт '+(i+1),calculation:structuredClone(result.result)});
+    }else if(result.kind==='bound_calculation'){
+     if(expected.kind!=='bound_calculation')throw new TypeError('NEXT_RESULT_INVALID');
+     const resolved=resolveBoundCompositionInput(expected,prepared.sections.slice(0,i),out.sections.slice(0,i));
+     if(!isDeepStrictEqual(resolved.input,result.result.input)||!isDeepStrictEqual(resolved.facts,result.facts))throw new TypeError('NEXT_RESULT_INVALID');
+     for(const [j,fact]of result.facts.entries()){
+      const binding=expected.bindings[j]!;
+      const sourceIndex=prepared.sections.findIndex(section=>section.key===binding.step)+1;
+      boundFacts.push(fact);
+      narrative.push({kind:'explanation',text:'Расчёт '+(i+1)+' использует раздел '+sourceIndex+': '+fact.label+' — '+fact.display+(fact.periodMonths===1?' в месяц':'')+'.'});
+     }
+     sections.push({index:sections.length+1,label:'Расчёт '+(i+1)+' по предыдущим результатам',calculation:structuredClone(result.result)});
     }else{
      if(expected.kind!=='loan'||result.results.length!==expected.inputs.length)throw new TypeError('NEXT_RESULT_INVALID');
      for(const calculation of result.results)sections.push({index:sections.length+1,
       label:'Кредит '+(i+1)+' · '+(calculation.input.payment==='annuity'?'Аннуитет':'Дифференцированный платёж'),calculation:structuredClone(calculation)});
     }
    }
-   return {registryVersion,mode:'ai',text:'Независимые части задачи рассчитаны отдельно.',report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),narrative:[]}};
+   const facts=sections.flatMap(sectionFacts);
+   for(const fact of boundFacts){
+    const existing=facts.find(entry=>entry.ref===fact.ref);
+    if(existing&&(existing.unit!==fact.unit||existing.value!==fact.value))throw new TypeError('NEXT_RESULT_INVALID');
+    if(!existing)facts.push(structuredClone(fact));
+   }
+   if(boundFacts.some(fact=>fact.ref.endsWith('.monthly_average')))
+    narrative.push({kind:'limitation',text:'Среднемесячная сумма рассчитана по сохранённым операциям за полные месяцы; полнота импортированных данных не подтверждается этим расчётом.'});
+   return {registryVersion,mode:'ai',text:boundFacts.length?'Расчёты выполнены с использованием проверенных результатов предыдущих разделов.':'Независимые части задачи рассчитаны отдельно.',report:{version:'cashneuro-report/1',sections,facts,narrative}};
   }
   if(out.kind==='source'){
    return {registryVersion,mode:'ai',text:'Данные и справка из официального источника.',sources:structuredClone(out.result)};
@@ -194,6 +214,10 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   return unavailable('Уточните, что нужно посчитать или сравнить и за какой период.','MEANING_UNCLEAR',true);
  }
  const code='code'in result?result.code:result.preparation.status==='unsupported'?result.preparation.code:'NEXT_RESULT_INVALID';
+ if(code==='TASK_COMPOSITION_DEPENDENCY_REQUIRED'||code==='TASK_COMPOSITION_BINDING_UNSUPPORTED'||code==='TASK_COMPOSITION_BINDING_CONFLICT')
+  return unavailable('Не удалось безопасно связать исходный показатель и следующий расчёт. Уточните, какой результат использовать и в каком качестве.',code,true);
+ if(code==='TASK_COMPOSITION_FACT_UNAVAILABLE'||code==='TASK_COMPOSITION_VALUE_INVALID')
+  return unavailable('Не удалось получить подходящее подтверждённое значение для следующего расчёта. Уточните исходные данные или период; связанный расчёт не выполнен.',code,true);
  if(code==='TASK_COMPOSITION_SCOPE_UNRESOLVED')return unavailable('Не удалось однозначно разделить условия между частями задачи. Укажите каждую самостоятельную просьбу отдельно. Ничего из этого отчёта не выполнено.',code,true);
  if(code==='TASK_COMPOSITION_INPUT_REQUIRED')return unavailable('Для одной или нескольких частей задачи не хватает исходных данных. Уточните условия каждой части отдельно. Ничего из этого отчёта не выполнено.',code,true);
  if(code==='TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'||code==='TASK_COMPOSITION_LIMIT')return unavailable('В таком составном отчёте запрошенный формат или количество разделов пока не поддерживается. Разделите задачу на несколько запросов.',code);
