@@ -5,7 +5,8 @@ import {compactUnderstandingWireSchema} from './assistant-transport.ts';
 import {BenchmarkFailure,candidates,createDeepSeekStrongPilotTransport,deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {inspectCloudTaskModel,inspectCloudTaskModels} from './task-trial.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
-import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
+import {previousNextUnderstandingCall} from './analyzer-next-understanding.ts';
+import {compactCompositionContract} from './analyzer-next-composition-contract.ts';
 import {strongReviewProtocol} from './analyzer-next-review.ts';
 import type {AssistantModel,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -13,8 +14,16 @@ import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.t
 export const strongPilotProtocol='cashneuro-strong-direct/1';
 
 export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
+ const previous=previousStrongPilotUnderstanding(input,stored);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
+ const {version,question,date,context}=input;
+ return compactCompositionContract(previous,{version,question,date,context});
+}
+
+/** Keep the complete previous role and fingerprint search for paid receipts. */
+export function previousStrongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
   const {version,question,date,context}=input;
-  const call=nextUnderstandingCall({version,question,date,context},stored,call=>({...call,protocol:strongPilotProtocol,
+  const call=previousNextUnderstandingCall({version,question,date,context},stored,call=>({...call,protocol:strongPilotProtocol,
     prompt:call.prompt+'\nСначала восстанови все существенные условия исходной реплики. При несовместимых трактовках заполни предусмотренное уточнение.'}));
   if(stored?.fingerprint===nextCallFingerprint(call))return call;
   return {...call,protocol:strongPilotProtocol,prompt:call.prompt+

@@ -6,7 +6,7 @@ import {localReportIntent} from '../../../packages/analyzer/src/next/local-repor
 import {defaultDepositMonthlyAdditionRubles} from '../../../packages/analyzer/src/calculators.ts';
 import {actionableClause} from './analyzer-next-clause.ts';
 import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
-import {independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {dependentCompositionSignal,independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {parseUnderstanding} from '../../../packages/analyzer/src/next/workflow.ts';
 
 function effective(task:Prepared){
@@ -34,32 +34,49 @@ export function proveLocalTask(state:State,env:Environment){
  }
 }
 
-/** Reuse the complete local grammar for each whole independent clause.
- * Do not turn a partial local match or a missing input into a proof. */
+/** Reuse the complete local grammar for every independent clause.
+ * Prove either every executable section or the exact saved graph and first
+ * missing-field question. A waiting proof authorizes no financial read. */
 export function proveLocalComposition(state:State,env:Environment){
- if(state.running||state.pending||state.failure)return null;
+ if(state.running||state.pending||state.failure||dependentCompositionSignal(env.question))return null;
  const clauses=independentReportClauses(env.question);
  if(!clauses)return null;
  const parts=clauses.map(question=>proveLocalTask(state,{...env,question}));
- if(parts.some(part=>!part?.proof||part.intent.binding.mode!=='new')||
+ if(parts.some(part=>!part||part.intent.binding.mode!=='new')||
   !parts.some(part=>part?.intent.action==='calculate'))return null;
  try{
-  const intent=parseIntent({version:intentVersion,action:'report',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},
-   parameters:{steps:parts.map((part,index)=>({key:'s'+(index+1),after:[],bindings:[],intent:part!.intent}))}});
-  const compiled=compileTask(state,env,intent);
-  const preparation=compiled.preparation;
-  if(preparation.status!=='ready'||preparation.task.kind!=='composed_report')return null;
-  // A local proof must survive the outer report's normalisation unchanged.
   const expected=parts.map((part,index)=>{
-   const p=part!.compiled.preparation;
-   if(p.status!=='ready')return null;
-   const task=p.task,key='s'+(index+1),presentation=task.presentation;
+   const p=part!.compiled.preparation,key='s'+(index+1);
+   if(p.status==='waiting'){
+    const draft=p.state.pending?.draft;
+    if(p.code!=='TASK_INPUT_REQUIRED'||draft?.kind!=='calculation'||draft.unresolvedFields?.length||p.state.pending?.parent!==null||
+      part!.intent.action!=='calculate'||!p.missing.length)return null;
+    return {key,kind:'bound_calculation',calculator:draft.calculator,input:draft.input,bindings:[],asOf:env.date,presentation:part!.intent.presentation};
+   }
+   if(!part!.proof||p.status!=='ready'||p.task.parent!==null)return null;
+   const task=p.task,presentation=task.presentation;
    if(task.kind==='read')return {key,kind:'read',query:task.node.query,presentation};
    if(task.kind==='calculation')return {key,kind:'calculation',input:task.input,presentation};
    if(task.kind==='loan')return {key,kind:'loan',inputs:task.inputs,presentation};
    return null;
   });
-  if(expected.some(section=>section===null)||!isDeepStrictEqual(expected,preparation.task.sections))return null;
+  if(expected.some(section=>section===null))return null;
+  const intent=parseIntent({version:intentVersion,action:'report',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},
+   parameters:{steps:parts.map((part,index)=>({key:'s'+(index+1),after:[],bindings:[],intent:part!.intent}))}});
+  const compiled=compileTask(state,env,intent);
+  const preparation=compiled.preparation;
+  const first=parts.findIndex(part=>part?.compiled.preparation.status==='waiting');
+  if(first<0){
+   if(preparation.status!=='ready'||preparation.task.kind!=='composed_report'||
+      !isDeepStrictEqual(expected,preparation.task.sections))return null;
+  }else{
+   const child=parts[first]!.compiled.preparation;
+   if(child.status!=='waiting'||preparation.status!=='waiting'||preparation.code!=='TASK_COMPOSITION_INPUT_REQUIRED')return null;
+   const draft=preparation.state.pending?.draft,section=expected[first];
+   if(draft?.kind!=='composed_report'||section?.kind!=='bound_calculation'||
+     !isDeepStrictEqual(expected,draft.sections)||!isDeepStrictEqual(child.missing,preparation.missing)||
+     !isDeepStrictEqual(preparation.composition,{step:first+1,count:parts.length,calculator:section.calculator}))return null;
+  }
   return {intent:compiled.intent,compiled};
  }catch(error){
   if(error instanceof PreparationError||error instanceof TypeError)return null;

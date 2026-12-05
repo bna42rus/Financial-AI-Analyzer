@@ -1,0 +1,125 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
+import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
+import {compileTask,emptyState,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
+import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
+import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
+import {account,catalog,id,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
+import {nextUnderstandingCall,previousNextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
+import {strongPilotUnderstanding,previousStrongPilotUnderstanding,createStrongSyntheticModel} from '../src/analyzer-next-strong-pilot.ts';
+import {nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
+import {assistantWireBody} from '../src/assistant-transport.ts';
+import {executeNextTurn} from '../src/analyzer-next-turn.ts';
+import {proveLocalComposition} from '../src/analyzer-next-verification.ts';
+import type {AssistantJournal,CompletionInput} from '../src/assistant-workflow.ts';
+
+const question='Расходы с 1 сентября по 31 октября 2025 года. На основе среднемесячных расходов рассчитай финансовую подушку на 6 месяцев.';
+const env:Environment={scope,requestId:id(2500),question,date:'2026-12-05',global:{revision:0,filter:{accountIds:[account]},touched:{}},catalog,dataRevision:'1',accessRevision:'1'};
+const presentation={format:'auto',detail:'normal'};
+const envelope=(action:string,parameters:unknown,binding:unknown={mode:'new'})=>({version:intentVersion,action,binding,parameters,presentation});
+const report=envelope('report',{steps:[
+ {key:'ledger',after:[],bindings:[],intent:envelope('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'с 1 сентября по 31 октября 2025 года'}],options:{}})},
+ {key:'reserve',after:['ledger'],bindings:[{field:'monthlyExpensesRubles',step:'ledger',fact:'monthly_average'}],intent:envelope('calculate',{calculator:'reserve',edits:[{field:'reserveMonths',op:'set',value:6,quote:'6 месяцев'}]})},
+]});
+const pending=compileTask(emptyState(scope),env,report).preparation;
+if(pending.status!=='waiting')assert.fail('expected pending composition');
+const input=(q:string,state=emptyState(scope)):ProviderInput=>({version:workflowPrototypeVersion,question:q,date:env.date,context:taskProjection(state)});
+const weakBytes=(c:CompletionInput)=>Buffer.byteLength(assistantWireBody(c,{modelVersion:'openai/gpt-oss-120b',outputTokens:2400},'cashneuro-intent-prototype/1'));
+async function strongBytes(c:CompletionInput){
+ let bytes=0;
+ const model=createStrongSyntheticModel({apiKey:'synthetic-contract-test'},async(_url,init)=>{
+  bytes=Buffer.byteLength(String(init?.body));
+  const body=JSON.parse(String(init?.body));
+  assert.equal(body.max_completion_tokens,4096);
+  assert.equal(JSON.parse(body.messages[1].content).question,(c.input as ProviderInput).question);
+  return Response.json({model:body.model,usage:{prompt_tokens:100,completion_tokens:10,total_tokens:110},choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"relevance":"ambiguous","intent":null}'}}]});
+ });
+ await model.complete(c,async()=>{});
+ assert.ok(bytes>0);return bytes;
+}
+const actions=(c:CompletionInput)=>(c.schema as any).anyOf[0].properties.intent.anyOf as any[];
+
+test('pending composition advertises only the actual missing fields, explanation and terminal decisions',async t=>{
+ const i=input('Сейчас у меня отложено пять тысяч рублей.',pending.state);
+ const current=nextUnderstandingCall(i),old=previousNextUnderstandingCall(i);
+ assert.deepEqual(actions(current).map(a=>a.properties.action.enum[0]),['calculate','explain']);
+ const calculation=actions(current)[0].properties;
+ assert.deepEqual(calculation.parameters.anyOf.map((a:any)=>a.properties.calculator.enum[0]),['reserve']);
+ const fields=calculation.parameters.anyOf[0].properties.edits.items.anyOf;
+ assert.deepEqual(fields.flatMap((f:any)=>f.properties.field.enum),['availableRubles']);
+ assert.deepEqual(fields.map((f:any)=>f.properties.op.enum),[['set']]);
+ const value={relevance:'financial',intent:envelope('calculate',{calculator:'reserve',edits:[{field:'availableRubles',op:'set',value:'5000',quote:'пять тысяч рублей'}]},{mode:'answer',clarification:pending.state.pending!.handle,option:null})};
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(i);
+  assert.doesNotThrow(()=>assertClosedSchema(value,c.schema));
+  assert.doesNotThrow(()=>parseIntent(value.intent));
+  assert.equal(compileTask(pending.state,{...env,requestId:id(2501),question:i.question},value.intent).preparation.status,'ready');
+  assert.doesNotThrow(()=>assertClosedSchema({relevance:'ambiguous',intent:null},c.schema));
+  assert.doesNotThrow(()=>assertClosedSchema({relevance:'unrelated',intent:null},c.schema));
+  assert.doesNotThrow(()=>assertClosedSchema({relevance:'adjacent',intent:envelope('explain',{subject:{kind:'concept',question:'Что такое резерв?'}})},c.schema));
+  for(const [field,op] of [['monthlyExpensesRubles','set'],['availableRubles','clear']]){
+   const wrong=structuredClone(value) as any;wrong.intent.parameters.edits[0].field=field;wrong.intent.parameters.edits[0].op=op;
+   if(op==='clear'){delete wrong.intent.parameters.edits[0].value;delete wrong.intent.parameters.edits[0].quote;}
+   assert.throws(()=>assertClosedSchema(wrong,c.schema));
+  }
+  const stale=structuredClone(value) as any;stale.intent.binding.clarification='q999';assert.throws(()=>assertClosedSchema(stale,c.schema));
+  assert.deepEqual((c.input as ProviderInput).context,i.context);
+ }
+ const w0=weakBytes(old),w1=weakBytes(current);
+ const s0=await strongBytes(previousStrongPilotUnderstanding(i)),s1=await strongBytes(strongPilotUnderstanding(i));
+ assert.ok(w1<w0*.4);assert.ok(s1<s0*.4);
+ t.diagnostic('COMPOSITION_WIRE pending weak '+w0+' -> '+w1+'; strong '+s0+' -> '+s1+' bytes');
+});
+
+test('dependent graph retains all prior child capabilities and omits impossible standalone actions',async t=>{
+ const i=input(question),old=previousNextUnderstandingCall(i),fresh=nextUnderstandingCall(i);
+ const graph=actions(fresh).find(a=>a.properties.action.enum[0]==='report');
+ assert.deepEqual(actions(fresh).map(a=>a.properties.action.enum[0]),['report']);
+ const oldGraph=actions(old).find(a=>a.properties.action.enum[0]==='report');
+ assert.deepEqual(graph.properties.parameters,oldGraph.properties.parameters);
+ assert.deepEqual(graph.properties.presentation.properties.format.enum,['auto']);
+ assert.deepEqual(graph.properties.presentation.properties.detail.enum,['normal']);
+ assert.ok(!JSON.stringify(graph).includes('"propose"'));
+ assert.deepEqual((fresh.input as ProviderInput).context,i.context);
+ const w0=weakBytes(old),w1=weakBytes(fresh),s0=await strongBytes(previousStrongPilotUnderstanding(i)),s1=await strongBytes(strongPilotUnderstanding(i));
+ assert.ok(w1<w0);assert.ok(s1<s0);
+ t.diagnostic('COMPOSITION_WIRE dependency weak '+w0+' -> '+w1+'; strong '+s0+' -> '+s1+' bytes');
+});
+
+test('both model roles reconstruct exact pre-optimization and new fingerprints',()=>{
+ for(const i of [input(question),input('У меня пять тысяч рублей',pending.state)]){
+  for(const [old,build] of [[previousNextUnderstandingCall,nextUnderstandingCall],[previousStrongPilotUnderstanding,strongPilotUnderstanding]] as const){
+   for(const c of [old(i),build(i)])for(const state of ['sent','received','unknown'] as const){
+    const receipt={phase:'understand' as const,state,fingerprint:nextCallFingerprint(c)};
+    assert.deepEqual(build(i,receipt),c);
+    assert.notEqual(nextCallFingerprint(build({...i,question:i.question+' Уточни.'},receipt)),receipt.fingerprint);
+   }
+  }
+ }
+ for(const i of [input('Новый расчёт: посчитай кредит 300000 рублей под 12% на 24 месяца.',pending.state),input('Сравни вклад с кредитом, покажи оба расчёта.'),input('Расходы за октябрь. Посчитай 12,5% от 2800 рублей.')]){
+  assert.deepEqual(nextUnderstandingCall(i),previousNextUnderstandingCall(i));
+  assert.deepEqual(strongPilotUnderstanding(i),previousStrongPilotUnderstanding(i));
+ }
+});
+
+test('fully parsed independent report with missing calculator input asks locally without reading the ledger',async()=>{
+ const e={...env,question:'Расходы за октябрь 2025. На сколько месяцев хватит накоплений без дохода?'};
+ const proof=proveLocalComposition(emptyState(scope),e);
+ assert.equal(proof?.compiled.preparation.status,'waiting');
+ const session=new PrototypeSession(scope);
+ const journal:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){assert.fail('model reserve');},async settle(){assert.fail('model settle');}};
+ const reply=await executeNextTurn(session,e,()=>assert.fail('model selection'),journal,async()=>{},async()=>assert.fail('ledger read'),'allow',{
+  readReport:async()=>assert.fail('premature batch read'),
+ });
+ assert.equal(reply.result.status,'waiting');
+ if(reply.result.status!=='waiting'||reply.result.preparation.status!=='waiting')assert.fail('waiting result');
+ assert.deepEqual(reply.result.preparation.missing,['initialRubles','monthlyExpensesRubles']);
+ assert.equal(reply.result.preparation.composition?.step,2);
+ assert.equal(reply.result.understandingCalls,0);assert.equal(journal.receipt.calls.length,0);
+ assert.equal(session.snapshot().pending?.draft.kind,'composed_report');
+ for(const question of [e.question+' Объясни причины расходов.',env.question,'Расходы за октябрь 2025. На сколько месяцев хватит накоплений без дохода и покажи график?']){
+  assert.equal(proveLocalComposition(emptyState(scope),{...e,question}),null,question);
+ }
+});
