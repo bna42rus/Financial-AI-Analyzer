@@ -226,3 +226,39 @@ test('a pre-dispatch funding failure can be retried after capacity returns, but 
  await queue();await runClassificationStage(pg.finance,provider('0.01'));assert.equal(calls,0);assert.equal((await within(db=>classificationStatus(db,'first',{},provider('0.01')))).canStart,false);
  const ready=await within(db=>classificationStatus(db,'first',{},provider()));assert.equal(ready.canStart,true);await within(db=>classificationStatus(db,'first',{start:true},provider()));await runClassificationStage(pg.finance,provider());await runClassificationStage(pg.finance,provider());assert.equal(calls,1);assert.equal((await within(db=>classificationStatus(db,'first',{},provider()))).canStart,false);
 });
+
+test('R11-01 analyzer and classification share the project budget and can settle independent reservations',async()=>{
+ const {analyzerChat}=await import('../src/analyzer.ts');
+ const {runNextRequest}=await import('../src/analyzer-next-store.ts');
+ const {nextModelCall}=await import('../src/analyzer-next-model-call.ts');
+ await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES('second',clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')");
+ await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id='second'");
+ const request=await within(async db=>{
+  await db.query("INSERT INTO finance.assistant_profile(user_id,timezone) VALUES('second','Europe/Moscow')");
+  const {id:chatId,chatEpoch}=await analyzerChat(db,'second',{id:randomUUID(),create:true});
+  const generation=(await db.query("SELECT generation FROM finance.workspace WHERE user_id='second'")).rows[0].generation;
+  return {id:randomUUID(),chatId,chatEpoch,generation,globalRevision:0,text:'Синтетический запрос'};
+ },'second');
+ const model=provider();
+ let send!:()=>void,resume!:()=>void;
+ const started=new Promise<void>(r=>send=r),unblock=new Promise<void>(r=>resume=r);
+ afterDispatch=async()=>{send();await unblock;};
+ await queue();
+ const classification=runClassificationStage(pg.finance,model);
+ try{
+  await started;
+  const result=await runNextRequest(pg.finance,'second',request,model,Buffer.alloc(32,12),async()=>{},async({environment,journal})=>{
+   const bound=model.model.bound;
+   await nextModelCall({bound,async complete(_input,beforeSend){
+    await beforeSend();
+    assert.equal((await pg.owner.query("SELECT 1 FROM commerce.ai_cost_reservation WHERE state='reserved'")).rowCount,2);
+    return {value:{relevance:'ambiguous',intent:null},usage:{inputTokens:40,outputTokens:20,modelVersion:bound.modelVersion}};
+   }},journal,{phase:'understand',prompt:'SYNTHETIC',input:{},schema:{}});
+   return {result:{status:'ambiguous',code:'MEANING_UNCLEAR',replayed:false,understandingCalls:1,asOfRevision:environment.dataRevision,historical:false},
+    answer:{mode:'clarification',registryVersion:'analyzer/5',text:'Тест'}};
+  });
+  assert.equal(result.result.status,'ambiguous');
+ }finally{resume();await classification;}
+ const rows=(await pg.owner.query('SELECT state,step FROM commerce.ai_cost_reservation ORDER BY step')).rows;
+ assert.deepEqual(rows,[{state:'settled',step:'assistant_0'},{state:'settled',step:'classification'}]);
+});

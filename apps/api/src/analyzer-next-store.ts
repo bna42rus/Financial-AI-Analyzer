@@ -17,7 +17,7 @@ import {checkedAssistantReceipt} from './assistant-journal.ts';
 import {assistantCallStep,reserveAssistantCall,settleAssistantCall} from './assistant-db-accounting.ts';
 import {nextReceiptPhases,strongUnderstandingIndex,validNextReceiptRoute} from './analyzer-next-routing.ts';
 import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
-import {isAssistantProvider} from './analyzer-assistant-provider.ts';
+import {isAssistantProvider,syntheticStrongWorkspace} from './analyzer-assistant-provider.ts';
 import type {AssistantProvider,StrongNextProvider} from './analyzer-assistant-provider.ts';
 import type {NextDiagnosticCode,NextReviewDecision} from './analyzer-next-turn.ts';
 import type {DispatchBound} from '../../../packages/analyzer/src/cost.ts';
@@ -34,7 +34,7 @@ export type NextReply={id:string;answer:Answer;result:TurnResult;quota:Quota};
 export type NextTimings={version:'cashneuro-next-timings/2';understandMs:number;reviewMs:number;readMs:number;
  routeMs:number;prepareMs:number;verifyMs:number;executeMs:number;serverWallBeforeCommitMs:number;
  route:'server'|'primary'|'strong_direct'|'strong_escalated';routeReason?:NextModelRoute['reason'];reviewDecision:NextReviewDecision;
- firstFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'>;normalization?:'bare_intent_v1';failureCode?:string;
+ readCache?:'hit'|'miss';firstFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'>;normalization?:'bare_intent_v1';failureCode?:string;
  calls:{phase:string;model:string;ms:number;bytes:number|null;reserved:boolean}[]};
 export type NextExecution={answer:Answer;result:TurnResult;dependencyIds?:string[];timings?:NextTimings};
 export type NextStoreContext={session:PrototypeSession;environment:Environment;calendar:{now:Date;timezone:string};journal:AssistantJournal;strong?:StrongNextProvider;
@@ -135,8 +135,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    const cycle=await analyzerCycle(db,userId);if(cycle?.anchorExact!==claim.row.anchorExact||cycle?.startExact!==claim.row.periodExact)fail('AI_QUOTA_PERIOD_CHANGED');
   };
   const admittedStrong=provider.strongForNextRequest?.(email);
-  const emptyForStrong=async(db:PoolClient)=>provider.environment==='test'||!(await db.query(
-   'SELECT 1 FROM finance.transaction WHERE user_id=$1 LIMIT 1',[userId])).rowCount;
+  const emptyForStrong=(db:PoolClient)=>provider.environment==='test'||syntheticStrongWorkspace(db,userId);
   const initial=await within(async db=>{await guard(db);return {strong:admittedStrong&&await emptyForStrong(db)?admittedStrong:undefined,checkpoint:await savedContext(db),catalog:await yandexCatalog(db,userId,true),run:(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0]};});
   if(initial.run&&initial.run.workflow!==nextStoreVersion)fail('AI_CHAT_PROTOCOL_CHANGED');
   const receipt:RunReceipt=initial.run?checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:initial.run.receipt},fingerprint):{fingerprint,calls:[]};

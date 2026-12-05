@@ -1,3 +1,4 @@
+import {cloudOssModel,deepSeekStrongPilotProfile} from '../../../packages/analyzer/src/cloud-model-prices.ts';
 import { object } from '../../../packages/finance-core/src/model.ts';
 import { usageTokens } from '../../../packages/analyzer/src/cost.ts';
 import type { TokenPrice, Usage, DispatchBound } from '../../../packages/analyzer/src/cost.ts';
@@ -5,7 +6,7 @@ import type { TokenPrice, Usage, DispatchBound } from '../../../packages/analyze
 // Experimental adapters only. They are deliberately not registered as runtime
 // Yandex transports and cannot enable paid calls in Finance/Control services.
 export const candidates = {
-  'cloud-oss': { provider: 'cloud', model: 'openai/gpt-oss-120b', contextTokens: 131072,
+  'cloud-oss': { provider: 'cloud', model: cloudOssModel, contextTokens: 131072,
     price: { version: 'cloud-internal-261002-oss120', currency: 'RUB', inputRubPerMillion: '15.86', outputRubPerMillion: '61' } },
   'cloud-giga': { provider: 'cloud', model: 'ai-sage/GigaChat3-10B-A1.8B', contextTokens: 262144,
     price: { version: 'cloud-internal-261002-giga3', currency: 'RUB', inputRubPerMillion: '12.2', outputRubPerMillion: '12.2' } },
@@ -126,19 +127,7 @@ export function createBenchmarkTransport(candidate: Candidate, credentials: unkn
     (bound,prompt,input,schema)=>bodyBuilder(candidate,bound,prompt,input,schema),timeoutMs,maximumRequestBytes)};
 }
 
-export const deepSeekStrongPilotProfile=Object.freeze({
-  version:'cashneuro-deepseek-v4-pro-synthetic/1',
-  provider:'cloud',
-  model:'deepseek-ai/DeepSeek-V4-Pro',
-  hosting:'cloud_ru_internal',
-  dataClass:'synthetic_only',
-  contextTokens:1048576,
-  maxRequestBytes:65536,
-  inputTokens:73728,
-  outputTokens:4096,
-  timeoutMs:90000,
-  price:Object.freeze({version:'cloud-internal-261203-deepseek-v4-pro',currency:'RUB',inputRubPerMillion:'183',outputRubPerMillion:'732'}),
-} as const);
+export {deepSeekStrongPilotProfile};
 
 type CompletionBody=(bound:DispatchBound,prompt:string,input:unknown,schema:unknown)=>string;
 type ModelSpec={provider:'cloud'|'yandex';model:string;contextTokens:number;price:TokenPrice};

@@ -6,6 +6,7 @@ import {understandingPrompt,understandingSchema} from '../../../packages/analyze
 import {periodFacts,requestsMatchedMonths} from '../../../packages/analyzer/src/next/period.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
+import {sharedReportEvidence} from './analyzer-next-report-proof.ts';
 import {projectExplicitNewTask,specializedUnderstanding} from './analyzer-next-contract.ts';
 
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
@@ -19,8 +20,16 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
    if(stored.fingerprint===nextCallFingerprint(candidate))return candidate;
   }
  }
- return {...projected,prompt:projected.prompt+
+ const envelope={...projected,prompt:projected.prompt+
   '\nВнешний объект имеет ровно два ключа. Для финансового запроса: {"relevance":"financial","intent":{...поля плана...}}. Для неоднозначного: {"relevance":"ambiguous","intent":null}. Для постороннего: {"relevance":"unrelated","intent":null}. Никогда не возвращай поля плана в корне.'};
+
+ if(stored?.fingerprint===nextCallFingerprint(envelope)||input.context.pending||!sharedReportEvidence(input.question,input.date))return envelope;
+ return {...envelope,
+  schema:{anyOf:[{type:'object',additionalProperties:false,required:['relevance','intent'],
+   properties:{relevance:{enum:['financial']},intent:independentReadReportSchema}},understandingSchema.anyOf[1]!]},
+  input:{...input,context:{active:null,pending:null,tasks:[]}},
+  prompt:`Составь финансовый отчёт из самостоятельных разделов по схеме JSON. Сохрани порядок и каждую выборку пользователя. Для каждого раздела укажи metric, grouping и одно period/set с буквальной цитатой общего периода. Сервер проверит все условия и выполнит расчёт. Не записывай данные и не добавляй показатели. При неоднозначности или постороннем вопросе передай intent:null и соответствующий relevance.`,
+ };
 }
 
 export function expandedUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{

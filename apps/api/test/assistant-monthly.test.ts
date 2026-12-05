@@ -221,19 +221,29 @@ test('RES10 serving admission isolates denied or unavailable models without open
  const settings=monthlyClassificationAdmission(legacy(),totals,'d'.repeat(64),at);
  const email=settings.allowedEmails[0]!;
  const pool={async query(sql:string){return {rows:sql.includes('current_user')?[{role:'finance_api',name:'finance_staging'}]:[]};}} as unknown as Pool;
- let down=false,gets=0;
+ let down=false,gets=0,weakCard=true,strongCard=false;
  const fetcher:typeof fetch=async(_url,options)=>{
   assert.equal(options?.method,'GET');gets++;
   if(down)throw new Error('synthetic offline');
-  return Response.json({data:[{id:'openai/gpt-oss-120b',context_length:131072,max_model_len:131072}]});
+  return Response.json({data:[
+   ...(weakCard?[{id:'openai/gpt-oss-120b',context_length:131072,max_model_len:131072}]:[]),
+   ...(strongCard?[{id:'deepseek-ai/DeepSeek-V4-Pro',context_length:1048576,max_model_len:1048576}]:[]),
+  ]});
  };
- const on=await createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email,true,{isolateCatalog:true});
+ const make=(invalidStrongConfig=false)=>createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email,true,{isolateCatalog:true,invalidStrongConfig});
+ const on=await make();
  assert.deepEqual(on.readiness,{weak:'ready',strong:'catalog_mismatch'});assert.equal(gets,2);
  assert.equal(on.allowed(email),true);assert.equal(on.strongForNextRequest?.(email),undefined);
- const denied=await createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email,true,{isolateCatalog:true,invalidStrongConfig:true});
- assert.deepEqual(denied.readiness,{weak:'ready',strong:'config_denied'});assert.equal(gets,3);
+ assert.deepEqual((await make(true)).readiness,{weak:'ready',strong:'config_denied'});assert.equal(gets,3);
+ strongCard=true;
+ assert.deepEqual((await make()).readiness,{weak:'ready',strong:'ready'});
+ weakCard=false;
+ const strongOnly=await make();
+ assert.deepEqual(strongOnly.readiness,{weak:'catalog_mismatch',strong:'ready'});
+ assert.ok(strongOnly.strongForNextRequest?.(email));
+ assert.equal(strongOnly.strongForNextRequest?.('other@example.test'),undefined);
  down=true;
- const offline=await createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email,true,{isolateCatalog:true});
+ const offline=await make();
  assert.deepEqual(offline.readiness,{weak:'unavailable',strong:'unavailable'});
  const input={phase:'understand' as const,prompt:'synthetic',input:{},schema:{}};
  for(const model of [offline.model,offline.forNextRequest(),offline.forRequest('classification')])

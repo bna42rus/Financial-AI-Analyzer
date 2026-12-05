@@ -25,9 +25,20 @@ export class AssistantModelAdmissionError extends AssistantError {
   constructor(diagnostic: unknown) { super('ASSISTANT_MODEL_CHANGED'); this.diagnostic=diagnostic; }
 }
 export const isAssistantProvider = (value: unknown): value is AssistantProvider => !!value && typeof value === 'object' && providers.has(value);
+/** Used both at dispatch and by the authorized synthetic preflight. Built-in
+ * categories are allowed. A ledger, custom domain records or settings are
+ * never inferred to be synthetic from their labels. */
+export async function syntheticStrongWorkspace(db:PoolClient,userId:string){
+ return !(await db.query(`SELECT 1 WHERE EXISTS(SELECT 1 FROM finance.transaction WHERE user_id=$1)
+    OR EXISTS(SELECT 1 FROM finance.account WHERE user_id=$1)
+    OR EXISTS(SELECT 1 FROM finance.counterparty WHERE user_id=$1)
+    OR EXISTS(SELECT 1 FROM finance.budget WHERE user_id=$1)
+    OR EXISTS(SELECT 1 FROM finance.rule WHERE user_id=$1)`,[userId])).rowCount;
+}
+
 /** Isolated HTTP/DB acceptance only. No key loader, default fetch or live switch.
  * The explicit fetcher receives a synthetic key; it must be a test transport. */
-export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, policy: Omit<CostPolicy, 'price'>, allowedEmails?:readonly string[],strongSyntheticFetcher?:typeof fetch): AssistantProvider {
+export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, policy: Omit<CostPolicy, 'price'>, allowedEmails?:readonly string[],strongSyntheticFetcher?:typeof fetch,weakReadiness:ModelReadiness='ready'): AssistantProvider {
   if (typeof fetcher !== 'function') throw new Error('ASSISTANT_PROVIDER_CONFIGURATION_DENIED');
   const model = createCloudAssistantModel({ apiKey: 'synthetic-assistant-key-for-tests-only' }, fetcher);
   const cost = costPolicy({ ...policy, price: candidates['cloud-oss'].price });
@@ -36,7 +47,7 @@ export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, p
    model:()=>createStrongSyntheticModel({apiKey:'synthetic-strong-assistant-key-for-tests-only'},strongSyntheticFetcher),
    policy:costPolicy({...policy,price:deepSeekStrongPilotProfile.price}),
   }):undefined;
-  const provider = Object.freeze({ pool, environment: 'test' as const, model, policy: cost, allowed: (email: string) => !allowedEmails||allowedEmails.includes(email.toLowerCase()), async authorizeDispatch(_db: PoolClient) {},
+  const provider = Object.freeze({ pool, environment: 'test' as const, model, policy: cost,readiness:{weak:weakReadiness,strong:strongSynthetic?'ready':'disabled'} as const, allowed: (email: string) => !allowedEmails||allowedEmails.includes(email.toLowerCase()), async authorizeDispatch(_db: PoolClient) {},
     forRequest: (purpose: 'assistant'|'classification' = 'assistant') => createCloudAssistantModel({ apiKey: 'synthetic-assistant-key-for-tests-only' }, fetcher,purpose),
     forNextRequest:()=>createCloudAssistantModel({apiKey:'synthetic-assistant-key-for-tests-only'},fetcher,'assistant','cashneuro-intent-prototype/1'),
     ...(strongSynthetic?{strongForNextRequest:()=>strongSynthetic}:{}),
@@ -90,7 +101,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
     weakReadiness=failure;
   }
   let strong:Awaited<ReturnType<typeof admitStrongPilot>>|undefined;
-  if(strongEmail&&!strongConfigDenied&&weakReadiness==='ready'){
+  if(strongEmail&&!strongConfigDenied&&(options.isolateCatalog||weakReadiness==='ready')){
     try{strong=await admitStrongPilot(credentials,fetcher,catalog);strongReadiness='ready';}
     catch(error){
       const failure=admissionFailure(error);

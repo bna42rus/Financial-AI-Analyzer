@@ -1,6 +1,11 @@
+import {randomUUID} from 'node:crypto';
 import {nextModelDeadlineMs} from './analyzer-next-routing.ts';
 import type {Pool,PoolClient} from 'pg';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
+import {stableJSON} from './finance-history.ts';
+import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
+import {analyzerLexiconVersion} from '../../../packages/analyzer/src/next/lexicon.ts';
+import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {runNextRequest} from './analyzer-next-store.ts';
 import type {NextTimings} from './analyzer-next-store.ts';
 import {executeNextTurn} from './analyzer-next-turn.ts';
@@ -14,7 +19,11 @@ import {operationsDataset} from './operations.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import {FinancialSourceError,readFinancialSources} from './financial-sources.ts';
 import {PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
-import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {asksToReviewSubscriptions} from '../../../packages/analyzer/src/next/source-intent.ts';
+
+type CachedRead={expires:number;result:Awaited<ReturnType<typeof calculateAnalyzerQuery>>};
+const readCaches=new WeakMap<Pool,Map<string,CachedRead>>();
+const cacheLimits={entries:128,bytes:16384,ttlMs:30000} as const;
 
 /** The only HTTP engine assembly: mandatory semantic review before private read,
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
@@ -34,7 +43,27 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     try{return await model.complete(input,async()=>{await beforeDispatch();reserved=true;},value=>{bytes=value;},deadline);}
     finally{timings.calls.push({phase:input.phase,model:model.bound.modelVersion,bytes,reserved,ms:Math.round(performance.now()-started)});}
    })});
+  const cache=readCaches.get(pool)??new Map<string,CachedRead>();
+  readCaches.set(pool,cache);
   const read=async(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,dataset?:Awaited<ReturnType<typeof operationsDataset>>)=>{
+   // Only a new deterministic plain read can reuse a result. The guarded DB
+   // transaction already checked user, authorization and current revisions.
+   const cacheKey=!modelVersion&&!followUp&&!dataset&&!query.options?.purpose?stableJSON({
+    scope:env.scope,data:env.dataRevision,access:env.accessRevision,global:env.global.revision,
+    date:env.date,timezone:calendar.timezone,query,registryVersion,analyzerLexiconVersion,intentVersion,
+   }):null;
+   const lookup=cacheKey?cache.get(cacheKey):undefined;
+   if(cacheKey&&lookup){
+    cache.delete(cacheKey);
+    if(lookup.expires>performance.now()){
+     cache.set(cacheKey,lookup);timings.readCache='hit';
+     const copy=structuredClone(lookup.result);
+     if(copy.answer.widget)copy.answer.widget.id=randomUUID();
+     copy.answer.computedAt=calendar.now.toISOString();
+     return copy;
+    }
+   }
+   if(cacheKey)timings.readCache='miss';
    const result=await timed('readMs',()=>calculateAnalyzerQuery(db,userId,query,calendar.now,{
     mode:modelVersion?'ai':'deterministic',timezone:calendar.timezone,
     periodFromQuestion:query.filter.from!==env.global.filter.from||query.filter.through!==env.global.filter.through,
@@ -43,12 +72,15 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    },dataset));
    const entries=result.answer.analysis?.recurring;
    if(!modelVersion&&entries){
-    const question=foldSource(env.question).replace(/[.!?]+$/u,'');
-    if(question==='какие подписки стоит проверить на необходимость'){
+    if(query.options?.purpose==='recurring'&&asksToReviewSubscriptions(env.question)){
      const candidates=entries.filter(entry=>entry.category==='subscriptions'&&entry.regular).slice(0,8);
      result.answer.text=candidates.length?'Проверьте, какими из этих сервисов вы пользуетесь — '+candidates.map(entry=>entry.merchant).join(', ')+'.':
       'Среди показанных операций я не нашёл устойчивых списаний в категории подписок. Остальные повторные платежи можно проверить в таблице.';
     }
+   }
+   if(cacheKey&&Buffer.byteLength(cacheKey)+Buffer.byteLength(JSON.stringify(result))<=cacheLimits.bytes){
+    if(cache.size>=cacheLimits.entries)cache.delete(cache.keys().next().value!);
+    cache.set(cacheKey,{expires:performance.now()+cacheLimits.ttlMs,result:structuredClone(result)});
    }
    return result;
   };
@@ -57,6 +89,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     deadline:performance.now()+Math.max(0,nextModelDeadlineMs-Math.max(0,Date.now()-calendar.now.getTime())),
     diagnose:code=>{if(code==='bare_intent_v1')timings.normalization=code;else timings.firstFailure??=code;},
     strong:strong?()=>observed(strong.model()):undefined,
+    weakReady:provider.readiness?.weak===undefined||provider.readiness.weak==='ready',
     observe:(stage,ms)=>{timings[stage+'Ms' as 'routeMs'|'prepareMs'|'verifyMs'|'executeMs']+=Math.round(ms);},
     reviewDecision:decision=>{timings.reviewDecision=decision;},
     readReport:(queries,modelVersion)=>within(async db=>{

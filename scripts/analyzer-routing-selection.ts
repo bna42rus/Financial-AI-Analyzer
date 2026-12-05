@@ -1,3 +1,6 @@
+import {cloudOssModel,deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
+import {tokenCost,usageTokens} from '../packages/analyzer/src/cost.ts';
+import type {TokenPrice} from '../packages/analyzer/src/cost.ts';
 import type {LiveCase} from './analyzer-live-cases.ts';
 
 type RouteCase=LiveCase&{route?:'local'|'model';path?:string};
@@ -35,17 +38,34 @@ export function routingResumeResults(log:string){
  return result;
 }
 
-export function routingLedgerSafe(receipt:any,allowStrong:boolean){
- const allowed=allowStrong?['openai/gpt-oss-120b','deepseek-ai/DeepSeek-V4-Pro']:['openai/gpt-oss-120b'];
- const calls=Number(receipt.calls);
- if(!Number.isSafeInteger(calls)||calls<0||calls>3||!Array.isArray(receipt.billing)||receipt.billing.length!==calls||
-    !Array.isArray(receipt.models)||receipt.models.length!==calls||BigInt(receipt.heldAtoms)!==0n)return false;
- return receipt.billing.every((row:any,i:number)=>row.slot==='assistant_'+i&&row.state==='settled'&&
-  allowed.includes(row.model)&&row.model===receipt.models[i]&&BigInt(row.settledAtoms)>=0n)&&
-  receipt.billing.reduce((sum:bigint,row:any)=>sum+BigInt(row.settledAtoms),0n)===BigInt(receipt.spentAtoms);
+export function routingLedgerSafe(receipt:any,allowStrong:boolean,weakPrice:TokenPrice){
+ const roster=new Map<string,TokenPrice>([[cloudOssModel,weakPrice]]);
+ if(allowStrong)roster.set(deepSeekStrongPilotProfile.model,deepSeekStrongPilotProfile.price);
+ try{
+  const calls=Number(receipt.calls);
+  if(!Number.isSafeInteger(calls)||calls<0||calls>3||!Array.isArray(receipt.billing)||receipt.billing.length!==calls||
+     !Array.isArray(receipt.models)||receipt.models.length!==calls||BigInt(receipt.heldAtoms)!==0n)return false;
+  let spent=0n,input=0,output=0;
+  for(const [index,row] of receipt.billing.entries()){
+   const price=roster.get(row.model);
+   if(row.slot!=='assistant_'+index||row.state!=='settled'||!price||price.version!==row.priceVersion||row.model!==receipt.models[index])return false;
+   const billed=tokenCost(price,usageTokens(row.inputTokens),usageTokens(row.outputTokens));
+   if(billed!==BigInt(row.settledAtoms)||billed>BigInt(row.reservedAtoms))return false;
+   spent+=billed;input+=row.inputTokens;output+=row.outputTokens;
+  }
+  return spent===BigInt(receipt.spentAtoms)&&input===Number(receipt.inputTokens)&&output===Number(receipt.outputTokens);
+ }catch{return false;}
+}
+
+export function knownRoutingResponseFailure(receipt:any){
+ const last=receipt.billing?.at(-1);
+ return last?.state==='settled'&&receipt.transport?.some((entry:any)=>entry.slot===last.slot&&entry.state==='failed'&&
+  entry.code==='BENCH_RESPONSE_INVALID'&&(['JSON','CONTENT','SCHEMA'].includes(entry.responsePhase)||
+  entry.responsePhase==='FINISH'&&entry.finishReason==='length'))===true;
 }
 
 export function stopsRoutingRun(code:string|undefined,knownResponseFailure=false){
  return !!code&&(/COST|QUOTA|DELIVERY|RECONCILIATION|AUTH|ACCESS|STATE_CHANGED|CONTEXT_CHANGED|PROVIDER_CHANGED|MODEL_UNAVAILABLE|REQUEST_FAILED/u.test(code)||
-  code==='ASSISTANT_MODEL_ERROR'&&!knownResponseFailure||['PROVIDER_FAILED','ASSISTANT_MODEL_CHANGED','ASSISTANT_TURN_DEADLINE'].includes(code));
+  ['PROVIDER_FAILED','ASSISTANT_MODEL_ERROR','ASSISTANT_RESPONSE_INVALID'].includes(code)&&!knownResponseFailure||
+  ['ASSISTANT_MODEL_CHANGED','ASSISTANT_TURN_DEADLINE'].includes(code));
 }

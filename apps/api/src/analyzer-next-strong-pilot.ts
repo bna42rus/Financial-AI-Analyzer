@@ -4,6 +4,7 @@ import {object} from '../../../packages/finance-core/src/model.ts';
 import {compactUnderstandingWireSchema} from './assistant-transport.ts';
 import {BenchmarkFailure,candidates,createDeepSeekStrongPilotTransport,deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {inspectCloudTaskModel,inspectCloudTaskModels} from './task-trial.ts';
+import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
 import type {AssistantModel,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -12,8 +13,11 @@ export const strongPilotProtocol='cashneuro-strong-direct/1';
 
 export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
   const {version,question,date,context}=input;
-  return nextUnderstandingCall({version,question,date,context},stored,call=>({...call,protocol:strongPilotProtocol,
+  const call=nextUnderstandingCall({version,question,date,context},stored,call=>({...call,protocol:strongPilotProtocol,
     prompt:call.prompt+'\nСначала восстанови все существенные условия исходной реплики. При несовместимых трактовках заполни предусмотренное уточнение.'}));
+  if(stored?.fingerprint===nextCallFingerprint(call))return call;
+  return {...call,protocol:strongPilotProtocol,prompt:call.prompt+
+    '\nВыполни независимый разбор исходной реплики. Покрой каждое запрошенное действие, условие и формат. Не подставляй предположения при неоднозначности.'};
 }
 
 const strongCatalogModels=[candidates['cloud-oss'].model,deepSeekStrongPilotProfile.model];

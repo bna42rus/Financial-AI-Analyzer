@@ -87,15 +87,15 @@ SELECT json_build_object('version','analyzer-cost-diagnostic/1','paidCalls',0,'p
     'priceVersion',c.price->>'version','inputTokens',c.reported_input_tokens,'outputTokens',c.reported_output_tokens,
     'reservedAtoms',c.reserved_atoms::text,'settledAtoms',c.settled_atoms::text) ORDER BY c.step),'[]'::json)
     FROM project_costs c WHERE c.request_id=q.id AND c.user_id IN (SELECT id FROM owners)),
-   'transport',(SELECT COALESCE(json_agg(json_build_object('phase',j->>'phase','code',j->'transport'->>'code',
-    'responsePhase',CASE WHEN j->'transport'->>'responsePhase' ~ '^[A-Z_]{1,24}$' THEN j->'transport'->>'responsePhase' END,
-    'finishReason',CASE WHEN j->'transport'->>'finishReason' IN ('length','content_filter','tool_calls','function_call','other','missing') THEN j->'transport'->>'finishReason' END,
-    'networkCode',CASE WHEN j->'transport'->>'networkCode' ~ '^[A-Z0-9_]{1,60}$' THEN j->'transport'->>'networkCode' END)),'[]'::json)
+   'transport',(SELECT COALESCE(json_agg(json_build_object('slot','assistant_'||(ordinal-1)::text,'phase',call->>'phase','state',call->>'state','code',call->'transport'->>'code',
+    'responsePhase',CASE WHEN call->'transport'->>'responsePhase' ~ '^[A-Z_]{1,24}$' THEN call->'transport'->>'responsePhase' END,
+    'finishReason',CASE WHEN call->'transport'->>'finishReason' IN ('length','content_filter','tool_calls','function_call','other','missing') THEN call->'transport'->>'finishReason' END,
+    'networkCode',CASE WHEN call->'transport'->>'networkCode' ~ '^[A-Z0-9_]{1,60}$' THEN call->'transport'->>'networkCode' END) ORDER BY ordinal),'[]'::json)
     FROM finance.assistant_run a CROSS JOIN LATERAL jsonb_array_elements(
-     CASE WHEN jsonb_typeof(a.receipt->'calls')='array' THEN a.receipt->'calls' ELSE '[]'::jsonb END) j
+     CASE WHEN jsonb_typeof(a.receipt->'calls')='array' THEN a.receipt->'calls' ELSE '[]'::jsonb END) WITH ORDINALITY AS j(call,ordinal)
     WHERE a.request_id=q.id AND a.user_id IN (SELECT id FROM owners)
-    AND j->>'phase' IN ('understand','check_changes')
-    AND j->'transport'->>'code' ~ '^BENCH_(DELIVERY_UNKNOWN|RESPONSE_INVALID|(IDENTITY_DENIED|PROVIDER_FAILURE)_HTTP_[45][0-9]{2})$'),
+    AND call->>'phase' IN ('understand','check_changes')
+    AND call->'transport'->>'code' ~ '^BENCH_(DELIVERY_UNKNOWN|RESPONSE_INVALID|(IDENTITY_DENIED|PROVIDER_FAILURE)_HTTP_[45][0-9]{2})$'),
    'timings',(SELECT receipt->'result'->'timings' FROM finance.assistant_run WHERE request_id=q.id AND user_id IN (SELECT id FROM owners))
  )) FROM requested q),'[]'::json));
 ROLLBACK;
@@ -195,7 +195,7 @@ def main():
         raise ValueError('COST_ACCOUNT_NOT_FOUND')
     if any(not r.get('requestFound') or r.get('modelCalls') is None or int(r['modelCalls'])!=int(r['calls']) for r in report.get('requests',[])):
         raise ValueError('COST_RECEIPT_INCONSISTENT')
-    report['price'] = {k: settings['cost']['price'][k] for k in ['currency', 'inputRubPerMillion', 'outputRubPerMillion']}
+    report['price'] = {k: settings['cost']['price'][k] for k in ['version', 'currency', 'inputRubPerMillion', 'outputRubPerMillion']}
     def rub(value):
         n=int(value)
         return str(n//1000000000)+'.'+str(n%1000000000).zfill(9)

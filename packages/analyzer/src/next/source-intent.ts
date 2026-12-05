@@ -19,8 +19,13 @@ export function asksForCapitalizationComparison(question:string){
 }
 export function asksForRecentRecurringPayments(question:string){
  const text=foldSource(question).replace(/[.!?]+$/u,'');
- return /^(?:какие регулярные платежи подорожали|когда ожидается следующий регулярный платеж|есть ли похожие повторные списания за один сервис|какие подписки стоит проверить на необходимость|отдели коммунальные платежи от подписок)$/u.test(text);
+ return /^(?:какие регулярные платежи подорожали|когда ожидается следующий регулярный платеж|есть ли похожие повторные списания за один сервис|отдели коммунальные платежи от подписок)$/u.test(text)||asksToReviewSubscriptions(question);
 }
+export function asksToReviewSubscriptions(question:string){
+ const text=foldSource(question).replace(/[.!?]+$/u,'');
+ return /^(?:(?:подскажи,? )?какие(?: из моих)? подписки (?:стоит|можно|нужно) (?:пересмотреть|проверить(?: на необходимость)?|отменить)|(?:покажи|найди) подписки (?:для проверки|которые стоит пересмотреть))$/u.test(text);
+}
+
 export function asksForRegularSubscriptions(question:string){
  const text=foldSource(question);
  return /повторя\p{L}* достаточно регулярно,? чтобы сч(?:итать|есть) их подписками/u.test(text)&&

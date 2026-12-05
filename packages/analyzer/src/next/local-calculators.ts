@@ -296,6 +296,34 @@ function depositComparison(phrase:string,state:State):SimpleIntent|null{
   presentation:{format:'auto',detail:'normal'}};
 }
 /** Fully recognized calculations, explicit comparisons and single-field changes. */
+/** A pending calculation supplies the calculator and the finite set of
+ * fields. A bare value needs both an unambiguous target and its own unit. */
+export function localCalculatorClarification(question:string,state:State):SimpleIntent|null{
+ const pending=state.pending;
+ if(!pending||pending.draft.kind!=='calculation'||state.running)return null;
+ const draft=pending.draft;
+ const spec=calculators.find(entry=>entry.kind===draft.calculator);
+ if(!spec)return null;
+ const quote=question.trim();
+ const phrase=foldSource(quote).replace(/[.!?]+$/u,'');
+ const targets=new Set([...requiredCalculatorFields(draft.calculator).filter(key=>draft.input[key]===undefined),...draft.unresolvedFields??[]]);
+ if(!targets.size)return null;
+ const named=/^([^:]+):\s*(.+)$/u.exec(phrase);
+ const bareField=targets.size===1?[...targets][0]:undefined;
+ const field=spec.fields.find(([key,label])=>targets.has(key)&&(named?label===named[1]:key===bareField));
+ if(!field)return null;
+ const [key,,parse]=field;
+ const literal=named?.[2]??phrase;
+ const explicitCapitalization=key==='capitalization'&&/^(?:с (?:ежемесячной )?капитализацией|без капитализации)$/u.test(literal);
+ const explicitZero=key==='monthlyAdditionRubles'&&explicitlyWithoutDepositContributions(literal);
+ if(!named&&!explicitCapitalization&&!explicitZero&&
+  !(/Rubles$/u.test(key)&&/^\d[\d ,.]*(?:руб(?:лей|ля|ль)?|₽)$/u.test(literal)||
+   /Percent$/u.test(key)&&/^\d+(?:[.,]\d+)?\s*%(?: годовых)?$/u.test(literal)||
+   key==='months'&&/^\d+\s*(?:месяц(?:а|ев)?|год(?:а)?|лет)$/u.test(literal)))return null;
+ const value=explicitCapitalization?literal.startsWith('с '):explicitZero?defaultDepositMonthlyAdditionRubles:parse(literal);
+ return value===null||value===undefined?null:calculation(draft.calculator,{[key]:value},quote,{mode:'answer',clarification:pending.handle,option:null});
+}
+
 export function localCalculatorIntent(question:string,state:State):SimpleIntent|null{
  const quote=question.trim();
  if(!quote||quote.length>1000)return null;

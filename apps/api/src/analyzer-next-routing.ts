@@ -3,6 +3,7 @@ import type {CompiledTask,Environment,State} from '../../../packages/analyzer/sr
 import {compileTask,PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import {parseUnderstanding} from '../../../packages/analyzer/src/next/workflow.ts';
+import {sharedReportEvidence,sharedReportVerified} from './analyzer-next-report-proof.ts';
 import {understandingFamily} from './analyzer-next-contract.ts';
 import type {CallReceipt,RunReceipt} from './assistant-workflow.ts';
 
@@ -10,7 +11,11 @@ export const nextModelDeadlineMs=110_000;
 
 export type InterpretationFailure='invalid_wire'|'missing_evidence';
 export function mayRecoverInterpretation(state:State,env:Environment){
- return !state.running&&!state.pending&&!state.failure&&['read','savings','loan','calculator'].includes(understandingFamily(env.question));
+ if(state.running||state.pending||state.failure)return false;
+ if(sharedReportEvidence(env.question,env.date)||['read','savings','loan','calculator'].includes(understandingFamily(env.question)))return true;
+ const text=foldSource(env.question).replace(/[.!?]+$/u,'');
+ return /^(?:что показывают|что видно по|что можно узнать из) (?:сохраненн\p{L}* )?операци\p{L}* по (?:расходам|доходам|возвратам) за [^.;!?]+$/u.test(text)&&
+  !/(?:\s(?:или|и|кроме|затем|заодно|но)\s|почему|объясни|измени|удали|запусти)/u.test(text);
 }
 
 export function knownInvalidWire(call:CallReceipt|undefined){
@@ -28,11 +33,16 @@ export function assessInterpretation(raw:unknown,state:State,env:Environment):{
  try{reply=parseUnderstanding(raw,state,env.question);}
  catch(error){if(error instanceof TypeError)return {failure:'invalid_wire',eligible};throw error;}
  if(!reply.intent)return {eligible:false};
- try{return {prepared:{intent:reply.intent,compiled:compileTask(state,env,reply.intent)},eligible:false};}
+ try{
+  const compiled=compileTask(state,env,reply.intent);
+  if(sharedReportEvidence(env.question,env.date)&&!sharedReportVerified(state,env,compiled))
+   return {failure:'missing_evidence',eligible};
+  return {prepared:{intent:reply.intent,compiled},eligible:false};
+ }
  catch(error){
   if(error instanceof TypeError||error instanceof PreparationError){
    const code=error instanceof PreparationError?error.code:error.message;
-   if(['TASK_EVIDENCE_MISSING','TASK_PERIOD_EVIDENCE_MISMATCH','TASK_ENTITY_MISSING'].includes(code))
+   if(['TASK_EVIDENCE_MISSING','TASK_PERIOD_EVIDENCE_MISMATCH'].includes(code))
     return {failure:'missing_evidence',eligible:eligible&&['read','calculate'].includes(reply.intent.action)};
    return {eligible:false};
   }
@@ -53,6 +63,7 @@ export function requiresIndependentStrongInterpretation(question:string){
   .filter(signal=>signal.test(text)).length;
  const separate=/раздельно|по отдельности|отдельн\p{L}* (?:раздел|таблиц|итог)/u.test(text);
  if(separate&&ledgerGoals>=2&&/(?:и|а также|затем) /u.test(text)&&!/не указал|не помню|какие именно/u.test(text))return true;
+ if(/не (?:указал|помню)|какие именно/u.test(text))return false;
  const signals=[/почему|объясни причин/u, /по дате (?:покупки|операции).+проводк|проводк.+по дате (?:покупки|операции)/u,
   /задай отдельно|сгруппируй отдельно|по отдельности|раздельно/u, /если.+то|либо.+иначе/u];
  return signals.filter(signal=>signal.test(text)).length>=3;

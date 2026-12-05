@@ -12,7 +12,7 @@ import {nextCallFingerprint,nextModelCall} from '../src/analyzer-next-model-call
 import {assessInterpretation,requiresIndependentStrongInterpretation} from '../src/analyzer-next-routing.ts';
 import {nextReviewCall,nextReviewVersion} from '../src/analyzer-next-review.ts';
 import type {AssistantJournal,AssistantModel} from '../src/assistant-workflow.ts';
-import {routingLedgerSafe,routingResumeResults,selectRoutingCases,stopsRoutingRun} from '../../../scripts/analyzer-routing-selection.ts';
+import {knownRoutingResponseFailure,routingLedgerSafe,routingResumeResults,selectRoutingCases,stopsRoutingRun} from '../../../scripts/analyzer-routing-selection.ts';
 
 const question='Помогите с расчётом. Вклад 50000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией и без пополнений. Каков итог?';
 const env={scope,requestId:id(90),question,date:'2026-12-05',global:{revision:0,filter:{},touched:{}},catalog,dataRevision:'1',accessRevision:'1'};
@@ -103,11 +103,16 @@ test('RES12 selectors replay prerequisites only and safe known provider syntax e
  assert.equal(stopsRoutingRun('SEMANTIC_REVIEW_REJECTED'),false);
  for(const code of ['ASSISTANT_DELIVERY_UNKNOWN','AI_USER_COST_EXHAUSTED','ASSISTANT_MODEL_UNAVAILABLE','AI_CONTEXT_CHANGED'])
   assert.equal(stopsRoutingRun(code),true,code);
- const safe={calls:1,heldAtoms:'0',spentAtoms:'10',models:[usage.modelVersion],
-  billing:[{slot:'assistant_0',state:'settled',model:usage.modelVersion,settledAtoms:'10'}]};
- assert.equal(routingLedgerSafe(safe,false),true);
- assert.equal(routingLedgerSafe({...safe,spentAtoms:'11'},false),false);
- assert.equal(routingLedgerSafe({...safe,heldAtoms:'10'},true),false);
+ const price={version:'synthetic-price',currency:'RUB' as const,inputRubPerMillion:'0.01',outputRubPerMillion:'0.02'};
+ const safe={calls:1,heldAtoms:'0',spentAtoms:'30',inputTokens:1,outputTokens:1,models:[usage.modelVersion],
+  billing:[{slot:'assistant_0',state:'settled',priceVersion:price.version,model:usage.modelVersion,inputTokens:1,outputTokens:1,settledAtoms:'30',reservedAtoms:'50'}],
+  transport:[{slot:'assistant_0',code:'BENCH_RESPONSE_INVALID',responsePhase:'JSON',state:'failed'}]};
+ assert.equal(routingLedgerSafe(safe,false,price),true);
+ assert.equal(routingLedgerSafe({...safe,spentAtoms:'11'},false,price),false);
+ assert.equal(routingLedgerSafe({...safe,heldAtoms:'10'},true,price),false);
+ assert.equal(routingLedgerSafe({...safe,billing:[{...safe.billing[0],priceVersion:'swapped'}]},true,price),false);
+ assert.equal(stopsRoutingRun('PROVIDER_FAILED',knownRoutingResponseFailure(safe)),false);
+ assert.equal(stopsRoutingRun('PROVIDER_FAILED',knownRoutingResponseFailure({...safe,transport:[{...safe.transport[0],slot:'assistant_1'}]})),true);
 });
 
 test('RES01 duplicate JSON keys are billed as a known response failure and remain unaccepted',async()=>{

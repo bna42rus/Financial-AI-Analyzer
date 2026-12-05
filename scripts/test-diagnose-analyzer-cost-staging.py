@@ -19,7 +19,7 @@ class CostTests(unittest.TestCase):
     def settings(self):
         return {'realm':'staging/finance','apiKey':'SYNTHETIC_SECRET','monthly':{'limitRub':'100'},
             'allowedEmails':['synthetic@example.test'],'cost':{'projectId':'staging/test',
-                'price':{'currency':'RUB','inputRubPerMillion':'15.86','outputRubPerMillion':'61'}}}
+                'price':{'version':'synthetic-price','currency':'RUB','inputRubPerMillion':'15.86','outputRubPerMillion':'61'}}}
 
     def test_monthly_ledger_and_requested_costs_are_read_only_and_include_prior_trial_buckets(self):
         text = m.query(self.settings(), ['11111111-1111-1111-1111-111111111111'], datetime.datetime(2026,12,31,20,tzinfo=datetime.timezone(datetime.timedelta(hours=3))))

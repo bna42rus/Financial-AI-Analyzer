@@ -7,10 +7,11 @@ import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
 import {contradictsIndependentProof,independentlyVerified,proveLocalTask,restoreBareUnderstanding} from './analyzer-next-verification.ts';
 import {assessInterpretation,confirmedTruncation,knownInvalidWire,mayRecoverInterpretation,nextModelDeadlineMs,requiresIndependentStrongInterpretation,strongUnderstandingIndex} from './analyzer-next-routing.ts';
+import {sharedReportEvidence,sharedReportVerified} from './analyzer-next-report-proof.ts';
 import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
-import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
+import {localCalculatorIntent,localCalculatorClarification} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localReportIntent} from '../../../packages/analyzer/src/next/local-report.ts';
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
@@ -21,9 +22,7 @@ import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
 import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/analyzer/src/budget-read.ts';
 import {localContextInformation,localResultExplanation,needsDailyDepositTerms,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
-import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
-import type {Intent,SimpleIntent} from '../../../packages/analyzer/src/next/intent.ts';
-import {requiredCalculatorFields} from '../../../packages/analyzer/src/next/calculation.ts';
+import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import type {State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {TurnResult,PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -58,18 +57,9 @@ function missingQuantitativeSubject(state:State,question:string){
  return /^(?:(?:а |и )?сколько(?: всего| в итоге| получилось| получится)?|на сколько|каков итог|какой итог|какая сумма)$/u.test(phrase);
 }
 
-function depositClarification(state:State,question:string):SimpleIntent|null{
- const pending=state.pending;
- if(!pending||pending.draft.kind!=='calculation'||pending.draft.calculator!=='deposit')return null;
- const draft=pending.draft;
- const missing=requiredCalculatorFields('deposit').filter(field=>draft.input[field]===undefined);
- if(draft.unresolvedFields?.length||missing.length!==1||missing[0]!=='capitalization')return null;
- // Resolve only a whole, explicit answer to this exact pending condition.
- const phrase=question.trim().toLocaleLowerCase('ru-RU').replace(/\s+/gu,' ').replace(/[.!?]+$/u,'').trimEnd();
- if(phrase!=='с капитализацией'&&phrase!=='без капитализации')return null;
- return {version:intentVersion,action:'calculate',binding:{mode:'answer',clarification:pending.handle,option:null},
-  parameters:{calculator:'deposit',edits:[{field:'capitalization',op:'set',value:phrase==='с капитализацией',quote:question.trim()}]},
-  presentation:{format:'auto',detail:'normal'}};
+function creativeOnly(question:string){
+ const text=foldSource(question).replace(/[.!?]+$/u,'');
+ return /^(?:напиши|придумай|сочини) (?:(?:стихотворение|стих|сказку|рассказ) (?:про|о) \p{L}{2,30}|рифму к слову [«"“]\p{L}{2,30}[»"”])$/u.test(text);
 }
 
 /** Same ordinary engine for HTTP and synthetic acceptance. The caller owns
@@ -77,7 +67,7 @@ function depositClarification(state:State,question:string):SimpleIntent|null{
 type ReadExecution={answer:Answer;dependencyIds?:string[]};
 export type NextDiagnosticCode='bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{strong?:()=>AssistantModel;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{strong?:()=>AssistantModel;weakReady?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>}){
   const routeStarted=performance.now();
   const deadline=additional?.deadline??routeStarted+nextModelDeadlineMs;
   const recordRoutingTime=()=>additional?.observe?.('route',performance.now()-routeStarted);
@@ -100,6 +90,14 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    await authorize();
    const result:TurnResult={status:'explanation',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false,preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
    const answer:Answer={registryVersion,mode:'ai',text:information};return {result,answer};
+  }
+  if(state&&localOnly===null&&creativeOnly(localText)){
+   recordRoutingTime();
+   await authorize();
+   additional?.reviewDecision?.('local_grammar');
+   const result:TurnResult={status:'unrelated',code:'FINANCE_ONLY',replayed:false,
+    understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
+   return {result,answer:presentNextResult(result,undefined)};
   }
   // Explicit no-AI policy retains its existing unsupported response.
   if(state&&localOnly===null&&missingQuantitativeSubject(state,localText)){
@@ -128,7 +126,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:presentNextResult(result,undefined)};
    }
   }
-  const clarification=state?depositClarification(state,localText):null;
+  const clarification=state?localCalculatorClarification(localText,state):null;
   const directLocal=clarification??(state?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
   const local=directLocal??localProof?.intent;
@@ -166,7 +164,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const result=await session.run(env,{async understand(input){
    if(local)return {relevance:'financial',intent:local};
    const strong=additional?.strong;
-   if(strong&&!input.context.pending&&!hasRoute&&dispatch==='allow'&&requiresIndependentStrongInterpretation(input.question))await recordRoute('complex_scope');
+   const weakReady=additional?.weakReady!==false;
+   const currentState=session.snapshot();
+   const evidence=currentState.pending||currentState.running||currentState.failure?null:sharedReportEvidence(env.question,env.date);
+   const proofOnly=!!evidence;
+   const independentReport=evidence&&(evidence.keys.length>2||evidence.grouping!=='none');
+   if(!weakReady&&!hasRoute&&(!strong||!proofOnly))throw new AssistantError('ASSISTANT_MODEL_UNAVAILABLE');
+   if(strong&&(weakReady||proofOnly)&&!input.context.pending&&!hasRoute&&dispatch==='allow'&&(!weakReady&&proofOnly||independentReport||!proofOnly&&requiresIndependentStrongInterpretation(input.question)))await recordRoute('complex_scope');
    if(!journal.receipt.route){
     let weak;
     try{
@@ -175,8 +179,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      weak=await nextModelCall(chosen,journal,nextUnderstandingCall(input,journal.receipt.calls[0]),0,dispatch,false,deadline);
     }
     catch(error){
-     if(!strong||input.context.pending||dispatch!=='allow')throw error;
-     if(confirmedTruncation(journal.receipt.calls[0])){
+     if(!strong||input.context.pending||dispatch!=='allow'||!weakReady&&!proofOnly)throw error;
+     if(confirmedTruncation(journal.receipt.calls[0])&&mayRecoverInterpretation(session.snapshot(),env)){
       additional?.diagnose?.('confirmed_truncation');
       await recordRoute('confirmed_truncation');
      }else if(knownInvalidWire(journal.receipt.calls[0])&&mayRecoverInterpretation(session.snapshot(),env)){
@@ -231,10 +235,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    }
    const index=strongUnderstandingIndex(journal.receipt)===1?2:1;
     const existingReview=journal.receipt.calls[index];
-    const verified=independentlyVerified(snapshot,env,compiled,serverProof());
+    const verified=independentlyVerified(snapshot,env,compiled,serverProof())||sharedReportVerified(snapshot,env,compiled);
     additional?.observe?.('verify',performance.now()-verifyStarted);
     if(verified&&!existingReview){additional?.reviewDecision?.('server_proof');return true;}
-    if(journal.receipt.route?.reason==='semantic_contradiction')return false;
+    if(journal.receipt.route?.reason==='semantic_contradiction'||additional?.weakReady===false)return false;
+    if(!existingReview&&sharedReportEvidence(env.question,env.date)){
+     additional?.diagnose?.('missing_evidence');return false;
+    }
     additional?.reviewDecision?.('model_review');
     try{
      const accepted=await reviewNextUnderstanding(input,reply,snapshot,env,weakModel(),journal,dispatch,compiled,index,deadline);

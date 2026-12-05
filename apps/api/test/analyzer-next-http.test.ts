@@ -609,6 +609,7 @@ test('RES07 the independent strong model produces a complete report through ordi
   async(_url,options)=>{
    interventions++;const outbound=JSON.parse(String(options?.body)),data=JSON.parse(outbound.messages[1].content);
    assert.equal(data.question,scenario.text);assert.equal(Object.hasOwn(data,'candidate'),false);
+   assert.match(outbound.messages[0].content,/независимый разбор/u);
    return Response.json({model:outbound.model,usage:{prompt_tokens:700,completion_tokens:80,total_tokens:780},
     choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(candidate)}}]});
   })});
@@ -617,7 +618,7 @@ test('RES07 the independent strong model produces a complete report through ordi
   assert.equal(response.statusCode,200,response.body);
   assert.equal(response.json().result.status,scenario.status,response.body);
   assert.equal(scenario.check(response.json().answer),true,response.body);
-  assert.deepEqual([interventions,calls],[1,1]);
+  assert.deepEqual([interventions,calls],[1,0]);
   const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
   assert.equal(receipt.route.reason,'complex_scope');
   assert.equal((await pg.owner.query('SELECT model FROM commerce.analyzer_usage WHERE request_id=$1',[b.id])).rows[0].model,'deepseek-ai/DeepSeek-V4-Pro');
@@ -690,8 +691,8 @@ test('staging routing preparation verifies the cookie session and checks capacit
   return {chatId:id,chatEpoch:created.chatEpoch};
  });
  assert.equal(new Set(cases.map(item=>item.chat.chatId)).size,4);
- assert.equal(cases.filter(item=>item.route==='local').length,9);
- assert.equal(cases.filter(item=>item.route==='model').length,1);
+ assert.equal(cases.filter(item=>item.route==='local').length,10);
+ assert.equal(cases.filter(item=>item.route==='model').length,0);
  const after=await inspectRoutingWorkspace(post,funded);
  assert(oldIds.every(id=>after.state.chats.some((chat:{id:string})=>chat.id===id)));
  assert.equal(after.state.chats.length,6);
@@ -1929,5 +1930,86 @@ test('RES13 slow synthetic transport measures waiting at unchanged pool capacity
      peakProviderConcurrency:peak,peakPoolQueue:peakQueue,localMs}));
    }finally{clearInterval(monitor);await Promise.allSettled(pending);}
   }
+ }finally{await target.close();}
+});
+
+test('R11-03/04 direct report can complete when weak is unavailable and cannot omit a section or grouping',async()=>{
+ const b=await body(),[scenario]=await routingRecoveryCases(async()=>b);
+ const expenses=read([{field:'period',op:'set',expression:'сентябрь 2026 года'}]).intent;
+ const refunds={...expenses,parameters:{...expenses.parameters as Record<string,unknown>,metric:'refunds'}};
+ const groupWrong={...refunds,parameters:{...refunds.parameters,grouping:'none'}};
+ let candidate:unknown,posts=0;
+ const target=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,async()=>assert.fail('weak sent'),
+  {projectId:'test/proof-only',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,
+  async(_url,options)=>{
+   posts++;const model=JSON.parse(String(options?.body)).model;
+   return Response.json({model,usage:{prompt_tokens:200,completion_tokens:40,total_tokens:240},
+    choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(candidate)}}]});
+  },'unavailable')});
+ try{
+  await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
+  for(const [parts,expected] of [[[expenses,refunds],'completed'],[[expenses,groupWrong],'failed']] as const){
+   candidate=intent('report',{steps:parts.map((section,i)=>({key:'s'+(i+1),after:[],bindings:[],intent:section}))});
+   const data=await run({...await body(),text:scenario!.text},target);
+   assert.equal(data.json().result.status,expected,data.body);
+   if(expected==='completed')assert.equal(scenario!.check(data.json().answer),true);
+   else assert.equal(data.json().answer.report,undefined);
+  }
+  assert.equal(posts,2);
+  const mixed=await run({...await body(),text:scenario!.text+' Отдельно объясни, что из этого лучше изменить.'},target);
+  assert.equal(mixed.json().result.code,'ASSISTANT_MODEL_UNAVAILABLE',mixed.body);
+  assert.equal(posts,2);
+ }finally{await target.close();}
+});
+
+test('R11-08 repeat read caches only an authorized snapshot and refreshes after a workspace change',async t=>{
+ const b=await body();
+ const question='Покажи расходы за сентябрь 2026 по категориям';
+ const sample=async(id:typeof b.id)=>{
+  const reply=await run({...b,id,text:question});
+  assert.equal(reply.json().result.status,'completed',reply.body);
+  const {timings}=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[id])).rows[0].receipt.result;
+  return {answer:reply.json().answer,timings};
+ };
+ const cold=await sample(b.id),warm=await sample(randomUUID());
+ assert.equal(cold.timings.readCache,'miss');assert.equal(warm.timings.readCache,'hit');
+ assert.deepEqual(cold.answer.result,warm.answer.result);
+ assert.notEqual(cold.answer.widget.id,warm.answer.widget.id);
+ assert.equal(warm.timings.calls.length,0);
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ assert.equal((await sample(randomUUID())).timings.readCache,'miss');
+ t.diagnostic('R11_CACHE '+JSON.stringify({coldMs:cold.timings.readMs,warmMs:warm.timings.readMs,coldWallMs:cold.timings.serverWallBeforeCommitMs,warmWallMs:warm.timings.serverWallBeforeCommitMs}));
+});
+
+test('R11-04/05 one weak report is sufficient, and a verified different scope recovers once through Strong',async()=>{
+ await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
+ const question='Сделай отдельные отчёты по расходам и доходам за октябрь 2026 года.';
+ const make=(metric:string)=>intent('read',{metric,grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'за октябрь 2026 года'}],options:{}}).intent;
+ const correct=[make('expenses'),make('income')];
+ const makeReport=(parts:unknown[])=>intent('report',{steps:parts.map((step,i)=>({key:'s'+(i+1),after:[],bindings:[],intent:step}))});
+ let weakCalls=0,strongCalls=0,weakPlan=makeReport(correct);
+ const reply=(options:RequestInit|undefined,value:unknown)=>{
+  const post=JSON.parse(String(options?.body)),data=JSON.parse(post.messages[1].content);
+  assert.equal(data.question,question);assert.equal(Object.hasOwn(data,'candidate'),false);
+  return Response.json({model:post.model,usage:{prompt_tokens:200,completion_tokens:50,total_tokens:250},
+   choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(value)}}]});
+ };
+ const target=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,async(_url,options)=>{
+  weakCalls++;return reply(options,weakPlan);
+ },{projectId:'test/proven-report-recovery',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,
+ async(_url,options)=>{strongCalls++;return reply(options,makeReport(correct));})});
+ try{
+  const fresh=await run({...await body(),text:question},target);
+  assert.equal(fresh.json().result.status,'completed',fresh.body);
+  assert.deepEqual([weakCalls,strongCalls],[1,0]);
+  weakPlan=makeReport([make('expenses'),make('refunds')]);
+  const b={...await body(),text:question},recovered=await run(b,target);
+  assert.equal(recovered.json().result.status,'completed',recovered.body);
+  assert.deepEqual(recovered.json().answer.report.sections.map((entry:any)=>entry.answer.query.metric),['expenses','income']);
+  assert.deepEqual([weakCalls,strongCalls],[2,1]);
+  const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+  assert.equal(receipt.route.reason,'invalid_interpretation');
+  assert.equal(receipt.result.timings.reviewDecision,'server_proof');
+  assert.deepEqual(receipt.calls.map((call:any)=>call.phase),['understand','understand']);
  }finally{await target.close();}
 });
