@@ -4,7 +4,7 @@ import {calculatorRublesMinor,calculateFinancial} from '../calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {localLoanRate} from '../loan-rate-literal.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
-import {asksGoalBudget,acceptsGoalBudget} from './goal-budget.ts';
+import {asksGoalBudget,acceptsGoalBudget,genericBudgetDelegation} from './goal-budget.ts';
 import type {GoalBudgetEvidence} from './goal-budget.ts';
 export const moneyFields=['targetRubles','initialRubles','priceRubles','monthlyIncomeRubles','monthlyLivingRubles'] as const;
 type MoneyField=typeof moneyFields[number];
@@ -200,7 +200,7 @@ export function goalPlan(draft:GoalDraft):GoalPlan{
  }
  if(missing.length){
   const labels:Record<string,string>={targetRubles:'сколько всего нужно накопить',initialRubles:'сколько уже накоплено',monthlyIncomeRubles:'доход в месяц',monthlyLivingRubles:'сколько нужно оставлять на жизнь в месяц с учётом обязательных расходов',goal_net_income:'доход после налогов (на руки)'};
-  return {missing,code:'TASK_GOAL_INPUT_REQUIRED',message:prefix+'Уточните '+missing.map(f=>labels[f]??f).join(' и ')+'. Для базового плана ставку можно не указывать: рассчитаю без процентов.'};
+  return {missing,code:'TASK_GOAL_INPUT_REQUIRED',message:prefix+'Уточните '+missing.map(f=>labels[f]??f).join(' и ')+'. Для базового плана ставку можно не указывать: рассчитаю без процентов.'+(missing.includes('monthlyLivingRubles')?' Если не знаете бюджет на жизнь, могу проанализировать ваши сохранённые расходы за три полных месяца.':'')};
  }
  const target=m(v.targetRubles!),initial=m(v.initialRubles!),income=m(disposableIncome(draft)!),available=income-(v.monthlyLivingRubles===undefined?0n:m(v.monthlyLivingRubles));
  const conflict=(message:string):GoalPlan=>({missing:['goal_budget_choice'],code:'TASK_GOAL_BUDGET_CONFLICT',message:prefix+message+' Цель и остальные условия сохранены.'});
@@ -218,7 +218,7 @@ export function goalPlan(draft:GoalDraft):GoalPlan{
 }
 export function goalLocalEdits(question:string,draft:GoalDraft):GoalParameters|null{
  const q=foldSource(question),facts=goalEvidence(question);
- if(q===foldSource(draft.opening)||asksGoalBudget(question)||acceptsGoalBudget(question)||termsCandidate(question)||draft.ambiguousTerms&&termsChoice(question)||netIncomeAnswer(question))return {purpose:null,edits:[]};
+ if(q===foldSource(draft.opening)||asksGoalBudget(question)&&(!genericBudgetDelegation(question)||(draft.questionFields??goalMissing(draft)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))||acceptsGoalBudget(question)||termsCandidate(question)||draft.ambiguousTerms&&termsChoice(question)||netIncomeAnswer(question))return {purpose:null,edits:[]};
  if(!facts.length){
   const missing=goalMissing(draft);
   if(missing.length===1&&moneyFields.includes(missing[0] as MoneyField)&&/^\d[\d ]*(?:[.,]\d{1,2})?\s*(?:[кk]|тыс(?:яч[а-я]*)?\.?|млн\.?|миллион[а-я]*|руб(?:лей|ля|ль)?\.?|₽)[.!?]*$/u.test(q)){

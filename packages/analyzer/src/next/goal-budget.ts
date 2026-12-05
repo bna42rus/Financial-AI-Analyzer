@@ -14,6 +14,9 @@ export function asksGoalBudget(question:string){
  const q=foldSource(question).replace(/[.!?]+$/u,'');
  return /^(?:(?:пожалуйста|да)[, ]+)?(?:(?:сам|самостоятельно) (?:рассчитай|рассчитайте|определи|определите|посчитай|посчитайте)(?: (?:мой )?бюджет|,? сколько (?:я )?могу откладывать|,? сколько (?:мне )?нужно оставлять на жизнь)?|(?:проанализируй|проанализируйте|посмотри|посмотрите|учти|учтите|используй|используйте) (?:мои |мои фактические |фактические )?(?:расходы|операции|доходы и расходы)(?: (?:и (?:рассчитай|определи|посчитай) (?:мой )?бюджет|для (?:расчета|плана) накоплений))?|(?:рассчитай|определи|посчитай) (?:мой )?бюджет (?:по (?:моим )?(?:операциям|расходам)|самостоятельно)|(?:по моим|по фактическим|по сохраненным) (?:расходам|операциям))$/u.test(q);
 }
+export function genericBudgetDelegation(question:string){
+ return /^(?:(?:пожалуйста|да)[, ]+)?(?:сам|самостоятельно) (?:рассчитай|рассчитайте|определи|определите|посчитай|посчитайте)[.!?]*$/u.test(foldSource(question));
+}
 export function acceptsGoalBudget(question:string){
  return /^(?:используй|используйте|возьми|возьмите|прими|примите) (?:этот|рассчитанный|предложенный) бюджет(?: на жизнь)?[.!?]*$/u.test(foldSource(question));
 }
@@ -35,7 +38,7 @@ const min=(values:bigint[])=>values.reduce((a,b)=>a<b?a:b);
 const max=(values:bigint[])=>values.reduce((a,b)=>a>b?a:b);
 const integer=(n:unknown):bigint=>{if(typeof n!=='string'||! /^-?(?:0|[1-9]\d*)$/u.test(n))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');return BigInt(n);};
 const fmt=(n:string|bigint)=>{const a=BigInt(n),v=a<0n?-a:a;return (a<0n?'−':'')+(v/100n).toLocaleString('ru-RU')+(v%100n?','+(v%100n).toString().padStart(2,'0'):'')+' ₽';};
-export function buildGoalBudget(queries:ReportRead[],results:WidgetResult[],env:Pick<Environment,'date'|'dataRevision'|'accessRevision'|'global'|'timezone'>):GoalBudgetEvidence{
+export function buildGoalBudget(queries:ReportRead[],results:WidgetResult[],env:Pick<Environment,'date'|'dataRevision'|'accessRevision'|'timezone'>&{global:{revision:number}}):GoalBudgetEvidence{
  if(queries.length!==metrics.length+1||results.length!==queries.length)throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
  const from=queries[0]!.query.filter.from!,through=queries[0]!.query.filter.through!;
  const [year,month]=from.split('-').map(Number);

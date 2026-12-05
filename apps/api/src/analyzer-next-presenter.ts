@@ -47,7 +47,8 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    if(!reportAnswers||reportAnswers.length!==out.results.length||reportAnswers.some((part,i)=>!part.query||!isDeepStrictEqual(part.result,out.results[i])))
     throw new TypeError('NEXT_RESULT_INVALID');
    if(prepared?.kind==='read_report'&&prepared.goalBudget){
-    const env={date:prepared.recovery?.date??sourceQuestion??'',dataRevision:prepared.dataRevision,accessRevision:prepared.accessRevision,global:{revision:prepared.recovery?.globalRevision??0},timezone:prepared.recovery?.timezone??undefined};
+    if(!prepared.recovery)throw new TypeError('NEXT_RESULT_INVALID');
+    const env={date:prepared.recovery.date,dataRevision:prepared.dataRevision,accessRevision:prepared.accessRevision,global:{revision:prepared.recovery.globalRevision},timezone:prepared.recovery.timezone??undefined};
     const evidence=buildGoalBudget(prepared.queries,out.results,env);
     const draft=prepared.goalBudget;
     return {registryVersion,mode:'ai',text:goalBudgetText(evidence,draft.values.incomeBasis==='gross'&&!draft.netIncome?undefined:disposableIncome(draft),draft.values.monthlyLivingRubles)};

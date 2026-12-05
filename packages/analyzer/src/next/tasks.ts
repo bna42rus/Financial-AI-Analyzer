@@ -40,7 +40,7 @@ import {resolveBoundCompositionInput,resolveBoundLoanInput,supportsCompositionBi
 import {localLoanGroupPlan} from './loan-group.ts';
 import {preservesClarification} from './clarification-guard.ts';
 import {goalRequestSignal,goalMissing,goalPlan,goalProjection,mergeGoal,disposableIncome} from './goal-context.ts';
-import {asksGoalBudget,acceptsGoalBudget,goalBudgetQueries,buildGoalBudget,goalBudgetFresh,goalBudgetRubles} from './goal-budget.ts';
+import {asksGoalBudget,acceptsGoalBudget,goalBudgetQueries,buildGoalBudget,goalBudgetFresh,goalBudgetRubles,genericBudgetDelegation} from './goal-budget.ts';
 import type {GoalDraft,GoalExecution} from './goal-context.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
@@ -397,6 +397,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   try{draft=mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
   const parent=prior&&active?.kind==='calculation'?active.handle:state.pending?.parent??null;
   if(prior&&asksGoalBudget(env.question)&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
+   if(genericBudgetDelegation(env.question)&&!(prior.questionFields??goalMissing(prior)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))fail('TASK_GOAL_CLARIFICATION_REQUIRED');
    const queries=goalBudgetQueries(env);if(!queries)fail('TASK_GOAL_BUDGET_SCOPE_REQUIRED');
    return start(state,env,{kind:'read_report',queries,goalBudget:draft},intent.presentation,parent);
   }
