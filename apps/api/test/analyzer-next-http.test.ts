@@ -2391,6 +2391,31 @@ test('R11 open financial concepts receive a bounded qualitative answer in the re
  assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
 });
 
+test('R11 protected clarification cannot replace a known savings target; courtesy and meta-questions preserve the checkpoint',async()=>{
+ const b={...await body(),text:'Хочу накопить 3500000 рублей. Рассчитай ежемесячный взнос.'};
+ outputs=[intent('calculate',{calculator:'savings_goal',edits:[setLoan('targetRubles','3500000','3500000 рублей')]})];
+ const first=await run(b);assert.equal(first.statusCode,200,first.body);assert.equal(first.json().result.status,'waiting',first.body);
+ const original=await saved(b);assert.equal(original.pending?.draft.kind,'calculation');
+ const previousCalls=calls;
+ for(const [text,pattern]of [['Спасибо!',/Пожалуйста/],['Здравствуйте!',/Здравствуйте/],['годовую ставку чего?',/доходности накоплений.*не о ставке будущей ипотеки/],['срок чего?',/срок накопления/]] as const){
+  const req={...b,id:randomUUID(),text},reply=await run(req);assert.equal(reply.statusCode,200,reply.body);
+  assert.equal(reply.json().result.status,'explanation',reply.body);assert.match(reply.json().answer.text,pattern);
+  assert.deepEqual(await saved(b),original);assert.equal(calls,previousCalls);
+  assert.equal((await run(req)).json().result.replayed,true);assert.equal(calls,previousCalls);
+ }
+ const answer={mode:'answer',clarification:original.pending!.handle,option:null};
+ outputs=[intent('calculate',{calculator:'savings_goal',edits:[setLoan('targetRubles','50000','50 тысяч'),setLoan('initialRubles','50000','50 тысяч')]},answer)];
+ const wrong=await run({...b,id:randomUUID(),text:'50 тысяч накоплено'});
+ assert.equal(wrong.statusCode,200,wrong.body);assert.equal(wrong.json().result.status,'failed',wrong.body);
+ assert.equal(wrong.json().result.code,'TASK_CLARIFICATION_FIELD_CONFLICT');assert.deepEqual(await saved(b),original);
+ outputs=[intent('calculate',{calculator:'savings_goal',edits:[setLoan('initialRubles','50000','50 тысяч'),setLoan('annualRatePercent','0','0%'),setLoan('months',36,'36 месяцев')]},answer)];
+ const fixed=await run({...b,id:randomUUID(),text:'50 тысяч накоплено, 0%, 36 месяцев'});
+ assert.equal(fixed.statusCode,200,fixed.body);assert.equal(fixed.json().result.status,'completed',fixed.body);
+ assert.equal(fixed.json().answer.calculation.input.targetRubles,'3500000');assert.equal(fixed.json().answer.calculation.input.initialRubles,'50000');
+ assert.equal((await saved(b)).pending,null);
+ assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
+});
+
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;

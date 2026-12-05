@@ -36,6 +36,7 @@ import {reportFollowUp} from './report-followup.ts';
 import {compositionReference,dependentCompositionSignal,explicitNewCompositionTask,independentReportClauses} from './independent-composition.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,supportsCompositionBinding,supportsLoanCompositionBinding} from './composition-bindings.ts';
 import {localLoanGroupPlan} from './loan-group.ts';
+import {preservesClarification} from './clarification-guard.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
 
@@ -327,6 +328,7 @@ function prepareLoan(state:State,env:Environment,intent:Extract<Intent,{action:'
   if(target.variant!==null&&target.task.kind==='loan'){input=clone(target.task.results[target.variant]!.input);unresolved=[];}
  }
  const draft=input as Record<string,unknown>;
+ if(pending?.kind==='loan'&&!preservesClarification(draft,[...missingLoanFields(input),...unresolved],params.edits))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
  for(const edit of params.edits){
   unresolved=unresolved.filter(field=>field!==edit.field);
   if(edit.op==='clear')delete draft[edit.field];else {
@@ -351,6 +353,7 @@ function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{a
  const pending=intent.binding.mode==='answer'?state.pending?.draft:null;
  if(pending&&pending.kind!=='calculation'||previous&&previous.kind!=='calculation')fail('TASK_CONTEXT_INCOMPATIBLE');
  const prior=pending?.kind==='calculation'?pending:previous?.kind==='calculation'?previous:undefined;
+ if(pending?.kind==='calculation'&&!preservesClarification(pending.input,[...requiredCalculatorFields(pending.calculator).filter(field=>pending.input[field]===undefined),...pending.unresolvedFields??[]],intent.parameters.edits))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
  let resolved;
  try{resolved=calculatorDraft(intent.parameters,env.question,prior);}catch(e){if(e instanceof TypeError&&/^TASK_[A-Z_]+$/.test(e.message))fail(e.message);throw e;}
  const parent=previous?.handle??null;

@@ -5,6 +5,8 @@ import {localFinancialExplanation} from '../financial-explanations.ts';
 import {foldSource} from './source-literals.ts';
 import {contextualRate} from './contextual-rate.ts';
 import {sharedLoanGroupRate} from './loan-group.ts';
+import {courtesyText} from './courtesy.ts';
+import {pendingQuestionText} from './pending-information.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
@@ -38,6 +40,7 @@ const localQuestions:[RegExp,string][]=[
 export function localContextInformation(question:string,state:State):string|null{
  const q=question.toLocaleLowerCase('ru-RU').replaceAll('ё','е').trim().replace(/[.?!]+$/u,'');
  const task=state.history.find(item=>item.handle===state.active);
+ const pendingInfo=pendingQuestionText(question,state);if(pendingInfo)return pendingInfo;
  if(!state.pending&&!state.running&&!state.failure){
   const rate=task?.kind==='loan'&&!task.unresolvedFields?.length&&!task.input.prepayments?.length&&!task.input.rateChanges?.length?task.input.annualRatePercent:
    task?.kind==='calculation'&&task.result.input.kind==='deposit'&&!task.unresolvedFields?.length?task.result.input.annualRatePercent:sharedLoanGroupRate(state)??undefined;
@@ -78,6 +81,7 @@ export function localResultExplanation(question:string,state:State):SimpleIntent
 
 export const nextCapabilitiesText='Могу посчитать доходы и расходы по загруженным данным, изменить условия отчёта и сравнить периоды. Показываю варианты экономии, повторные платежи, остаток бюджетов и оценку риска превышения. Рассчитываю обычный кредит, досрочное погашение, вклад, финансовую подушку, накопления на цель, доступный платёж, срок погашения, рефинансирование, проценты и реальную доходность. Есть сценарии покупки, изменения стоимости вложений, налогов и страховки по вашим явно заданным правилам. Объясняю поддержанные финансовые понятия и выполненные расчёты. Например: «Расходы за октябрь 2025 по категориям» или «Вклад 100000 рублей под 12% на год с капитализацией». Если существенных условий не хватает, уточню их. Платежи и переводы денег не выполняю. Текущие ставки и тарифы без проверенного источника не называю; документы без загрузки не читаю. Могу подготовить изменения операций, категорий и правил. Изменения сохраняются после подтверждения.';
 export function nextInformationText(question:string):string|null{
+ const courtesy=courtesyText(question);if(courtesy)return courtesy;
  const q=question.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/\s+/gu,' ').trim().replace(/[?!.]+$/u,'');
  const matched=localQuestions.find(([pattern])=>pattern.test(q));
  if(matched)return matched[1];
