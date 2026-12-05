@@ -1,6 +1,7 @@
 import {intentVersion} from './intent.ts';
 import type {Intent,SimpleIntent} from './intent.ts';
 import type {State,Environment,ReadTask} from './tasks.ts';
+import {compositionPendingTarget} from './tasks.ts';
 import {analyzerLexicon,resolveLexeme} from './lexicon.ts';
 import {queryMetrics} from '../registry.ts';
 import {foldSource,sourceNameIndex} from './source-literals.ts';
@@ -406,4 +407,18 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
   return read({...empty,metric:keepPeriod[1]==='доходы'?'income':'expenses'},continuation);
  const metric=/^(?:а |и |теперь )+(?:покажи )?(?:только )?(доходы|расходы)$/u.exec(phrase);
  return metric?read({...empty,metric:metric[1]==='доходы'?'income':'expenses'},continuation):null;
+}
+
+/** A metric-only reply may fill a saved composed selection without a model.
+ * Use the shared exact lexicon, not fuzzy matches or an inferred period. */
+export function localComposedReadClarification(question:string,state:State):SimpleIntent|null{
+ const pending=state.pending;
+ if(!pending||pending.draft.kind!=='composed_report'||state.running||state.failure)return null;
+ const target=compositionPendingTarget(pending.draft);
+ if(target?.section.kind!=='pending_read')return null;
+ const phrase=foldSource(question).replace(/[.!?]+$/u,'').trim();
+ const match=resolveLexeme('metric',phrase,false);
+ const metric=match.status==='known'?queryMetrics.find(value=>value===match.key):undefined;
+ if(!metric)return null;
+ return read({...empty,metric},{mode:'answer',clarification:pending.handle,option:null});
 }

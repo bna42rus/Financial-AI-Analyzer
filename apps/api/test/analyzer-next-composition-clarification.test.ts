@@ -13,6 +13,8 @@ import {nextReviewInput,nextReviewVersion} from '../src/analyzer-next-review.ts'
 import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import {localCalculatorClarification} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localComposedLoanClarification} from '../../../packages/analyzer/src/next/local-loan.ts';
+import {localComposedReadClarification} from '../../../packages/analyzer/src/next/local-report.ts';
+import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {restoreNextSession,sealNextSession} from '../src/analyzer-next-checkpoint.ts';
 import type {AssistantJournal,AssistantModel} from '../src/assistant-workflow.ts';
 
@@ -275,4 +277,45 @@ test('dependent composition preserves a loan with unknown rate and calculates th
  assert.equal(loan.regularPaymentMinor,'100000');assert.equal(share.input.baseRubles,'1000.00');assert.equal(share.metrics[1]!.value,'25000');
  assert.ok(report.facts.some(f=>f.ref==='s1.payment'&&f.value==='100000'));
  assert.equal(session.snapshot().pending,null);
+});
+
+test('metric-only composed clarification preserves the read scope and other calculation across a checkpoint',async()=>{
+ const q='Покажи итог за октябрь 2025 по категориям, пока не решил какой показатель. Посчитай 25% от 1000 рублей.';
+ const e=response(50,q);
+ const raw=envelope('report',{steps:[
+  {key:'ledger',after:[],bindings:[],intent:envelope('read',{metric:null,grouping:'category',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2025'}],options:{}})},
+  {key:'share',after:[],bindings:[],intent:envelope('calculate',{calculator:'percentage',edits:[edit('baseRubles','1000','1000 рублей'),edit('percent','25','25%')]})}
+ ]});
+ const compiled=compileTask(emptyState(scope),e,raw).preparation;
+ if(compiled.status!=='waiting')assert.fail('expected pending read');
+ assert.deepEqual(compiled.missing,['metric']);
+ assert.deepEqual(compiled.composition,{step:1,count:2,action:'read'});
+ const state=compiled.state,pending=state.pending!;
+ const local=localComposedReadClarification('расходы',state);
+ assert.ok(local);assert.equal(localComposedReadClarification('расходы за ноябрь',state),null);
+ assert.equal(localComposedReadClarification('доходы и расходы',state),null);
+ const wire=nextUnderstandingCall({version:workflowPrototypeVersion,question:'расходы',date:e.date,context:taskProjection(state)});
+ assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:local},wire.schema));
+ const wrong=structuredClone(local) as any;wrong.parameters.conditions=[{field:'period',op:'set',expression:'ноябрь 2025'}];
+ assert.equal(compileTask(state,response(51,'расходы за ноябрь 2025'),wrong).preparation.status,'unsupported');
+ assert.throws(()=>assertClosedSchema({relevance:'financial',intent:wrong},wire.schema));
+ const stale=compileTask(state,{...response(52,'расходы'),dataRevision:'2'},local).preparation;
+ assert.equal(stale.status,'unsupported');assert.deepEqual(stale.state,state);
+ let session=new PrototypeSession(scope),sends=0,reads=0;
+ const journal=():AssistantJournal=>({receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}});
+ const model:AssistantModel={bound:{modelVersion:'synthetic',inputTokens:131072,outputTokens:2400},async complete(call,before){
+  await before();sends++;
+  return {value:call.phase==='understand'?{relevance:'financial',intent:raw}:{version:nextReviewVersion,decision:'accept',conditions:[{quote:q,covered:true}]},usage:{modelVersion:'synthetic',inputTokens:100,outputTokens:50}};
+ }};
+ const run=(e:Environment)=>executeNextTurn(session,e,()=>model,journal(),async()=>{},async()=>assert.fail('separate read'),'allow',{
+  readReport:async queries=>{reads++;assert.equal(queries.length,1);const query=queries[0]!.query;assert.equal(query.metric,'expenses');assert.equal(query.grouping,'category');assert.equal(query.filter.from,'2025-10-01');assert.equal(query.filter.through,'2025-10-31');assert.deepEqual(query.filter.accountIds,[account]);return queries.map(q=>({answer:{registryVersion,mode:'deterministic',text:'Учебный отчёт',query:q.query,result:readResult(q)},dependencyIds:rows.map(r=>r.id)}));}
+ });
+ const first=await run(e);assert.equal(first.result.status,'waiting',JSON.stringify(first.result));assert.equal(sends,2);assert.equal(reads,0);
+ const key=new Uint8Array(32).fill(17);session=restoreNextSession(scope,sealNextSession(session,key),key);
+ const completed=await run(response(53,'Без ИИ. расходы'));
+ assert.equal(completed.result.status,'completed',JSON.stringify(completed.result));assert.equal(sends,2);assert.equal(reads,1);
+ assert.equal(completed.result.understandingCalls,0);assert.equal(session.snapshot().pending,null);
+ const sections=completed.answer.report!.sections;assert.equal(sections.length,2);
+ const share=sections[1]!.calculation;if(share?.kind!=='percentage')assert.fail('share');
+ assert.equal(share.metrics[1]!.value,'25000');
 });

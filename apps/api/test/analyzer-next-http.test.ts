@@ -2243,6 +2243,31 @@ test('R11 composed clarification for a dependent loan preserves the guarded paym
  assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
 });
 
+test('R11 composed clarification of a read metric retains selection and replays without another model call',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const text='Покажи итог за октябрь 2026 по категориям, пока не решил какой показатель. Посчитай 25% от 1000 рублей.';
+ const presentation={format:'auto',detail:'normal'};
+ const step=(action:string,parameters:unknown)=>({version:intentVersion,action,binding:{mode:'new'},parameters,presentation});
+ outputs=[{relevance:'financial',intent:step('report',{steps:[
+  {key:'ledger',after:[],bindings:[],intent:step('read',{metric:null,grouping:'category',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2026'}],options:{}})},
+  {key:'share',after:[],bindings:[],intent:step('calculate',{calculator:'percentage',edits:[setLoan('baseRubles','1000','1000 рублей'),setLoan('percent','25','25%')]})}
+ ]})}];
+ const b={...await body(),text},first=await run(b);
+ assert.equal(first.statusCode,200,first.body);assert.equal(first.json().result.status,'waiting',first.body);
+ assert.deepEqual(first.json().result.preparation.missing,['metric']);assert.equal(calls,2);
+ assert.equal((await saved(b)).pending?.draft.kind,'composed_report');
+ assert.equal((await run(b)).json().result.replayed,true);assert.equal(calls,2);
+ const follow={...b,id:randomUUID(),text:'Без ИИ. расходы'},answer=await run(follow);
+ assert.equal(answer.statusCode,200,answer.body);assert.equal(answer.json().result.status,'completed',answer.body);
+ const sections=answer.json().answer.report.sections;assert.equal(sections.length,2);
+ assert.equal(sections[0].answer.result.totals.expenses,'610000');assert.equal(sections[0].answer.query.grouping,'category');
+ assert.equal(sections[0].answer.query.filter.from,'2026-10-01');assert.equal(sections[0].answer.query.filter.through,'2026-10-31');
+ assert.equal(sections[1].calculation.metrics[1].value,'25000');assert.equal(calls,2);
+ assert.equal(answer.json().result.understandingCalls,0);
+ assert.equal((await saved(b)).pending,null);assert.equal((await run(follow)).json().result.replayed,true);assert.equal(calls,2);
+ assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
+});
+
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;

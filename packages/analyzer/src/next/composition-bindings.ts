@@ -46,6 +46,7 @@ const loanFacts:Record<string,Descriptor>={
 function descriptor(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):Descriptor|null{
  const {field,fact}=binding;
  if(!(compositionBindingFields as readonly string[]).includes(field)||!(compositionFactKeys as readonly string[]).includes(fact))return null;
+ if(section.kind==='pending_read')return null;
  if(section.kind==='read'){
   const q=section.query;
   if(q.grouping!=='none'||q.comparison!=='none'||q.options?.statistic&&q.options.statistic!=='sum'||
