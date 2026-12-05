@@ -16,6 +16,7 @@ import {goalResultText,disposableIncome} from '../../../packages/analyzer/src/ne
 import {buildGoalBudget,goalBudgetText} from '../../../packages/analyzer/src/next/goal-budget.ts';
 import {relatedText,relatedPlan} from '../../../packages/analyzer/src/next/goal-related.ts';
 import {applyGoalMarket,goalMarketEvidenceText} from '../../../packages/analyzer/src/next/goal-market.ts';
+import {nisEvidenceText,relatedLoanLabel} from '../../../packages/analyzer/src/next/goal-mortgage.ts';
 import {expenseOptimizationText,goalRecurringText} from '../../../packages/analyzer/src/next/goal-optimization.ts';
 import {interestTreatmentMessage} from '../../../packages/analyzer/src/next/loan-interest-treatment.ts';
 
@@ -124,11 +125,11 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    if(out.application){
     const gm=prepared?.kind==='source'?prepared.goalMarket:undefined;
     const draft=gm&&prepared?.kind==='source'&&prepared.request.kind==='market_reference'?applyGoalMarket(gm.draft,prepared.request,out.result,gm.selection,gm.date):null;
-    if(!draft||!draft.related?.rateSource)throw new TypeError('NEXT_RESULT_INVALID');
+    if(!draft||!draft.related||(!draft.related.rateSource&&!draft.related.nisSource))throw new TypeError('NEXT_RESULT_INVALID');
     const plan=relatedPlan(draft);
-    if(out.application.kind==='missing'&&'missing' in plan)return {registryVersion,mode:'ai',text:goalMarketEvidenceText(draft.related.rateSource)+' '+plan.message,sources:structuredClone(out.result)};
+    if(out.application.kind==='missing'&&'missing' in plan)return {registryVersion,mode:'ai',text:(gm?.selection==='nis'&&draft.related.nisSource?nisEvidenceText(draft.related.nisSource):draft.related.rateSource?goalMarketEvidenceText(draft.related.rateSource):'')+' '+plan.message,sources:structuredClone(out.result)};
     if('missing' in plan||out.application.kind==='missing'||plan.kind!==out.application.kind||out.application.results.length!==plan.inputs.length||out.application.results.some((r,i)=>!isDeepStrictEqual(r.input,plan.inputs[i])))throw new TypeError('NEXT_RESULT_INVALID');
-    const sections=out.application.results.map((calculation,i)=>({index:i+1,label:plan.kind==='loan'?(i===0?'Аннуитетный график':'Дифференцированный график'):plan.scenarios[i]!,calculation:structuredClone(calculation)}));
+    const sections=out.application.results.map((calculation,i)=>({index:i+1,label:plan.kind==='loan'?relatedLoanLabel(i,plan.inputs.length,plan.inputs[i]!.payment):plan.scenarios[i]!,calculation:structuredClone(calculation)}));
     return {registryVersion,mode:'ai',text:relatedText({kind:draft.related.kind,draft},out.application.results),sources:structuredClone(out.result),report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),narrative:[]}};
    }
    const product=out.result.request.kind==='market_reference'?out.result.request.product:null;
@@ -193,7 +194,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    const payment=calculation.input.payment==='annuity'?'аннуитетный':'дифференцированный';
    const strategy=uniformPrepaymentStrategy(calculation.input);
    const strategyLabel=strategy==='reduce_term'?' · уменьшение срока':strategy==='reduce_payment'?' · уменьшение платежа':'';
-   return {index:i+1,label:'Вариант '+(i+1)+' · '+payment+strategyLabel,calculation:structuredClone(calculation)};
+   return {index:i+1,label:prepared.kind==='loan'&&prepared.goalRelated&&out.results.length===4?relatedLoanLabel(i,out.results.length,calculation.input.payment):'Вариант '+(i+1)+' · '+payment+strategyLabel,calculation:structuredClone(calculation)};
   });
   if(out.kind==='loan'&&sections.length===2&&sourceQuestion&&asksForLoanOverpaymentDifference(sourceQuestion)){
    const operation='difference',left='s1.interest',right='s2.interest',label='Разница в переплате';

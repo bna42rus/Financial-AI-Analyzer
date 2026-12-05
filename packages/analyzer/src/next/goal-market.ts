@@ -2,15 +2,21 @@ import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-s
 import type {GoalDraft} from './goal-context.ts';
 import {mortgageMarketProduct} from './mortgage-program.ts';
 import {foldSource} from './source-literals.ts';
+import {isMilitary,selectFamilyRule,selectNISContribution} from './goal-mortgage.ts';
 type MarketRequest=Extract<FinancialSourceRequest,{kind:'market_reference'}>;
-export type MarketRateSelection='mortgage'|'short'|'long';
+export type MarketRateSelection='mortgage'|'short'|'long'|'family_rule'|'nis';
 export type GoalMarketEvidence={product:MarketRequest['product'];selection:MarketRateSelection;ratePercent:string;label:string;url:string;publishedDate:string;period:string;retrievedAt:string};
 const normalize=(question:string)=>foldSource(question).replace(/[.!?]+$/u,'');
 const delegation=/^(?:не знаю(?: ставку| процентную ставку)?|возьми среднюю(?: ставку)?|возьмите среднюю(?: ставку)?|подбери среднюю ставку|используй среднюю ставку)$/u;
+const familyChoice=/^(?:подбери|подберите|возьми|возьмите|используй|используйте) (?:ставку )?по условиям (?:семейной ипотеки|программы)$/u;
+const nisChoice=/^(?:учти|учтите|используй|используйте|возьми|возьмите) (?:текущий|официальный|ежемесячный) взнос нис$/u;
 const depositChoice=/^(?:возьми|возьмите|используй|используйте|подбери) среднюю ставку (?:по вкладам )?(до года|до 1 года|до одного года|свыше года|свыше 1 года|больше года)$/u;
 export function goalMarketRequest(question:string,draft:GoalDraft):MarketRequest|null{
  const q=normalize(question),s=draft.related;
- if(!s||s.ratePercent!==undefined||s.kind==='income_stress')return null;
+ if(!s||s.kind==='income_stress')return null;
+ if(s.kind==='mortgage'&&isMilitary(s)&&s.nisMonthlyRubles===undefined&&nisChoice.test(q))return {kind:'market_reference',product:'nis_contribution'};
+ if(s.ratePercent!==undefined)return null;
+ if(s.mortgageProgram==='family'&&familyChoice.test(q))return {kind:'market_reference',product:'mortgage_family'};
  if(q==='не знаю'&&!(draft.questionFields?.length===1&&['comparison_rate','mortgage_rate'].includes(draft.questionFields[0]!)))return null;
  if(!delegation.test(q)&&!(/^(?:найди среднюю ставку|посмотри актуальную ставку)$/u.test(q))&&!(s.kind!=='mortgage'&&depositChoice.test(q)))return null;
  return {kind:'market_reference',product:s.kind==='mortgage'?mortgageMarketProduct(s.mortgageProgram??'market'):'deposit'};
@@ -18,7 +24,8 @@ export function goalMarketRequest(question:string,draft:GoalDraft):MarketRequest
 export function goalMarketSelection(question:string,draft:GoalDraft):MarketRateSelection|null{
  const q=normalize(question),request=goalMarketRequest(question,draft);
  if(!request)return null;
- if(draft.related?.kind==='mortgage')return delegation.test(q)?'mortgage':null;
+ if(request.product==='nis_contribution')return 'nis';
+ if(draft.related?.kind==='mortgage')return request.product==='mortgage_family'&&(delegation.test(q)||familyChoice.test(q))?'family_rule':delegation.test(q)?'mortgage':null;
  const choice=depositChoice.exec(q);
  return choice?(choice[1]!.startsWith('до ')?'short':'long'):null;
 }
@@ -27,7 +34,18 @@ export function goalMarketSelection(question:string,draft:GoalDraft):MarketRateS
  * is a numeric substitute. Deposit placement band is explicitly selected. */
 export function applyGoalMarket(draft:GoalDraft,request:MarketRequest,result:FinancialSourcesResult,selection:MarketRateSelection,date:string):GoalDraft|null{
  const s=draft.related;
- if(!s||s.ratePercent!==undefined||s.kind==='income_stress'||draft.ambiguousTerms)return null;
+ if(!s||s.kind==='income_stress'||draft.ambiguousTerms)return null;
+ if(selection==='nis'){
+  if(s.kind!=='mortgage'||!isMilitary(s)||s.nisMonthlyRubles!==undefined||request.product!=='nis_contribution')return null;
+  const evidence=selectNISContribution(result,date);if(!evidence)return null;
+  const next=structuredClone(draft);next.related!.nisMonthlyRubles=evidence.monthlyRubles;next.related!.nisSource=evidence;delete next.related!.completed;return next;
+ }
+ if(s.ratePercent!==undefined)return null;
+ if(selection==='family_rule'){
+  if(s.kind!=='mortgage'||s.mortgageProgram!=='family'||request.product!=='mortgage_family'||!s.familyRuleRequested)return null;
+  const tier=selectFamilyRule(draft,result,date);if(!tier)return null;
+  const next=structuredClone(draft);next.related!.ratePercent=tier.value;next.related!.familyCapRubles=tier.capRubles;next.related!.rateSource={product:'mortgage_family',selection,ratePercent:tier.value,label:tier.label,url:tier.url,publishedDate:tier.publishedDate,period:tier.period,retrievedAt:tier.retrievedAt};delete next.related!.completed;return next;
+ }
  const product=s.kind==='mortgage'?mortgageMarketProduct(s.mortgageProgram??'market'):'deposit';
  if(request.product!==product||result.version!=='cashneuro-financial-sources/1'||result.request.kind!=='market_reference'||result.request.product!==product||result.sources.length!==1)return null;
  // Currently connected quantitative CBR adapters only. Program-specific
@@ -50,5 +68,6 @@ export function applyGoalMarket(draft:GoalDraft,request:MarketRequest,result:Fin
  return next;
 }
 export function goalMarketEvidenceText(evidence:GoalMarketEvidence):string{
+ if(evidence.selection==='family_rule')return 'Использована опубликованная шкала семейной ипотеки для выбранного условного профиля: '+evidence.label+', '+evidence.ratePercent+'% годовых. Публикация '+evidence.publishedDate+', условия с '+evidence.period+'. Источник: '+evidence.url+'. Это не средневзвешенная ставка, не подтверждение права на льготу и не персональное предложение.';
  return 'Использован исторический ориентир Банка России: '+evidence.label+', '+evidence.ratePercent+'% годовых за '+evidence.period+' (публикация '+evidence.publishedDate+'). Источник: '+evidence.url+'. Это не персональная ставка договора и не прогноз; для вклада предполагается сохранение ставки или реинвестирование на условиях сценария.';
 }

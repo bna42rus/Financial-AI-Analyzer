@@ -47,6 +47,7 @@ import type {GoalRelated} from './goal-related.ts';
 import {optimizationChoice,optimizationBasis,adoptOptimization} from './goal-optimization.ts';
 import {goalMarketRequest,goalMarketSelection,applyGoalMarket} from './goal-market.ts';
 import type {MarketRateSelection} from './goal-market.ts';
+import {familyRuleMissing} from './goal-mortgage.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
 
@@ -255,6 +256,7 @@ function freezeTask<T>(value:T):T{
 function start(state:State,env:Environment,body:Work,presentation:Presentation,parent:string|null):Preparation{
  const next=clone(state);next.revision++;next.running={requestId:env.requestId,revision:next.revision};
  if(body.kind!=='source'){next.pending=null;next.failure=null;if(parent===null)next.active=null;}
+ else if(body.goalMarket?.selection==='family_rule'){const draft=clone(body.goalMarket.draft);draft.questionFields=['mortgage_rate'];next.pending={handle:'q'+next.revision,draft,parent};next.active=parent;next.failure=null;}
  const recovery=body.kind!=='source'&&body.kind!=='proposal'&&(state.pending||state.active)?{pending:state.pending,active:state.active,globalRevision:env.global.revision,date:env.date,timezone:env.timezone??null}:undefined;
  const task:Prepared=freezeTask(clone({...body,requestId:env.requestId,scope:env.scope,revision:next.revision,dataRevision:env.dataRevision,accessRevision:env.accessRevision,presentation,parent,...(recovery?{recovery}:{})}));
  return {status:'ready',state:next,task};
@@ -332,6 +334,7 @@ function prepareLoan(state:State,env:Environment,intent:Extract<Intent,{action:'
  const params=intent.parameters as Extract<CalculationParameters,{calculator:'loan'}>;
  const pending=intent.binding.mode==='answer'?state.pending?.draft:null;
  if(pending&&pending.kind!=='loan'||previous&&previous.kind!=='loan')fail('TASK_CONTEXT_INCOMPATIBLE');
+ if(previous?.kind==='loan'&&previous.goal?.related?.kind==='mortgage'&&previous.results.length===4&&(intent.binding.mode!=='reference'||lookup(state,intent.binding.handle).variant===null))fail('TASK_CONTEXT_INCOMPATIBLE');
  let input:LoanDraft=pending?.kind==='loan'?clone(pending.input):previous?.kind==='loan'?clone(previous.input):{};
  let unresolved=pending?.kind==='loan'?[...pending.unresolvedFields??[]]:previous?.kind==='loan'?[...previous.unresolvedFields??[]]:[];
  if(intent.binding.mode==='reference'){
@@ -404,7 +407,9 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   try{draft=related||choice!==null?clone(prior!):mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
   const parent=prior&&active&&'goal' in active?active.handle:state.pending?.parent??null;
   const market=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?goalMarketRequest(env.question,prior):null;
-  if(market){const selection=goalMarketSelection(env.question,prior!);return start(state,env,{kind:'source',request:market,...(selection?{goalMarket:{draft,selection,date:env.date}}:{})},intent.presentation,parent);}
+  const familyDelegated=market&&goalMarketSelection(env.question,prior!)==='family_rule';
+  if(familyDelegated){draft.related!.familyRuleRequested=true;}
+  else if(market){const selection=goalMarketSelection(env.question,prior!);return start(state,env,{kind:'source',request:market,...(selection?{goalMarket:{draft,selection,date:env.date}}:{})},intent.presentation,parent);}
   if(prior&&(asksGoalBudget(env.question)||asksGoalOptimization(env.question))&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
    if(genericBudgetDelegation(env.question)&&!(prior.questionFields??goalMissing(prior)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))fail('TASK_GOAL_CLARIFICATION_REQUIRED');
    const queries=goalBudgetQueries(env,asksGoalOptimization(env.question));if(!queries)fail('TASK_GOAL_BUDGET_SCOPE_REQUIRED');
@@ -423,6 +428,9 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   // mortgage adjustment. A repeat of the original goal restores the base.
   if(!related&&draft.related?.completed&&(intent.parameters.edits.some(e=>e.field==='annualRatePercent'||e.field==='months')||env.question===draft.opening))delete draft.related;
   if(draft.related){
+   if(draft.related.mortgageProgram==='family'&&draft.related.familyRuleRequested&&draft.related.ratePercent===undefined&&!familyRuleMissing(draft)&&(familyDelegated||related==='mortgage'||intent.parameters.edits.length>0)){
+    return start(state,env,{kind:'source',request:{kind:'market_reference',product:'mortgage_family'},goalMarket:{draft,selection:'family_rule',date:env.date}},intent.presentation,parent);
+   }
    if(!related&&!intent.parameters.edits.length&&prior&&!goalLocalEdits(env.question,prior))fail('TASK_GOAL_ROLE_EVIDENCE');
    let plan:ReturnType<typeof relatedPlan>;
    try{plan=relatedPlan(draft);}catch(error){if(error instanceof TypeError&&/^CALCULATOR_/u.test(error.message))fail('TASK_GOAL_ROLE_EVIDENCE');throw error;}

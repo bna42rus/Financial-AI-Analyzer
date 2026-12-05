@@ -11,10 +11,12 @@ import type {MortgageProgram} from './mortgage-program.ts';
 import {goalMarketEvidenceText} from './goal-market.ts';
 import type {GoalMarketEvidence} from './goal-market.ts';
 import {scalarValue} from './clarification-scalars.ts';
+import {familyProfileClause,familyRuleMissing,isMilitary,isSubsidizedSplit,combinedLoanInputs,loanScheduleTotals,nisEvidenceText} from './goal-mortgage.ts';
+import type {FamilyProfile,NISEvidence} from './goal-mortgage.ts';
 export type RelatedKind='savings'|'mortgage'|'rate_stress'|'investment'|'income_stress';
-export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;rateSource?:GoalMarketEvidence;postSubsidyRatePercent?:string;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;gainPercent?:string;lossPercent?:string;investmentFeesRubles?:string;incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;downPaymentFromGoal?:true;completed?:true};
+export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;rateSource?:GoalMarketEvidence;familyProfile?:FamilyProfile;familyRuleRequested?:true;familyCapRubles?:string;combinedSubsidizedRubles?:string;combinedMarketRatePercent?:string;nisMonthlyRubles?:string;nisSource?:NISEvidence;postSubsidyRatePercent?:string;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;gainPercent?:string;lossPercent?:string;investmentFeesRubles?:string;incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;downPaymentFromGoal?:true;completed?:true};
 export type GoalRelated={kind:RelatedKind;draft:GoalDraft};
-type Plan={missing:string[];message:string}|{kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]}|{kind:'loan';inputs:LoanInput[];input:Omit<LoanInput,'kind'|'payment'>};
+type Plan={missing:string[];message:string}|{kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]}|{kind:'loan';inputs:LoanInput[];input:Partial<Omit<LoanInput,'kind'|'payment'>>};
 const m=(s:string)=>BigInt(calculatorRublesMinor(s));
 const rub=(n:bigint)=>(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');
 const fmt=(n:bigint)=>{const a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+(a%100n?','+(a%100n).toString().padStart(2,'0'):'')+' ₽';};
@@ -40,7 +42,7 @@ export function relatedRequest(question:string,draft:GoalDraft):RelatedKind|'can
 }
 function relatedEdits(q:string,stage:RelatedStage):Partial<RelatedStage>|null{
  const clauses=q.split(/\s*(?:;|,\s+)\s*/u),edits:Partial<RelatedStage>={};
- if(clauses.length>4)return null;
+ if(clauses.length>8)return null;
  for(const clause of clauses){
   if(stage.kind==='income_stress'){
    const drop=/^(?:(?:снижение|падение) (?:дохода|зарплаты)\s*[:=]?\s*(?:на )?)?(\d+(?:[.,]\d{1,2})?\s*%)$/u.exec(clause);
@@ -87,6 +89,21 @@ function relatedEdits(q:string,stage:RelatedStage):Partial<RelatedStage>|null{
    const val=scalarValue('months',term[1]!,true);if(typeof val!=='number')return null;edits.months=val;continue;
   }
   if(stage.kind==='mortgage'){
+   if(stage.mortgageProgram==='family'){
+    const profile=familyProfileClause(clause);
+    if(profile){if(Object.keys(profile).some(key=>Object.hasOwn(edits.familyProfile??{},key)))return null;edits.familyProfile={...edits.familyProfile,...profile};continue;}
+   }
+   if(isSubsidizedSplit(stage)){
+    const split=/^(?:льготная часть|льготная сумма кредита)\s*[:=]?\s*(.+)$/u.exec(clause);
+    const market=/^(?:рыночная ставка|ставка рыночной части|ставка по рыночной части)\s*[:=]?\s*(\d+(?:[.,]\d{1,2})?\s*%)$/u.exec(clause);
+    if(split){const val=scalarValue('principalRubles',split[1]!,true);if(typeof val!=='string'||m(val)<=0n||edits.combinedSubsidizedRubles!==undefined)return null;edits.combinedSubsidizedRubles=val;continue;}
+    if(market){const val=scalarValue('annualRatePercent',market[1]!,true);if(typeof val!=='string'||edits.combinedMarketRatePercent!==undefined)return null;edits.combinedMarketRatePercent=val;continue;}
+   }
+   if(isMilitary(stage)){
+    const nis=/^(?:взнос нис в месяц|ежемесячный платеж нис|ежемесячное покрытие нис)\s*[:=]?\s*(.+)$/u.exec(clause);
+    if(nis){const val=scalarValue('principalRubles',nis[1]!,true);if(typeof val!=='string'||edits.nisMonthlyRubles!==undefined)return null;edits.nisMonthlyRubles=val;continue;}
+    if(clause==='без покрытия нис'){if(edits.nisMonthlyRubles!==undefined)return null;edits.nisMonthlyRubles='0';continue;}
+   }
    const after=/^(?:ставка (?:после льготного периода|после 15 лет|с 181 месяца)|ставка после окончания субсидирования)\s*[:=]?\s*(\d+(?:[.,]\d{1,2})?\s*%)$/u.exec(clause);
    if(after){
     if(stage.mortgageProgram!=='family'||edits.postSubsidyRatePercent!==undefined)return null;
@@ -112,7 +129,7 @@ export function updateRelated(question:string,draft:GoalDraft,kind:RelatedKind|'
  if(program){
   if(draft.related?.kind!=='mortgage')updateRelated('Рассчитай ипотеку',draft,'mortgage');
   const stage=draft.related!;
-  if(stage.mortgageProgram!==program){delete stage.ratePercent;delete stage.rateSource;delete stage.postSubsidyRatePercent;delete stage.completed;stage.mortgageProgram=program;}
+  if(stage.mortgageProgram!==program){delete stage.ratePercent;delete stage.rateSource;delete stage.postSubsidyRatePercent;delete stage.familyProfile;delete stage.familyRuleRequested;delete stage.familyCapRubles;delete stage.combinedSubsidizedRubles;delete stage.combinedMarketRatePercent;delete stage.nisMonthlyRubles;delete stage.nisSource;delete stage.completed;stage.mortgageProgram=program;}
   return;
  }
  if(saveRequest.test(q)||rateStressRequest.test(q)||investmentRequest.test(q)||incomeStressRequest.test(q)||mortgageRequest.test(q)||compareFollowup.test(q)&&draft.related?.completed){
@@ -135,8 +152,15 @@ export function updateRelated(question:string,draft:GoalDraft,kind:RelatedKind|'
  if(draft.related?.kind!==kind)throw new TypeError('TASK_GOAL_RELATED_REQUIRED');
  const edits=relatedEdits(q,draft.related);
  if(!edits)throw new TypeError('TASK_GOAL_ROLE_EVIDENCE');
- Object.assign(draft.related,edits);
- if(edits.ratePercent!==undefined)delete draft.related.rateSource;
+ const stage=draft.related;
+ if(edits.familyProfile){
+  edits.familyProfile={...stage.familyProfile,...edits.familyProfile};
+  if(stage.rateSource?.selection==='family_rule'){delete stage.ratePercent;delete stage.rateSource;delete stage.familyCapRubles;stage.familyRuleRequested=true;}
+ }
+ if(edits.downPaymentRubles!==undefined&&stage.rateSource?.selection==='family_rule'){delete stage.ratePercent;delete stage.rateSource;delete stage.familyCapRubles;stage.familyRuleRequested=true;}
+ Object.assign(stage,edits);
+ if(edits.ratePercent!==undefined){delete stage.rateSource;delete stage.familyCapRubles;delete stage.familyRuleRequested;}
+ if(edits.nisMonthlyRubles!==undefined)delete stage.nisSource;
  delete draft.related.completed;
  if(edits.months!==undefined)delete draft.related.derivedMonths;
  if(edits.downPaymentRubles!==undefined)delete draft.related.downPaymentFromGoal;
@@ -210,6 +234,11 @@ export function relatedPlan(draft:GoalDraft):Plan{
   return {kind:'calculation_comparison',inputs,scenarios};
  }
  if(s.downPaymentFromGoal)s.downPaymentRubles=/(?<!\p{L})первоначальный взнос(?!\p{L})/u.test(foldSource(draft.evidence.targetRubles??''))?v.targetRubles:undefined;
+ if(s.mortgageProgram==='family'&&s.familyRuleRequested){
+  const profile=familyRuleMissing(draft);
+  if(profile)return wait(profile.missing,profile.message);
+  if(s.ratePercent===undefined)return wait(['mortgage_rate'],'Профиль для обычной шкалы задан. Напишите «подбери по условиям программы», если нужно повторно проверить источник.');
+ }
  const missing:string[]=[];
  if(v.priceRubles===undefined)missing.push('priceRubles');
  if(s.downPaymentRubles===undefined)missing.push('mortgage_down_payment');
@@ -220,6 +249,16 @@ export function relatedPlan(draft:GoalDraft):Plan{
  const principal=m(v.priceRubles!)-m(s.downPaymentRubles!);
  if(principal<=0n)return wait(['mortgage_down_payment'],'Первоначальный взнос должен быть меньше цены покупки для расчёта кредита. Проверьте сумму.');
  const rateChanges=s.mortgageProgram==='family'&&s.months!>180?[{month:181,annualRatePercent:s.postSubsidyRatePercent!}]:[];
+ const cap=s.familyCapRubles===undefined?undefined:m(s.familyCapRubles);
+ const explicit=s.combinedSubsidizedRubles===undefined?undefined:m(s.combinedSubsidizedRubles);
+ if(explicit!==undefined&&(explicit>=principal||explicit<=0n||cap!==undefined&&explicit>cap))return wait(['mortgage_subsidized_part'],'Льготная часть должна быть положительной, меньше всей суммы кредита и не выше проверенного лимита программы. Уточните льготную часть.');
+ const subsidized=explicit??(cap!==undefined&&principal>cap?cap:undefined);
+ if(subsidized!==undefined){
+  if(s.combinedMarketRatePercent===undefined)return wait(['mortgage_market_part_rate'],'Сумма льготной части '+fmt(subsidized)+', рыночной части '+fmt(principal-subsidized)+'. Для условного комбинированного кредита укажите «ставка рыночной части 18%» со своим значением или измените взнос/сумму. Не считаю весь кредит по льготной ставке.');
+  const inputs=combinedLoanInputs(principal,subsidized,s,rateChanges);for(const i of inputs)parseCalculatorInput(i);
+  return {kind:'loan',input:{},inputs};
+ }
+ if(s.combinedMarketRatePercent!==undefined)return wait(['mortgage_subsidized_part'],'Чтобы сравнить комбинированный кредит, укажите сумму льготной части, например «льготная часть 6 млн».');
  const input={principalRubles:rub(principal),annualRatePercent:s.ratePercent!,months:s.months!,rateChanges};
  const inputs=(['annuity','differentiated'] as const).map(payment=>({kind:'loan' as const,...input,payment,prepayments:[]}));
  for(const i of inputs)parseCalculatorInput(i);
@@ -290,6 +329,13 @@ function relatedTextCore(related:GoalRelated,results:CalculatorResult[]){
  const known=income!==undefined&&living!==undefined&&(v.incomeBasis!=='gross'||!!d.netIncome);
  const housing=s.housingCostsRubles===undefined?0n:m(s.housingCostsRubles);
  const loanResults=results.filter((r):r is Extract<CalculatorResult,{kind:'loan'}>=>r.kind==='loan');
+ if(loanResults.length===4){
+  const groups=[loanResults.slice(0,2),loanResults.slice(2,4)];
+  const totals=groups.map(g=>loanScheduleTotals(g));
+  const lines=totals.map((t,i)=>(i===0?'Аннуитетный':'Дифференцированный')+' комбинированный график: первый общий платёж '+fmt(t.first)+', максимальный общий платёж '+fmt(t.peak)+', проценты '+fmt(t.interest)+', всего выплат '+fmt(t.total)+(known?'. Остаток бюджета при максимальном платеже '+fmt(m(income!)-m(living!)-housing-t.peak):'. Для оценки бюджета нужны доход на руки и расходы')+'.');
+  const diff=totals[0]!.total-totals[1]!.total;
+  return 'Условный комбинированный кредит: льготная часть '+fmt(BigInt(loanResults[0]!.principalMinor))+' под '+s.ratePercent+'%, рыночная часть '+fmt(BigInt(loanResults[1]!.principalMinor))+' под '+s.combinedMarketRatePercent+'%, срок '+s.months+' мес.'+(s.mortgageProgram==='family'&&s.months!>180?' Льготная часть: с 181-го месяца условная ставка '+s.postSubsidyRatePercent+'%.':'')+'\n\n'+lines.join('\n\n')+'\n\n'+(diff===0n?'Общая сумма выплат одинакова.':'Разница общих выплат '+fmt(diff<0n?-diff:diff)+'.')+' Два независимых параллельных графика с одинаковым сроком; максимальный платёж получен суммированием по каждому месяцу, а не сложением максимумов. Это модель, не банковский договор; право на программу, комиссии и страховки не подтверждены. '+(s.housingCostsRubles===undefined?'Расходы на жильё не указаны.':'Расходы на жильё учтены.')+' Исходная цель не изменена.';
+ }
  const first=loanResults.find(r=>r.input.payment==='annuity'),second=loanResults.find(r=>r.input.payment==='differentiated');
  const difference=first&&second?BigInt(first.totalPaidMinor)-BigInt(second.totalPaidMinor):null;
  const conclusion=difference===null?'':difference===0n?'Общая сумма выплат одинакова.':'По общей сумме выплат '+(difference>0n?'дифференцированный':'аннуитетный')+' график дешевле на '+fmt(difference>0n?difference:-difference)+'. При выборе нужно учитывать максимальный платёж и остаток бюджета.';
@@ -297,13 +343,16 @@ function relatedTextCore(related:GoalRelated,results:CalculatorResult[]){
   if(r.kind!=='loan')throw new TypeError('TASK_RESULT_KIND_MISMATCH');
   const first=BigInt(r.rows[0]!.paymentMinor),peak=r.rows.reduce((a,b)=>a>BigInt(b.paymentMinor)?a:BigInt(b.paymentMinor),0n);
   const remaining=known?m(income!)-m(living!)-housing-peak:null;
+  const nis=isMilitary(s)&&s.nisMonthlyRubles!==undefined?loanScheduleTotals([r],m(s.nisMonthlyRubles),12):null;
+  const nisText=nis?' При условном покрытии НИС '+fmt(m(s.nisMonthlyRubles!))+' в месяц только в первые 12 месяцев: личный первый платёж '+fmt(nis.firstPersonal)+', максимум личных платежей первого года '+fmt(nis.firstYearPersonalPeak)+(known?', остаток бюджета при этом максимуме '+fmt(m(income!)-m(living!)-housing-nis.firstYearPersonalPeak):'')+'. Излишек не считается личным доходом. Последующие годы без подтверждённых взносов показаны по полному платежу.':'';
   return (r.input.payment==='annuity'?'Аннуитетный':'Дифференцированный')+' график: первый платёж '+fmt(first)+', максимальный '+fmt(peak)+', проценты '+fmt(BigInt(r.interestMinor))+', всего выплат '+fmt(BigInt(r.totalPaidMinor))+
-   (remaining===null?'. Для оценки бюджета нужны чистый доход и расходы на жизнь.':'. '+(remaining>=0n?'После максимального платежа и заданных расходов остаётся до '+fmt(remaining)+' в месяц на резерв и дальнейшие накопления.':'Дефицит при максимальном платеже — '+fmt(-remaining)+' в месяц.') );
+   (remaining===null?'. Для оценки бюджета нужны чистый доход и расходы на жизнь.':'. '+(remaining>=0n?'После максимального платежа и заданных расходов остаётся до '+fmt(remaining)+' в месяц на резерв и дальнейшие накопления.':'Дефицит при максимальном платеже — '+fmt(-remaining)+' в месяц.') )+nisText;
  });
  return 'Условный расчёт будущей ипотеки'+(s.mortgageProgram?' ('+mortgageProgramLabels[s.mortgageProgram]+', право на программу не проверено)':'')+': цена '+fmt(m(v.priceRubles!))+', первоначальный взнос '+fmt(m(s.downPaymentRubles!))+', кредит '+fmt(m(v.priceRubles!)-m(s.downPaymentRubles!))+', '+s.ratePercent+'% годовых'+(s.mortgageProgram==='family'&&s.months!>180?' первые 180 мес., затем заданные '+s.postSubsidyRatePercent+'% с 181-го месяца; общий срок ':' на ')+s.months+' мес. '+(s.mortgageProgram==='family'&&s.months!>180?'Ставка после льготного периода — пользовательский сценарий, не прогноз и не подтверждение условия договора; разъяснение Банка России: https://www.cbr.ru/press/event/?id=32901. ':'')+'Взнос рассматривается как будущий, не как уже имеющийся капитал. '+(!d.netIncome&&v.incomeBasis!=='net'?'Если указанный доход — на руки. ':'')+'\n\n'+lines.join('\n\n')+'\n\n'+conclusion+'\n\n'+(s.housingCostsRubles===undefined?'Расходы на содержание жилья и страховку не указаны: остаток предварительный и не учитывает их.':'Дополнительные ежемесячные расходы на жильё учтены в размере '+fmt(housing)+'.')+' Если часть прежнего бюджета (например, аренда) после покупки исчезнет, её нужно отдельно скорректировать. Не учтены разовые расходы сделки и другие неизвестные условия; это не одобрение и не официальная ПСК. Можно уточнить будущие расходы или вернуться к плану накоплений.';
 }
 
 export function relatedText(related:GoalRelated,results:CalculatorResult[]){
  const text=relatedTextCore(related,results),source=related.draft.related?.rateSource;
- return text+(source?'\n\n'+goalMarketEvidenceText(source):'');
+ const nis=related.draft.related?.nisSource;
+ return text+(source?'\n\n'+goalMarketEvidenceText(source):'')+(nis?'\n\n'+nisEvidenceText(nis):'');
 }
