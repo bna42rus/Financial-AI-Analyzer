@@ -42,6 +42,8 @@ import {preservesClarification} from './clarification-guard.ts';
 import {goalRequestSignal,goalMissing,goalPlan,goalProjection,mergeGoal,disposableIncome} from './goal-context.ts';
 import {asksGoalBudget,acceptsGoalBudget,goalBudgetQueries,buildGoalBudget,goalBudgetFresh,goalBudgetRubles,genericBudgetDelegation,asksGoalOptimization} from './goal-budget.ts';
 import type {GoalDraft,GoalExecution} from './goal-context.ts';
+import {relatedRequest,updateRelated,relatedPlan} from './goal-related.ts';
+import type {GoalRelated} from './goal-related.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
 
@@ -56,10 +58,10 @@ type ReadDraft={kind:'read';metric:Query['metric']|null;grouping:Query['grouping
 type Draft=ReadDraft|{kind:'loan';input:LoanDraft;unresolvedFields?:string[]}|CalculationDraft|CompositionDraft|GoalDraft;
 type Base={handle:string;requestId:string;dataRevision:string};
 export type ReadTask=Base&{kind:'read';node:TaskNode;result:WidgetResult};
-export type LoanTask=Base&{kind:'loan';input:LoanDraft;results:LoanResult[];unresolvedFields?:string[];comparison?:Extract<Outcome,{kind:'loan_comparison'}>};
+export type LoanTask=Base&{kind:'loan';input:LoanDraft;results:LoanResult[];unresolvedFields?:string[];comparison?:Extract<Outcome,{kind:'loan_comparison'}>;goal?:GoalDraft};
 export type CalculationTask=Base&CalculationDraft&{result:GeneralCalculatorResult;goal?:GoalDraft};
 export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';request:BudgetTaskRequest})|(Base&{kind:'proposal'})|
- (Base&{kind:'deposit_comparison';scenarios:string[]})|(Base&{kind:'calculation_comparison';scenarios:string[]})|
+ (Base&{kind:'deposit_comparison';scenarios:string[]})|(Base&{kind:'calculation_comparison';scenarios:string[];goal?:GoalDraft})|
  (Base&{kind:'read_report';count:number;parts?:ReportRead[];globalRevision?:number})|
  (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][]});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
@@ -71,10 +73,10 @@ type Work=
   {kind:'proposal';change:NextChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[];goalBudget?:GoalDraft}|
   {kind:'source';request:FinancialSourceRequest}|
   {kind:'budgets';request:BudgetTaskRequest}|{kind:'composed_report';sections:CompositionSection[]}|
-  {kind:'loan';input:LoanDraft;inputs:LoanInput[]}|{kind:'calculation';input:GeneralCalculatorInput;goal?:{draft:GoalDraft;execution:GoalExecution}}|
+  {kind:'loan';input:LoanDraft;inputs:LoanInput[];goalRelated?:GoalRelated}|{kind:'calculation';input:GeneralCalculatorInput;goal?:{draft:GoalDraft;execution:GoalExecution}}|
   {kind:'loan_comparison';inputs:LoanInput[];criterion:'interest'|'total_paid'|'payment';objective:'min'|'max'}|
   {kind:'deposit_comparison';inputs:DepositInput[];scenarios:string[];criterion:'interest'|'net_return'|'value';objective:'min'|'max';differentTerms?:true;capitalizationVariants?:true}|
-  {kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]};
+  {kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[];goalRelated?:GoalRelated};
 export type Prepared=Header&Work;
 export type ReportRead={query:Query;presentation:Presentation};
 export type CompositionSection=BoundCalculationSection|BoundLoanSection|({key:string;presentation:Presentation}&(
@@ -389,13 +391,22 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   const restart=intent.binding.mode==='new'&&explicitNewCompositionTask(env.question);
   if(open&&open.kind!=='goal'&&!restart)fail('TASK_CONTEXT_INCOMPATIBLE');
   const prior=open?.kind==='goal'&&!restart?open:
-   intent.binding.mode==='continue'&&active?.kind==='calculation'?active.goal:undefined;
+   intent.binding.mode==='continue'&&active&&'goal' in active?active.goal:undefined;
   if(prior&&open?.kind==='goal'&&intent.binding.mode!=='answer')fail('TASK_GOAL_CLARIFICATION_REQUIRED');
   if(intent.binding.mode==='answer'&&(!prior||state.pending?.handle!==intent.binding.clarification||intent.binding.option!==null))fail('TASK_CLARIFICATION_REFERENCE_INVALID');
   if(!prior&&(intent.binding.mode!=='new'||!goalRequestSignal(env.question)))fail('TASK_GOAL_SCOPE_UNRESOLVED');
+  const related=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?relatedRequest(env.question,prior):null;
   let draft:GoalDraft;
-  try{draft=mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
-  const parent=prior&&active?.kind==='calculation'?active.handle:state.pending?.parent??null;
+  try{draft=related?clone(prior!):mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
+  const parent=prior&&active&&'goal' in active?active.handle:state.pending?.parent??null;
+  if(related){try{updateRelated(env.question,draft,related);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}}
+  if(draft.related){
+   // Only explicit related edits or recognized ordinary goal edits are accepted.
+   const plan=relatedPlan(draft);
+   if('missing' in plan){draft.questionFields=[...plan.missing];const p=wait(state,env,draft,parent,'TASK_GOAL_RELATED_INPUT_REQUIRED',plan.missing);if(p.status!=='waiting')fail('TASK_GOAL_PLAN_INVALID');return {...p,goalMessage:plan.message};}
+   delete draft.questionFields;
+   return start(state,env,{...plan,goalRelated:{kind:draft.related.kind,draft}},intent.presentation,parent);
+  }
   if(prior&&(asksGoalBudget(env.question)||asksGoalOptimization(env.question))&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
    if(genericBudgetDelegation(env.question)&&!(prior.questionFields??goalMissing(prior)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))fail('TASK_GOAL_CLARIFICATION_REQUIRED');
    const queries=goalBudgetQueries(env,asksGoalOptimization(env.question));if(!queries)fail('TASK_GOAL_BUDGET_SCOPE_REQUIRED');
@@ -811,8 +822,8 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
  else if(task.kind==='budgets'&&outcome.kind==='budgets')stored={...common,kind:'budgets',request:clone(task.request)};
  else if(task.kind==='proposal'&&outcome.kind==='proposal')stored={...common,kind:'proposal'};
  else if(task.kind==='deposit_comparison'&&outcome.kind==='deposit_comparison')stored={...common,kind:'deposit_comparison',scenarios:[...task.scenarios]};
- else if(task.kind==='calculation_comparison'&&outcome.kind==='calculation_comparison')stored={...common,kind:'calculation_comparison',scenarios:[...task.scenarios]};
- else if(task.kind==='loan'&&outcome.kind==='loan')stored={...common,kind:'loan',input:clone(task.input),results:clone(outcome.results)};
+ else if(task.kind==='calculation_comparison'&&outcome.kind==='calculation_comparison')stored={...common,kind:'calculation_comparison',scenarios:[...task.scenarios],...(task.goalRelated?{goal:clone(task.goalRelated.draft)}:{})};
+ else if(task.kind==='loan'&&outcome.kind==='loan')stored={...common,kind:'loan',input:clone(task.input),results:clone(outcome.results),...(task.goalRelated?{goal:clone(task.goalRelated.draft)}:{})};
  else if(task.kind==='calculation'&&outcome.kind==='calculation'){
   const {kind,...input}=task.input;stored={...common,kind:'calculation',calculator:kind,input:clone(input),result:clone(outcome.result),...(task.goal?{goal:clone(task.goal.draft)}:{})};
  }
@@ -839,9 +850,9 @@ export function taskProjection(state:State){
  return {active:state.active,pending:pendingProjection,tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
   task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count}:
   task.kind==='proposal'||task.kind==='read_report'?{handle:task.handle,kind:task.kind}:
-  task.kind==='deposit_comparison'||task.kind==='calculation_comparison'?{handle:task.handle,kind:task.kind,scenarios:[...task.scenarios]}:
+  task.kind==='deposit_comparison'||task.kind==='calculation_comparison'?{handle:task.handle,kind:task.kind,scenarios:[...task.scenarios],...(task.kind==='calculation_comparison'&&task.goal?{goal:goalProjection(task.goal)}:{})}:
   task.kind==='budgets'?{handle:task.handle,kind:task.kind,view:task.request.view,date:task.request.date,named:!!task.request.names}:
-  task.kind==='calculation'?{handle:task.handle,kind:task.kind,calculator:task.calculator,input:clone(task.input),...(task.goal?{goal:goalProjection(task.goal)}:{})}:{handle:task.handle,kind:task.kind,variants:task.results.map((r,i)=>({handle:task.handle+'_v'+(i+1),input:clone(r.input)}))})};
+  task.kind==='calculation'?{handle:task.handle,kind:task.kind,calculator:task.calculator,input:clone(task.input),...(task.goal?{goal:goalProjection(task.goal)}:{})}:{handle:task.handle,kind:task.kind,...(task.goal?{goal:goalProjection(task.goal)}:{}),variants:task.results.map((r,i)=>({handle:task.handle+'_v'+(i+1),input:clone(r.input)}))})};
 }
 /** Equality is proven using effective server filters. Only chat-local classes
  * and existing handles travel to the reviewer, never the scope signature. */

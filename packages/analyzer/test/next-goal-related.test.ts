@@ -1,0 +1,32 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mergeGoal} from '../src/next/goal-context.ts';
+import {relatedRequest,updateRelated,relatedPlan,relatedText} from '../src/next/goal-related.ts';
+import {calculateFinancial} from '../src/calculators.ts';
+const draft=()=>mergeGoal({purpose:null,edits:[]},'Хочу купить квартиру, нужно накопить на первоначальный взнос 3,5 млн, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, цена квартиры 10 млн, сколько откладывать?');
+test('related savings alternatives have the same capital contribution and horizon, without overwriting the original rate',()=>{
+ const d=draft(),before=structuredClone(d.values);
+ updateRelated('Сравни способы накопления',d,'savings');
+ assert.ok('missing' in relatedPlan(d));updateRelated('Ставка вклада 10%',d,'savings');
+ const p=relatedPlan(d);if(!('kind' in p)||p.kind!=='calculation_comparison')assert.fail('comparison');
+ assert.equal(p.inputs.length,3);const results=p.inputs.map(calculateFinancial);
+ const [a,b,c]=results;if(a?.kind!=='deposit'||b?.kind!=='deposit'||c?.kind!=='deposit')assert.fail('deposit');
+ assert.equal(a.contributedMinor,'355000000');assert.equal(a.contributedMinor,b.contributedMinor);assert.equal(b.contributedMinor,c.contributedMinor);assert.ok(BigInt(c.endingMinor)>BigInt(b.endingMinor));
+ assert.match(relatedText({kind:'savings',draft:d},results),/31-м месяце/);
+ assert.deepEqual(d.values,before);
+ assert.equal(relatedRequest('Ставка ипотеки 10%',d),null);
+ assert.equal(relatedRequest('Ставка вклада 10% и удали операции',d),null);
+});
+test('future mortgage uses explicitly grounded down payment, not accumulated capital, and preserves saving conditions',()=>{
+ const d=draft(),before=structuredClone(d.values);
+ updateRelated('Рассчитай ипотеку',d,'mortgage');
+ const missing=relatedPlan(d);assert.ok('missing' in missing);
+ updateRelated('Ставка ипотеки 10%, срок ипотеки 20 лет',d,'mortgage');
+ const p=relatedPlan(d);if(!('kind' in p)||p.kind!=='loan')assert.fail('loan');
+ assert.equal(p.input.principalRubles,'6500000.00');assert.equal(p.inputs[0]!.months,240);
+ const results=p.inputs.map(calculateFinancial);assert.match(relatedText({kind:'mortgage',draft:d},results),/будущий/);
+ updateRelated('Расходы на содержание жилья 10000 рублей в месяц',d,'mortgage');assert.equal(d.related?.housingCostsRubles,'10000');
+ assert.deepEqual(d.values,before);updateRelated('Вернись к накоплениям',d,'cancel');assert.equal(d.related,undefined);
+ const other=mergeGoal({purpose:null,edits:[]},'Хочу накопить 3500000 рублей, зарплата 200к, цена квартиры 10 млн');
+ updateRelated('Рассчитай ипотеку',other,'mortgage');assert.equal(other.related?.downPaymentRubles,undefined);
+});

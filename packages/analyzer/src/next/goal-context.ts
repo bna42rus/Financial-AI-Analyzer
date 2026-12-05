@@ -6,13 +6,15 @@ import {localLoanRate} from '../loan-rate-literal.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {asksGoalBudget,acceptsGoalBudget,genericBudgetDelegation,asksGoalOptimization} from './goal-budget.ts';
 import type {GoalBudgetEvidence} from './goal-budget.ts';
+import {relatedRequest} from './goal-related.ts';
+import type {RelatedStage} from './goal-related.ts';
 export const moneyFields=['targetRubles','initialRubles','priceRubles','monthlyIncomeRubles','monthlyLivingRubles'] as const;
 type MoneyField=typeof moneyFields[number];
 export type GoalValues=Partial<Record<MoneyField,string>>&{months?:number;annualRatePercent?:string;incomeBasis?:'net'|'gross'};
 type GoalField=keyof GoalValues;
 export type GoalEdit={[K in GoalField]-?:{field:K;value:NonNullable<GoalValues[K]>;quote:string}}[GoalField];
 export type GoalParameters={purpose:string|null;edits:GoalEdit[]};
-export type GoalDraft={kind:'goal';version:'cashneuro-goal-context/1';purpose:string;opening:string;values:GoalValues;evidence:Partial<Record<GoalField,string>>;questionFields?:string[];budgetCandidate?:GoalBudgetEvidence;budgetSource?:{from:string;through:string;dataRevision:string;amountRubles:string};netIncome?:{amountRubles:string;quote:string};ambiguousTerms?:GoalTermsCandidate;mortgageTerms?:{annualRatePercent:string;months:number;quote:string}};
+export type GoalDraft={kind:'goal';version:'cashneuro-goal-context/1';purpose:string;opening:string;values:GoalValues;evidence:Partial<Record<GoalField,string>>;questionFields?:string[];related?:RelatedStage;budgetCandidate?:GoalBudgetEvidence;budgetSource?:{from:string;through:string;dataRevision:string;amountRubles:string};netIncome?:{amountRubles:string;quote:string};ambiguousTerms?:GoalTermsCandidate;mortgageTerms?:{annualRatePercent:string;months:number;quote:string}};
 type GoalTermsCandidate={amountRubles:string;annualRatePercent:string;months:number;quote:string;role?:'mortgage'|'saving';amountConfirmed?:true};
 const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
 const en=(values:readonly string[])=>({type:'string',enum:values});
@@ -75,7 +77,7 @@ function equal(field:GoalField,a:unknown,b:unknown){
  if(typeof a==='string'&&typeof b==='string'&&field!=='incomeBasis'){try{return calculatorRublesMinor(a)===calculatorRublesMinor(b);}catch{return false;}}
  return a===b;
 }
-export function goalProjection(draft:GoalDraft){return {purpose:draft.purpose,values:structuredClone(draft.values),...(draft.budgetSource?{budgetSource:{from:draft.budgetSource.from,through:draft.budgetSource.through,amountRubles:draft.budgetSource.amountRubles}}:{}),...(draft.netIncome?{netIncome:structuredClone(draft.netIncome)}:{}),...(draft.ambiguousTerms?{ambiguousTerms:structuredClone(draft.ambiguousTerms)}:{}),...(draft.mortgageTerms?{mortgageTerms:structuredClone(draft.mortgageTerms)}:{})};}
+export function goalProjection(draft:GoalDraft){return {purpose:draft.purpose,values:structuredClone(draft.values),...(draft.related?{related:structuredClone(draft.related)}:{}),...(draft.budgetSource?{budgetSource:{from:draft.budgetSource.from,through:draft.budgetSource.through,amountRubles:draft.budgetSource.amountRubles}}:{}),...(draft.netIncome?{netIncome:structuredClone(draft.netIncome)}:{}),...(draft.ambiguousTerms?{ambiguousTerms:structuredClone(draft.ambiguousTerms)}:{}),...(draft.mortgageTerms?{mortgageTerms:structuredClone(draft.mortgageTerms)}:{})};}
 export const disposableIncome=(draft:GoalDraft)=>draft.netIncome?.amountRubles??draft.values.monthlyIncomeRubles;
 export function goalMissing(draft:GoalDraft):string[]{
  const v=draft.values;
@@ -218,6 +220,7 @@ export function goalPlan(draft:GoalDraft):GoalPlan{
 }
 export function goalLocalEdits(question:string,draft:GoalDraft):GoalParameters|null{
  const q=foldSource(question),facts=goalEvidence(question);
+ if(relatedRequest(question,draft))return {purpose:null,edits:[]};
  if(q===foldSource(draft.opening)||asksGoalBudget(question)&&(!genericBudgetDelegation(question)||(draft.questionFields??goalMissing(draft)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))||asksGoalOptimization(question)||acceptsGoalBudget(question)||termsCandidate(question)||draft.ambiguousTerms&&termsChoice(question)||netIncomeAnswer(question))return {purpose:null,edits:[]};
  if(!facts.length){
   const missing=goalMissing(draft);
@@ -234,5 +237,5 @@ export function goalLocalEdits(question:string,draft:GoalDraft):GoalParameters|n
 export function goalAmbiguousTuple(question:string){return termsCandidate(question)!==null;}
 export function goalResultText(draft:GoalDraft,execution:GoalExecution,result:{metrics:{value:string}[]}){
  const contribution=BigInt(result.metrics[1]!.value),income=BigInt(calculatorRublesMinor(disposableIncome(draft)!));
- return 'Цель: '+fmt(BigInt(calculatorRublesMinor(draft.values.targetRubles!)))+'. '+(execution.incomeConditional?'Если указанный доход — сумма на руки, ': '')+ (execution.input.kind==='goal_term'?'ежемесячно можно откладывать до ':'для заданного срока ежемесячно нужно откладывать ')+fmt(contribution)+', останется '+fmt(income-contribution)+' на жизнь и другие расходы. Срок накопления — '+result.metrics[2]!.value+' мес. '+(draft.values.monthlyLivingRubles===undefined?'Достаточность остатка на жизнь не проверена: бюджет не указан. ':'Сумма на жизнь сохранена по указанному бюджету; неучтённые обязательства могут изменить результат. ')+(draft.budgetSource?'Бюджет на жизнь принят как согласованный сценарий по операциям за '+draft.budgetSource.from+' — '+draft.budgetSource.through+'. ':'')+(draft.values.annualRatePercent===undefined?'Базовый сценарий без процентов. Можно отдельно сравнить пополняемый вклад.':'Ставка — условие сценария, не гарантированная доходность.');
+ return 'Цель: '+fmt(BigInt(calculatorRublesMinor(draft.values.targetRubles!)))+'. '+(execution.incomeConditional?'Если указанный доход — сумма на руки, ': '')+ (execution.input.kind==='goal_term'?'ежемесячно можно откладывать до ':'для заданного срока ежемесячно нужно откладывать ')+fmt(contribution)+', останется '+fmt(income-contribution)+' на жизнь и другие расходы. Срок накопления — '+result.metrics[2]!.value+' мес. '+(draft.values.monthlyLivingRubles===undefined?'Достаточность остатка на жизнь не проверена: бюджет не указан. ':'Сумма на жизнь сохранена по указанному бюджету; неучтённые обязательства могут изменить результат. ')+(draft.budgetSource?'Бюджет на жизнь принят как согласованный сценарий по операциям за '+draft.budgetSource.from+' — '+draft.budgetSource.through+'. ':'')+(draft.values.annualRatePercent===undefined?'Базовый сценарий без процентов. Можно отдельно сравнить способы накопления: напишите «сравни способы накопления».':'Ставка — условие сценария, не гарантированная доходность.')+(draft.values.priceRubles!==undefined?' Можно также рассчитать будущую ипотеку.':'');
 }

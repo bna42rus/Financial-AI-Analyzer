@@ -14,6 +14,7 @@ import {nextInformationText,reviewedLiquidityExplanation} from '../../../package
 import {analyzerLexicon} from '../../../packages/analyzer/src/next/lexicon.ts';
 import {goalResultText,disposableIncome} from '../../../packages/analyzer/src/next/goal-context.ts';
 import {buildGoalBudget,goalBudgetText} from '../../../packages/analyzer/src/next/goal-budget.ts';
+import {relatedText} from '../../../packages/analyzer/src/next/goal-related.ts';
 import {expenseOptimizationText,goalRecurringText} from '../../../packages/analyzer/src/next/goal-optimization.ts';
 import {interestTreatmentMessage} from '../../../packages/analyzer/src/next/loan-interest-treatment.ts';
 
@@ -152,6 +153,11 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     narrative:[{kind:'conclusion',text:'Разница между максимальным и минимальным результатом — '+factDisplay(delta.toString(),'money')+'.'}]}};
   }
   if(out.kind==='calculation_comparison'){
+   if(prepared?.kind==='calculation_comparison'&&prepared.goalRelated){
+    if(out.results.length!==prepared.inputs.length||out.results.some((r,i)=>!isDeepStrictEqual(r.input,prepared.inputs[i])))throw new TypeError('NEXT_RESULT_INVALID');
+    const sections=out.results.map((calculation,i)=>({index:i+1,label:prepared.scenarios[i]!,calculation:structuredClone(calculation)}));
+    return {registryVersion,mode:'ai',text:relatedText(prepared.goalRelated,out.results),report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),narrative:[]}};
+   }
    const sections=out.results.map((calculation,i)=>({index:i+1,label:'Вариант '+(i+1),calculation:structuredClone(calculation)}));
    const [first,second]=out.results;
    const totals=out.results.length===2&&first?.kind==='secured_loan'&&second?.kind==='secured_loan'?
@@ -163,7 +169,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   }
   if(out.kind==='calculation')return {registryVersion,mode:'ai',text:prepared?.kind==='calculation'&&prepared.goal&&'metrics' in out.result?goalResultText(prepared.goal.draft,prepared.goal.execution,out.result):calculatorText(out.result),calculation:structuredClone(out.result)};
   if(!prepared||prepared.kind==='read'||!out.results.length)throw new TypeError('NEXT_RESULT_INVALID');
-  const text=out.kind==='loan'?'Расчёт кредита по указанным условиям.':
+  const text=out.kind==='loan'?(prepared.kind==='loan'&&prepared.goalRelated?relatedText(prepared.goalRelated,out.results):'Расчёт кредита по указанным условиям.'):
    (out.winnerIndexes.length===out.results.length?'По выбранному показателю варианты равны.':
     (prepared.kind==='loan_comparison'&&prepared.objective==='max'?'Наибольшее':'Наименьшее')+' значение показателя «'+
     (prepared.kind==='loan_comparison'?{interest:'проценты за весь срок',total_paid:'всего выплат',payment:'первый платёж'}[prepared.criterion]:'проценты')+'» — '+out.winnerIndexes.map(i=>'вариант '+(i+1)).join(', ')+'.')+

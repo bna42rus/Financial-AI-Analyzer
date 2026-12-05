@@ -2583,6 +2583,28 @@ test('R11 goal optimization uses three observed months and recurring payments to
  assert.equal((await run(req)).json().result.replayed,true);assert.equal(calls,used);
 });
 
+test('R11 related goals compare deposit alternatives and continue into a future mortgage without losing the saving objective',async()=>{
+ const b={...await body(),text:'Хочу купить квартиру, нужно накопить на первоначальный взнос 3,5 млн, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, цена квартиры 10 млн, сколько откладывать?'};
+ outputs=[intent('goal',{purpose:'первоначальный взнос',edits:[]})];
+ const first=await run(b);assert.equal(first.statusCode,200,first.body);assert.equal(first.json().result.status,'completed',first.body);
+ const used=calls;
+ const send=async(text:string)=>run({...b,id:randomUUID(),text});
+ const compare=await send('Сравни способы накопления');assert.equal(compare.json().result.status,'waiting',compare.body);
+ const deposits=await send('Ставка вклада 10%');assert.equal(deposits.statusCode,200,deposits.body);assert.equal(deposits.json().result.status,'completed',deposits.body);
+ const sections=deposits.json().answer.report.sections;assert.equal(sections.length,3);
+ assert.equal(sections[0].calculation.endingMinor,'355000000');assert.equal(sections[0].calculation.contributedMinor,'355000000');
+ assert.ok(BigInt(sections[2].calculation.endingMinor)>BigInt(sections[1].calculation.endingMinor));assert.match(deposits.json().answer.text,/31-м месяце/);
+ assert.equal(calls,used);
+ const mortgage=await send('Рассчитай ипотеку');assert.equal(mortgage.json().result.status,'waiting',mortgage.body);
+ const loan=await send('Ставка ипотеки 10%, срок ипотеки 20 лет');assert.equal(loan.statusCode,200,loan.body);assert.equal(loan.json().result.status,'completed',loan.body);
+ const variants=loan.json().answer.report.sections;assert.equal(variants.length,2);
+ for(const part of variants){assert.equal(part.calculation.principalMinor,'650000000');assert.equal(part.calculation.months,240);}
+ assert.match(loan.json().answer.text,/будущий/);assert.match(loan.json().answer.text,/содержание жилья и страховку не указаны/);
+ const revised=await send('Расходы на содержание жилья 10000 рублей в месяц');assert.equal(revised.json().result.status,'completed',revised.body);assert.match(revised.json().answer.text,/10[\s\u00a0]000 ₽/u);
+ const back=await send('Вернись к накоплениям');assert.equal(back.json().result.status,'completed',back.body);assert.equal(back.json().answer.calculation.input.targetRubles,'3500000.00');assert.equal(back.json().answer.calculation.input.annualRatePercent,'0');assert.equal(back.json().answer.calculation.metrics[2].value,'35');
+ assert.equal(calls,used);assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
+});
+
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;

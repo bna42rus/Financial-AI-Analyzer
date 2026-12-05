@@ -134,7 +134,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const pendingGoal=state?.pending?.draft.kind==='goal'&&!explicitNewCompositionTask(localText)?state.pending:null;
   const activeGoal=state&&!state.pending&&!explicitNewCompositionTask(localText)?state.history.find(task=>task.handle===state.active):undefined;
   const goalEdits=pendingGoal?.draft.kind==='goal'?goalLocalEdits(localText,pendingGoal.draft):
-   activeGoal?.kind==='calculation'&&activeGoal.goal?goalLocalEdits(localText,activeGoal.goal):null;
+   activeGoal&&'goal' in activeGoal&&activeGoal.goal?goalLocalEdits(localText,activeGoal.goal):null;
   const goalLocal:Intent|null=goalEdits?{version:intentVersion,action:'goal',binding:pendingGoal?{mode:'answer',clarification:pendingGoal.handle,option:null}:{mode:'continue',conditions:'pin'},parameters:goalEdits,presentation:{format:'auto',detail:'normal'}}:null;
   const pendingComposition=!!pendingGoal||state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
   const clarification=state&&!dependent?(localCalculatorClarification(localText,state)??localComposedLoanClarification(localText,state)??localComposedReadClarification(localText,state)):null;

@@ -44,14 +44,14 @@ function effect(preparation:Preparation):unknown{
   if(task.kind==='calculation')return {status:'ready',kind:'calculation',input:publicFields(task.input),presentation:task.presentation,...(task.goal?{goal:publicFields(reviewGoal(task.goal.draft)),monthlyAvailableMinor:task.goal.execution.monthlyAvailableMinor}: {})};
   if(task.kind==='proposal')return {status:'ready',kind:'proposal',change:task.change,sourceAnswerId:task.sourceAnswerId,presentation:task.presentation};
   if(task.kind==='deposit_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),criterion:task.criterion,objective:task.objective,presentation:task.presentation,...(task.differentTerms?{differentTerms:true}:{})};
-  if(task.kind==='calculation_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),presentation:task.presentation};
+  if(task.kind==='calculation_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),presentation:task.presentation,...(task.goalRelated?{goal:publicFields(reviewGoal(task.goalRelated.draft))}:{})};
   if(task.kind==='budgets')return {status:'ready',kind:'budgets',request:task.request,presentation:task.presentation};
   if(task.kind==='source')return {status:'ready',kind:'source',request:task.request,presentation:task.presentation};
   if(task.kind==='composed_report')return {status:'ready',kind:task.kind,sections:publicFields(task.sections.map(section=>section.kind==='calculation'&&section.input.kind==='deposit'?
    {...section,input:{...section.input,monthlyAdditionRubles:section.input.monthlyAdditionRubles??defaultDepositMonthlyAdditionRubles}}:section)),presentation:task.presentation};
   if(task.kind==='read_report')return {status:'ready',kind:task.kind,sections:publicFields(task.queries),presentation:task.presentation,...(task.goalBudget?{goalBudget:publicFields(reviewGoal(task.goalBudget))}:{})};
   return task.kind==='read'?{status:'ready',kind:'read',query:publicFields(task.node.query),presentation:task.presentation}:
-   {status:'ready',kind:task.kind,inputs:publicFields(task.inputs),...('criterion'in task?{criterion:task.criterion,objective:task.objective}:{}),presentation:task.presentation};
+   {status:'ready',kind:task.kind,inputs:publicFields(task.inputs),...(task.kind==='loan'&&task.goalRelated?{goal:publicFields(reviewGoal(task.goalRelated.draft))}:{}),...('criterion'in task?{criterion:task.criterion,objective:task.objective}:{}),presentation:task.presentation};
  }
  if(preparation.status==='waiting'){
   const draft=preparation.state.pending?.draft;
