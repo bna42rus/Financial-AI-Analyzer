@@ -2377,6 +2377,14 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
      assert.ok(states.operations.every(o=>o.classification.category.source==='ai'));
      assert.equal((await pg.owner.query("SELECT count(*)::int AS n FROM commerce.analyzer_usage WHERE user_id=$1",[classifier!.id])).rows[0].n,0);
      assert.equal((await pg.owner.query("SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE user_id=$1 AND step='classification' AND state='settled'",[classifier!.id])).rows[0].n,1);
+     // A paid batch applies decisions but leaves its durable pass queued
+     // until the next worker tick sees no work. Finish it before starting
+     // another classifier; the next tick must not dispatch another POST.
+     const previousPosts=sent;
+     const dispatchState=(await pg.owner.query("SELECT state FROM finance.classification_dispatch WHERE user_id=$1",[classifier!.id])).rows[0].state;
+     if(dispatchState==='queued')assert.equal(await runClassificationStage(pg.finance,loadProvider),true);
+     assert.equal(sent,previousPosts);
+     assert.equal((await pg.owner.query("SELECT state FROM finance.classification_dispatch WHERE user_id=$1",[classifier!.id])).rows[0].state,'completed');
     }
     const modelCount=sent;
     const replay=await ask(tasks[0]!);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);assert.equal(sent,modelCount);
