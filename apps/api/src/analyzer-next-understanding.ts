@@ -39,7 +39,18 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
 function withIndependentComposition(call:CompletionInput,input:ProviderInput):CompletionInput{
  if(input.context.pending)return call;
  const clauses=independentReportClauses(input.question);
- if(!clauses||!clauses.some(clause=>['read','loan','savings','calculator'].includes(understandingFamily(clause))))return call;
+ if(!clauses)return call;
+ // Every clause must have its own supported goal signal. A parameter sentence,
+ // a request to compare a previous result, or an unexplained condition is not
+ // a standalone calculator. The bare percentage grammar is also a complete
+ // calculator goal even when the general family classifier has no signal.
+ const goals=clauses.map(clause=>{
+  const family=understandingFamily(clause);
+  if(['read','loan','savings','calculator'].includes(family))return family;
+  if(/^(?:(?:посчитай|рассчитай)\s+)?\d+(?:[.,]\d{1,2})?\s*%\s+от\s+\d[\d\s.,]*(?:руб\p{L}*|₽)?[.!?]?$/u.test(foldSource(clause).trim()))return 'calculator';
+  return null;
+ });
+ if(goals.some(goal=>goal===null)||!goals.some(goal=>goal!=='read'))return call;
  const schema=structuredClone(call.schema) as {anyOf:[{properties:{intent:{anyOf:any[]}}},unknown]};
  const actions=schema.anyOf[0].properties.intent.anyOf;
  const calculate=actions.find(action=>action.properties.action.enum[0]==='calculate');

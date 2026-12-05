@@ -116,3 +116,14 @@ test('expanded wire exposes independent calculate steps and retains exact earlie
  const prior=expandedUnderstandingCall(input);
  assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(prior)}),prior);
 });
+
+test('parameter sentences and contextual comparisons do not open independent composition',()=>{
+ for(const question of [
+  'Рассчитай вклад 85000 рублей под 9% годовых на 3 месяца без пополнений. Сравни с другим вкладом под 8%.',
+  'Рассчитай вклад 85000 рублей под 9% годовых на 3 месяца без пополнений. Пополнять можно не всегда.',
+  'Расходы за октябрь 2025. Условия должны совпадать с прошлым отчётом.',
+ ]){
+  const input:ProviderInput={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(emptyState(scope))};
+  assert.deepEqual(nextUnderstandingCall(input).schema,expandedUnderstandingCall(input).schema,question);
+ }
+});
