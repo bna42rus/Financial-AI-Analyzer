@@ -73,8 +73,8 @@ export type ReportRead={query:Query;presentation:Presentation};
 export type CompositionSection=BoundCalculationSection|({key:string;presentation:Presentation}&(
  {kind:'read';query:Query}|{kind:'calculation';input:GeneralCalculatorInput}|{kind:'loan';inputs:LoanInput[]}));
 /** Authenticated pending state; these sections are not executable Work. */
-type PendingLoanSection={kind:'pending_loan';key:string;calculator:'loan';input:LoanDraft;presentation:Presentation};
-type CompositionDraftSection=CompositionSection|PendingLoanSection;
+export type PendingLoanSection={kind:'pending_loan';key:string;calculator:'loan';input:LoanDraft;presentation:Presentation};
+export type CompositionDraftSection=CompositionSection|PendingLoanSection;
 export type CompositionDraft={kind:'composed_report';version:'cashneuro-composition-draft/1';sections:CompositionDraftSection[];
  presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string};
 export type CompositionQuestion={step:number;count:number;calculator:BoundCalculationSection['calculator']|'loan'};
@@ -205,7 +205,7 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
  next.sections[target.step-1]=changed;
  if(next.sections.some((section,index)=>section.kind==='bound_calculation'&&section.bindings.some(binding=>{
   const source=next.sections.slice(0,index).find(part=>part.key===binding.step);
-  return !source||source.kind==='pending_loan'||!supportsCompositionBinding(source,binding,next.date);
+  return !source||!supportsCompositionBinding(source,binding,next.date);
  })))return unsupported('TASK_COMPOSITION_BINDING_UNSUPPORTED');
  return finishComposition(state,env,next);
 }
@@ -409,7 +409,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
        step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal'||
        step.bindings.some(binding=>{
         const source=sections.find(section=>section.key===binding.step);
-        return !source||source.kind==='pending_loan'||!supportsCompositionBinding(source,binding,env.date);
+        return !source||!supportsCompositionBinding(source,binding,env.date);
        }))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
      const boundFields=step.bindings.map(binding=>binding.field);
      if(step.intent.parameters.edits.some(edit=>boundFields.includes(edit.field)))
@@ -425,7 +425,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     const p=prepareTask(state,{...env,question},step.intent);
     if(p.status==='waiting'){
      const draft=p.state.pending?.draft;
-     if(!dependent&&p.code==='TASK_INPUT_REQUIRED'&&draft?.kind==='loan'&&!draft.unresolvedFields?.length&&
+     if(p.code==='TASK_INPUT_REQUIRED'&&draft?.kind==='loan'&&(!dependent||!!draft.input.payment)&&!draft.unresolvedFields?.length&&
        p.state.pending?.parent===null&&step.intent.action==='calculate'&&step.intent.presentation.format==='auto'&&step.intent.presentation.detail==='normal'){
       sections.push({key:step.key,kind:'pending_loan',calculator:'loan',input:draft.input,presentation:step.intent.presentation});
       continue;
@@ -448,7 +448,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    }
    // For dependent reports each graph key has exactly one visible section.
    // Multi-variant loans require an explicit variant reference, not a guess.
-   if(dependent&&sections.some(section=>section.kind==='loan'&&section.inputs.length!==1))
+   if(dependent&&sections.some(section=>section.kind==='loan'&&section.inputs.length!==1||section.kind==='pending_loan'&&!section.input.payment))
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
    // The existing report renderer/fact namespace is bounded to five sections.
    if(sections.reduce((count,s)=>count+(s.kind==='loan'?s.inputs.length:s.kind==='pending_loan'&&!s.input.payment?2:1),0)>5)

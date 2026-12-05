@@ -7,7 +7,7 @@ import {readCapability,registryVersion} from '../registry.ts';
 import type {Query} from '../registry.ts';
 import {parseCalculatorInput} from '../calculators.ts';
 import type {GeneralCalculatorInput,GeneralCalculatorKind} from './calculation.ts';
-import type {CompositionSection,CompositionResult} from './tasks.ts';
+import type {CompositionSection,CompositionDraftSection,CompositionResult} from './tasks.ts';
 import type {Presentation,ReportStep} from './intent.ts';
 
 export const compositionBindingFields=['baseRubles','monthlyExpensesRubles','monthlyIncomeRubles','targetRubles','reserveRubles'] as const;
@@ -43,7 +43,7 @@ const loanFacts:Record<string,Descriptor>={
 };
 /** Static fact/type/role check. Unknown output capabilities fail closed.
  * Generic money is not automatically an available balance or monthly flow. */
-function descriptor(section:CompositionSection,binding:CompositionBinding,asOf:string):Descriptor|null{
+function descriptor(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):Descriptor|null{
  const {field,fact}=binding;
  if(!(compositionBindingFields as readonly string[]).includes(field)||!(compositionFactKeys as readonly string[]).includes(fact))return null;
  if(section.kind==='read'){
@@ -56,8 +56,10 @@ function descriptor(section:CompositionSection,binding:CompositionBinding,asOf:s
   if(!expense&&!income||field!=='baseRubles'&&!(expense&&field==='monthlyExpensesRubles')&&!(income&&field==='monthlyIncomeRubles'))return null;
   return {key:'monthly_average',label:expense?'Среднемесячные расходы':'Среднемесячные доходы',monthly:true};
  }
- if(section.kind==='loan'){
-  if(section.inputs.length!==1||field!=='baseRubles')return null;
+ if(section.kind==='loan'||section.kind==='pending_loan'){
+  // An incomplete source exposes only its declared output capability.
+  // The actual value is resolved from the completed, guarded calculation.
+  if((section.kind==='loan'?section.inputs.length!==1:!section.input.payment)||field!=='baseRubles')return null;
   return Object.hasOwn(loanFacts,fact)?loanFacts[fact]!:null;
  }
  const kind=section.kind==='bound_calculation'?section.calculator:section.input.kind;
@@ -65,7 +67,7 @@ function descriptor(section:CompositionSection,binding:CompositionBinding,asOf:s
  const result=supported&&Object.hasOwn(supported,fact)?supported[fact]!:null;
  return result&&(field==='baseRubles'||result.targetFields?.includes(field))?result:null;
 }
-export function supportsCompositionBinding(section:CompositionSection,binding:CompositionBinding,asOf:string):boolean{
+export function supportsCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
  return descriptor(section,binding,asOf)!==null;
 }
 const unavailable=():never=>{throw new TypeError('TASK_COMPOSITION_FACT_UNAVAILABLE');};

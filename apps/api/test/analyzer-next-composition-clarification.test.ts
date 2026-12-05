@@ -240,3 +240,39 @@ test('fully covered independent loan clause is local both before and after clari
   assert.equal(section.calculation.totalPaidMinor,'1200000');assert.equal(section.calculation.interestMinor,'0');
  }
 });
+
+test('dependent composition preserves a loan with unknown rate and calculates the referenced payment only after clarification',async()=>{
+ const q='Рассчитай аннуитетный кредит 12000 рублей на 12 месяцев, ставку пока не знаю. Посчитай 25% от полученной суммы платежа.';
+ const e=response(40,q);
+ const raw=envelope('report',{steps:[
+  {key:'loan',after:[],bindings:[],intent:envelope('calculate',{calculator:'loan',edits:[
+   edit('principalRubles','12000','12000 рублей'),edit('months',12,'12 месяцев'),edit('payment','annuity','аннуитетный')]})},
+  {key:'share',after:['loan'],bindings:[{field:'baseRubles',step:'loan',fact:'payment'}],intent:envelope('calculate',{calculator:'percentage',edits:[edit('percent','25','25%')]})}
+ ]});
+ const compiled=compileTask(emptyState(scope),e,raw).preparation;
+ if(compiled.status!=='waiting')assert.fail('expected reviewed draft');
+ assert.deepEqual(compiled.missing,['annualRatePercent']);
+ assert.deepEqual(compiled.composition,{step:1,count:2,calculator:'loan'});
+ // Without an explicit variant, the same source could refer to two different payments.
+ const ambiguous=structuredClone(raw) as any;ambiguous.parameters.steps[0].intent.parameters.edits.pop();
+ assert.equal(compileTask(emptyState(scope),e,ambiguous).preparation.status,'unsupported');
+ const wrong=structuredClone(raw) as any;wrong.parameters.steps[1].bindings[0].field='availableRubles';
+ assert.equal(compileTask(emptyState(scope),e,wrong).preparation.status,'unsupported');
+ let session=new PrototypeSession(scope),sends=0;
+ const journal=():AssistantJournal=>({receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}});
+ const model:AssistantModel={bound:{modelVersion:'synthetic',inputTokens:131072,outputTokens:2400},async complete(call,before){
+  await before();sends++;
+  return {value:call.phase==='understand'?{relevance:'financial',intent:raw}:{version:nextReviewVersion,decision:'accept',conditions:[{quote:q,covered:true}]},usage:{modelVersion:'synthetic',inputTokens:100,outputTokens:50}};
+ }};
+ const run=(e:Environment)=>executeNextTurn(session,e,()=>model,journal(),async()=>{},async()=>assert.fail('no ledger read'),'allow');
+ const first=await run(e);assert.equal(first.result.status,'waiting',JSON.stringify(first.result));assert.equal(sends,2);
+ const key=new Uint8Array(32).fill(13);session=restoreNextSession(scope,sealNextSession(session,key),key);
+ const completed=await run(response(41,'Без ИИ. 0%'));
+ assert.equal(completed.result.status,'completed',JSON.stringify(completed.result));assert.equal(sends,2);
+ const report=completed.answer.report!;assert.equal(report.sections.length,2);
+ const loan=report.sections[0]!.calculation,share=report.sections[1]!.calculation;
+ if(loan?.kind!=='loan'||share?.kind!=='percentage'||share.input.kind!=='percentage')assert.fail('results');
+ assert.equal(loan.regularPaymentMinor,'100000');assert.equal(share.input.baseRubles,'1000.00');assert.equal(share.metrics[1]!.value,'25000');
+ assert.ok(report.facts.some(f=>f.ref==='s1.payment'&&f.value==='100000'));
+ assert.equal(session.snapshot().pending,null);
+});
