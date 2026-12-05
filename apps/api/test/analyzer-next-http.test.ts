@@ -2588,6 +2588,23 @@ test('R11 goal optimization uses three observed months and recurring payments to
  const repeated=await run({...b,id:randomUUID(),text:'Примени сценарий экономии 10%'});assert.equal(repeated.json().result.code,'TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED');
  const savedAfter=(await saved(b)).history.at(-1);if(savedAfter?.kind!=='calculation')assert.fail('calculation');
  assert.equal(savedAfter.goal?.values.monthlyLivingRubles,'98000.00');assert.equal(calls,used);
+ // Explicit new baseline permits a separate, arbitrary category scenario.
+ const reset=await run({...b,id:randomUUID(),text:'Теперь на жизнь 100000 рублей'});
+ assert.equal(reset.json().result.status,'completed',reset.body);
+ const choose=await run({...b,id:randomUUID(),text:'Сократи категорию «Продукты» на 10%'});
+ assert.equal(choose.json().result.status,'completed',choose.body);assert.match(choose.json().answer.text,/Сценарий сокращения выбранных вами категорий/);
+ const savedChoice=await saved(b);if(savedChoice.pending?.draft.kind!=='goal')assert.fail('goal');
+ assert.equal(savedChoice.pending.draft.values.monthlyLivingRubles,'100000.00');
+ const change=await run({...b,id:randomUUID(),text:'Сократи категорию «Продукты» на 15%'});
+ assert.equal(change.json().result.status,'waiting',change.body);assert.match(change.json().answer.text,/условная экономия 75 ₽/);
+ const changed=await saved(b);assert.equal(changed.history.length,savedChoice.history.length);
+ assert.equal(changed.pending?.draft.kind,'goal');
+ const custom={...b,id:randomUUID(),text:'Примени выбранный сценарий экономии'},accepted=await run(custom);
+ assert.equal(accepted.json().result.status,'completed',accepted.body);assert.equal(accepted.json().answer.calculation.input.monthlyAdditionRubles,'100075.00');
+ const last=(await saved(b)).history.at(-1);assert.ok(last?.kind==='calculation'&&last.goal);
+ assert.deepEqual(last.goal.budgetSource?.optimizationCategories,[{label:'Продукты',percent:15}]);
+ assert.equal((await run(custom)).json().result.replayed,true);assert.equal(calls,used);
+
 });
 
 test('R11 related goals compare deposit alternatives and continue into a future mortgage without losing the saving objective',async()=>{

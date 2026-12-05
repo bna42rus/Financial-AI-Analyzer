@@ -89,6 +89,7 @@ function optimizationAmounts(draft:GoalDraft,baseline:bigint,saving:bigint,incom
 export function categoryExpenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence):{categories:Array<CategoryReduction&{key:string;observedMinimumMinor:string;savingMinor:string}>;base:OptimizationAmounts;scenario:OptimizationAmounts}|{reason:string}{
  const selection=draft.optimizationSelection,o=e.optimization,income=disposableIncome(draft),v=draft.values;
  if(!selection?.length||!o?.allRecurring)return {reason:'Для выбранных категорий нужна новая проверка помесячных расходов.'};
+ if(o.allTruncated)return {reason:'Помесячная разбивка категорий усечена. Нельзя подтвердить однозначность выбранных категорий без полной разбивки.'};
  if(draft.budgetSource?.optimizationPercent||draft.budgetSource?.optimizationCategories)return {reason:'Бюджет уже рассчитан с сокращением расходов; сначала задайте новый исходный бюджет, чтобы не вычитать экономию дважды.'};
  if(e.issues.length)return {reason:'Неопределённые или неполные данные не позволяют принять общую экономию; сначала проверьте операции.'};
  if(income===undefined||v.incomeBasis==='gross'&&!draft.netIncome||draft.ambiguousTerms)return {reason:'Для оценки общего бюджета нужен доход на руки и однозначные условия цели.'};

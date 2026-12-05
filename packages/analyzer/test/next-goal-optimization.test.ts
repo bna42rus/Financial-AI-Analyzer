@@ -89,4 +89,5 @@ test('custom optimization refuses missing, duplicate, non-recurring and ambiguou
  d.optimizationSelection=[{label:'продукты',percent:15}];
  const duplicate=structuredClone(e);duplicate.optimization!.allRecurring!.push({...duplicate.optimization!.allRecurring!.find(x=>x.key==='food')!,key:'another'});
  assert.ok('reason' in categoryExpenseOptimization(d,duplicate));
+ assert.ok('reason' in categoryExpenseOptimization(d,{...e,optimization:{...e.optimization!,allTruncated:true}}));
 });

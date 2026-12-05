@@ -11,7 +11,7 @@ const metrics=['income','expenses','loan_principal','unresolved','other_transfer
 type Metric=typeof metrics[number];
 export type BudgetMonth={month:string;incomeMinor:string;expensesMinor:string;principalMinor:string;outflowMinor:string;remainingMinor:string;operationCount:string;unresolvedMinor:string;otherTransfersMinor:string;cashOutMinor:string};
 export type BudgetReviewCategory={label:string;monthlyMinor:string[];minimumMinor:string};
-export type BudgetOptimizationEvidence={recurring:BudgetReviewCategory[];observedOnly:{label:string;observedMonths:number}[];truncated:boolean;allRecurring?:Array<BudgetReviewCategory&{key:string}>;allObserved?:Array<{key:string;label:string;observedMonths:number}>};
+export type BudgetOptimizationEvidence={recurring:BudgetReviewCategory[];observedOnly:{label:string;observedMonths:number}[];truncated:boolean;allRecurring?:Array<BudgetReviewCategory&{key:string}>;allObserved?:Array<{key:string;label:string;observedMonths:number}>;allTruncated?:boolean};
 export type GoalBudgetEvidence={optimization?:BudgetOptimizationEvidence;from:string;through:string;months:BudgetMonth[];categories:{label:string;amountMinor:string}[];averageIncomeMinor:string;averageOutflowMinor:string;averageRemainingMinor:string;minimumRemainingMinor:string;maximumOutflowMinor:string;eligible:boolean;issues:string[];dataRevision:string;accessRevision:string;globalRevision:number;date:string;timezone:string|null};
 export function asksGoalBudget(question:string){
  const q=foldSource(question).replace(/[.!?]+$/u,'');
@@ -105,7 +105,7 @@ export function buildGoalBudget(queries:ReportRead[],results:WidgetResult[],env:
    else if(observed.length){allObserved.push({key,label:g.label,observedMonths:observed.length});if(reviewableExpenseCategory(g.label))observedOnly.push({label:g.label,observedMonths:observed.length});}
   }
   recurring.sort((a,b)=>BigInt(a.minimumMinor)>BigInt(b.minimumMinor)?-1:BigInt(a.minimumMinor)<BigInt(b.minimumMinor)?1:a.label.localeCompare(b.label,'ru'));
-  optimization={recurring:recurring.slice(0,5),observedOnly:observedOnly.slice(0,5),allRecurring,allObserved,truncated:truncated||recurring.length>5||observedOnly.length>5};
+  optimization={recurring:recurring.slice(0,5),observedOnly:observedOnly.slice(0,5),allRecurring,allObserved,allTruncated:truncated,truncated:truncated||recurring.length>5||observedOnly.length>5};
  }
  const issues:string[]=[];
  if(months.some(m=>BigInt(m.operationCount)<=0n))issues.push('В одном или нескольких месяцах нет операций; это не подтверждает нулевые расходы.');
