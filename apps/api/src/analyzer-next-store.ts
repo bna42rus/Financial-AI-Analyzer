@@ -15,7 +15,7 @@ import {assistantWorkflowVersion} from './assistant-workflow.ts';
 import type {AssistantJournal,CallReceipt,NextModelRoute,RunReceipt} from './assistant-workflow.ts';
 import {checkedAssistantReceipt} from './assistant-journal.ts';
 import {assistantCallStep,reserveAssistantCall,settleAssistantCall} from './assistant-db-accounting.ts';
-import {nextReceiptPhases,strongUnderstandingIndex,validNextReceiptRoute} from './analyzer-next-routing.ts';
+import {nextReceiptPhases,strongDispatchIndex,strongUnderstandingIndex,validNextReceiptRoute} from './analyzer-next-routing.ts';
 import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {isAssistantProvider,syntheticStrongWorkspace} from './analyzer-assistant-provider.ts';
 import type {AssistantProvider,StrongNextProvider} from './analyzer-assistant-provider.ts';
@@ -154,7 +154,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
   const reserve=async(db:PoolClient,index:number,bound:DispatchBound)=>{
    await guard(db);
    assertReceipt();
-   const strongIndex=strongUnderstandingIndex(receipt);
+   const strongIndex=strongDispatchIndex(receipt);
    if(index!==receipt.calls.length||index>=nextReceiptPhases(receipt).length)fail('ASSISTANT_CALL_LIMIT');
    if(index===strongIndex&&!await emptyForStrong(db))fail('ASSISTANT_PILOT_ACCESS_DENIED');
    const policy=index===strongIndex?strong?.policy:provider.policy;

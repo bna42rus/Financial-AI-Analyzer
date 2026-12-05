@@ -70,11 +70,26 @@ export function requiresIndependentStrongInterpretation(question:string){
  return basis&&explanation&&groupedOutput;
 }
 
+/** Known malformed response is distinct from a refusal, unknown delivery,
+ * changed provider or a valid negative verdict. */
+export function knownInvalidReviewWire(call:CallReceipt|undefined){
+ return call?.phase==='check_changes'&&call.state==='failed'&&!!call.usage&&
+  call.code==='ASSISTANT_RESPONSE_INVALID'&&call.transport?.code==='BENCH_RESPONSE_INVALID'&&
+  (['JSON','CONTENT'].includes(call.transport.responsePhase??'')||
+   call.transport.responsePhase==='FINISH'&&call.transport.finishReason==='length');
+}
+
 export function strongUnderstandingIndex(receipt:RunReceipt){
- return !receipt.route?null:receipt.route.reason==='complex_scope'?0:1;
+ return !receipt.route||receipt.route.reason==='invalid_review'?null:receipt.route.reason==='complex_scope'?0:1;
+}
+/** Provider reservation and plan attribution are separate. A reviewer
+ * does not become the interpreter of the executed financial plan. */
+export function strongDispatchIndex(receipt:RunReceipt){
+ return receipt.route?.reason==='invalid_review'?2:strongUnderstandingIndex(receipt);
 }
 
 export function nextReceiptPhases(receipt:RunReceipt){
+ if(receipt.route?.reason==='invalid_review')return ['understand','check_changes','check_changes'];
  if(receipt.route?.reason==='semantic_contradiction')return ['understand','understand'];
  return strongUnderstandingIndex(receipt)===1?['understand','understand','check_changes']:['understand','check_changes'];
 }
@@ -82,6 +97,14 @@ export function nextReceiptPhases(receipt:RunReceipt){
 export function validNextReceiptRoute(receipt:RunReceipt){
  const phases=nextReceiptPhases(receipt),route=receipt.route;
  if(receipt.calls.length>phases.length||receipt.calls.some((call,i)=>call.phase!==phases[i]))return false;
+ if(route?.reason==='invalid_review'){
+  const [first,review]=receipt.calls;
+  // Receipt shape is necessary, not sufficient. The turn rechecks the
+  // original review fingerprint and source evidence before slot 2.
+  return route.version==='cashneuro-next-model-route/4'&&first?.state==='received'&&!!first.usage&&
+   !!review?.usage&&review.usage.modelVersion===first.usage.modelVersion&&
+   (review.state==='received'||knownInvalidReviewWire(review));
+ }
  if(route?.reason==='invalid_interpretation'&&knownInvalidWire(receipt.calls[0]))return true;
  if(route?.reason==='semantic_contradiction'||route?.reason==='invalid_interpretation')return receipt.calls[0]?.state==='received'&&!!receipt.calls[0].usage;
  return route?.reason!=='confirmed_truncation'||confirmedTruncation(receipt.calls[0]);

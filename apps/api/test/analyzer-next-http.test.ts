@@ -2092,3 +2092,54 @@ test('standard S-A HTTP shows tied purchase maxima in the answer and drill-down'
  assert.equal(details.json().total,2);
  assert.equal(calls,0);
 });
+
+test('R11 invalid weak review recovers only through admitted independent synthetic reviewer and bills the actual interpreter',async()=>{
+ const question='Рассчитай вклад 75000 рублей. Ставка 12% годовых. Срок 3 месяца. Капитализация ежемесячная. Пополнений нет.';
+ const candidate=intent('calculate',{calculator:'deposit',edits:[
+  setLoan('principalRubles','75000','75000 рублей'),setLoan('annualRatePercent','12','12% годовых'),setLoan('months',3,'3 месяца'),
+  setLoan('capitalization',true,'Капитализация ежемесячная'),setLoan('monthlyAdditionRubles','0','Пополнений нет')]});
+ let weakCalls=0,strongCalls=0,mode:'quote'|'json'|'reject'|'unknown'='quote';
+ const malformed={version:nextReviewVersion,decision:'accept',conditions:[{quote:'missing source quote',covered:true}]};
+ const valid=(accepted:boolean)=>({version:nextReviewVersion,decision:accepted?'accept':'reject',conditions:[{quote:question,covered:accepted}]});
+ const primary:typeof fetch=async(_url,options)=>{
+  weakCalls++;const wire=JSON.parse(String(options?.body)),data=JSON.parse(wire.messages[1].content);
+  const review=data.version===nextReviewVersion;
+  if(review&&mode==='unknown')throw Error('synthetic review delivery');
+  return Response.json({model:wire.model,usage:{prompt_tokens:500,completion_tokens:50,total_tokens:550},choices:[{
+   finish_reason:'stop',message:{role:'assistant',content:review&&mode==='json'?'{broken':JSON.stringify(review?(mode==='reject'?valid(false):malformed):candidate)}}]});
+ };
+ const secondary:typeof fetch=async(_url,options)=>{
+  strongCalls++;const wire=JSON.parse(String(options?.body)),data=JSON.parse(wire.messages[1].content);
+  assert.equal(wire.model,'deepseek-ai/DeepSeek-V4-Pro');assert.equal(data.question,question);
+  assert.equal(data.version,nextReviewVersion);assert.ok(data.candidate&&data.effect);
+  assert.ok(!JSON.stringify(data).includes('missing source quote'));assert.ok(!JSON.stringify(data).includes(account));
+  return Response.json({model:wire.model,usage:{prompt_tokens:700,completion_tokens:80,total_tokens:780},choices:[{
+   finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(valid(true))}}]});
+ };
+ const target=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,primary,
+  {projectId:'test/strong-review-recovery',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,secondary)});
+ try{
+  for(const kind of ['quote','json'] as const){
+   mode=kind;const b={...await body(),text:question};
+   const response=await run(b,target);
+   assert.equal(response.statusCode,200,response.body);assert.equal(response.json().result.status,'completed',response.body);
+   assert.equal(response.json().answer.calculation.endingMinor,'7727258');
+   const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+   assert.deepEqual(receipt.route,{version:'cashneuro-next-model-route/4',reason:'invalid_review'});
+   assert.equal(receipt.result.timings.firstFailure,'review_invalid');
+   assert.deepEqual(receipt.calls.map((c:any)=>c.phase),['understand','check_changes','check_changes']);
+   if(kind==='quote')assert.deepEqual(receipt.calls[1].value,malformed);
+   else assert.equal(receipt.calls[1].transport.responsePhase,'JSON');
+   const billing=(await pg.owner.query("SELECT step,state,quoted_model_version AS model FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
+   assert.deepEqual(billing,[{step:'assistant_0',state:'settled',model:'openai/gpt-oss-120b'},
+    {step:'assistant_1',state:'settled',model:'openai/gpt-oss-120b'},{step:'assistant_2',state:'settled',model:'deepseek-ai/DeepSeek-V4-Pro'}]);
+   assert.equal((await pg.owner.query('SELECT model FROM commerce.analyzer_usage WHERE request_id=$1',[b.id])).rows[0].model,'openai/gpt-oss-120b');
+   const before=[weakCalls,strongCalls];
+   assert.equal((await run(b,target)).json().result.replayed,true);assert.deepEqual([weakCalls,strongCalls],before);
+  }
+  mode='reject';const denied=await run({...await body(),text:question},target);
+  assert.equal(denied.json().result.code,'SEMANTIC_REVIEW_REJECTED',denied.body);assert.deepEqual([weakCalls,strongCalls],[6,2]);
+  mode='unknown';const unknown=await run({...await body(),text:question},target);
+  assert.equal(unknown.json().result.code,'ASSISTANT_DELIVERY_UNKNOWN',unknown.body);assert.deepEqual([weakCalls,strongCalls],[8,2]);
+ }finally{await target.close();}
+});

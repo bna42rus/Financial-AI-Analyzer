@@ -14,6 +14,7 @@ import {foldSource,sourceNameIndex,sourceOccurrences} from '../../../packages/an
 import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
 
 export const nextReviewVersion='cashneuro-next-review/1';
+export const strongReviewProtocol='cashneuro-strong-review/1' as const;
 export const nextReviewSchema={type:'object',additionalProperties:false,required:['version','decision','conditions'],properties:{
  version:{type:'string',enum:[nextReviewVersion]},decision:{type:'string',enum:['accept','reject']},
  conditions:{type:'array',minItems:1,maxItems:32,items:{type:'object',additionalProperties:false,required:['quote','covered'],properties:{quote:{type:'string',minLength:1,maxLength:1000},covered:{type:'boolean'}}}},
@@ -198,8 +199,17 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  };
  return call;
 }
-export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null,index:1|2=1,deadline?:number):Promise<boolean>{
- const checked=await nextModelCall(model,journal,nextReviewCall(input,reply,state,env,journal.receipt.calls[index],compiled),index,dispatch,false,deadline);
+/** Independent review of another model's prepared plan, not a second
+ * interpretation. Never includes the malformed first verdict. */
+export function strongRecoveryReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,compiled:CompiledTask|null){
+ const call=nextReviewCall(input,reply,state,env,undefined,compiled);
+ return {...call,protocol:strongReviewProtocol,prompt:call.prompt+
+  '\nСамостоятельно проверь исходный вопрос и фактический effect по всем существенным условиям. Это независимая проверка чужого плана, а не повтор его интерпретации и не подтверждение вывода другого проверяющего. При пропуске, неподтверждённом условии или неоднозначности отклони. Не предлагай исправленный план. Верни только закрытый вердикт с дословными цитатами.'};
+}
+export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null,index:1|2=1,deadline?:number,role:'ordinary'|'strong_recovery'='ordinary'):Promise<boolean>{
+ const call=role==='strong_recovery'?strongRecoveryReviewCall(input,reply,state,env,compiled??null):
+  nextReviewCall(input,reply,state,env,journal.receipt.calls[index],compiled);
+ const checked=await nextModelCall(model,journal,call,index,dispatch,false,deadline);
  let verdict;
  try{verdict=checkedVerdict(checked.value,input.question);}
  catch(error){if(error instanceof TypeError)throw new TypeError('NEXT_REVIEW_EVIDENCE_INVALID');throw error;}

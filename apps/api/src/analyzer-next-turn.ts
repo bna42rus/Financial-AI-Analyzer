@@ -6,7 +6,7 @@ import {asksToCheckPreviousTotal,previousMerchantReport,reviewNextUnderstanding}
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
 import {contradictsIndependentProof,independentlyVerified,proveLocalComposition,proveLocalTask,restoreBareUnderstanding} from './analyzer-next-verification.ts';
-import {assessInterpretation,confirmedTruncation,knownInvalidWire,mayRecoverInterpretation,nextModelDeadlineMs,requiresIndependentStrongInterpretation,strongUnderstandingIndex} from './analyzer-next-routing.ts';
+import {assessInterpretation,confirmedTruncation,knownInvalidWire,knownInvalidReviewWire,mayRecoverInterpretation,nextModelDeadlineMs,requiresIndependentStrongInterpretation,strongUnderstandingIndex} from './analyzer-next-routing.ts';
 import {sharedReportEvidence,sharedReportVerified} from './analyzer-next-report-proof.ts';
 import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
@@ -156,7 +156,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   let interpretedBy:string|null=null;
   const recordRoute=async(reason:NextModelRoute['reason'])=>{
    await authorize();
-   journal.receipt.route=reason==='invalid_interpretation'?{version:'cashneuro-next-model-route/3',reason}:reason==='semantic_contradiction'?{version:'cashneuro-next-model-route/2',reason}:
+   journal.receipt.route=reason==='invalid_review'?{version:'cashneuro-next-model-route/4',reason}:
+    reason==='invalid_interpretation'?{version:'cashneuro-next-model-route/3',reason}:reason==='semantic_contradiction'?{version:'cashneuro-next-model-route/2',reason}:
     {version:'cashneuro-next-model-route/1',reason};
    await journal.persist();
   };
@@ -172,7 +173,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const independentReport=evidence&&(evidence.keys.length>2||evidence.grouping!=='none');
    if(!weakReady&&!hasRoute&&(!strong||!proofOnly))throw new AssistantError('ASSISTANT_MODEL_UNAVAILABLE');
    if(strong&&(weakReady||proofOnly)&&!input.context.pending&&!hasRoute&&dispatch==='allow'&&(!weakReady&&proofOnly||independentReport||!proofOnly&&requiresIndependentStrongInterpretation(input.question)))await recordRoute('complex_scope');
-   if(!journal.receipt.route){
+   if(!journal.receipt.route||journal.receipt.route.reason==='invalid_review'){
+    const replayingReviewRecovery=journal.receipt.route?.reason==='invalid_review';
     let weak;
     try{
      const chosen=weakModel();
@@ -180,7 +182,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      weak=await nextModelCall(chosen,journal,nextUnderstandingCall(input,journal.receipt.calls[0]),0,dispatch,false,deadline);
     }
     catch(error){
-     if(!strong||input.context.pending||dispatch!=='allow'||!weakReady&&!proofOnly)throw error;
+     if(replayingReviewRecovery||!strong||input.context.pending||dispatch!=='allow'||!weakReady&&!proofOnly)throw error;
      if(confirmedTruncation(journal.receipt.calls[0])&&mayRecoverInterpretation(session.snapshot(),env)){
       additional?.diagnose?.('confirmed_truncation');
       await recordRoute('confirmed_truncation');
@@ -195,7 +197,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      const assessed=assessInterpretation(normalized,snapshot,env);
      if(assessed.failure)additional?.diagnose?.(assessed.failure);
      if(assessed.prepared&&!selectedPreparation)selectedPreparation=assessed.prepared;
-     if(!strong||dispatch!=='allow'||journal.receipt.calls[1])return normalized;
+     if(replayingReviewRecovery||!strong||dispatch!=='allow'||journal.receipt.calls[1])return normalized;
      if(assessed.failure&&assessed.eligible)await recordRoute('invalid_interpretation');
      else if(contradictsIndependentProof(normalized,snapshot,env,serverProof())){
       additional?.diagnose?.('semantic_contradiction');
@@ -239,7 +241,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    }
    const index=strongUnderstandingIndex(journal.receipt)===1?2:1;
     const existingReview=journal.receipt.calls[index];
-    const verified=independentlyVerified(snapshot,env,compiled,serverProof())||sharedReportVerified(snapshot,env,compiled);
+    const recovering=journal.receipt.route?.reason==='invalid_review';
+    const completeProof=serverProof();
+    const verified=independentlyVerified(snapshot,env,compiled,completeProof)||sharedReportVerified(snapshot,env,compiled);
     additional?.observe?.('verify',performance.now()-verifyStarted);
     if(verified&&!existingReview){additional?.reviewDecision?.('server_proof');return true;}
     if(journal.receipt.route?.reason==='semantic_contradiction'||additional?.weakReady===false)return false;
@@ -247,15 +251,44 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      additional?.diagnose?.('missing_evidence');return false;
     }
     additional?.reviewDecision?.('model_review');
+    let accepted=false;
     try{
-     const accepted=await reviewNextUnderstanding(input,reply,snapshot,env,weakModel(),journal,dispatch,compiled,index,deadline);
-     if(accepted)return true;
-     additional?.diagnose?.('review_reject');
+     accepted=await reviewNextUnderstanding(input,reply,snapshot,env,weakModel(),journal,dispatch,compiled,index,deadline);
     }catch(error){
-     if(!(error instanceof TypeError)||error.message!=='NEXT_REVIEW_EVIDENCE_INVALID')throw error;
+     const failed=journal.receipt.calls[index],initial=journal.receipt.calls[0];
+     const malformedVerdict=error instanceof TypeError&&error.message==='NEXT_REVIEW_EVIDENCE_INVALID'&&
+      failed?.state==='received'&&!!failed.usage;
+     const malformedTransport=error instanceof AssistantError&&['ASSISTANT_MODEL_ERROR','ASSISTANT_RESPONSE_INVALID'].includes(error.code)&&knownInvalidReviewWire(failed);
+     if(!malformedVerdict&&!malformedTransport)throw error;
      additional?.diagnose?.('review_invalid');
-     if(!verified)throw error;
+     if(verified){
+      if(recovering)throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
+      additional?.reviewDecision?.('server_proof');return true;
+     }
+     // No usable first verdict: an independently admitted model may
+     // replace the review, never override a valid negative verdict.
+     // Known contradictory proof, writes, ambiguity, pending state and
+     // a previous strong interpretation cannot enter this route.
+     const p=compiled?.preparation,provider=additional?.strong;
+     if(!provider||index!==1||journal.receipt.route&&!recovering||
+       (!recovering&&(dispatch!=='allow'||journal.receipt.calls.length!==2||performance.now()>=deadline))||
+       completeProof||sharedReportEvidence(env.question,env.date)||snapshot.pending||snapshot.running||snapshot.failure||
+       p?.status!=='ready'||!['read','calculation','loan','read_report','composed_report'].includes(p.task.kind)||
+       !reply.intent||!['read','calculate','report'].includes(reply.intent.action)||
+       initial?.state!=='received'||!initial.usage||failed?.usage?.modelVersion!==initial.usage.modelVersion){
+      if(recovering)throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
+      throw error;
+     }
+     const selected=provider();
+     if(selected.bound.modelVersion===initial.usage.modelVersion)throw new AssistantError('ASSISTANT_MODEL_CHANGED');
+     if(!recovering)await recordRoute('invalid_review');
+     // Keep interpretedBy = the initial model. The new reviewer owns
+     // slot 2 and its actual charge, not the executed interpretation.
+     return reviewNextUnderstanding(input,reply,snapshot,env,selected,journal,dispatch,compiled,2,deadline,'strong_recovery');
     }
+    if(recovering)throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
+    if(accepted)return true;
+    additional?.diagnose?.('review_reject');
     if(!verified)return false;
     additional?.reviewDecision?.('server_proof');return true;
    },

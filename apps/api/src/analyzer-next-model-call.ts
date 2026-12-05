@@ -15,8 +15,14 @@ export function nextCallFingerprint(input:CompletionInput){
 export async function nextModelCall(model:AssistantModel,journal:AssistantJournal,input:CompletionInput,index:0|1|2=0,dispatch:'allow'|'replay_only'='allow',legacyPilot=false,deadline?:number){
  if(![0,1,2].includes(index)||!['allow','replay_only'].includes(dispatch)||typeof legacyPilot!=='boolean'||legacyPilot&&index!==0||
    !validNextReceiptRoute(journal.receipt)||input.phase!==nextReceiptPhases(journal.receipt)[index]||journal.receipt.calls.length<index)throw new AssistantError('ASSISTANT_CALL_LIMIT');
- if(input.phase==='check_changes'&&(journal.receipt.calls[index-1]?.state!=='received'||journal.receipt.calls[index-1]?.phase!=='understand'||
-   !journal.receipt.calls[index-1]?.usage))throw new AssistantError('ASSISTANT_REVIEW_PREREQUISITE');
+ const recoveryReview=journal.receipt.route?.reason==='invalid_review'&&index===2;
+ if(recoveryReview?(input.phase!=='check_changes'||input.protocol!=='cashneuro-strong-review/1'):
+    input.protocol==='cashneuro-strong-review/1')throw new AssistantError('ASSISTANT_REVIEW_PREREQUISITE');
+ const interpretation=journal.receipt.calls[recoveryReview?0:index-1];
+ if(input.phase==='check_changes'&&(interpretation?.state!=='received'||interpretation.phase!=='understand'||
+    !interpretation.usage))throw new AssistantError('ASSISTANT_REVIEW_PREREQUISITE');
+ if(recoveryReview&&model.bound.modelVersion===interpretation?.usage?.modelVersion)
+  throw new AssistantError('ASSISTANT_MODEL_CHANGED');
  const fingerprint=legacyPilot?createHash('sha256').update(JSON.stringify(input)).digest('hex'):nextCallFingerprint(input),old=journal.receipt.calls[index];
  if(old){
   if(old.fingerprint!==fingerprint||old.phase!==input.phase)throw new AssistantError('ASSISTANT_REQUEST_CHANGED');

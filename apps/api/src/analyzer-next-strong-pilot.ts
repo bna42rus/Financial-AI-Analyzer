@@ -6,6 +6,7 @@ import {BenchmarkFailure,candidates,createDeepSeekStrongPilotTransport,deepSeekS
 import {inspectCloudTaskModel,inspectCloudTaskModels} from './task-trial.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
+import {strongReviewProtocol} from './analyzer-next-review.ts';
 import type {AssistantModel,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 
@@ -83,7 +84,8 @@ export function createStrongSyntheticModel(credentials:unknown,fetcher:typeof fe
   }));
   return Object.freeze({bound:Object.freeze(transport.bound),
     async complete(call:CompletionInput,beforeDispatch:()=>Promise<void>,observeBytes?:(bytes:number)=>void,deadline?:number){
-      if(call.protocol!==strongPilotProtocol||call.phase!=='understand')throw Error('STRONG_PHASE_DENIED');
+      if(!(call.protocol===strongPilotProtocol&&call.phase==='understand')&&
+         !(call.protocol===strongReviewProtocol&&call.phase==='check_changes'))throw Error('STRONG_PHASE_DENIED');
       return transport.complete(call.prompt,call.input,call.schema,beforeDispatch,observeBytes,deadline);
     },
   });
