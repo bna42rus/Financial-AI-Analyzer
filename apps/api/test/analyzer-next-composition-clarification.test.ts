@@ -5,6 +5,7 @@ import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {compileTask,emptyState,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Environment,ReportRead} from '../../../packages/analyzer/src/next/tasks.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
+import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {account,catalog,id,rows,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import {executeNextTurn} from '../src/analyzer-next-turn.ts';
@@ -48,13 +49,13 @@ test('complete graph is saved before asking only the first unbound missing field
  if(draft?.kind!=='composed_report')assert.fail('draft');
  assert.equal(draft.sections.length,3);assert.equal(draft.sections[0]?.kind,'read');
  assert.equal(p.state.history.length,0);assert.equal(p.state.running,null);
- const input={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(emptyState(scope))};
+ const input:ProviderInput={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(emptyState(scope))};
  const reviewed=nextReviewInput(input,{relevance:'financial',intent:compileTask(emptyState(scope),env,candidate).intent},emptyState(scope),env);
  assert.match(JSON.stringify(reviewed),/"kind":"composed_report"/u);assert.ok(!JSON.stringify(reviewed).includes(account));
  assert.ok(!JSON.stringify(reviewed).includes(scope.chatId));
  const projected=taskProjection(p.state).pending!;
  assert.deepEqual(projected.missing,['availableRubles']);assert.equal(projected.composition?.step,2);
- const follow={version:workflowPrototypeVersion,question:'50 рублей',date:env.date,context:taskProjection(p.state)};
+ const follow:ProviderInput={version:workflowPrototypeVersion,question:'50 рублей',date:env.date,context:taskProjection(p.state)};
  const wire=nextUnderstandingCall(follow);
  assert.match(wire.prompt,/context\.pending\.composition/u);
  assert.ok(!JSON.stringify(wire.input).includes(account));
@@ -120,4 +121,31 @@ test('rejecting the proposed clarification never commits the saved graph',async(
  const result=await session.run(env,{async understand(){return {relevance:'financial',intent:candidate};}},{current:()=>env,async authorize(){},
   async review(){return false;},tools:{async guard(){assert.fail('unreviewed execution');},async read(){assert.fail('unreviewed read');}}});
  assert.equal(result.status,'failed');assert.deepEqual(session.snapshot(),emptyState(scope));
+});
+
+test('a clarification cannot apply a standalone implicit edit to previously saved conditions',()=>{
+ const text='Расходы за октябрь 2025. Рассчитай вклад под 12% годовых на 2 месяца с капитализацией и пополнениями 500 рублей.';
+ const initial={...env,question:text};
+ const deposit=envelope('calculate',{calculator:'deposit',edits:[
+  edit('annualRatePercent','12','12% годовых'),edit('months',2,'2 месяца'),
+  edit('capitalization',true,'с капитализацией'),edit('monthlyAdditionRubles','500','500 рублей')]});
+ const raw=envelope('report',{steps:[
+  {key:'ledger',after:[],bindings:[],intent:envelope('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2025'}],options:{}})},
+  {key:'deposit',after:[],bindings:[],intent:deposit},
+ ]});
+ const p=compileTask(emptyState(scope),initial,raw).preparation;
+ if(p.status!=='waiting')assert.fail('expected pending deposit');
+ assert.deepEqual(p.missing,['principalRubles']);
+ // The wrong reply must not silently clear the saved monthly contribution
+ // through the general calculatorDraft source-normalisation helper.
+ const q=response(5,'без пополнений');
+ const wrong=value('principalRubles','50','без пополнений',p.state.pending!.handle,'deposit');
+ const rejected=compileTask(p.state,q,wrong).preparation;
+ assert.equal(rejected.status,'unsupported');assert.deepEqual(rejected.state,p.state);
+ const valid=value('principalRubles','5000','5000 рублей',p.state.pending!.handle,'deposit');
+ const completed=compileTask(p.state,response(6,'5000 рублей'),valid).preparation;
+ if(completed.status!=='ready'||completed.task.kind!=='composed_report')assert.fail('composed task');
+ const section=completed.task.sections[1];
+ if(section?.kind!=='calculation'||section.input.kind!=='deposit')assert.fail('deposit');
+ assert.equal(section.input.principalRubles,'5000');assert.equal(section.input.monthlyAdditionRubles,'500');
 });
