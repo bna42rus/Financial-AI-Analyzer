@@ -12,6 +12,7 @@ import {executeNextTurn} from '../src/analyzer-next-turn.ts';
 import {nextReviewInput,nextReviewVersion} from '../src/analyzer-next-review.ts';
 import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import {localCalculatorClarification} from '../../../packages/analyzer/src/next/local-calculators.ts';
+import {localComposedLoanClarification} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {restoreNextSession,sealNextSession} from '../src/analyzer-next-checkpoint.ts';
 import type {AssistantJournal,AssistantModel} from '../src/assistant-workflow.ts';
 
@@ -148,4 +149,74 @@ test('a clarification cannot apply a standalone implicit edit to previously save
  const section=completed.task.sections[1];
  if(section?.kind!=='calculation'||section.input.kind!=='deposit')assert.fail('deposit');
  assert.equal(section.input.principalRubles,'5000');assert.equal(section.input.monthlyAdditionRubles,'500');
+});
+
+test('independent composed loan preserves all conditions and the other report through a checkpoint and local clarification',async()=>{
+ const q='Расходы за октябрь 2025. Рассчитай аннуитетный кредит 12000 рублей на 12 месяцев, ставку пока не знаю.';
+ const e=response(10,q);
+ const raw=envelope('report',{steps:[
+  {key:'ledger',after:[],bindings:[],intent:envelope('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2025'}],options:{}})},
+  {key:'loan',after:[],bindings:[],intent:envelope('calculate',{calculator:'loan',edits:[
+   edit('principalRubles','12000','12000 рублей'),edit('months',12,'12 месяцев'),edit('payment','annuity','аннуитетный')]})},
+ ]});
+ let session=new PrototypeSession(scope),sends=0,batches=0;
+ const journal=():AssistantJournal=>({receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}});
+ const model:AssistantModel={bound:{modelVersion:'synthetic',inputTokens:131072,outputTokens:2400},async complete(call,before){
+  await before();sends++;
+  return {value:call.phase==='understand'?{relevance:'financial',intent:raw}:{version:nextReviewVersion,decision:'accept',conditions:[{quote:q,covered:true}]},usage:{modelVersion:'synthetic',inputTokens:100,outputTokens:50}};
+ }};
+ const run=(e:Environment)=>executeNextTurn(session,e,()=>model,journal(),async()=>{},async()=>assert.fail('separate read'),'allow',{
+  readReport:async queries=>{batches++;return queries.map(q=>({answer:{registryVersion,mode:'deterministic',text:'Учебный отчёт',query:q.query,result:readResult(q)},dependencyIds:rows.map(r=>r.id)}));}
+ });
+ const first=await run(e);assert.equal(first.result.status,'waiting',JSON.stringify(first.result));assert.equal(sends,2);assert.equal(batches,0);
+ const key=new Uint8Array(32).fill(11);
+ session=restoreNextSession(scope,sealNextSession(session,key),key);
+ const state=session.snapshot(),pending=taskProjection(state).pending!;
+ assert.deepEqual(pending.missing,['annualRatePercent']);
+ assert.deepEqual(pending.composition,{step:2,count:2,calculator:'loan'});
+ assert.equal(localComposedLoanClarification('0',state),null);
+ assert.equal(localComposedLoanClarification('12 месяцев',state),null);
+ assert.equal(localComposedLoanClarification('0% и поменяй срок',state),null);
+ const wire=nextUnderstandingCall({version:workflowPrototypeVersion,question:'Ставка составляет ноль процентов',date:e.date,context:taskProjection(state)});
+ assert.match(wire.prompt,/context\.pending\.composition/u);
+ const invalid=value('months',24,'24 месяца',pending.handle,'loan');
+ const rejected=compileTask(state,response(11,'24 месяца'),invalid).preparation;
+ assert.equal(rejected.status,'unsupported');assert.deepEqual(rejected.state,state);
+ const answer=value('annualRatePercent','0','0%',pending.handle,'loan');
+ assert.equal(compileTask(state,{...response(12,'0%'),dataRevision:'2'},answer).preparation.status,'unsupported');
+ const completed=await run(response(13,'Без ИИ. 0%'));
+ assert.equal(completed.result.status,'completed',JSON.stringify(completed.result));assert.equal(sends,2);assert.equal(batches,1);
+ assert.equal(completed.result.understandingCalls,0);assert.equal(session.snapshot().pending,null);
+ const report=completed.answer.report!;assert.equal(report.sections.length,2);
+ const result=report.sections[1]!.calculation;
+ if(result?.kind!=='loan')assert.fail('loan');
+ assert.equal(result.input.principalRubles,'12000');assert.equal(result.input.months,12);assert.equal(result.input.payment,'annuity');
+ assert.equal(result.regularPaymentMinor,'100000');assert.equal(result.interestMinor,'0');assert.equal(result.totalPaidMinor,'1200000');
+});
+
+test('missing loan fields may be answered in successive turns and both payment variants count towards the section limit',()=>{
+ const text='Расходы за октябрь 2025. Рассчитай кредит.';
+ const e=response(20,text);
+ const ledger={key:'ledger',after:[],bindings:[],intent:envelope('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2025'}],options:{}})};
+ const child={key:'loan',after:[],bindings:[],intent:envelope('calculate',{calculator:'loan',edits:[]})};
+ const raw=envelope('report',{steps:[ledger,child]});
+ const first=compileTask(emptyState(scope),e,raw).preparation;
+ if(first.status!=='waiting')assert.fail('waiting');
+ assert.deepEqual(first.missing,['principalRubles','annualRatePercent','months']);
+ const second=compileTask(first.state,response(21,'1000 рублей'),value('principalRubles','1000','1000 рублей',first.state.pending!.handle,'loan')).preparation;
+ if(second.status!=='waiting')assert.fail('waiting');
+ assert.deepEqual(second.missing,['annualRatePercent','months']);
+ const third=compileTask(second.state,response(22,'0%'),value('annualRatePercent','0','0%',second.state.pending!.handle,'loan')).preparation;
+ if(third.status!=='waiting')assert.fail('waiting');
+ assert.deepEqual(third.missing,['months']);
+ const local=localComposedLoanClarification('10 месяцев',third.state);
+ assert.ok(local);
+ const final=compileTask(third.state,response(23,'10 месяцев'),local).preparation;
+ if(final.status!=='ready'||final.task.kind!=='composed_report')assert.fail('ready');
+ const section=final.task.sections[1];
+ if(section?.kind!=='loan')assert.fail('loan');
+ assert.deepEqual(section.inputs.map(x=>x.payment),['annuity','differentiated']);
+ const fifth=envelope('report',{steps:[ledger,...[1,2,3,4].map(n=>({...child,key:'loan'+n}))]});
+ const over=compileTask(emptyState(scope),response(24,'Расходы за октябрь 2025. Рассчитай кредит. Рассчитай кредит. Рассчитай кредит. Рассчитай кредит.'),fifth).preparation;
+ assert.equal(over.status,'unsupported');
 });

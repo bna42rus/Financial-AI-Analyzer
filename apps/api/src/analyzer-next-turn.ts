@@ -12,7 +12,7 @@ import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
 import {localCalculatorIntent,localCalculatorClarification} from '../../../packages/analyzer/src/next/local-calculators.ts';
-import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts';
+import {localLoanIntent,localComposedLoanClarification} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localReportIntent} from '../../../packages/analyzer/src/next/local-report.ts';
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {localSourceIntent} from '../../../packages/analyzer/src/next/local-source.ts';
@@ -129,7 +129,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    }
   }
   const pendingComposition=state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
-  const clarification=state&&!dependent?localCalculatorClarification(localText,state):null;
+  const clarification=state&&!dependent?(localCalculatorClarification(localText,state)??localComposedLoanClarification(localText,state)):null;
   const composed=state&&!pendingComposition&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
   const directLocal=composed?.intent??clarification??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;

@@ -303,7 +303,7 @@ export function localCalculatorClarification(question:string,state:State):Simple
  const pending=state.pending;
  if(!pending||state.running)return null;
  const composition=pending.draft.kind==='composed_report'?compositionPendingTarget(pending.draft):null;
- const draft=pending.draft.kind==='calculation'?pending.draft:composition?
+ const draft=pending.draft.kind==='calculation'?pending.draft:composition?.section.kind==='bound_calculation'?
   {kind:'calculation' as const,calculator:composition.section.calculator,input:composition.section.input,unresolvedFields:[]}:null;
  if(!draft)return null;
  const spec=calculators.find(entry=>entry.kind===draft.calculator);

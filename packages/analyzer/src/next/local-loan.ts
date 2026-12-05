@@ -5,6 +5,7 @@ import {parseMoneyLiteral} from '../money-literals.ts';
 import {intentVersion} from './intent.ts';
 import type {Binding,CalculationParameters,SimpleIntent} from './intent.ts';
 import type {LoanTask,State} from './tasks.ts';
+import {compositionPendingTarget} from './tasks.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {chartTarget,paymentChoice} from './source-intent.ts';
 import {foldSource} from './source-literals.ts';
@@ -180,6 +181,37 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
  if(comparative&&active.results.length===2&&first&&second&&first.input.payment!==second.input.payment&&sameTerms(first.input,second.input)){
   return {...frame,action:'compare',binding:keep,parameters:{scenarios:[active.handle+'_v1',active.handle+'_v2'],criterion:'interest',objective:'min'},
    presentation:{format:'auto',detail:phrase.includes('чего не хватает')?'detailed':'normal'}};
+ }
+ return null;
+}
+
+/** A saved composed loan accepts only an unambiguous missing field with
+ * an explicit unit. Reuse the standalone parsers; no payment or condition
+ * change is inferred from a reply to a different question. */
+export function localComposedLoanClarification(question:string,state:State):SimpleIntent|null{
+ const pending=state.pending;
+ if(!pending||pending.draft.kind!=='composed_report'||state.running||state.failure)return null;
+ const target=compositionPendingTarget(pending.draft);
+ if(target?.section.kind!=='pending_loan'||target.missing.length!==1)return null;
+ const field=target.missing[0],quote=question.trim(),phrase=foldSource(quote).replace(/[.!?]+$/u,'');
+ const binding={mode:'answer',clarification:pending.handle,option:null} as const;
+ if(field==='annualRatePercent'){
+  const literal=phrase.replace(/^(?:ставка[: ]+|под )/u,'');
+  if(!/^\d+(?:[.,]\d{1,2})?\s*%(?: годовых)?$/u.test(literal))return null;
+  const rate=localLoanRate(literal);
+  return rate===null?null:calculation(binding,[{field,op:'set',value:rate,quote}]);
+ }
+ if(field==='months'){
+  const literal=phrase.replace(/^(?:срок[: ]+|на )/u,'');
+  if(!/^\d+\s*(?:месяц(?:а|ев)?|год(?:а)?|лет)$/u.test(literal))return null;
+  const months=localLoanMonths(literal);
+  return months===null||months<1||months>600?null:calculation(binding,[{field,op:'set',value:months,quote}]);
+ }
+ if(field==='principalRubles'){
+  const literal=phrase.replace(/^сумма[: ]+/u,'');
+  if(!/^\d[\d ,.]*\s*(?:руб(?:лей|ля|ль)?|₽)$/u.test(literal))return null;
+  const principal=extraRubles(literal);
+  return principal===null?null:calculation(binding,[{field,op:'set',value:principal,quote}]);
  }
  return null;
 }
