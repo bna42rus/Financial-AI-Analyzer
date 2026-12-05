@@ -2,6 +2,7 @@ import {parseFinancialSourceRequest} from '../financial-sources.ts';
 import type {FinancialSourceRequest} from '../financial-sources.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
+import {mortgageProgramRateQuestion,mortgageMarketProduct} from './mortgage-program.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import type {State} from './tasks.ts';
 
@@ -26,6 +27,8 @@ export function asksForSourceDate(question:string){
 }
 export function marketReferenceQuestion(question:string):Extract<FinancialSourceRequest,{kind:'market_reference'}>|null{
  const q=foldSource(question).replace(/[.?!]+$/u,'');
+ const program=mortgageProgramRateQuestion(question);
+ if(program)return {kind:'market_reference',product:mortgageMarketProduct(program)};
  const prefix=/^(?:(?:покажи|покажите|найди|найдите|проверь|проверьте|посмотри|посмотрите) |какая (?:сейчас )?|какие (?:сейчас )?)?/u;
  const subject=q.replace(prefix,'').replace(/ (?:в россии|по данным цб|по данным банка россии|сейчас|на сегодня)$/u,'');
  if(/^(?:средняя ставка|средние ставки|рыночная ставка|рыночные ставки|актуальные средние ставки|актуальная средняя ставка) по (?:вкладам|вкладу|депозитам|депозиту)$/u.test(subject))return {kind:'market_reference',product:'deposit'};

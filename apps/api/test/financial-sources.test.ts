@@ -58,3 +58,13 @@ test('market reference accepts nonbreaking HTML spaces and still rejects differe
  assert.equal(a.sources[0]!.facts[1]!.value,'12.8% годовых');
  resetFinancialSourceCacheForTests();await assert.rejects(run(marketHtml().replace('операциям в рублях','операциям в долларах')),/FORMAT_CHANGED/);
 });
+
+test('program reference never substitutes general market or retail rates',async()=>{
+ const urls:string[]=[];
+ const fetcher:typeof fetch=async(u)=>{urls.push(String(u));return new Response('<title>Семейная ипотека</title><p>6%</p>');};
+ const r=await readFinancialSources({kind:'market_reference',product:'mortgage_family'},'2026-11-17',fetcher,now);
+ assert.deepEqual(urls,['https://domrfbank.ru/mortgage/programs/family-mortgage/']);
+ assert.ok(r.sources[0]!.facts.every(f=>f.unit!=='percent'));
+ assert.match(r.sources[0]!.notice!,/не подтверждена/);
+ await assert.rejects(readFinancialSources({kind:'market_reference',product:'mortgage_rural'},'2026-11-17',fetcher,now),/UNAVAILABLE/);
+});

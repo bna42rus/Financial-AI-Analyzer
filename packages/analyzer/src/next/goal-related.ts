@@ -6,9 +6,11 @@ import type {GeneralCalculatorInput} from './calculation.ts';
 import {disposableIncome} from './goal-context.ts';
 import type {GoalDraft} from './goal-context.ts';
 import {foldSource} from './source-literals.ts';
+import {mortgageProgramChoice,mortgageProgramLabels} from './mortgage-program.ts';
+import type {MortgageProgram} from './mortgage-program.ts';
 import {scalarValue} from './clarification-scalars.ts';
 export type RelatedKind='savings'|'mortgage'|'rate_stress'|'investment'|'income_stress';
-export type RelatedStage={kind:RelatedKind;ratePercent?:string;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;gainPercent?:string;lossPercent?:string;investmentFeesRubles?:string;incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;downPaymentFromGoal?:true;completed?:true};
+export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;gainPercent?:string;lossPercent?:string;investmentFeesRubles?:string;incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;downPaymentFromGoal?:true;completed?:true};
 export type GoalRelated={kind:RelatedKind;draft:GoalDraft};
 type Plan={missing:string[];message:string}|{kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]}|{kind:'loan';inputs:LoanInput[];input:Omit<LoanInput,'kind'|'payment'>};
 const m=(s:string)=>BigInt(calculatorRublesMinor(s));
@@ -29,7 +31,7 @@ export function relatedRequest(question:string,draft:GoalDraft):RelatedKind|'can
  if(rateStressRequest.test(q))return 'rate_stress';
  if(investmentRequest.test(q))return 'investment';
  if(incomeStressRequest.test(q))return 'income_stress';
- if(mortgageRequest.test(q))return 'mortgage';
+ if(mortgageRequest.test(q)||mortgageProgramChoice(q))return 'mortgage';
  if(!draft.related)return null;
  if(draft.related.completed&&compareFollowup.test(q))return draft.related.kind;
  return relatedEdits(q,draft.related)?draft.related.kind:null;
@@ -99,6 +101,13 @@ function relatedEdits(q:string,stage:RelatedStage):Partial<RelatedStage>|null{
 export function updateRelated(question:string,draft:GoalDraft,kind:RelatedKind|'cancel'){
  if(kind==='cancel'){delete draft.related;return;}
  const q=source(question);
+ const program=kind==='mortgage'?mortgageProgramChoice(q):null;
+ if(program){
+  if(draft.related?.kind!=='mortgage')updateRelated('Рассчитай ипотеку',draft,'mortgage');
+  const stage=draft.related!;
+  if(stage.mortgageProgram!==program){delete stage.ratePercent;delete stage.completed;stage.mortgageProgram=program;}
+  return;
+ }
  if(saveRequest.test(q)||rateStressRequest.test(q)||investmentRequest.test(q)||incomeStressRequest.test(q)||mortgageRequest.test(q)||compareFollowup.test(q)&&draft.related?.completed){
   if(draft.related?.kind===kind)return;
   const saved=draft.relatedScenarios?.[kind];
@@ -198,7 +207,7 @@ export function relatedPlan(draft:GoalDraft):Plan{
  if(s.downPaymentRubles===undefined)missing.push('mortgage_down_payment');
  if(s.ratePercent===undefined)missing.push('mortgage_rate');
  if(s.months===undefined)missing.push('mortgage_months');
- if(missing.length)return wait(missing,'Для условного расчёта ипотеки уточните: '+missing.map(f=>({priceRubles:'цена покупки',mortgage_down_payment:'первоначальный взнос',mortgage_rate:'номинальная ставка ипотеки',mortgage_months:'срок ипотеки'})[f]??f).join(', ')+'.');
+ if(missing.length)return wait(missing,'Для условного расчёта ипотеки уточните: '+missing.map(f=>({priceRubles:'цена покупки',mortgage_down_payment:'первоначальный взнос',mortgage_rate:'номинальная ставка'+(s.mortgageProgram?' ('+mortgageProgramLabels[s.mortgageProgram]+')':'')+'; если не знаете, напишите «возьми среднюю»',mortgage_months:'срок ипотеки'})[f]??f).join(', ')+'.');
  const principal=m(v.priceRubles!)-m(s.downPaymentRubles!);
  if(principal<=0n)return wait(['mortgage_down_payment'],'Первоначальный взнос должен быть меньше цены покупки для расчёта кредита. Проверьте сумму.');
  const input={principalRubles:rub(principal),annualRatePercent:s.ratePercent!,months:s.months!};
@@ -281,5 +290,5 @@ export function relatedText(related:GoalRelated,results:CalculatorResult[]){
   return (r.input.payment==='annuity'?'Аннуитетный':'Дифференцированный')+' график: первый платёж '+fmt(first)+', максимальный '+fmt(peak)+', проценты '+fmt(BigInt(r.interestMinor))+', всего выплат '+fmt(BigInt(r.totalPaidMinor))+
    (remaining===null?'. Для оценки бюджета нужны чистый доход и расходы на жизнь.':'. '+(remaining>=0n?'После максимального платежа и заданных расходов остаётся до '+fmt(remaining)+' в месяц на резерв и дальнейшие накопления.':'Дефицит при максимальном платеже — '+fmt(-remaining)+' в месяц.') );
  });
- return 'Условный расчёт будущей ипотеки: цена '+fmt(m(v.priceRubles!))+', первоначальный взнос '+fmt(m(s.downPaymentRubles!))+', кредит '+fmt(m(v.priceRubles!)-m(s.downPaymentRubles!))+', '+s.ratePercent+'% годовых на '+s.months+' мес. Взнос рассматривается как будущий, не как уже имеющийся капитал. '+(!d.netIncome&&v.incomeBasis!=='net'?'Если указанный доход — на руки. ':'')+'\n\n'+lines.join('\n\n')+'\n\n'+conclusion+'\n\n'+(s.housingCostsRubles===undefined?'Расходы на содержание жилья и страховку не указаны: остаток предварительный и не учитывает их.':'Дополнительные ежемесячные расходы на жильё учтены в размере '+fmt(housing)+'.')+' Если часть прежнего бюджета (например, аренда) после покупки исчезнет, её нужно отдельно скорректировать. Не учтены разовые расходы сделки и другие неизвестные условия; это не одобрение и не официальная ПСК. Можно уточнить будущие расходы или вернуться к плану накоплений.';
+ return 'Условный расчёт будущей ипотеки'+(s.mortgageProgram?' ('+mortgageProgramLabels[s.mortgageProgram]+', право на программу не проверено)':'')+': цена '+fmt(m(v.priceRubles!))+', первоначальный взнос '+fmt(m(s.downPaymentRubles!))+', кредит '+fmt(m(v.priceRubles!)-m(s.downPaymentRubles!))+', '+s.ratePercent+'% годовых на '+s.months+' мес. Взнос рассматривается как будущий, не как уже имеющийся капитал. '+(!d.netIncome&&v.incomeBasis!=='net'?'Если указанный доход — на руки. ':'')+'\n\n'+lines.join('\n\n')+'\n\n'+conclusion+'\n\n'+(s.housingCostsRubles===undefined?'Расходы на содержание жилья и страховку не указаны: остаток предварительный и не учитывает их.':'Дополнительные ежемесячные расходы на жильё учтены в размере '+fmt(housing)+'.')+' Если часть прежнего бюджета (например, аренда) после покупки исчезнет, её нужно отдельно скорректировать. Не учтены разовые расходы сделки и другие неизвестные условия; это не одобрение и не официальная ПСК. Можно уточнить будущие расходы или вернуться к плану накоплений.';
 }

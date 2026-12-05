@@ -10,7 +10,7 @@ const clean=(s:string)=>decoded(s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<st
 const publicCache=new Map<string,{expires:number;promise:Promise<VerifiedSource>}>();
 const guidance={tax_deposits:{title:'ФНС: налогообложение доходов физических лиц',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/'},tax_deductions:{title:'ФНС: налоговые вычеты',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/nalog_vichet/'},deposit_insurance:{title:'АСВ: страхование вкладов',url:'https://www.asv.org.ru/insurance/'},credit_insurance:{title:'Банк России: страхование',url:'https://www.cbr.ru/insurance/'},investment_risks:{title:'Банк России: защита инвесторов',url:'https://www.cbr.ru/protection_rights/'}} as const;
 async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml'){
- const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru'].includes(u.hostname)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
+ const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','domrfbank.ru','www.rosvoenipoteka.ru'].includes(u.hostname)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
  const response=await fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/xml,text/xml,text/html',...init.headers}});if(!response.ok||response.url&&response.url!==url)error();
  const reader=response.body?.getReader();if(!reader)error();const chunks:Uint8Array[]=[];let size=0;
  try{while(true){const v=await reader.read();if(v.done)break;size+=v.value.length;if(size>512000)error('FINANCIAL_SOURCE_TOO_LARGE');chunks.push(v.value);}}finally{await reader.cancel();}
@@ -21,6 +21,24 @@ const marketIndex='https://www.cbr.ru/statistics/bank_sector/int_rat/';
 const monthsRu=['январь','февраль','март','апрель','май','июнь','июль','август','сентябрь','октябрь','ноябрь','декабрь'];
 function monthEnd(year:number,month:number){return new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);}
 async function marketReference(request:Extract<FinancialSourceRequest,{kind:'market_reference'}>,date:string,fetcher:typeof fetch,retrievedAt:string):Promise<VerifiedSource>{
+ // A program cannot inherit a pooled market or retail rate. Until a
+ // comparable official weighted dataset is connected, only verified
+ // program-specific guidance is returned, never a numeric fallback.
+ const programSources={
+  mortgage_family:{title:'Банк ДОМ.РФ: семейная ипотека',url:'https://domrfbank.ru/mortgage/programs/family-mortgage/'},
+  mortgage_it:{title:'Банк ДОМ.РФ: ИТ-ипотека',url:'https://domrfbank.ru/mortgage/programs/mortgage-it/'},
+  mortgage_far_east_arctic:{title:'Банк ДОМ.РФ: дальневосточная и арктическая ипотека',url:'https://domrfbank.ru/mortgage/programs/far-east/'},
+  mortgage_military:{title:'Росвоенипотека: программы НИС',url:'https://www.rosvoenipoteka.ru/qa/tipovie_voprosi_otveti/priobretenie_kvartiri'},
+  mortgage_military_family:{title:'Росвоенипотека: программы НИС',url:'https://www.rosvoenipoteka.ru/qa/tipovie_voprosi_otveti/priobretenie_kvartiri'}
+ } as const;
+ if(request.product!=='deposit'&&request.product!=='mortgage_market'&&request.product!=='retail_credit'){
+  if(request.product==='mortgage_rural')error('FINANCIAL_SOURCE_UNAVAILABLE');
+  const program=programSources[request.product];
+  const html=await bounded(fetcher,program.url,{},'html');
+  const title=clean(/<title[^>]*>([\s\S]*?)<\/title>/iu.exec(html)?.[1]??'');
+  if(!title)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+  return {id:'s1',title:program.title,url:program.url,retrievedAt,facts:[{label:'Проверенная страница источника',value:title.slice(0,240),unit:'text'}],notice:'Средневзвешенная номинальная ставка по выбранной программе пока не подтверждена сопоставимыми данными и весами выдачи. Числовой ориентир не подставлен; рыночная ставка не является заменой. Страница источника не подтверждает индивидуальное право, доступность кредита или ставку договора.'};
+ }
  const index=await bounded(fetcher,marketIndex,{},'html');
  // A finite path pattern on an already pinned origin; no arbitrary links.
  const candidates=[...index.matchAll(/href\s*=\s*["'](?:https:\/\/www\.cbr\.ru)?\/statistics\/bank_sector\/int_rat\/((?:0[1-9]|1[0-2])\d{2})\/?["']/giu)].map(m=>m[1]!).map(slug=>({slug,year:2000+Number(slug.slice(2)),month:Number(slug.slice(0,2))})).map(v=>({...v,end:monthEnd(v.year,v.month)})).filter(v=>v.end<=date).sort((a,b)=>b.end.localeCompare(a.end));
