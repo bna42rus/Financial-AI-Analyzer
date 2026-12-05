@@ -1,0 +1,102 @@
+name: R11 full offline regression
+on:
+  push:
+    branches:
+      - feature/analyzer-r11-independent-composition-20261205
+    paths:
+      - '.github/workflows/analyzer-r11-full-regression.yml'
+      - '.github/scripts/start-isolated-postgres.sh'
+      - 'apps/api/**'
+      - 'apps/admin/**'
+      - 'packages/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: r11-full-regression-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  root-and-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned dependencies
+        run: |
+          npm install --global pnpm@11.25.0 --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Record revision
+        run: git rev-parse HEAD
+      - name: Root regression
+        run: pnpm test
+      - name: Full API check
+        if: ${{ !cancelled() }}
+        run: pnpm run check:api
+      - name: Catalog and diagnostic checks
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm run check:questions
+          pnpm run check:lexicon
+          python3 -B scripts/test-diagnose-analyzer-cost-staging.py
+          node scripts/analyzer-v2-coverage.mjs --r11-manifest > "$RUNNER_TEMP/r11-acceptance-manifest.json"
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - analyzer-next-http
+          - analyzer-next-store
+          - classification-integration
+          - analyzer-assistant-integration
+          - security
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned dependencies
+        run: |
+          npm install --global pnpm@11.25.0 --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Start fresh disposable PostgreSQL 18 per suite
+        run: bash .github/scripts/start-isolated-postgres.sh
+      - name: Run entire integration file with scripted providers
+        env:
+          SECURITY_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/postgres
+          TEST_SUITE: ${{ matrix.suite }}
+        run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 "test/${TEST_SUITE}.test.ts"
+  admin-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned dependencies
+        run: |
+          npm install --global pnpm@11.25.0 --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Admin typecheck and build
+        run: |
+          pnpm run check:admin
+          pnpm run build:admin
+      - name: Install matching Chromium
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @finance/admin exec playwright install --with-deps chromium
+      - name: Run admin desktop and mobile browser suite
+        run: pnpm --filter @finance/admin run test:e2e
