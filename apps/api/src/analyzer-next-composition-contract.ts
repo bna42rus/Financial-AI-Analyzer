@@ -76,3 +76,14 @@ export function compactCompositionContract(call:CompletionInput,input:ProviderIn
  return {...call,schema,prompt:call.prompt+
   '\nПри явно зависимом запросе финансовый план — report, не одиночное действие. Сохрани каждую самостоятельную цель и её исходные условия. Если существенная связь или запрошенное представление не поддерживаются схемой, не подменяй их другой задачей; верни предусмотренное уточнение.'};
 }
+
+/** Expand the meanings of already valid fact keys, without changing the
+ * graph schema. The old prompt is still reconstructible for paid receipts.
+ * Only the exact dependency prompt is replaced; pending and other tasks
+ * keep their existing contract. */
+export function extendedCompositionFactContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending||!dependentCompositionSignal(input.question))return call;
+ const previous='Резерв: reserve.target и reserve.shortfall; вклад: ending, interest, contributed; процент: share; один вариант кредита: principal, payment, interest, total_paid. baseRubles может брать допустимый денежный факт; targetRubles и reserveRubles — только reserve.target.';
+ const current='Резерв: target (целевой резерв), shortfall (сколько не хватает); вклад: ending, interest, contributed; процент: share; один вариант кредита: principal, payment, interest, total_paid; savings_goal и goal_term: target (цель), ending (расчётный итог накоплений); loan_capacity: principal, payment, interest; loan_term: interest, total_paid. baseRubles принимает допустимый денежный факт. targetRubles принимает reserve.target, reserve.shortfall, savings_goal.target или goal_term.target только если пользователь явно выбрал эту сумму как новую цель. reserveRubles — только reserve.target. Не путай размер дефицита с полной целью, расчётный итог сценария с фактическим балансом, расчётную сумму кредита с одобрением банка.';
+ return call.prompt.includes(previous)?{...call,prompt:call.prompt.replace(previous,current)}:call;
+}

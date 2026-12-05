@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {compileTask,emptyState,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
-import type {Environment,ReportRead} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {Environment,ReportRead,CompositionSection,CompositionResult} from '../../../packages/analyzer/src/next/tasks.ts';
+import {supportsCompositionBinding,resolveBoundCompositionInput} from '../../../packages/analyzer/src/next/composition-bindings.ts';
+import {calculateFinancial} from '../../../packages/analyzer/src/calculators.ts';
+import type {GeneralCalculatorInput} from '../../../packages/analyzer/src/next/calculation.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {account,catalog,id,rows,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
@@ -88,8 +91,8 @@ test('wrong units/roles, incomplete or future months, missing/overwritten inputs
  assert.deepEqual(state,emptyState(scope));
 });
 
-async function run(options:{empty?:boolean;accept?:boolean;chained?:boolean;noAI?:boolean}={}){
- const chosen=options.chained?chain:env,raw=options.chained?chained:candidate;
+async function run(options:{empty?:boolean;accept?:boolean;chained?:boolean;noAI?:boolean;scenario?:{env:Environment;raw:unknown}}={}){
+ const chosen=options.scenario?.env??(options.chained?chain:env),raw=options.scenario?.raw??(options.chained?chained:candidate);
  const actual=options.noAI?{...chosen,question:'Без ИИ. '+chosen.question}:chosen;
  const journal:AssistantJournal={receipt:{fingerprint:'a'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}};
  let sends=0,batches=0;
@@ -125,4 +128,52 @@ test('failed review, empty flow coverage and explicit no-AI do not publish parti
  if(empty.reply.result.status==='failed')assert.equal(empty.reply.result.code,'TASK_COMPOSITION_FACT_UNAVAILABLE');
  assert.equal(empty.session.snapshot().history.length,0);
  const noAI=await run({noAI:true});assert.equal(noAI.reply.result.status,'unsupported');assert.equal(noAI.sends,0);assert.equal(noAI.batches,0);
+});
+
+test('typed chain uses reserve shortfall as an explicit new savings target and retains the savings outcome',async()=>{
+ const raw=structuredClone(candidate);
+ (raw.parameters as any).steps.push({key:'goal',after:['reserve'],bindings:[{field:'targetRubles',step:'reserve',fact:'shortfall'}],
+  intent:envelope('calculate',{calculator:'savings_goal',edits:[
+   edit('initialRubles','0','0 рублей'),edit('annualRatePercent','0','0%'),edit('months',10,'10 месяцев')]})},
+  {key:'share',after:['goal'],bindings:[{field:'baseRubles',step:'goal',fact:'ending'}],
+   intent:envelope('calculate',{calculator:'percentage',edits:[edit('percent','25','25%')]})});
+ const e={...env,question:question+' На основе недостающей суммы рассчитай план накопления на 10 месяцев, начальная сумма 0 рублей, ставка 0%. Посчитай 25% от полученной суммы.'};
+ const {reply,sends,batches}=await run({scenario:{env:e,raw}});
+ assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));assert.equal(sends,2);assert.equal(batches,1);
+ const report=reply.answer.report!;
+ assert.equal(report.sections.length,4);
+ const goal=report.sections[2]!.calculation,share=report.sections[3]!.calculation;
+ if(goal?.kind!=='savings_goal'||goal.input.kind!=='savings_goal'||share?.kind!=='percentage'||share.input.kind!=='percentage')assert.fail('typed results');
+ assert.equal(goal.input.targetRubles,'814.00');
+ assert.equal(goal.metrics[1]!.value,'8140');
+ assert.equal(goal.metrics[3]!.value,'81400');
+ assert.equal(share.input.baseRubles,'814.00');assert.equal(share.metrics[1]!.value,'20350');
+ assert.ok(report.facts.some(f=>f.ref==='s2.shortfall'&&f.value==='81400'));
+ assert.ok(report.facts.some(f=>f.ref==='s3.ending'&&f.value==='81400'));
+ const wrong=structuredClone(raw) as any;wrong.parameters.steps[2].bindings[0].fact='interest';
+ assert.equal(compileTask(emptyState(scope),e,wrong).preparation.status,'unsupported');
+});
+
+test('scenario facts have explicit monetary roles; balances, unqualified reserve and unsupported facts stay unavailable',()=>{
+ const inputs:{input:GeneralCalculatorInput;facts:[string,string][]}[]=[
+  {input:{kind:'savings_goal',targetRubles:'1000',initialRubles:'0',annualRatePercent:'0',months:10},facts:[['target','1000.00'],['ending','1000.00']]},
+  {input:{kind:'goal_term',targetRubles:'1000',initialRubles:'0',annualRatePercent:'0',monthlyAdditionRubles:'100'},facts:[['target','1000.00'],['ending','1000.00']]},
+  {input:{kind:'loan_capacity',monthlyPaymentRubles:'100',annualRatePercent:'0',months:10},facts:[['principal','1000.00'],['payment','100.00'],['interest','0.00']]},
+  {input:{kind:'loan_term',principalRubles:'1000',annualRatePercent:'0',monthlyPaymentRubles:'100'},facts:[['interest','0.00'],['total_paid','1000.00']]},
+ ];
+ for(const item of inputs){
+  const source:CompositionSection={key:'source',kind:'calculation',input:item.input,presentation:{format:'auto',detail:'normal'}};
+  const calculation=calculateFinancial(item.input);if(calculation.kind==='loan')assert.fail('non-loan scenario');
+  const result:CompositionResult={key:'source',kind:'calculation',result:calculation};
+  for(const [fact,value] of item.facts){
+   const binding={field:'baseRubles',step:'source',fact};
+   assert.equal(supportsCompositionBinding(source,binding,env.date),true);
+   const resolved=resolveBoundCompositionInput({key:'next',kind:'bound_calculation',calculator:'percentage',input:{percent:'25'},bindings:[binding],asOf:env.date,presentation:{format:'auto',detail:'normal'}},[source],[result]);
+   if(resolved.input.kind!=='percentage')assert.fail('percentage');
+   assert.equal(resolved.input.baseRubles,value);
+   for(const field of ['availableRubles','initialRubles','reserveRubles','monthlyExpensesRubles','monthlyIncomeRubles'])assert.equal(supportsCompositionBinding(source,{...binding,field},env.date),false);
+   assert.equal(supportsCompositionBinding(source,{...binding,field:'targetRubles'},env.date),fact==='target');
+  }
+  assert.equal(supportsCompositionBinding(source,{field:'baseRubles',step:'source',fact:'unavailable'},env.date),false);
+ }
 });

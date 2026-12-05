@@ -24,10 +24,17 @@ function completedMonths(query:Query,asOf:string):number|null{
  const months=(year-Number(from.slice(0,4)))*12+month-Number(from.slice(5,7))+1;
  return Number.isSafeInteger(months)&&months>0&&months<=600?months:null;
 }
-type Descriptor={key:string;label:string;monthly?:true};
+type Descriptor={key:string;label:string;monthly?:true;targetFields?:readonly string[]};
 const financialFacts:Partial<Record<GeneralCalculatorKind,Record<string,Descriptor>>>={
  deposit:{ending:{key:'ending',label:'Итог вклада'},interest:{key:'interest',label:'Проценты по вкладу'},contributed:{key:'contributed',label:'Внесено во вклад'}},
- reserve:{target:{key:'metric1',label:'Целевой финансовый резерв'},shortfall:{key:'metric3',label:'Недостающая сумма резерва'}},
+ reserve:{target:{key:'metric1',label:'Целевой финансовый резерв',targetFields:['targetRubles','reserveRubles']},shortfall:{key:'metric3',label:'Недостающая сумма резерва',targetFields:['targetRubles']}},
+ // Scenario metrics are existing stable outputs, not additional formulas.
+ // Only goal-like quantities may populate a new target. None imply that
+ // the user already holds the money or can actually borrow it.
+ savings_goal:{target:{key:'metric1',label:'Цель накопления',targetFields:['targetRubles']},ending:{key:'metric4',label:'Расчётный итог накоплений'}},
+ goal_term:{target:{key:'metric1',label:'Цель накопления',targetFields:['targetRubles']},ending:{key:'metric4',label:'Расчётный итог накоплений'}},
+ loan_capacity:{principal:{key:'metric1',label:'Расчётная сумма кредита'},payment:{key:'metric2',label:'Расчётный обычный платёж'},interest:{key:'metric3',label:'Проценты по расчётному кредиту'}},
+ loan_term:{interest:{key:'metric2',label:'Проценты по расчётному кредиту'},total_paid:{key:'metric3',label:'Всего выплат по расчётному кредиту'}},
  percentage:{share:{key:'metric2',label:'Доля от суммы'}},
 };
 const loanFacts:Record<string,Descriptor>={
@@ -54,9 +61,9 @@ function descriptor(section:CompositionSection,binding:CompositionBinding,asOf:s
   return Object.hasOwn(loanFacts,fact)?loanFacts[fact]!:null;
  }
  const kind=section.kind==='bound_calculation'?section.calculator:section.input.kind;
- if(field!=='baseRubles'&&!(kind==='reserve'&&fact==='target'&&['targetRubles','reserveRubles'].includes(field)))return null;
  const supported=financialFacts[kind];
- return supported&&Object.hasOwn(supported,fact)?supported[fact]!:null;
+ const result=supported&&Object.hasOwn(supported,fact)?supported[fact]!:null;
+ return result&&(field==='baseRubles'||result.targetFields?.includes(field))?result:null;
 }
 export function supportsCompositionBinding(section:CompositionSection,binding:CompositionBinding,asOf:string):boolean{
  return descriptor(section,binding,asOf)!==null;
