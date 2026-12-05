@@ -17,14 +17,52 @@ async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},forma
  const bytes=new Uint8Array(size);let at=0;for(const b of chunks){bytes.set(b,at);at+=b.length;}const prefix=new TextDecoder().decode(bytes.slice(0,200)),text=new TextDecoder(/windows-1251/iu.test(prefix)?'windows-1251':'utf-8').decode(bytes);
  if(/<!ENTITY/iu.test(text)||format==='xml'&&/<!DOCTYPE/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');return text;
 }
+const marketIndex='https://www.cbr.ru/statistics/bank_sector/int_rat/';
+const monthsRu=['январь','февраль','март','апрель','май','июнь','июль','август','сентябрь','октябрь','ноябрь','декабрь'];
+function monthEnd(year:number,month:number){return new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);}
+async function marketReference(request:Extract<FinancialSourceRequest,{kind:'market_reference'}>,date:string,fetcher:typeof fetch,retrievedAt:string):Promise<VerifiedSource>{
+ const index=await bounded(fetcher,marketIndex,{},'html');
+ // A finite path pattern on an already pinned origin; no arbitrary links.
+ const candidates=[...index.matchAll(/href\s*=\s*["'](?:https:\/\/www\.cbr\.ru)?\/statistics\/bank_sector\/int_rat\/((?:0[1-9]|1[0-2])\d{2})\/?["']/giu)].map(m=>m[1]!).map(slug=>({slug,year:2000+Number(slug.slice(2)),month:Number(slug.slice(0,2))})).map(v=>({...v,end:monthEnd(v.year,v.month)})).filter(v=>v.end<=date).sort((a,b)=>b.end.localeCompare(a.end));
+ const latest=candidates[0];if(!latest)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+ if(Date.parse(date)-Date.parse(latest.end)>100*86400000)error('FINANCIAL_SOURCE_STALE');
+ const url=marketIndex+latest.slug+'/',html=await bounded(fetcher,url,{},'html'),text=clean(html).replace(/\u00a0|\u202f/gu,' ');
+ const dateMatch=/Дата последнего обновления:\s*(\d{2}\.\d{2}\.\d{4})/iu.exec(text);
+ if(!dateMatch)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+ const publishedDate=iso(dateMatch[1]!);
+ if(publishedDate<latest.end||publishedDate>date)error('FINANCIAL_SOURCE_DATE_CHANGED');
+ if(!text.toLocaleLowerCase('ru-RU').includes(monthsRu[latest.month-1]+' '+latest.year+' года')||! /операци[яй]\s+в\s+рублях/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+ const facts:VerifiedSource['facts']=[{label:'Период наблюдения',value:latest.end.slice(0,7),unit:'text'}];
+ const rate=(value:string)=>{const match=/^(\d{1,3}(?:[.,]\d{1,2})?)\s*%$/u.exec(value);if(!match||Number(match[1]!.replace(',','.'))>100)error('FINANCIAL_SOURCE_FORMAT_CHANGED');return match[1]!.replace(',','.');};
+ let title:string,notice:string;
+ if(request.product==='mortgage_market'){
+  // Do not substitute subsidized or blended mortgage rates.
+  const matches=[...text.matchAll(/ставка по рыночным рублевым\s+ИЖК\s+составила\s+(\d{1,3}(?:[.,]\d{1,2})?\s*%)/giu)];
+  if(matches.length!==1||!/Рыночные ИЖК включают кредиты, ставки по которым не субсидируются/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+  facts.push({label:'Средневзвешенная ставка по рыночным ИЖК',value:rate(matches[0]![1]!)+'% годовых',unit:'percent'});
+  title='Банк России: рыночная ипотека в рублях';
+  notice='Статистика выданных рыночных ипотечных кредитов за указанный месяц, без субсидирования из федерального бюджета. Не индивидуальная ставка, не ПСК, не подтверждение права на льготную программу.';
+ }else{
+  const label=request.product==='deposit'?'Вклады физических лиц':'Кредиты физическим лицам';
+  const rows=[...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)].map(r=>[...r[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/giu)].map(c=>clean(c[1]!).replace(/\u00a0|\u202f/gu,' '))).filter(c=>c[0]===label);
+  if(rows.length!==1||rows[0]!.length!==9||!/краткосрочные\s*[–—-]\s*операции на срок до 1 года/iu.test(text)||!/долгосрочные\s*[–—-]\s*операции на срок свыше 1 года/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+  const row=rows[0]!;
+  facts.push({label:'Средневзвешенная ставка: до 1 года',value:rate(row[1]!)+'% годовых',unit:'percent'},{label:'Средневзвешенная ставка: свыше 1 года',value:rate(row[5]!)+'% годовых',unit:'percent'});
+  title='Банк России: '+(request.product==='deposit'?'рублёвые вклады физических лиц':'рублёвые кредиты физическим лицам');
+  notice=request.product==='deposit'?'Исторические средневзвешенные ставки по привлечённым средствам физических лиц, краткосрочная группа включает до востребования. Пополняемость, капитализация, срок и индивидуальные условия неизвестны; не предложение банка и не прогноз доходности.':'Исторические средневзвешенные ставки по всем кредитам физическим лицам соответствующей срочности. Включают разные виды кредита и льготные программы; не средняя ставка исключительно потребительских кредитов, не ПСК и не персональное предложение.';
+ }
+ return {id:'s1',title,url,retrievedAt,publishedDate,facts,notice};
+}
+
 function money(n:bigint){const a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+','+(a%100n).toString().padStart(2,'0')+' ₽';}
 export async function readFinancialSources(raw:unknown,currentDate:string,fetcher:typeof fetch=fetch,now=()=>new Date()):Promise<FinancialSourcesResult>{
  const request=parseFinancialSourceRequest(raw),date='date'in request&&request.date?request.date:day(currentDate);if(date>currentDate)error('FINANCIAL_SOURCE_FUTURE_DATE');
  // Only public topic/currency/date are keys. User questions, amounts and IDs never leave the process.
- const cacheKey=JSON.stringify(request.kind==='currency'?{kind:request.kind,currency:request.currency,date}:request.kind==='key_rate'?{kind:request.kind,date}:{kind:request.kind,topic:request.topic});
+ const cacheKey=JSON.stringify(request.kind==='currency'?{kind:request.kind,currency:request.currency,date}:request.kind==='key_rate'?{kind:request.kind,date}:request.kind==='market_reference'?{kind:request.kind,product:request.product,date}:{kind:request.kind,topic:request.topic});
  let entry=publicCache.get(cacheKey);if(!entry||entry.expires<=now().getTime()){
   const promise:Promise<VerifiedSource>=(async()=>{
    const retrievedAt=now().toISOString();
+   if(request.kind==='market_reference')return marketReference(request,date,fetcher,retrievedAt);
    if(request.kind==='official_guidance'){
     const source=guidance[request.topic],html=await bounded(fetcher,source.url,{},'html'),title=clean(/<title[^>]*>([\s\S]*?)<\/title>/iu.exec(html)?.[1]??'');if(!title)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
     return {id:'s1',title:source.title,url:source.url,retrievedAt,facts:[{label:'Проверенная официальная страница',value:title.slice(0,240),unit:'text' as const}],notice:'Проверена доступность первичного источника. Сама ссылка не подтверждает применимость конкретной нормы. Для точного налога/страхового покрытия нужны период, статус и условия; числовые правила без проверки документа не подставляются.'};

@@ -59,7 +59,7 @@ jobs:
       - name: Verify recovered review billing, authorization and HTTP result
         env:
           SECURITY_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/postgres
-        run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 --test-name-pattern='R11 invalid weak review|ordinary HTTP recovers a known invalid interpretation|R11 dependent calculation|R11 composed clarification|R11 loan group|R11 open financial concepts|R11 contextual rate-only|R11 financial concepts|R11 protected clarification|R11 goal context|R11 typed clarification|R11 loan interest treatment|R11 ordinary read clarification|R11 goal budget diagnosis|R11 goal optimization|R11 related goals|R11 investment stress|R11 income stress' test/analyzer-next-http.test.ts
+        run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 --test-name-pattern='R11 invalid weak review|ordinary HTTP recovers a known invalid interpretation|R11 dependent calculation|R11 composed clarification|R11 loan group|R11 open financial concepts|R11 contextual rate-only|R11 financial concepts|R11 protected clarification|R11 goal context|R11 typed clarification|R11 loan interest treatment|R11 ordinary read clarification|R11 goal budget diagnosis|R11 goal optimization|R11 related goals|R11 investment stress|R11 income stress|R11 market reference delegation' test/analyzer-next-http.test.ts
   realistic-load:
     runs-on: ubuntu-latest
     timeout-minutes: 12

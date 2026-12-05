@@ -45,6 +45,7 @@ import type {GoalDraft,GoalExecution} from './goal-context.ts';
 import {relatedRequest,updateRelated,relatedPlan,rememberRelated} from './goal-related.ts';
 import type {GoalRelated} from './goal-related.ts';
 import {optimizationChoice,optimizationBasis,adoptOptimization} from './goal-optimization.ts';
+import {goalMarketRequest} from './local-source.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
 
@@ -401,6 +402,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   let draft:GoalDraft;
   try{draft=related||choice!==null?clone(prior!):mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
   const parent=prior&&active&&'goal' in active?active.handle:state.pending?.parent??null;
+  const market=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?goalMarketRequest(env.question,prior):null;
+  if(market)return start(state,env,{kind:'source',request:market},intent.presentation,parent);
   if(prior&&(asksGoalBudget(env.question)||asksGoalOptimization(env.question))&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
    if(genericBudgetDelegation(env.question)&&!(prior.questionFields??goalMissing(prior)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))fail('TASK_GOAL_CLARIFICATION_REQUIRED');
    const queries=goalBudgetQueries(env,asksGoalOptimization(env.question));if(!queries)fail('TASK_GOAL_BUDGET_SCOPE_REQUIRED');

@@ -9,7 +9,7 @@ import type {CalculatorInput} from '../calculators.ts';
 import {assistantChangeSchema} from '../assistant-changes.ts';
 import {localChangeSchema} from './change.ts';
 import type {NextChange} from './change.ts';
-import {financialSourceSchema} from '../financial-sources.ts';
+import {financialSourceSchema,marketReferenceSchema} from '../financial-sources.ts';
 import type {FinancialSourceRequest} from '../financial-sources.ts';
 import {readCapability} from '../registry.ts';
 import type {Query} from '../registry.ts';
@@ -134,7 +134,7 @@ export function parseIntent(raw:unknown):Intent {
       assertClosedSchema(frame,reportSchema({type:'null'}));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
         assertClosedSchema(step.intent,{anyOf:simpleSchemas});
-    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,goalIntentSchema]});
+    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,goalIntentSchema,envelope('source',marketReferenceSchema)]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
   if(intent.action!=='report') {checkSimple(intent); return intent;}

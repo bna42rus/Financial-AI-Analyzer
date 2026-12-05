@@ -25,3 +25,28 @@ test('closed source registry forbids arbitrary URLs, personal searches, unsuppor
 test('official guidance verifies a fixed source but does not invent legal applicability or numerical tax rules',async()=>{
  const r=await readFinancialSources({kind:'official_guidance',topic:'tax_deductions'},'2026-11-17',async(u)=>{assert.match(String(u),/^https:\/\/www.nalog.gov.ru\//);return new Response('<!doctype html><html><title>Налоговые вычеты</title><script>bad</script></html>');},now);assert.equal(r.sources[0]!.facts[0]!.value,'Налоговые вычеты');assert.match(r.sources[0]!.notice!,/не подтверждает применимость/);
 });
+
+const marketHtml=(row='Вклады физических лиц',short='12,8%',long='11,8%',published='10.11.2026')=>'<html><div>Дата последнего обновления: '+published+'</div><h2>Сентябрь 2026 года</h2><table><tr><td>'+row+'</td><td>'+short+'</td><td>13,8%</td><td>0,0</td><td>-2,5</td><td>'+long+'</td><td>11,4%</td><td>+0,7</td><td>-1,2</td></tr></table><p>Данные по операциям в рублях. Краткосрочные – операции на срок до 1 года; долгосрочные – операции на срок свыше 1 года.</p><p>Ставка по рыночным рублевым ИЖК составила 18,0%, а по льготным – 5,8%.</p><p>Рыночные ИЖК включают кредиты, ставки по которым не субсидируются из средств федерального бюджета.</p></html>';
+const index='<a href="/statistics/bank_sector/int_rat/0826/">Август</a><a href="/statistics/bank_sector/int_rat/0926/">Сентябрь</a><a href="/statistics/bank_sector/int_rat/1226/">Будущее</a><a href="https://evil.example/statistics/bank_sector/int_rat/1126/">Чужой</a>';
+test('market reference selects latest published month, separates deposit maturities and mortgage market from subsidized rates',async()=>{
+ const urls:string[]=[];
+ const fetcher:typeof fetch=async(u,o)=>{const url=String(u);urls.push(url);assert.equal(o?.redirect,'error');return new Response(url.endsWith('/0926/')?marketHtml():index);};
+ const a=await readFinancialSources({kind:'market_reference',product:'deposit'},'2026-11-17',fetcher,now);
+ assert.deepEqual(a.sources[0]!.facts.map(f=>f.value),['2026-09','12.8% годовых','11.8% годовых']);
+ assert.equal(a.sources[0]!.publishedDate,'2026-11-10');assert.match(a.sources[0]!.notice!,/не предложение банка/);
+ await readFinancialSources({kind:'market_reference',product:'deposit'},'2026-11-17',fetcher,now);
+ assert.equal(urls.length,2);
+ const b=await readFinancialSources({kind:'market_reference',product:'mortgage_market'},'2026-11-17',fetcher,now);
+ assert.equal(b.sources[0]!.facts[1]!.value,'18.0% годовых');assert.match(b.sources[0]!.notice!,/не ПСК/);
+ assert.ok(urls.every(u=>u==='https://www.cbr.ru/statistics/bank_sector/int_rat/'||u==='https://www.cbr.ru/statistics/bank_sector/int_rat/0926/'));
+});
+test('market reference fails closed on malformed, stale, future or substituted rates and private parameters',async()=>{
+ const request={kind:'market_reference',product:'deposit'};
+ assert.throws(()=>parseFinancialSourceRequest({...request,income:'200000'}));
+ assert.throws(()=>parseFinancialSourceRequest({...request,url:'https://evil.example/'}));
+ const withPage=(page:string):typeof fetch=>async(u)=>new Response(String(u).endsWith('/0926/')?page:index);
+ await assert.rejects(readFinancialSources(request,'2026-11-17',withPage(marketHtml('Вклады физических лиц','до 15%')),now),/FORMAT_CHANGED/);
+ await assert.rejects(readFinancialSources(request,'2026-11-17',withPage(marketHtml('Вклады физических лиц','12,8%','11,8%','20.11.2026')),now),/DATE_CHANGED/);
+ await assert.rejects(readFinancialSources(request,'2027-03-01',async()=>new Response('<a href="/statistics/bank_sector/int_rat/0926/">Сентябрь</a>'),now),/STALE/);
+ await assert.rejects(readFinancialSources({kind:'market_reference',product:'mortgage_market'},'2026-11-17',withPage(marketHtml().replace('по рыночным рублевым','по льготным рублевым')),now),/FORMAT_CHANGED/);
+});

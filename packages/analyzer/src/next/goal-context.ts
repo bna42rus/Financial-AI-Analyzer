@@ -9,6 +9,7 @@ import type {GoalBudgetEvidence} from './goal-budget.ts';
 import {relatedRequest} from './goal-related.ts';
 import type {RelatedStage} from './goal-related.ts';
 import {optimizationChoice} from './goal-optimization.ts';
+import {goalMarketRequest} from './local-source.ts';
 export const moneyFields=['targetRubles','initialRubles','priceRubles','monthlyIncomeRubles','monthlyLivingRubles'] as const;
 type MoneyField=typeof moneyFields[number];
 export type GoalValues=Partial<Record<MoneyField,string>>&{months?:number;annualRatePercent?:string;incomeBasis?:'net'|'gross'};
@@ -221,7 +222,7 @@ export function goalPlan(draft:GoalDraft):GoalPlan{
 }
 export function goalLocalEdits(question:string,draft:GoalDraft):GoalParameters|null{
  const q=foldSource(question),facts=goalEvidence(question);
- if(relatedRequest(question,draft)||optimizationChoice(question)!==null)return {purpose:null,edits:[]};
+ if(relatedRequest(question,draft)||optimizationChoice(question)!==null||goalMarketRequest(question,draft))return {purpose:null,edits:[]};
  if(q===foldSource(draft.opening)||asksGoalBudget(question)&&(!genericBudgetDelegation(question)||(draft.questionFields??goalMissing(draft)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))||asksGoalOptimization(question)||acceptsGoalBudget(question)||termsCandidate(question)||draft.ambiguousTerms&&termsChoice(question)||netIncomeAnswer(question))return {purpose:null,edits:[]};
  if(!facts.length){
   const missing=goalMissing(draft);

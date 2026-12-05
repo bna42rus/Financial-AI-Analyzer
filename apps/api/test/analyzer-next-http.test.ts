@@ -2645,6 +2645,33 @@ test('R11 income stress checks a separate reserve and keeps the original savings
  const restored=await send('Вернись к накоплениям');assert.equal(restored.json().result.status,'completed',restored.body);assert.equal(restored.json().answer.calculation.input.initialRubles,'50000.00');assert.equal(restored.json().answer.calculation.metrics[2].value,'35');assert.equal(calls,used);
 });
 
+test('R11 market reference delegation preserves savings context and does not send personal facts to the external source',async t=>{
+ resetFinancialSourceCacheForTests();t.after(resetFinancialSourceCacheForTests);
+ const urls:string[]=[];
+ const date=new Date(),end=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()-1,0)),year=end.getUTCFullYear(),month=end.getUTCMonth()+1,slug=String(month).padStart(2,'0')+String(year).slice(-2);
+ const monthName=['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'][month-1];
+ const publication=date.toISOString().slice(0,10).split('-').reverse().join('.');
+ const index='https://www.cbr.ru/statistics/bank_sector/int_rat/';
+ t.mock.method(globalThis,'fetch',async (u:RequestInfo|URL)=>{
+  const url=String(u);urls.push(url);
+  if(url===index)return new Response('<a href="/statistics/bank_sector/int_rat/'+slug+'/">Месяц</a>');
+  assert.equal(url,index+slug+'/');
+  return new Response('<div>Дата последнего обновления: '+publication+'</div><h2>'+monthName+' '+year+' года</h2><table><tr><td>Вклады физических лиц</td><td>12,8%</td><td>13,8%</td><td>0</td><td>0</td><td>11,8%</td><td>11,4%</td><td>0</td><td>0</td></tr></table><p>Данные по операциям в рублях. Краткосрочные – операции на срок до 1 года; долгосрочные – операции на срок свыше 1 года.</p>');
+ });
+ const b={...await body(),text:'Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?'};
+ outputs=[intent('goal',{purpose:null,edits:[]})];
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const used=calls,send=(text:string)=>run({...b,id:randomUUID(),text});
+ assert.equal((await send('Сравни способы накопления')).json().result.status,'waiting');
+ const before=await saved(b);
+ const found=await send('Возьми среднюю ставку');
+ assert.equal(found.statusCode,200,found.body);assert.equal(found.json().result.status,'completed',found.body);
+ assert.equal(found.json().answer.sources.request.product,'deposit');assert.equal(found.json().answer.sources.sources[0].facts[1].value,'12.8% годовых');
+ const after=await saved(b);assert.deepEqual(after.pending,before.pending);assert.equal(after.active,before.active);
+ const calculated=await send('Ставка вклада 12,8%');assert.equal(calculated.json().result.status,'completed',calculated.body);
+ assert.equal(calculated.json().answer.report.sections[2].calculation.input.annualRatePercent,'12.8');assert.equal(calls,used);assert.equal(urls.length,2);
+});
+
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;

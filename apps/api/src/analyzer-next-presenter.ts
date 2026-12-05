@@ -120,7 +120,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    return {registryVersion,mode:'ai',text:boundFacts.length?'Расчёты выполнены с использованием проверенных результатов предыдущих разделов.':'Независимые части задачи рассчитаны отдельно.',report:{version:'cashneuro-report/1',sections,facts,narrative}};
   }
   if(out.kind==='source'){
-   return {registryVersion,mode:'ai',text:'Данные и справка из официального источника.',sources:structuredClone(out.result)};
+   return {registryVersion,mode:'ai',text:out.result.request.kind==='market_reference'?'Исторические рыночные ориентиры из официальной статистики. Это не персональные условия банка. Для условного расчёта укажите выбранную ставку; ранее заданные условия сохранены.': 'Данные и справка из официального источника.',sources:structuredClone(out.result)};
   }
   if(out.kind==='proposal'){
    if(prepared?.kind!=='proposal')throw new TypeError('NEXT_RESULT_INVALID');
@@ -256,6 +256,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'||code==='TASK_COMPOSITION_LIMIT')return unavailable('В таком составном отчёте запрошенный формат или количество разделов пока не поддерживается. Разделите задачу на несколько запросов.',code);
  if(code==='TASK_NO_AI_UNSUPPORTED')return unavailable('Для этой формулировки нужен разбор модели. Можно задать один показатель и период, например «Мои расходы за октябрь 2025».',code);
  if(code==='FINANCIAL_SOURCE_FUTURE_DATE')return unavailable('Официальное значение на будущую дату ещё не опубликовано.',code,true);
+ if(code==='FINANCIAL_SOURCE_STALE')return unavailable('Последняя найденная статистика слишком старая для актуального ориентира. Можно задать условную ставку вручную; исходные условия сохранены.',code,true);
  if(code.startsWith('FINANCIAL_SOURCE_'))return unavailable('Сейчас не удалось получить подтверждение из официального источника.',code);
  if(code==='TASK_DEPOSIT_COMPARISON_BASIS_MISMATCH')return unavailable('Для сопоставимого сравнения выберите вклады с одинаковой начальной суммой, сроком и пополнениями.',code,true);
  if(code==='TASK_CHANGE_SCOPE_REQUIRED'||code==='ASSISTANT_CHANGE_SCOPE_REQUIRED')return unavailable('Уточните выборку: сначала выведите нужные операции по актуальным данным.','TASK_CHANGE_SCOPE_REQUIRED',true);
