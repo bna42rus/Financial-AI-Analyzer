@@ -2280,7 +2280,7 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
  }
  try{
   for(let i=0;i<fixtureUsers;i++)users.push(await seedLoadUser(i));
-  const classifier=mode==='same-mixed'?await seedLoadUser(fixtureUsers,true):undefined;
+  const classifiers=mode==='same-mixed'?[await seedLoadUser(fixtureUsers,true),await seedLoadUser(fixtureUsers+1,true)]:[];
   const localUser=users[0]!,baseline:number[]=[];
   for(let i=0;i<3;i++)baseline.push(await checkLocal(await taskFor(localUser,true)));
   t.diagnostic('R11_REAL_LOAD_BASE '+JSON.stringify({delay,mode,local:sample(baseline),poolMax:pg.finance.options.max,limits:dispatchLimits}));
@@ -2289,6 +2289,8 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
     {name:'mixed-5',users:users.slice(0,5),classify:true},
     {name:'mixed-backlog',users:[...Array.from({length:12},()=>users[0]!),...users.slice(1,5)],classify:true}];
   for(const round of rounds){
+   // Each classification scenario must use previously unclassified operations.
+   const classifier=classifiers[round.name==='mixed-backlog'?1:0];
    const tasks:Task[]=[];for(const user of round.users)tasks.push(await taskFor(user));
    const local:Task[]=[];for(let i=0;i<3;i++)local.push(await taskFor(localUser,true));
    if(round.classify)await within(db=>enqueueClassification(db,classifier!.id),classifier!.id);
