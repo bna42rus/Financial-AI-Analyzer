@@ -1,3 +1,4 @@
+import {nextModelDeadlineMs} from './analyzer-next-routing.ts';
 import type {Pool,PoolClient} from 'pg';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
 import {runNextRequest} from './analyzer-next-store.ts';
@@ -26,11 +27,11 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    const start=performance.now();
    try{return await action();}finally{timings[stage]+=Math.round(performance.now()-start);}
   };
-  const observed=(model:AssistantModel):AssistantModel=>({bound:model.bound,complete:(input,beforeDispatch)=>
+  const observed=(model:AssistantModel):AssistantModel=>({bound:model.bound,complete:(input,beforeDispatch,_measure,deadline)=>
    timed(input.phase==='understand'?'understandMs':'reviewMs',async()=>{
     const started=performance.now();
     let bytes:number|null=null,reserved=false;
-    try{return await model.complete(input,async()=>{await beforeDispatch();reserved=true;},value=>{bytes=value;});}
+    try{return await model.complete(input,async()=>{await beforeDispatch();reserved=true;},value=>{bytes=value;},deadline);}
     finally{timings.calls.push({phase:input.phase,model:model.bound.modelVersion,bytes,reserved,ms:Math.round(performance.now()-started)});}
    })});
   const read=async(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,dataset?:Awaited<ReturnType<typeof operationsDataset>>)=>{
@@ -53,6 +54,8 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
   };
   const execution=await executeNextTurn(session,env,()=>observed(provider.forNextRequest()),journal,()=>within(async()=>{}),
    (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
+    deadline:performance.now()+Math.max(0,nextModelDeadlineMs-Math.max(0,Date.now()-calendar.now.getTime())),
+    diagnose:code=>{if(code==='bare_intent_v1')timings.normalization=code;else timings.firstFailure??=code;},
     strong:strong?()=>observed(strong.model()):undefined,
     observe:(stage,ms)=>{timings[stage+'Ms' as 'routeMs'|'prepareMs'|'verifyMs'|'executeMs']+=Math.round(ms);},
     reviewDecision:decision=>{timings.reviewDecision=decision;},
@@ -86,6 +89,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
   if(journal.receipt.route)timings.routeReason=journal.receipt.route.reason;
   timings.route=journal.receipt.route?.reason==='complex_scope'?'strong_direct':journal.receipt.route?
    'strong_escalated':timings.calls.length||journal.receipt.calls.length?'primary':'server';
+  if(execution.result.status==='failed')timings.failureCode=execution.result.code;
   return {...execution,timings};
  },email);
 }

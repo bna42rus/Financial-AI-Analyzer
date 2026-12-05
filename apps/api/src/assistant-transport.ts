@@ -16,21 +16,27 @@ export function createCloudAssistantModel(credentials: unknown, fetcher: typeof 
   transport.bound.outputTokens=purpose==='classification'?4096:2400;
   Object.freeze(transport.bound);
   let running = false;
-  return { bound: transport.bound, async complete(input, beforeDispatch,observeBytes) {
+  return { bound: transport.bound, async complete(input, beforeDispatch,observeBytes,deadline) {
     if((input.protocol==='cashneuro-category-classification/4')!==(purpose==='classification'))throw Error('ASSISTANT_TRANSPORT_CHANGED');
     if(input.protocol!==undefined&&input.protocol!=='cashneuro-category-classification/4'&&!(input.protocol==='cashneuro-next-review/1'&&experimentalProtocol==='cashneuro-intent-prototype/1'&&input.phase==='check_changes'))throw Error('ASSISTANT_TRANSPORT_CHANGED');
     if (running) throw Error('ASSISTANT_CONCURRENT_DISPATCH'); running = true; expected = input;
-    try { const r = await transport.complete(input.prompt, input.input, input.schema, beforeDispatch,observeBytes); return { value: r.value, usage: r.usage }; }
+    try { const r = await transport.complete(input.prompt, input.input, input.schema, beforeDispatch,observeBytes,deadline); return { value: r.value, usage: r.usage }; }
     finally { expected = undefined; running = false; }
   } };
 }
 
 export function assistantWireBody(call:CompletionInput,bound:{modelVersion:string;outputTokens:number},protocol?:'cashneuro-intent-prototype/1'){
- return JSON.stringify({model:bound.modelVersion,messages:[
-  {role:'system',content:'Protocol '+(call.protocol??protocol??assistantVersion)+'\n'+call.prompt+'\nJSON Schema:\n'+JSON.stringify(
-   protocol&&call.phase==='understand'?compactUnderstandingWireSchema(call.schema):compactAssistantSchema(call.schema))},
+ const encode=(schema:unknown)=>JSON.stringify({model:bound.modelVersion,messages:[
+  {role:'system',content:'Protocol '+(call.protocol??protocol??assistantVersion)+'\n'+call.prompt+'\nJSON Schema:\n'+JSON.stringify(schema)},
   {role:'user',content:JSON.stringify(call.input)},
  ],temperature:0,stream:false,n:1,max_completion_tokens:bound.outputTokens,response_format:{type:'json_object'}});
+ if(protocol&&call.phase==='understand')return encode(compactUnderstandingWireSchema(call.schema));
+ const ordinary=encode(compactAssistantSchema(call.schema));
+ if(protocol||Buffer.byteLength(ordinary)<62000)return ordinary;
+ // The legacy extended schema crossed its supported body envelope. Use
+ // equivalent enum/definition compaction without altering server validation.
+ const compact=encode(compactUnderstandingWireSchema(call.schema));
+ return Buffer.byteLength(compact)<Buffer.byteLength(ordinary)?compact:ordinary;
 }
 
 /** Deduplicate identical schema nodes, including calculator continuations.

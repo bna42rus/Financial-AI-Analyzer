@@ -56,10 +56,11 @@ export const assistantWorkflowVersion = 'cashneuro-assistant-workflow/7';
 export type Phase = 'understand' | 'repair' | 'check_changes' | 'categories' | 'explain';
 export type CompletionInput = { phase: Phase; prompt: string; input: unknown; schema: unknown; protocol?: 'cashneuro-category-classification/4'|'cashneuro-next-review/1'|'cashneuro-strong-direct/1' };
 export type ModelReply = { value: unknown; usage: Usage };
-export type AssistantModel = { bound: DispatchBound; complete(input: CompletionInput, beforeDispatch: () => Promise<void>,observeBytes?:(bytes:number)=>void): Promise<ModelReply> };
+export type AssistantModel = { bound: DispatchBound; complete(input: CompletionInput, beforeDispatch: () => Promise<void>,observeBytes?:(bytes:number)=>void,deadline?:number): Promise<ModelReply> };
 export type CallReceipt = { fingerprint: string; phase: Phase; state: 'sent' | 'received' | 'unknown' | 'failed'; value?: unknown; usage?: Usage; code?: string; transport?: import('./benchmark-transport.ts').TransportDiagnostic };
 export type NextModelRoute = {version:'cashneuro-next-model-route/1';reason:'complex_scope'|'confirmed_truncation'}
- | {version:'cashneuro-next-model-route/2';reason:'semantic_contradiction'};
+ | {version:'cashneuro-next-model-route/2';reason:'semantic_contradiction'}
+ | {version:'cashneuro-next-model-route/3';reason:'invalid_interpretation'};
 export type RunReceipt = { fingerprint: string; calls: CallReceipt[]; result?: AssistantReply; conversation?: Conversation; replayedCalls?: number;route?:NextModelRoute };
 export type AssistantTimings={version:'assistant-timings/1';preparedMs:number;modelMs:number;calculationMs:number;catalogMs:number;calls:{phase:Phase;durationMs:number;replayed:boolean}[]};
 export type AssistantReply = { timings?:AssistantTimings; status: 'query' | 'answer' | 'redirect' | 'clarification' | 'unsupported' | 'error'; code: string; text: string; query?: Query; result?: unknown; calculation?: CalculatorResult; sources?:FinancialSourcesResult; report?:ReportResult; reportDependencyIds?:string[]; proposal?: AssistantProposal; modelCalls: number; usage: Usage[] };

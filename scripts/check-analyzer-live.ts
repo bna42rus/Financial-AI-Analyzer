@@ -5,12 +5,13 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readFileSync} from 'node:fs';
 import {rubAmount} from '../packages/analyzer/src/cost.ts';
-import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases,routingCases,routingCanaryCases,routingCanaryChatCount,checkCanaryPath} from './analyzer-live-cases.ts';
+import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases,routingCases,routingCanaryCases,routingRecoveryCases,checkCanaryPath} from './analyzer-live-cases.ts';
 import type {LiveCase,RoutingCase,RoutingCanaryCase} from './analyzer-live-cases.ts';
 import {novelCases} from './analyzer-live-novel-cases.ts';
 import {makeTestChatRoom,resumeFailedTestCases,resumeTestChats} from './analyzer-live-chat-slots.ts';
 import {inspectRoutingWorkspace,verifyRoutingSession} from './analyzer-routing-preflight.ts';
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
+import {routingLedgerSafe,routingResumeResults,selectRoutingCases,stopsRoutingRun} from './analyzer-routing-selection.ts';
 import {performance} from 'node:perf_hooks';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
 const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
@@ -20,6 +21,16 @@ const canary=process.argv.includes('--routing-canary');
 const comparison=process.argv.includes('--routing');
 if(canary&&comparison)throw Error('ONE_SUITE_REQUIRED');
 const routing=canary||comparison;
+const preflightOnly=process.argv.includes('--preflight-only');
+if(preflightOnly&&!routing)throw Error('ROUTING_SELECTOR_INVALID');
+function option(name:string){
+ const args=process.argv.slice(2).filter(arg=>arg.startsWith(name+'='));
+ if(args.length>1||args.length&&!routing)throw Error('ROUTING_SELECTOR_INVALID');
+ return args[0]?.slice(name.length+1);
+}
+const names=option('--cases')?.split(','),group=option('--group'),resume=option('--resume-results');
+if(names?.some(name=>!/^[a-z0-9-]{1,80}$/u.test(name))||group&&!['server','weak','strong','recovery'].includes(group)||
+   group==='recovery'&&!canary)throw Error('ROUTING_SELECTOR_INVALID');
 const testChatLog=process.env.CASHNEURO_CONFIRMED_TEST_CHAT_LOG;
 const resumeRequest=process.env.CASHNEURO_RETEST_REQUEST, resumeChat=process.env.CASHNEURO_RETEST_CHAT;
 const failedLog=process.env.CASHNEURO_RETEST_RESULT_LOG;
@@ -31,7 +42,7 @@ const routingAccount=process.env.CASHNEURO_ROUTING_ACCOUNT;
 if(routing!==Boolean(routingAccount)||routing&&!useStdin)throw Error('ROUTING_ACCOUNT_SCOPE_INVALID');
 const localOnly=focused||catalogueSuite||!!failedLog;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel,routing].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
-const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing','--routing-canary'].includes(v)).join(' '))?.[1];
+const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing','--routing-canary','--preflight-only'].includes(v)&&!['--cases=','--group=','--resume-results='].some(prefix=>v.startsWith(prefix))).join(' '))?.[1];
 if(!serverCap)throw Error('Use the authorized live wrapper');
 const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??'5',stopAtoms=rubAmount(stopRub);
 if(stopAtoms<=0n||stopAtoms>rubAmount(serverCap))throw Error('RUN_STOP_INVALID');
@@ -91,8 +102,20 @@ try{
  console.log(`RUN_STOP: ${stopRub} RUB; checked before the next question. An in-flight question settles under the ${serverCap} RUB server cap.`);
  checkNovelBudget(accounting);
  const login=await post('/auth/sign-in/email',{email,password});
- if(routingAccount)await verifyRoutingSession(get,login,routingAccount);
- const prepared=routing?await inspectRoutingWorkspace(post,accounting,canary?routingCanaryChatCount:undefined):null;
+ let virtual:RoutingCase[]|RoutingCanaryCase[]=[];
+ if(routingAccount){
+  await verifyRoutingSession(get,login,routingAccount);
+  const health=await get('/health');
+  if(health.status!=='ok'||health.profile!=='finance'||health.models?.weak!=='ready'||
+     health.models?.strong!==(canary?'ready':'disabled'))throw Error('ROUTING_MODEL_NOT_READY');
+  const virtualChat=async(title:string)=>({chatId:title,chatEpoch:title});
+  const base=canary?await routingCanaryCases(virtualChat):await routingCases(virtualChat);
+  const recovery=canary&&(group==='strong'||group==='recovery'||names?.some(name=>name.startsWith('recovery-'))||resume)?
+   await routingRecoveryCases(virtualChat):[];
+  const previous=resume?routingResumeResults(readFileSync(resume,'utf8')):undefined;
+  virtual=selectRoutingCases([...base,...recovery],{names,group,previous}) as typeof virtual;
+ }
+ const prepared=routing?await inspectRoutingWorkspace(post,accounting,new Set(virtual.map(c=>c.chat.chatId)).size):null;
  const summary=prepared?.summary??await post('/finance/summary',{compact:true});
  const state=prepared?.state??await post('/finance/analyzer-state',{});
  if(!state.assistantProtocol||!state.taskProtocol)throw Error('ASSISTANT_NOT_ACTIVE');
@@ -102,11 +125,17 @@ try{
  if(routingAccount){
   console.log('ROUTING_PREFLIGHT '+JSON.stringify({authenticated:true,accountVerified:true,analyzerAccess:true,emptyWorkspace:true,budgetAvailable:true}));
  }
+ if(preflightOnly){
+  await post('/auth/sign-out',{});
+  process.exit(0);
+ }
  const create=async(title:string)=>{const id=randomUUID(),c=await post('/finance/analyzer-chat',{id,create:true});await post('/finance/analyzer-chat',{id,title});return {chatId:id,chatEpoch:c.chatEpoch};};
  const dates=catalogueSuite||novel||routing?null:await create('Автопроверка: расходы и контекст'),loan=catalogueSuite||novel||routing?null:await create('Автопроверка: кредит');
  const query=(month:string,group?:string)=>(a:any)=>a?.query?.metric==='expenses'&&a.query.filter.from===`2026-${month}-01`&&(!group||a.query.grouping===group);
  const calc=(payment:string,rate='22')=>(a:any)=>a?.calculation?.kind==='loan'&&calculatorRublesMinor(a.calculation.input.principalRubles)==='50000000'&&a.calculation.input.months===60&&a.calculation.input.payment===payment&&calculatorRublesMinor(a.calculation.input.annualRatePercent)===calculatorRublesMinor(rate);
- const cases:(LiveCase&Partial<Pick<RoutingCase,'route'>> & Partial<Pick<RoutingCanaryCase,'status'|'path'>>)[]=canary?await routingCanaryCases(create):comparison?await routingCases(create):novel?(resumed??await novelCases(create,!novelRetest)):dates&&loan?[
+ const selectedChats=new Map<string,Awaited<ReturnType<typeof create>>>();
+ if(routing)for(const {chat} of virtual)if(!selectedChats.has(chat.chatId))selectedChats.set(chat.chatId,await create(chat.chatId));
+ const cases:(LiveCase&Partial<Pick<RoutingCase,'route'>> & Partial<Pick<RoutingCanaryCase,'status'|'path'>>)[]=routing?virtual.map(c=>({...c,chat:selectedChats.get(c.chat.chatId)!})):novel?(resumed??await novelCases(create,!novelRetest)):dates&&loan?[
   {name:'expenses-october',chat:dates,text:'Сколько я потратил за октябрь 2026 года?',check:query('10')},
   {name:'group-followup',chat:dates,text:'А по категориям?',check:query('10','category')},
   {name:'month-followup',chat:dates,text:'А за сентябрь?',check:query('09','category')},
@@ -138,24 +167,28 @@ try{
   const routeOk=c.route==='model'?Number(receipt.calls)>0:!(localOnly||c.route==='local')||Number(receipt.calls)===0;
   const path=c.path?checkCanaryPath(c.path,receipt):null;
   semanticObserved||=path?.semanticObserved===true;
-  const modelOk=path?path.ok:!routing||Array.isArray(receipt.models)&&receipt.models.length===Number(receipt.calls)&&
-   receipt.models.every((model:unknown)=>model==='openai/gpt-oss-120b')&&Number(receipt.calls)<=2&&BigInt(receipt.heldAtoms)===0n;
+  const billingSafe=!routing||routingLedgerSafe(receipt,canary);
+  const modelOk=!routing||billingSafe&&(path?path.ok:Number(receipt.calls)<=2);
   const ok=c.check(r.answer)&&routeOk&&modelOk&&(!c.status||r.result?.status===c.status);failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
   checked.set(c.name,{ok,ms,cost:BigInt(receipt.spentAtoms)});
   console.log(`${ok?'PASS':'FAIL'} ${c.name}: ${code??r.answer?.mode}, ${ms} ms, ${rub(receipt.spentAtoms)} RUB, ${receipt.calls} model calls, ${receipt.inputTokens}/${receipt.outputTokens} tokens`);
   if(receipt.transport?.length)console.log('TRANSPORT_DIAGNOSTIC '+JSON.stringify({case:c.name,requestId:id,heldRub:rub(receipt.heldAtoms),calls:receipt.transport}));
   if(novel||routing)console.log('RESULT_JSON '+JSON.stringify({case:c.name,requestId:id,
    ok,mode:r.answer?.mode,code,route:c.route,calls:receipt.calls,inputTokens:receipt.inputTokens,outputTokens:receipt.outputTokens,
-   ...(routing?{status:r.result?.status,actualRoute:Number(receipt.calls)>0?'model':'no_model_call',models:receipt.models,routeOk,modelOk,...(path?{expectedPath:c.path,semanticObserved:path.semanticObserved}:{})}:{}),
+   ...(routing?{status:r.result?.status,actualRoute:Number(receipt.calls)>0?'model':'no_model_call',models:receipt.models,routeOk,modelOk,billingSafe,...(path?{expectedPath:c.path,semanticObserved:path.semanticObserved}:{})}:{}),
    spentRub:rub(receipt.spentAtoms),timings:receipt.timings,ms,
    ...(routing?{billing:receipt.billing}:{}),
    chart:r.answer?.result?{type:r.answer.result.chart,points:r.answer.result.points?.length,operations:r.answer.result.operationCount}:null}));
   if(novel&&r.answer?.presentation?.format==='chart'&&r.answer?.result?.operationCount===0)
    console.log(`OBSERVATION ${c.name}: no matching rows in this account; empty-series behavior checked`);
   if(localOnly&&Number(receipt.calls)>0){stopped=true;console.log('STOP: FOCUSED_UNEXPECTED_MODEL_CALL');break;}
-  if(routing&&(!modelOk||c.route==='local'&&Number(receipt.calls)>0)){stopped=true;console.log('STOP: ROUTING_MODEL_OR_RECEIPT_MISMATCH');break;}
+  if(routing&&(!billingSafe||c.route==='local'&&Number(receipt.calls)>0)){
+   stopped=true;console.log('STOP: ROUTING_UNSAFE_LEDGER_OR_LOCAL_DISPATCH');break;
+  }
   if(!ok)console.log(JSON.stringify({case:c.name,requestId:id,mode:r.answer?.mode,code,query:r.answer?.query?{metric:r.answer.query.metric,grouping:r.answer.query.grouping,from:r.answer.query.filter.from,through:r.answer.query.filter.through,comparison:r.answer.query.comparison}:undefined,calculation:r.answer?.calculation?.input,sections:r.answer?.report?.sections.map((s:any)=>({label:s.label,input:s.calculation?.input,error:s.error?.code}))}));
-  if(/COST|QUOTA|DELIVERY|PROVIDER|AUTH|ACCESS|REQUEST_FAILED/.test(code??''))throw Error(code);
+  const syntaxFailure=routing&&billingSafe&&receipt.transport?.some((entry:any)=>entry.code==='BENCH_RESPONSE_INVALID'&&
+   (['JSON','CONTENT'].includes(entry.responsePhase)||entry.responsePhase==='FINISH'&&entry.finishReason==='length'));
+  if(stopsRoutingRun(code,syntaxFailure===true))throw Error(code);
  }
  completedSummary=true;
  if(canary)console.log('SEMANTIC_ESCALATION '+(semanticObserved?'OBSERVED':'NOT_OBSERVED'));

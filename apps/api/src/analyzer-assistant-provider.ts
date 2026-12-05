@@ -7,7 +7,7 @@ import type { AssistantModel } from './assistant-workflow.ts';
 import { assistantWorkflowVersion } from './assistant-workflow.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
 import { createCloudAssistantModel } from './assistant-transport.ts';
-import { candidates,deepSeekStrongPilotProfile } from './benchmark-transport.ts';
+import { BenchmarkFailure,candidates,deepSeekStrongPilotProfile } from './benchmark-transport.ts';
 import {admitStrongPilot,createStrongSyntheticModel, strongPilotCatalogInspector} from './analyzer-next-strong-pilot.ts';
 import { costPolicy } from './analyzer-cost.ts';
 import type { CostPolicy } from './analyzer-cost.ts';
@@ -15,7 +15,9 @@ import { monthlyPolicy, prepareMonthlyDispatch, authorizeMonthlyDispatch, monthl
 import type { MonthlyBudgetState } from './assistant-monthly.ts';
 
 export type StrongNextProvider={model:()=>AssistantModel;policy:CostPolicy};
+export type ModelReadiness='disabled'|'ready'|'unavailable'|'config_denied'|'catalog_mismatch';
 export type AssistantProvider = { readonly pool: Pool; readonly environment: 'test' | 'staging'; readonly costPeriod?: 'project'; allowed(email: string): boolean; budgetState?(db: PoolClient): Promise<MonthlyBudgetState | undefined>; prepareDispatch?(db: PoolClient, policy: CostPolicy): Promise<void>; authorizeDispatch(db: PoolClient, policy?: CostPolicy): Promise<void>; readonly model: AssistantModel; forRequest(purpose?: 'assistant'|'classification'): AssistantModel; forNextRequest():AssistantModel; readonly policy: CostPolicy; readonly binding: unknown;
+ readonly readiness?:Readonly<{weak:ModelReadiness;strong:ModelReadiness}>;
  strongForNextRequest?(email:string|undefined):StrongNextProvider|undefined; };
 const providers = new WeakSet<object>();
 export class AssistantModelAdmissionError extends AssistantError {
@@ -45,45 +47,66 @@ export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, p
 
 /** Explicit, short-lived Staging pilot. It cannot be constructed from a test
  * provider, activate Production, select arbitrary endpoints or retry a POST. */
-export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel, strongEmail?:string, allStagingNext=false): Promise<AssistantProvider> {
+export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel, strongEmail?:string, allStagingNext=false,options:{isolateCatalog?:boolean;invalidStrongConfig?:boolean}={}): Promise<AssistantProvider> {
   const settings = checkAssistantStagingSettings(raw,now());
   if (sourceSha256 !== settings.sourceSha256) throw new AssistantError('ASSISTANT_RELEASE_CHANGED');
   // The historical single-account permit remains unchanged. In explicit
   // all-Staging v2 mode, a root-configured canary email may instead use
   // its existing customer entitlement. It does NOT gain provider.allowed
   // access: HTTP authorization and the empty-workspace guard still run.
-  if(strongEmail!==undefined&&(!settings.monthly||
+  const strongConfigDenied=options.invalidStrongConfig===true||strongEmail!==undefined&&(!settings.monthly||
       strongEmail!==strongEmail.toLowerCase()||!/^[^\s@]{1,100}@[^\s@]{1,150}\.[^\s@]{1,50}$/u.test(strongEmail)||
-      (!settings.allowedEmails.includes(strongEmail)&&allStagingNext!==true)))
-    throw new AssistantError('ASSISTANT_STAGING_CONFIGURATION_DENIED');
+      (!settings.allowedEmails.includes(strongEmail)&&allStagingNext!==true));
+  if(strongConfigDenied&&!options.isolateCatalog)throw new AssistantError('ASSISTANT_STAGING_CONFIGURATION_DENIED');
   const identity = (await pool.query('SELECT current_user AS role,current_database() AS name')).rows[0];
   if (identity?.role !== 'finance_api' || identity.name !== 'finance_staging') throw new AssistantError('ASSISTANT_DATABASE_DENIED');
   await pool.query('SELECT 1 FROM finance.assistant_run LIMIT 0');
   await pool.query('SELECT 1 FROM commerce.ai_cost_reservation LIMIT 0');
   const credentials = { apiKey: settings.apiKey };
-  const catalog=strongEmail&&inspectModel===inspectCloudTaskModel?strongPilotCatalogInspector(()=>{}):inspectModel;
-  const metadata = await catalog(credentials,fetcher);
+  // Operator probes retain strict, shared admission. The serving API checks
+  // each configured model separately so a rejected partner card cannot hide
+  // a valid primary card. No paid transport is admitted on a failed check.
+  const catalog=!options.isolateCatalog&&strongEmail&&inspectModel===inspectCloudTaskModel?strongPilotCatalogInspector(()=>{}):inspectModel;
   const model = createCloudAssistantModel(credentials,fetcher), snapshot = structuredClone(settings);
   const classification = createCloudAssistantModel(credentials,fetcher,'classification');
-  const hashMatches=metadata.modelMetadataSha256===settings.modelMetadataSha256;
-  const versioned=metadata.metadataFieldsPresent.some(k=>['version','revision','snapshot'].includes(k));
-  const n=metadata.numericMetadata,has=(key:string)=>metadata.metadataFieldsPresent.includes(key);
-  const limitsMatch=n.context_length===candidates['cloud-oss'].contextTokens&&n.max_model_len===candidates['cloud-oss'].contextTokens&&
-    (!has('max_input_tokens')||n.max_input_tokens!==undefined&&n.max_input_tokens>=model.bound.inputTokens)&&
-    (!has('max_output_tokens')||n.max_output_tokens!==undefined&&n.max_output_tokens>=Math.max(model.bound.outputTokens,classification.bound.outputTokens));
-  // An unversioned /models card is an operational contract, not a weights
-  // attestation. Monthly mode tolerates non-contract metadata drift; explicit
-  // version/revision/snapshot changes and incompatible limits still stop it.
-  const monthlyContract=!!settings.monthly&&!versioned;
-  const modelAdmission={model:metadata.model,hashMatches,versioned,limitsMatch,monthlyContract,
-    expectedHash:settings.modelMetadataSha256,actualHash:metadata.modelMetadataSha256,numericMetadata:n,immutableModelVersionVerified:false};
-  if(!limitsMatch||!hashMatches&&!monthlyContract)throw new AssistantModelAdmissionError(modelAdmission);
-  const strong=strongEmail?await admitStrongPilot(credentials,fetcher,catalog):undefined;
+  let weakReadiness:ModelReadiness='ready';
+  let strongReadiness:ModelReadiness=strongConfigDenied?'config_denied':strongEmail?'unavailable':'disabled';
+  let modelAdmission;
+  try{
+    const metadata=await catalog(credentials,fetcher);
+    const hashMatches=metadata.modelMetadataSha256===settings.modelMetadataSha256;
+    const versioned=metadata.metadataFieldsPresent.some(k=>['version','revision','snapshot'].includes(k));
+    const n=metadata.numericMetadata,has=(key:string)=>metadata.metadataFieldsPresent.includes(key);
+    const limitsMatch=metadata.model===candidates['cloud-oss'].model&&n.context_length===candidates['cloud-oss'].contextTokens&&n.max_model_len===candidates['cloud-oss'].contextTokens&&
+      (!has('max_input_tokens')||n.max_input_tokens!==undefined&&n.max_input_tokens>=model.bound.inputTokens)&&
+      (!has('max_output_tokens')||n.max_output_tokens!==undefined&&n.max_output_tokens>=Math.max(model.bound.outputTokens,classification.bound.outputTokens));
+    const monthlyContract=!!settings.monthly&&!versioned;
+    modelAdmission={model:metadata.model,hashMatches,versioned,limitsMatch,monthlyContract,
+      expectedHash:settings.modelMetadataSha256,actualHash:metadata.modelMetadataSha256,numericMetadata:n,immutableModelVersionVerified:false};
+    if(!limitsMatch||!hashMatches&&!monthlyContract)throw new AssistantModelAdmissionError(modelAdmission);
+  }catch(error){
+    const failure=admissionFailure(error);
+    if(!options.isolateCatalog||!failure)throw error;
+    weakReadiness=failure;
+  }
+  let strong:Awaited<ReturnType<typeof admitStrongPilot>>|undefined;
+  if(strongEmail&&!strongConfigDenied&&weakReadiness==='ready'){
+    try{strong=await admitStrongPilot(credentials,fetcher,catalog);strongReadiness='ready';}
+    catch(error){
+      const failure=admissionFailure(error);
+      if(!options.isolateCatalog||!failure)throw error;
+      strongReadiness=failure;
+    }
+  }
+  const readiness=Object.freeze({weak:weakReadiness,strong:strongReadiness});
+  const admitted=(transport:AssistantModel):AssistantModel=>weakReadiness==='ready'?transport:{
+    bound:transport.bound,async complete(){throw new AssistantError('ASSISTANT_MODEL_UNAVAILABLE');},
+  };
   // Owner-managed price schedule. Monthly verification is manual; no tariff
   // PDF, parser, quote refresh or freshness dependency is on the request path.
   const requestModel = (purpose: 'assistant'|'classification' = 'assistant') =>
-    createCloudAssistantModel(credentials,fetcher,purpose);
-  const provider: AssistantProvider = Object.freeze({ pool,environment:'staging' as const, model,
+    admitted(createCloudAssistantModel(credentials,fetcher,purpose));
+  const provider: AssistantProvider = Object.freeze({ pool,environment:'staging' as const, model:admitted(model),readiness,
     costPeriod: settings.monthly ? 'project' as const : undefined,
     get policy() { return settings.monthly ? monthlyPolicy(settings.cost, settings.monthly, now()) : settings.cost; },
     allowed: (email: string) => settings.allowedEmails.includes(email.toLowerCase()),
@@ -93,7 +116,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
       if(!strong||email?.toLowerCase()!==strongEmail)return undefined;
       return {model:()=>strong.model,policy:costPolicy({...provider.policy,price:strong.profile.price})};
     },
-    forNextRequest:()=>createCloudAssistantModel(credentials,fetcher,'assistant','cashneuro-intent-prototype/1'),
+    forNextRequest:()=>admitted(createCloudAssistantModel(credentials,fetcher,'assistant','cashneuro-intent-prototype/1')),
     async prepareDispatch(db: PoolClient, policy: CostPolicy) { if (settings.monthly) await prepareMonthlyDispatch(db, policy); },
     async authorizeDispatch(db: PoolClient, policy = provider.policy) {
       checkAssistantStagingSettings(settings,now());
@@ -105,8 +128,16 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
       const count = Number((await db.query('SELECT dispatch_count AS n FROM commerce.ai_project_budget WHERE project_id=$1 AND period_start=$2', [settings.cost.projectId,settings.cost.projectPeriodStart])).rows[0].n);
       if (count > settings.maximumCalls) throw new AssistantError('ASSISTANT_PILOT_CALL_LIMIT');
     },
-    binding:{workflow:assistantWorkflowVersion,plan:assistantVersion,sourceSha256,modelMetadataSha256:metadata.modelMetadataSha256,modelAdmission,
+    binding:{workflow:assistantWorkflowVersion,plan:assistantVersion,sourceSha256,modelMetadataSha256:modelAdmission?.actualHash??settings.modelMetadataSha256,modelAdmission:modelAdmission??null,
       bound:model.bound,cost:settings.cost,admission:settings.admission,...(settings.monthly ? { monthly: settings.monthly } : { maximumCalls:settings.maximumCalls,expiresAt:settings.expiresAt,tariffCheckedAt:settings.tariffCheckedAt })},
   });
   providers.add(provider);return provider;
+}
+
+function admissionFailure(error:unknown):Exclude<ModelReadiness,'disabled'|'ready'|'config_denied'>|null{
+ if(error instanceof AssistantModelAdmissionError||error instanceof Error&&error.message==='STRONG_CATALOG_LIMITS_CHANGED')
+  return 'catalog_mismatch';
+ if(error instanceof BenchmarkFailure&&error.code.startsWith('TASK_TRIAL_CATALOG_'))
+  return error.code==='TASK_TRIAL_CATALOG_INVALID'?'catalog_mismatch':'unavailable';
+ return null;
 }

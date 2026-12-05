@@ -39,7 +39,7 @@ test('an existing monthly authorization can update code with an outstanding rece
     assert.deepEqual(next, { ...original, sourceSha256: 'e'.repeat(64) });
     assert.deepEqual(original, before);
     const queries: string[] = [];
-    const db = { async query(sql: string) { queries.push(sql); return { rowCount: sql.includes('ai_project_budget') ? Number(blocked) : sql.includes('ai_cost_reservation') ? 1 : 0 }; } } as unknown as PoolClient;
+    const db = { async query(sql: string) { queries.push(sql); return { rows:sql.includes('ai_project_budget')?[{blocked,reserved:true}]:[],rowCount:sql.includes("state='unknown'")?1:0 }; } } as unknown as PoolClient;
     await assert.rejects(prepareMonthlyDispatch(db, monthlyPolicy(next.cost, next.monthly!, at)), /RECONCILIATION_REQUIRED/);
     assert.ok(queries.every(sql => sql.startsWith('SELECT ')));
   }
@@ -162,7 +162,7 @@ test('model admission still refuses changed identity, context, versioned pins an
 
 test('Staging-wide admission sees another account reserve through shared project totals without reading private receipts',async()=>{
  const policy=monthlyPolicy(legacy().cost,{version:'cashneuro-staging-monthly/1',limitRub:'100',activatedAt:at.toISOString()},at),queries:string[]=[];
- const db={async query(sql:string){queries.push(sql);return {rows:[],rowCount:sql.includes('ai_project_budget')&&sql.includes('reserved_atoms>0')?1:0};}} as unknown as PoolClient;
+ const db={async query(sql:string){queries.push(sql);return {rows:sql.includes('ai_project_budget')?[{blocked:true,reserved:true}]:[],rowCount:0};}} as unknown as PoolClient;
  await assert.rejects(prepareMonthlyDispatch(db,policy),/RECONCILIATION_REQUIRED/);assert.ok(queries.some(sql=>sql.includes('reserved_atoms>0')));assert.ok(!queries.some(sql=>sql.includes('UPDATE')||sql.includes('DELETE')));
 });
 
@@ -215,4 +215,41 @@ test('all-Staging next canary admits one explicit entitled-account candidate wit
  assert.equal(on.strongForNextRequest?.(settings.allowedEmails[0]!),undefined);
  assert.equal(on.strongForNextRequest?.('other@example.test'),undefined);
  assert.deepEqual(settings,original);
+});
+
+test('RES10 serving admission isolates denied or unavailable models without opening a dispatch',async()=>{
+ const settings=monthlyClassificationAdmission(legacy(),totals,'d'.repeat(64),at);
+ const email=settings.allowedEmails[0]!;
+ const pool={async query(sql:string){return {rows:sql.includes('current_user')?[{role:'finance_api',name:'finance_staging'}]:[]};}} as unknown as Pool;
+ let down=false,gets=0;
+ const fetcher:typeof fetch=async(_url,options)=>{
+  assert.equal(options?.method,'GET');gets++;
+  if(down)throw new Error('synthetic offline');
+  return Response.json({data:[{id:'openai/gpt-oss-120b',context_length:131072,max_model_len:131072}]});
+ };
+ const on=await createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email,true,{isolateCatalog:true});
+ assert.deepEqual(on.readiness,{weak:'ready',strong:'catalog_mismatch'});assert.equal(gets,2);
+ assert.equal(on.allowed(email),true);assert.equal(on.strongForNextRequest?.(email),undefined);
+ const denied=await createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email,true,{isolateCatalog:true,invalidStrongConfig:true});
+ assert.deepEqual(denied.readiness,{weak:'ready',strong:'config_denied'});assert.equal(gets,3);
+ down=true;
+ const offline=await createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email,true,{isolateCatalog:true});
+ assert.deepEqual(offline.readiness,{weak:'unavailable',strong:'unavailable'});
+ const input={phase:'understand' as const,prompt:'synthetic',input:{},schema:{}};
+ for(const model of [offline.model,offline.forNextRequest(),offline.forRequest('classification')])
+  await assert.rejects(model.complete(input,async()=>assert.fail('no reserve')),/MODEL_UNAVAILABLE/);
+});
+
+test('RES09 a known reserve never opens another dispatch and unknown delivery retains reconciliation',async()=>{
+ const policy=monthlyPolicy(legacy().cost,{version:'cashneuro-staging-monthly/1',limitRub:'100',activatedAt:at.toISOString()},at);
+ for(const unknown of [false,true]){
+  const seen:string[]=[];
+  const db={async query(sql:string){
+   seen.push(sql);
+   if(sql.includes('bool_or'))return {rows:[{blocked:false,reserved:true}],rowCount:1};
+   return {rows:[],rowCount:sql.includes("state='unknown'")&&unknown?1:0};
+  }} as unknown as PoolClient;
+  await assert.rejects(prepareMonthlyDispatch(db,policy),unknown?/RECONCILIATION_REQUIRED/:/COST_RESERVED/);
+  assert.match(seen[0]!,/pg_advisory_xact_lock/u);assert.ok(seen.every(sql=>sql.startsWith('SELECT')));
+ }
 });

@@ -40,9 +40,15 @@ export function monthlyTariffGuard(checkedAt: string, verify: () => Promise<{ ch
  * This serializes the same project's dispatches even across a month boundary. */
 export async function prepareMonthlyDispatch(db: PoolClient, policy: CostPolicy) {
   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['assistant-monthly:' + policy.projectId]);
-  const blocked = (await db.query(`SELECT 1 FROM commerce.ai_project_budget WHERE project_id=$1 AND (blocked OR reserved_atoms>0) LIMIT 1`, [policy.projectId])).rowCount;
-  const unresolved = (await db.query(`SELECT 1 FROM commerce.ai_cost_reservation WHERE project_id=$1 AND state IN ('reserved','unknown') LIMIT 1`, [policy.projectId])).rowCount;
-  if (blocked || unresolved) throw new AssistantError('ASSISTANT_RECONCILIATION_REQUIRED');
+  const project=(await db.query(`SELECT bool_or(blocked) AS blocked,
+   bool_or(reserved_atoms>0) AS reserved FROM commerce.ai_project_budget WHERE project_id=$1`,[policy.projectId])).rows[0];
+  const unknown=(await db.query(`SELECT 1 FROM commerce.ai_cost_reservation WHERE project_id=$1 AND state='unknown' LIMIT 1`,[policy.projectId])).rowCount;
+  if(project?.blocked||unknown)throw new AssistantError('ASSISTANT_RECONCILIATION_REQUIRED');
+  // Preserve the serialized gate across tenants and month boundaries. A
+  // reserve can outlive a worker, so busy never times out into a dispatch.
+  if(project?.reserved)throw new AssistantError('ASSISTANT_COST_RESERVED');
+  const unsettled=(await db.query(`SELECT 1 FROM commerce.ai_cost_reservation WHERE project_id=$1 AND state='reserved' LIMIT 1`,[policy.projectId])).rowCount;
+  if(unsettled)throw new AssistantError('ASSISTANT_RECONCILIATION_REQUIRED');
 }
 export async function authorizeMonthlyDispatch(db: PoolClient, policy: CostPolicy, now: Date) {
   if (Date.parse(policy.projectPeriodStart) > now.getTime() || Date.parse(policy.projectPeriodEnd) <= now.getTime()) throw new AssistantError('ASSISTANT_MONTHLY_PERIOD_CHANGED');

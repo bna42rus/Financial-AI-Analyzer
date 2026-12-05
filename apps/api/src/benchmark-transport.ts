@@ -19,6 +19,25 @@ function contractFields(contract: ResponseContract): { responseContract?: typeof
   if (!['legacy', 'empty-tools'].includes(contract)) throw new BenchmarkFailure('BENCH_CONFIGURATION_INVALID');
   return contract === 'empty-tools' ? { responseContract: correctedResponseContractVersion } : {};
 }
+function parseCompletionJson(text:string):unknown{
+ const value:unknown=JSON.parse(text);
+ // JSON.parse consumes duplicate keys silently. At the model boundary they
+ // can represent two contradictory values for the same financial condition.
+ const containers:(Set<string>|null)[]=[];
+ for(const token of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]]/gsu)){
+  const item=token[0];
+  if(item==='{')containers.push(new Set());
+  else if(item==='[')containers.push(null);
+  else if(item==='}'||item===']')containers.pop();
+  else if(/^\s*:/u.test(text.slice(token.index+item.length))){
+   const key=JSON.parse(item) as string,keys=containers.at(-1);
+   if(keys?.has(key))throw new TypeError('DUPLICATE_COMPLETION_KEY');
+   keys?.add(key);
+  }
+ }
+ return value;
+}
+
 export type ResponsePhase = 'BODY' | 'USAGE' | 'DETAILS' | 'MODEL' | 'CHOICES' | 'FINISH' | 'ROLE' | 'REFUSAL' | 'TOOL_CALLS' | 'FUNCTION_CALL' | 'CONTENT' | 'JSON';
 export type ResponseShape = { finishReason: 'stop' | 'length' | 'content_filter' | 'tool_calls' | 'function_call' | 'other' | 'missing';
   role: 'assistant' | 'other' | 'missing'; toolCalls: 'missing' | 'null' | 'empty_array' | 'nonempty_array' | 'other';
@@ -82,7 +101,7 @@ export function transportDiagnostic(error: unknown): TransportDiagnostic | undef
 export type BenchmarkResult = { value: unknown; usage: Usage; fingerprint: string | null; cachedTokens: number | null; reasoningTokens: number | null; responseShape?: ResponseShape };
 export type BenchmarkTransport = { candidate: Candidate; price: TokenPrice; bound: DispatchBound; replayOnly?: boolean; responseContract?: typeof correctedResponseContractVersion;
   requestBody?(prompt: string, input: unknown, schema: unknown): string;
-  complete(prompt: string, input: unknown, schema: unknown, reserve: () => Promise<void>,observeBytes?:(bytes:number)=>void): Promise<BenchmarkResult> };
+  complete(prompt: string, input: unknown, schema: unknown, reserve: () => Promise<void>,observeBytes?:(bytes:number)=>void,deadline?:number): Promise<BenchmarkResult> };
 
 /** Exact request body, shared with offline forensic reconstruction.
  * Credentials belong only in transport headers and are never part of it. */
@@ -148,7 +167,7 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
   const bound = {...limits,modelVersion:model};
   const requestBody = (prompt: string, input: unknown, schema: unknown) => bodyBuilder(bound,prompt,input,schema);
   return {price: spec.price, bound, ...contractFields(contract), requestBody,
-    async complete(prompt, input, schema, reserve,observeBytes) {
+    async complete(prompt, input, schema, reserve,observeBytes,deadline) {
       const body = requestBody(prompt, input, schema);
       const requestBytes=Buffer.byteLength(body);
       observeBytes?.(requestBytes);
@@ -157,7 +176,7 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
       const started = performance.now();
       const elapsed = () => Math.min(86400000, Math.max(0, Math.round(performance.now() - started)));
       let response: Response;
-      try { response = await fetcher(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) }); }
+      try { response = await fetcher(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body, redirect: 'error', signal: AbortSignal.timeout(deadline===undefined?timeoutMs:Math.max(1,Math.min(timeoutMs,Math.floor(deadline-performance.now())))) }); }
       catch (error) { const failure = new BenchmarkFailure('BENCH_DELIVERY_UNKNOWN'); failure.networkCode = networkFailureCode(error); failure.elapsedMs = elapsed(); throw failure; }
       if (!response.ok) {
         // Preserve only the numeric HTTP status, never an untrusted error body.
@@ -211,7 +230,7 @@ function createCompletionTransport(spec:ModelSpec,credentials:unknown,fetcher:ty
         if (contract === 'legacy' ? Boolean(calls) : calls !== undefined && calls !== null && !(Array.isArray(calls) && calls.length === 0)) throw new Error();
         phase = 'FUNCTION_CALL'; if (c.message.function_call !== undefined && c.message.function_call !== null) throw new Error();
         phase = 'CONTENT'; if (typeof c.message.content !== 'string' || c.message.content.length > 32768) throw new Error();
-        phase = 'JSON'; const value = JSON.parse(c.message.content);
+        phase = 'JSON'; const value = parseCompletionJson(c.message.content);
         return { value, usage, fingerprint: fingerprint ?? null, cachedTokens, reasoningTokens, responseShape: shape };
       } catch (error) { const failure = new BenchmarkFailure('BENCH_RESPONSE_INVALID', usage, fingerprint); failure.responsePhase = phase; failure.responseShape = shape; failure.elapsedMs = elapsed(); if (phase === 'BODY') failure.networkCode = networkFailureCode(error); throw failure; }
     },

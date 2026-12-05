@@ -16,7 +16,14 @@ export async function reserveAssistantCall(db:PoolClient,userId:string,id:string
  const step=assistantCallStep(index);
  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['cloud-task-dispatch:'+userId]);
  if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step=$3',[userId,id,step])).rowCount)throw new HttpError(409,'AI_DELIVERY_UNKNOWN');
- if((await db.query("SELECT 1 FROM commerce.analyzer_request r WHERE r.user_id=$1 AND (r.state='sent' OR r.usage_state='unknown') AND NOT (r.state='failed' AND EXISTS (SELECT 1 FROM commerce.ai_cost_reservation c WHERE c.user_id=r.user_id AND c.request_id=r.request_id AND c.step=r.step AND c.state='released' AND c.settled_atoms=0 AND c.reported_input_tokens IS NULL AND c.reported_output_tokens IS NULL)) LIMIT 1",[userId])).rowCount)throw new HttpError(409,'AI_COST_RECONCILIATION_REQUIRED');
+ const outstanding=(await db.query(`SELECT count(*)::int AS n,
+  bool_or(c.state IS DISTINCT FROM 'reserved') AS needs_reconciliation
+  FROM commerce.analyzer_request r
+  LEFT JOIN commerce.ai_cost_reservation c USING(user_id,request_id,step)
+  WHERE r.user_id=$1 AND (r.state='sent' OR r.usage_state='unknown')
+  AND NOT (r.state='failed' AND c.state IS NOT DISTINCT FROM 'released' AND c.settled_atoms IS NOT DISTINCT FROM 0
+   AND c.reported_input_tokens IS NULL AND c.reported_output_tokens IS NULL)`,[userId])).rows[0];
+ if(outstanding?.n)throw new HttpError(409,outstanding.needs_reconciliation?'AI_COST_RECONCILIATION_REQUIRED':'AI_COST_RESERVED');
  await db.query(`INSERT INTO commerce.analyzer_request(user_id,request_id,step,fingerprint,state,provider,model,period_start,anchor_at,usage_state)
   VALUES($1,$2,$3,$4,'sent',$5,$6,$7,$8,'not_sent')`,[userId,id,step,fingerprint,tag,bound.modelVersion,cycle.periodExact,cycle.anchorExact]);
  await provider.prepareDispatch?.(db,policy);

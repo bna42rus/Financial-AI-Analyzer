@@ -10,16 +10,17 @@ import {projectExplicitNewTask,specializedUnderstanding} from './analyzer-next-c
 
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
  const previous=expandedUnderstandingCall(input,stored,profile);
- if(profile||stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
+ const current=specializedUnderstanding(previous,input);
+ const projected=projectExplicitNewTask(current,input);
  if(stored?.phase==='understand'){
   const legacy=specializedUnderstanding(previous,input,true);
-  for(const candidate of [legacy,projectExplicitNewTask(legacy,input,true)]){
+  for(const candidate of [legacy,projectExplicitNewTask(legacy,input,true),current,projected]){
    if(stored.fingerprint===nextCallFingerprint(candidate))return candidate;
   }
  }
- const specialized=specializedUnderstanding(previous,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(specialized))return specialized;
- return projectExplicitNewTask(specialized,input);
+ return {...projected,prompt:projected.prompt+
+  '\nВнешний объект имеет ровно два ключа. Для финансового запроса: {"relevance":"financial","intent":{...поля плана...}}. Для неоднозначного: {"relevance":"ambiguous","intent":null}. Для постороннего: {"relevance":"unrelated","intent":null}. Никогда не возвращай поля плана в корне.'};
 }
 
 export function expandedUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{

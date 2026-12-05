@@ -78,9 +78,9 @@ export function createStrongSyntheticModel(credentials:unknown,fetcher:typeof fe
     response_format:{type:'json_object'},
   }));
   return Object.freeze({bound:Object.freeze(transport.bound),
-    async complete(call:CompletionInput,beforeDispatch:()=>Promise<void>,observeBytes?:(bytes:number)=>void){
+    async complete(call:CompletionInput,beforeDispatch:()=>Promise<void>,observeBytes?:(bytes:number)=>void,deadline?:number){
       if(call.protocol!==strongPilotProtocol||call.phase!=='understand')throw Error('STRONG_PHASE_DENIED');
-      return transport.complete(call.prompt,call.input,call.schema,beforeDispatch,observeBytes);
+      return transport.complete(call.prompt,call.input,call.schema,beforeDispatch,observeBytes,deadline);
     },
   });
 }

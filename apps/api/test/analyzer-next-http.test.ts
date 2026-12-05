@@ -22,7 +22,7 @@ import {nextEmailSetting,nextAllSetting} from '../src/analyzer-next-config.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
 import {resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
-import {catalogueA14toA19Cases,catalogueA20toA24Cases,extendedCases,routingCases,routingCanaryCases,checkCanaryPath} from '../../../scripts/analyzer-live-cases.ts';
+import {catalogueA14toA19Cases,catalogueA20toA24Cases,extendedCases,routingCases,routingCanaryCases,routingRecoveryCases,checkCanaryPath} from '../../../scripts/analyzer-live-cases.ts';
 import {inspectRoutingWorkspace,verifyRoutingSession} from '../../../scripts/analyzer-routing-preflight.ts';
 
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
@@ -240,17 +240,16 @@ test('standard S-A HTTP compares two saved periods and leaves different scopes u
  outputs=[{relevance:'ambiguous',intent:null}];
  const ambiguous=await ask(b,'Сопоставь два последних отчёта.');
  assert.equal(ambiguous.result.status,'ambiguous');
- assert.equal(ambiguous.result.understandingCalls,1);
+ assert.equal(ambiguous.result.code,'TASK_COMPARISON_SCOPE_MISMATCH');
+ assert.equal(ambiguous.result.understandingCalls,0);
  assert.equal(ambiguous.answer.query,undefined);
  const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',
   ['first',ambiguous.id])).rows[0].receipt;
- assert.deepEqual(receipt.calls.map((call:any)=>[call.phase,call.state,call.usage.modelVersion]),[
-  ['understand','received','openai/gpt-oss-120b'],['check_changes','received','openai/gpt-oss-120b'],
- ]);
+ assert.deepEqual(receipt.calls,[]);
  assert.equal((await saved(b)).active,before.active);
  assert.deepEqual((await saved(b)).history,before.history);
  assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
- t.diagnostic(`Standard S-A dialogue: ${completed} local turns, 3 mixed-scope turns with a simulated ambiguity response, 3 standalone grouping/comparison checks`);
+ t.diagnostic(`Standard S-A dialogue: ${completed} local turns, 3 mixed-scope turns with a local clarification, 3 standalone grouping/comparison checks`);
 });
 
 test('standard S-A HTTP verifies the monthly food budgets against the ledger',async t=>{
@@ -349,29 +348,24 @@ test('live routing expectations work through authenticated HTTP with simulated m
  for(const c of cases){
   const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text};
   const prev=calls;
-  if(c.name==='route-gpt-deposit')outputs=[intent('calculate',{calculator:'deposit',edits:[
-   setLoan('principalRubles','100000','100000 рублей'),setLoan('annualRatePercent','12','12% годовых'),
-   setLoan('months',2,'2 месяца'),setLoan('capitalization',true,'с ежемесячной капитализацией'),
-  ]})];
-  if(c.status==='ambiguous'||c.status==='unrelated')outputs=[{relevance:c.status,intent:null}];
+  outputs=c.route==='model'?[{relevance:c.status,intent:null}]:[];
   const response=await run(b);
   assert.equal(response.statusCode,200,response.body);
   const {answer,result}=response.json();
   assert.equal(result.status,c.status,c.name+' '+result.code);
   assert.equal(c.check(answer),true,c.name+' '+response.body);
-  assert.equal(calls-prev,c.name==='route-gpt-deposit'?1:c.route==='model'?2:0,c.name);
+  assert.equal(calls-prev,c.route==='model'?2:0,c.name);
   const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
   const bytes=wireBytes.slice(prev);
   const timings=receipt.result.timings;
   assert.deepEqual(timings.calls.map((call:{bytes:number})=>call.bytes),bytes,c.name);
   t.diagnostic('ROUTING_BYTES '+c.name+' '+JSON.stringify(timings.calls.map(({phase,bytes}:{phase:string;bytes:number})=>({phase,bytes}))));
-  if(c.name==='route-gpt-scope-conflict')assert.deepEqual(outgoing.at(-1).context.reportScopes,[{handle:'t1',scopeClass:1},{handle:'t2',scopeClass:2}]);
-  if(c.name==='route-gpt-deposit')assert.equal(timings.reviewDecision,'server_proof');
+  if(c.name==='route-gpt-deposit')assert.equal(timings.reviewDecision,'local_grammar');
  }
  // The live model can instead propose an incompatible comparison. Exercise
  // that alternative without weakening the original ambiguous+review branch.
  const conflict=cases.find(c=>c.name==='route-gpt-scope-conflict')!;
- const b={...chats.get(conflict.chat.chatId)!,id:randomUUID(),text:conflict.text};
+ const b={...chats.get(conflict.chat.chatId)!,id:randomUUID(),text:'Пожалуйста, сопоставь между собой два последних отчёта.'};
  const before=await saved(b),prev=calls;
  outputs=[intent('compare',{scenarios:['t1','t2'],criterion:'value',objective:'max'})];
  const response=await run(b);assert.equal(response.statusCode,200,response.body);
@@ -421,7 +415,7 @@ test('bare quantitative questions clarify locally only without task context',asy
  assert.deepEqual(await saved(pending),draft);
 });
 
-test('ordinary HTTP skips review only when an independent full parse matches the candidate',async()=>{
+test('ordinary HTTP uses full proof first and retains review for unproven requirements',async()=>{
  const period={field:'period',op:'set',expression:'за сентябрь 2026'};
  const phrase='Хочу узнать: покажи расходы за сентябрь 2026 по категориям';
  const matched={...await body(),text:phrase};
@@ -429,13 +423,12 @@ test('ordinary HTTP skips review only when an independent full parse matches the
  let response=await run(matched);
  assert.equal(response.statusCode,200,response.body);
  assert.equal(response.json().result.status,'completed',response.body);
- assert.equal(calls,1);
+ assert.equal(calls,0);
  assert.equal((await run(matched)).json().result.replayed,true);
- assert.equal(calls,1);
+ assert.equal(calls,0);
 
  reviewAccepted=false;
  for(const [text,proposal] of [
-  [phrase,intent('read',{metric:'expenses',grouping:'none',comparison:null,conditions:[period],options:{}})],
   [phrase+' без категории «Продукты»',read([period])],
   [phrase+' и поясни, почему выросли расходы',read([period])],
  ] as const){
@@ -513,13 +506,12 @@ test('ordinary HTTP bounds synthetic strong routing, accounts each rate and pres
  }finally{await constrained.close();await routed.close();}
 });
 
-test('ordinary HTTP escalates only a proven complete contradiction and checks DeepSeek independently',async()=>{
- const question='Помогите с расчётом. Вклад 50000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией и без пополнений. Каков итог?';
- const edits=[setLoan('principalRubles','50000','50000 рублей'),setLoan('annualRatePercent','12','12% годовых'),
-  setLoan('months',2,'2 месяца'),setLoan('capitalization',true,'с ежемесячной капитализацией')];
+test('ordinary HTTP recovers a known invalid interpretation and attributes the winning model',async t=>{
+ const question='Рассчитай вклад 75000 рублей. Ставка 12% годовых. Срок 3 месяца. Капитализация ежемесячная. Пополнений нет.';
+ const edits=[setLoan('principalRubles','75000','75000 рублей'),setLoan('annualRatePercent','12','12% годовых'),
+  setLoan('months',3,'3 месяца'),setLoan('capitalization',true,'Капитализация ежемесячная'),setLoan('monthlyAdditionRubles','0','Пополнений нет')];
  const correct=intent('calculate',{calculator:'deposit',edits});
- const wrong=intent('calculate',{calculator:'deposit',edits:edits.map(edit=>edit.field==='capitalization'?{...edit,value:false}:edit)});
- let strongCalls=0,strongReply=correct,transient=false;
+ let strongCalls=0,strongReply:unknown=correct,transient=false;
  const strong:typeof fetch=async(_url,options)=>{
   strongCalls++;
   const wire=JSON.parse(String(options?.body)),data=JSON.parse(wire.messages[1].content);
@@ -530,50 +522,50 @@ test('ordinary HTTP escalates only a proven complete contradiction and checks De
    choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(strongReply)}}]}));
  };
  const serverWithStrong=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,fetcher,
-  {projectId:'test/strong-semantic',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,strong)});
+  {projectId:'test/strong-recovery',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,strong)});
  const getReceipt=async(id:string)=>(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[id])).rows[0].receipt;
+ const invalid={relevance:'financial',intent:{}};
  try{
-  const b={...await body(),text:question};outputs=[wrong];
+  const b={...await body(),text:question};outputs=[invalid];
   const response=await run(b,serverWithStrong);
   assert.equal(response.json().result.status,'completed',response.body);
-  assert.equal(response.json().answer.calculation.endingMinor,'5100500');
-  assert.equal(strongCalls,1);assert.equal(calls,1);
+  assert.equal(response.json().answer.calculation.endingMinor,'7727258');
+  assert.equal(strongCalls,1);assert.equal(calls,2);
   const receipt=await getReceipt(b.id);
-  assert.deepEqual(receipt.route,{version:'cashneuro-next-model-route/2',reason:'semantic_contradiction'});
-  assert.equal(receipt.result.timings.reviewDecision,'server_proof');
+  assert.deepEqual(receipt.route,{version:'cashneuro-next-model-route/3',reason:'invalid_interpretation'});
+  assert.equal(receipt.result.timings.firstFailure,'invalid_wire');
+  assert.deepEqual(receipt.calls[0].value,invalid);
   assert.equal(receipt.result.timings.route,'strong_escalated');
-  assert.deepEqual(receipt.calls.map((c:any)=>c.phase),['understand','understand']);
+  assert.deepEqual(receipt.calls.map((c:any)=>c.phase),['understand','understand','check_changes']);
   const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
-  assert.deepEqual(checkCanaryPath('conditional_semantic',{timings:receipt.result.timings,billing,calls:2,heldAtoms:'0'}),{ok:true,semanticObserved:true});
-  assert.equal((await run(b,serverWithStrong)).json().result.replayed,true);assert.equal(strongCalls,1);assert.equal(calls,1);
+  assert.deepEqual(checkCanaryPath('conditional_wire',{timings:receipt.result.timings,billing,calls:3,heldAtoms:'0'}),{ok:true,semanticObserved:false});
+  assert.equal((await pg.owner.query('SELECT model FROM commerce.analyzer_usage WHERE request_id=$1',[b.id])).rows[0].model,'deepseek-ai/DeepSeek-V4-Pro');
+  t.diagnostic('RECOVERY_BYTES '+JSON.stringify(receipt.result.timings.calls.map((call:any)=>call.bytes)));
+  assert.equal((await run(b,serverWithStrong)).json().result.replayed,true);assert.equal(strongCalls,1);assert.equal(calls,2);
 
   const compound={...await body(),text:question+' И объясни, что изменит капитализация.'};outputs=[correct];reviewAccepted=false;
   const rejected=await run(compound,serverWithStrong);
   assert.equal(rejected.json().result.code,'SEMANTIC_REVIEW_REJECTED',rejected.body);
-  assert.equal(strongCalls,1);assert.equal(calls,3);
-  assert.equal((await getReceipt(compound.id)).result.timings.reviewDecision,'model_review');
+  assert.equal(strongCalls,1);assert.equal(calls,4);
+  assert.equal((await getReceipt(compound.id)).result.timings.firstFailure,'review_reject');
 
-  const ambiguous={...await body(),text:'Сравни расходы за сентябрь 2025 и октябрь'};outputs=[{relevance:'ambiguous',intent:null}];reviewAccepted=true;
+  const ambiguous={...await body(),text:question};outputs=[{relevance:'ambiguous',intent:null}];reviewAccepted=true;
   const clarified=await run(ambiguous,serverWithStrong);
-  assert.equal(clarified.json().result.status,'ambiguous');assert.equal(strongCalls,1);assert.equal(calls,5);
+  assert.equal(clarified.json().result.status,'ambiguous');assert.equal(strongCalls,1);assert.equal(calls,6);
 
-  const invalid={...await body(),text:question};outputs=[{relevance:'financial',intent:{}}];
-  assert.equal((await run(invalid,serverWithStrong)).json().result.status,'failed');
-  assert.equal(strongCalls,1);assert.equal(calls,6);
-
-  const disagreement={...await body(),text:question};outputs=[wrong];strongReply=wrong;
+  const disagreement={...await body(),text:question};outputs=[invalid];strongReply=invalid;
   const unchanged=await run(disagreement,serverWithStrong);
-  assert.equal(unchanged.json().result.code,'SEMANTIC_REVIEW_REJECTED',unchanged.body);
+  assert.equal(unchanged.json().result.code,'INTENT_PROTOTYPE_INVALID',unchanged.body);
   assert.equal(strongCalls,2);assert.equal(calls,7);
 
-  const unknown={...await body(),text:question};outputs=[wrong];transient=true;
+  const unknown={...await body(),text:question};outputs=[invalid];transient=true;
   assert.equal((await run(unknown,serverWithStrong)).json().result.code,'ASSISTANT_DELIVERY_UNKNOWN');
   assert.equal((await run(unknown,serverWithStrong)).json().result.replayed,true);
   assert.equal(strongCalls,3);assert.equal(calls,8);
  }finally{await serverWithStrong.close();}
 });
 
-test('the separate live routing canary checks seven scenarios with synthetic billing',async()=>{
+test('the separate live routing canary checks seven scenarios with synthetic billing',async t=>{
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
  const cases=await routingCanaryCases(async()=>{const b=await body();chats.set(b.chatId,b);return b;});
  let reply:unknown;
@@ -589,15 +581,8 @@ test('the separate live routing canary checks seven scenarios with synthetic bil
   await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
   for(const c of cases){
    const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text};
-   if(c.path==='one_weak'||c.path==='conditional_semantic'){
-    const [principal,months]=c.path==='one_weak'?['50000',2] as const:['75000',3] as const;
-    const edits=[setLoan('principalRubles',principal,principal+' рублей'),setLoan('annualRatePercent','12','12% годовых'),
-     setLoan('months',months,months+' месяца'),setLoan('capitalization',true,'с ежемесячной капитализацией')];
-    reply=intent('calculate',{calculator:'deposit',edits});
-    outputs=[c.path==='one_weak'?reply:intent('calculate',{calculator:'deposit',edits:edits.map(edit=>edit.field==='capitalization'?{...edit,value:false}:edit)})];
-   }else if(c.route==='model'){
-    reply={relevance:c.status,intent:null};outputs=[reply];
-   }else outputs=[];
+   reply={relevance:c.status,intent:null};
+   outputs=c.route==='model'?[reply]:[];
    const response=await run(b,target);
    assert.equal(response.statusCode,200,response.body);
    const {result,answer}=response.json();
@@ -605,8 +590,38 @@ test('the separate live routing canary checks seven scenarios with synthetic bil
    const timings=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt.result.timings;
    const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
    assert.deepEqual(checkCanaryPath(c.path,{timings,billing,calls:billing.length,heldAtoms:'0'}),
-    {ok:true,semanticObserved:c.path==='conditional_semantic'},c.name);
+    {ok:true,semanticObserved:false},c.name);
+   t.diagnostic('CANARY_BYTES '+c.name+' '+JSON.stringify(timings.calls.map((call:any)=>call.bytes)));
   }
+ }finally{await target.close();}
+});
+
+test('RES07 the independent strong model produces a complete report through ordinary HTTP',async t=>{
+ await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
+ const b=await body(),[scenario]=await routingRecoveryCases(async()=>b);
+ assert.ok(scenario);
+ const expenses=read([{field:'period',op:'set',expression:'сентябрь 2026 года'}]).intent;
+ const refunds={...expenses,parameters:{...expenses.parameters as Record<string,unknown>,metric:'refunds'}};
+ const candidate=intent('report',{steps:[expenses,refunds].map((section,i)=>({key:'s'+(i+1),after:[],bindings:[],intent:section}))});
+ let interventions=0;
+ const target=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,fetcher,
+  {projectId:'test/direct-report',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,
+  async(_url,options)=>{
+   interventions++;const outbound=JSON.parse(String(options?.body)),data=JSON.parse(outbound.messages[1].content);
+   assert.equal(data.question,scenario.text);assert.equal(Object.hasOwn(data,'candidate'),false);
+   return Response.json({model:outbound.model,usage:{prompt_tokens:700,completion_tokens:80,total_tokens:780},
+    choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(candidate)}}]});
+  })});
+ try{
+  const response=await run({...b,text:scenario.text},target);
+  assert.equal(response.statusCode,200,response.body);
+  assert.equal(response.json().result.status,scenario.status,response.body);
+  assert.equal(scenario.check(response.json().answer),true,response.body);
+  assert.deepEqual([interventions,calls],[1,1]);
+  const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+  assert.equal(receipt.route.reason,'complex_scope');
+  assert.equal((await pg.owner.query('SELECT model FROM commerce.analyzer_usage WHERE request_id=$1',[b.id])).rows[0].model,'deepseek-ai/DeepSeek-V4-Pro');
+  t.diagnostic('DIRECT_REPORT_BYTES '+JSON.stringify(receipt.result.timings.calls.map((c:any)=>c.bytes)));
  }finally{await target.close();}
 });
 
@@ -651,8 +666,8 @@ test('staging routing preparation verifies the cookie session and checks capacit
   return {chatId:id,chatEpoch:created.chatEpoch};
  });
  assert.equal(new Set(cases.map(item=>item.chat.chatId)).size,4);
- assert.equal(cases.filter(item=>item.route==='local').length,6);
- assert.equal(cases.filter(item=>item.route==='model').length,4);
+ assert.equal(cases.filter(item=>item.route==='local').length,9);
+ assert.equal(cases.filter(item=>item.route==='model').length,1);
  const after=await inspectRoutingWorkspace(post,funded);
  assert(oldIds.every(id=>after.state.chats.some((chat:{id:string})=>chat.id===id)));
  assert.equal(after.state.chats.length,6);
@@ -683,9 +698,9 @@ test('HTTP connects deposit and reserve, persists generic state, and serves help
  for(const id of ['deposit','reserve']){
   const c=calculatorExamples.find(c=>c.id===id)!,b={...await body(),text:'Разбери задачу со всеми её условиями. '+c.question};
   outputs=[intent('calculate',{calculator:c.input.kind,edits:Object.entries(c.input).filter(([k])=>k!=='kind').map(([field,value])=>setLoan(field,value,c.question))})];
-  const expectedCalls=calls+(id==='deposit'?1:2),r=await run(b);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().result.status,'completed');assert.equal(exampleMatches(c,r.json().answer.calculation),true);assert.equal(calls,expectedCalls);
+  const expectedCalls=calls+(id==='deposit'?0:2),r=await run(b);assert.equal(r.statusCode,200,r.body);assert.equal(r.json().result.status,'completed');assert.equal(exampleMatches(c,r.json().answer.calculation),true);assert.equal(calls,expectedCalls);
   const journal=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
-  assert.equal(journal.result.timings.reviewDecision,id==='deposit'?'server_proof':'model_review');
+  assert.equal(journal.result.timings.reviewDecision,id==='deposit'?'local_grammar':'model_review');
   const snapshot=await saved(b);assert.equal(snapshot.history[0]?.kind,'calculation');
   const reservations=(await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n;
   const help=await run({...b,id:randomUUID(),text:'Что означает капитализцаия процентов?'});assert.equal(help.statusCode,200,help.body);assert.match(help.json().answer.text,/Капитализация/);assert.equal(calls,expectedCalls);assert.deepEqual(await saved(b),snapshot);
@@ -713,7 +728,8 @@ test('opted-in HTTP reads current operations only after both calls, persists the
  const first=await run(b);assert.equal(first.statusCode,200,first.body);assert.equal(first.json().answer.result.totals.expenses,'24690');assert.equal(calls,2);
  assert.equal(first.json().answer.query.filter.from,'2026-09-01');assert.equal((await saved(b)).history.length,1);
  assert.equal((await pg.owner.query('SELECT workflow FROM finance.assistant_run')).rows[0].workflow,nextStoreVersion);
- const restarted=await createServer({...config,assistantProvider:provider()});
+ const restarted=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,fetcher,
+  {projectId:'test/replay-changed-config',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'})});
  try{const replay=await run(b,restarted);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);assert.deepEqual(replay.json().answer,first.json().answer);assert.equal(calls,2);}finally{await restarted.close();}
  await within(async db=>{const state=await financeView(db,'first');await syntheticOperations(db,'first',1,account,state.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!.id);});
  const historical=await run(b);assert.equal(historical.json().result.historical,true);assert.equal(historical.json().answer.result.totals.expenses,'24690');
@@ -1846,4 +1862,48 @@ test('account retest resolves loan and report chains without model dispatch',asy
   assert.ok(c.check(reply.answer),c.name+' '+JSON.stringify(reply.answer));
   assert.equal(calls-prior,seed?2:0,c.name);
  }
+});
+
+test('RES13 slow synthetic transport measures waiting at unchanged pool capacity',async t=>{
+ let sent=0,active=0,peak=0;
+ const provider=createTestAssistantProvider(pg.finance,async(_url,options)=>{
+  const input=JSON.parse(JSON.parse(String(options?.body)).messages[1].content);
+  active++;sent++;peak=Math.max(peak,active);
+  try{
+   await new Promise(resolve=>setTimeout(resolve,80));
+   const value=input.version===nextReviewVersion?{version:nextReviewVersion,decision:'accept',conditions:[{quote:input.question,covered:true}]}:
+    read([{field:'period',op:'set',expression:'сентябрь 2026'}]);
+   return Response.json({model:'openai/gpt-oss-120b',usage:{prompt_tokens:500,completion_tokens:50,total_tokens:550},
+    choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(value)}}]});
+  }finally{active--;}
+ },{projectId:'test/synthetic-concurrency',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'});
+ const target=await createServer({...config,assistantProvider:provider});
+ const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
+ try{
+  for(const size of [1,5,10,20]){
+   const tasks=[];
+   for(let i=0;i<size;i++)tasks.push(await body());
+   const local={...await body(),text:'Покажи расходы за сентябрь 2026 по категориям'};
+   const before=sent;
+   const pending=tasks.map(task=>run(task,target));
+   let peakQueue=0;const monitor=setInterval(()=>{peakQueue=Math.max(peakQueue,pg.finance.waitingCount);},5);
+   try{
+    await sleep(30);
+    const started=performance.now();
+    const localReply=await run(local,target),localMs=Math.round(performance.now()-started);
+    assert.equal(localReply.json().result.status,'completed',localReply.body);
+    const replies=await Promise.all(pending);
+    const settled=replies.map(reply=>reply.json().result);
+    assert.ok(replies.every(r=>r.statusCode===200));
+    assert.ok(settled.every(r=>r.status==='completed'||r.code==='AI_COST_RESERVED'),JSON.stringify(settled.map(r=>r.code??r.status)));
+    const ledger=(await pg.owner.query(`SELECT count(*)::int AS n,count(*) FILTER(WHERE state IN ('unknown','reserved'))::int AS unsettled
+     FROM commerce.ai_cost_reservation WHERE request_id=ANY($1::uuid[])`,[tasks.map(task=>task.id)])).rows[0];
+    assert.equal(ledger.unsettled,0);assert.equal(sent-before,ledger.n);
+    const completed=settled.filter(r=>r.status==='completed').length;
+    assert.ok(completed>=1);
+    t.diagnostic('SYNTHETIC_LOAD '+JSON.stringify({concurrent:size,calls:ledger.n,completed,reserve_denied:size-completed,
+     peakProviderConcurrency:peak,peakPoolQueue:peakQueue,localMs}));
+   }finally{clearInterval(monitor);await Promise.allSettled(pending);}
+  }
+ }finally{await target.close();}
 });

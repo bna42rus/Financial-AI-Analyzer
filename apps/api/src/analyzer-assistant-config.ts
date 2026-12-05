@@ -23,5 +23,12 @@ export async function loadAssistantProvider(environment: string, profile: string
   stagingDatabase(environment,databaseUrl);
   const settings = await privateJson(join(process.env.CREDENTIALS_DIRECTORY,'assistant-cloud.json'));
   const manifest = await assistantRuntimeManifest();
-  return createStagingAssistantProvider(pool,settings,fetch,manifest.sourceSha256,undefined,undefined,stagingStrongEmail(process.env),nextAllSetting(process.env.CASHNEURO_ANALYZER_NEXT_ALL));
+  let strongEmail:string|undefined,invalidStrongConfig=false;
+  try{strongEmail=stagingStrongEmail(process.env);}
+  catch(error){
+    if(!(error instanceof AssistantError)||error.code!=='ASSISTANT_STAGING_CONFIGURATION_DENIED')throw error;
+    invalidStrongConfig=true;
+  }
+  return createStagingAssistantProvider(pool,settings,fetch,manifest.sourceSha256,undefined,undefined,strongEmail,
+    nextAllSetting(process.env.CASHNEURO_ANALYZER_NEXT_ALL),{isolateCatalog:true,invalidStrongConfig});
 }

@@ -36,11 +36,11 @@ test('specialized contracts reduce the actual HTTP body and retain pre-change fi
 });
 test('mixed, unclassified and open clarification requests retain the expanded contract',()=>{
  for(const question of ['Сравни кредит с вкладом с ежемесячными взносами.', 'Посчитай расходы и доходы за октябрь.', 'Найди план на осень; потом напиши вывод.', 'А со следующего месяца?']){
-  assert.deepEqual(nextUnderstandingCall(input(question)),expandedUnderstandingCall(input(question)));
+  assert.deepEqual(nextUnderstandingCall(input(question)).schema,expandedUnderstandingCall(input(question)).schema);
  }
  const pending=input('Покажи расходы за ноябрь');
  pending.context.pending={handle:'c1',kind:'calculation',calculator:'deposit',missing:['months']};
- assert.deepEqual(nextUnderstandingCall(pending),expandedUnderstandingCall(pending));
+ assert.deepEqual(nextUnderstandingCall(pending).schema,expandedUnderstandingCall(pending).schema);
 });
 test('only an explicit independent task omits history, with replay of the old projection',()=>{
  const previous=input('Новый расчёт: посчитай кредит 365000 рублей на два года под 18%.');
@@ -73,7 +73,7 @@ test('classification separates framing and conditions from additional actions',(
   ' и хочу понять, что значит капитализация.','. Сравни с другим вкладом под 8%.','. Пополнять можно не всегда.']){
   const question=deposit+extra, base=expandedUnderstandingCall(input(question));
   assert.equal(understandingFamily(question),'expanded',question);
-  assert.deepEqual(nextUnderstandingCall(input(question)),base);
+  assert.deepEqual(nextUnderstandingCall(input(question)).schema,base.schema);
  }
  const old=input(deposit+' и объясни условия.');
  const call=specializedUnderstanding(expandedUnderstandingCall(old),old,true);

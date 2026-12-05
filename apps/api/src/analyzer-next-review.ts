@@ -194,8 +194,10 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  };
  return call;
 }
-export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null,index:1|2=1):Promise<boolean>{
- const checked=await nextModelCall(model,journal,nextReviewCall(input,reply,state,env,journal.receipt.calls[index],compiled),index,dispatch);
- const verdict=checkedVerdict(checked.value,input.question);
+export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null,index:1|2=1,deadline?:number):Promise<boolean>{
+ const checked=await nextModelCall(model,journal,nextReviewCall(input,reply,state,env,journal.receipt.calls[index],compiled),index,dispatch,false,deadline);
+ let verdict;
+ try{verdict=checkedVerdict(checked.value,input.question);}
+ catch(error){if(error instanceof TypeError)throw new TypeError('NEXT_REVIEW_EVIDENCE_INVALID');throw error;}
  return verdict.decision==='accept'&&verdict.conditions.every(c=>c.covered);
 }

@@ -33,9 +33,9 @@ const testPayments=topupsEnabled?{...testYooKassa(shopId,secret,process.env.WEB_
 const server = await createServer({ profile, pool, baseURL: process.env.API_BASE_URL!, origin: process.env.WEB_ORIGIN!, authSecret: process.env.AUTH_SECRET!,
   wrappingKey: key.bytes, kmsKey: key.kmsKey, environment, yandexAnalyzer, assistantProvider, analyzerNextEmails:nextEmailSetting(process.env.CASHNEURO_ANALYZER_NEXT_EMAILS),analyzerNextAll:nextAllSetting(process.env.CASHNEURO_ANALYZER_NEXT_ALL),classificationEnabled,testPayments,accessPayments,launchLegal:process.env.CASHNEURO_LEGAL_REQUIRED==='1' });
 await server.app.listen(Number(process.env.PORT ?? (profile === 'control' ? 3001 : 3000)), '127.0.0.1');
-const classification=classificationEnabled?await import('./classification-store.ts'):undefined;
+const classification=classificationEnabled&&(!assistantProvider?.readiness||assistantProvider.readiness.weak==='ready')?await import('./classification-store.ts'):undefined;
 let stopping=false;
-const classificationLoop=classificationEnabled?(async()=>{while(!stopping){try{await classification!.runClassificationStage(pool,assistantProvider!);}catch{/* No financial or provider text in logs. */}if(!stopping)await setTimeout(1000);}})():Promise.resolve();
+const classificationLoop=classification?(async()=>{while(!stopping){try{await classification!.runClassificationStage(pool,assistantProvider!);}catch{/* No financial or provider text in logs. */}if(!stopping)await setTimeout(1000);}})():Promise.resolve();
 const paymentSeal=accessPayments?envelope(key.bytes):undefined;
 const billingLoop=accessPayments&&paymentSeal?(async()=>{
  let nextRefunds=0,cursor:string|undefined;

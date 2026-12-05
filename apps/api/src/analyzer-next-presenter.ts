@@ -188,6 +188,9 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='CALCULATOR_EARLY_CLOSE_TERM')return unavailable('Прошедший срок должен быть короче срока вклада. Уточните оба срока в полных месяцах.',code,true);
  if(code==='CALCULATOR_PREPAY_COMPARISON_INPUT')return unavailable('Укажите кредит минимум на два месяца и сумму досрочного взноса от одной копейки до остатка после первого платежа.',code,true);
  if(code==='CALCULATOR_RENT_INCREASE_INPUT')return unavailable('Проверьте, что прежняя аренда входит в исходные расходы, а новая сумма аренды не меньше прежней.',code,true);
+ if(code==='ASSISTANT_COST_RESERVED'||code==='AI_COST_RESERVED')return unavailable('Сохраняется резерв по другому обращению к ИИ. Новая отправка пока недоступна.',code);
+ if(code==='ASSISTANT_MODEL_UNAVAILABLE')return unavailable('Модель временно недоступна. Доступные серверные расчёты продолжают работать.',code);
+ if(code==='ASSISTANT_TURN_DEADLINE')return unavailable('Время обработки запроса истекло.',code);
  if(/DELIVERY_UNKNOWN|RECONCILIATION_REQUIRED/.test(code))return unavailable('Не удалось подтвердить расход по обращению к ИИ. Сохранённый резерв требует сверки; новая отправка заблокирована.',code);
  if(/COST_EXHAUSTED|BUDGET_EXHAUSTED/.test(code))return unavailable('Доступный лимит расходов исчерпан. Проверьте лимит Анализатора.',code);
  return unavailable(result.status==='unsupported'?'Эта просьба пока не поддерживается целиком. Уточните задачу.':'Не удалось подтвердить полный и корректный результат. Уточните условия вопроса.',code);

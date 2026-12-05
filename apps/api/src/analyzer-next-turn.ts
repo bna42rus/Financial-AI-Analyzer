@@ -1,11 +1,12 @@
 /** Ordinary turn assembly, shared by HTTP and synthetic acceptance. No DB
  * driver or acceptance oracle; callers provide guarded transaction callbacks. */
+import {isDeepStrictEqual} from 'node:util';
 import {nextModelCall} from './analyzer-next-model-call.ts';
 import {asksToCheckPreviousTotal,previousMerchantReport,reviewNextUnderstanding} from './analyzer-next-review.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
-import {contradictsIndependentProof,independentlyVerified} from './analyzer-next-verification.ts';
-import {confirmedTruncation,requiresIndependentStrongInterpretation,strongUnderstandingIndex} from './analyzer-next-routing.ts';
+import {contradictsIndependentProof,independentlyVerified,proveLocalTask,restoreBareUnderstanding} from './analyzer-next-verification.ts';
+import {assessInterpretation,confirmedTruncation,knownInvalidWire,mayRecoverInterpretation,nextModelDeadlineMs,requiresIndependentStrongInterpretation,strongUnderstandingIndex} from './analyzer-next-routing.ts';
 import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
@@ -21,12 +22,12 @@ import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
 import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/analyzer/src/budget-read.ts';
 import {localContextInformation,localResultExplanation,needsDailyDepositTerms,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
-import type {SimpleIntent} from '../../../packages/analyzer/src/next/intent.ts';
+import type {Intent,SimpleIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import {requiredCalculatorFields} from '../../../packages/analyzer/src/next/calculation.ts';
 import type {State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {TurnResult,PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
-import type {Prepared,Environment,ReportRead} from '../../../packages/analyzer/src/next/tasks.ts';
+import type {Prepared,Environment,ReportRead,CompiledTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../../../packages/analyzer/src/financial-sources.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
@@ -74,9 +75,11 @@ function depositClarification(state:State,question:string):SimpleIntent|null{
 /** Same ordinary engine for HTTP and synthetic acceptance. The caller owns
  * authorization/read transactions; expectations are never execution services. */
 type ReadExecution={answer:Answer;dependencyIds?:string[]};
+export type NextDiagnosticCode='bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{strong?:()=>AssistantModel;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{strong?:()=>AssistantModel;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null)=>Promise<ReadExecution[]>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>}){
   const routeStarted=performance.now();
+  const deadline=additional?.deadline??routeStarted+nextModelDeadlineMs;
   const recordRoutingTime=()=>additional?.observe?.('route',performance.now()-routeStarted);
   const localOnly=localOnlyQuestion(env.question);
   const localText=localOnly??env.question;
@@ -126,7 +129,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    }
   }
   const clarification=state?depositClarification(state,localText):null;
-  const local=clarification??(state?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
+  const directLocal=clarification??(state?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
+  const localProof=state&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
+  const local=directLocal??localProof?.intent;
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();
@@ -135,11 +140,24 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    return {result,answer:presentNextResult(result,undefined)};
   }
-  const model=local?null:getModel();
-  let interpretedBy=model?.bound.modelVersion??null;
+  let model:AssistantModel|undefined;
+  const weakModel=()=>model??=getModel();
+  let selectedPreparation:{intent:Intent;compiled:CompiledTask}|undefined=
+   localProof?{intent:localProof.intent,compiled:localProof.compiled}:undefined;
+  let proof:ReturnType<typeof proveLocalTask>|undefined=state?localProof:undefined;
+  const serverProof=()=>{if(proof===undefined)proof=proveLocalTask(session.snapshot(),env);return proof?.proof??null;};
+  const normalize=(raw:unknown)=>{
+   if(!raw||typeof raw!=='object'||!Object.hasOwn(raw,'action'))return raw;
+   const normalized=restoreBareUnderstanding(raw,session.snapshot(),env,serverProof());
+   if(!normalized)return raw;
+   selectedPreparation={intent:normalized.reply.intent,compiled:normalized.compiled};
+   additional?.diagnose?.('bare_intent_v1');
+   return normalized.reply;
+  };
+  let interpretedBy:string|null=null;
   const recordRoute=async(reason:NextModelRoute['reason'])=>{
    await authorize();
-   journal.receipt.route=reason==='semantic_contradiction'?{version:'cashneuro-next-model-route/2',reason}:
+   journal.receipt.route=reason==='invalid_interpretation'?{version:'cashneuro-next-model-route/3',reason}:reason==='semantic_contradiction'?{version:'cashneuro-next-model-route/2',reason}:
     {version:'cashneuro-next-model-route/1',reason};
    await journal.persist();
   };
@@ -151,37 +169,84 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    if(strong&&!input.context.pending&&!hasRoute&&dispatch==='allow'&&requiresIndependentStrongInterpretation(input.question))await recordRoute('complex_scope');
    if(!journal.receipt.route){
     let weak;
-    try{weak=await nextModelCall(model!,journal,nextUnderstandingCall(input,journal.receipt.calls[0]),0,dispatch);}
+    try{
+     const chosen=weakModel();
+     interpretedBy=chosen.bound.modelVersion;
+     weak=await nextModelCall(chosen,journal,nextUnderstandingCall(input,journal.receipt.calls[0]),0,dispatch,false,deadline);
+    }
     catch(error){
-     if(!strong||input.context.pending||dispatch!=='allow'||!confirmedTruncation(journal.receipt.calls[0]))throw error;
-     await recordRoute('confirmed_truncation');
+     if(!strong||input.context.pending||dispatch!=='allow')throw error;
+     if(confirmedTruncation(journal.receipt.calls[0])){
+      additional?.diagnose?.('confirmed_truncation');
+      await recordRoute('confirmed_truncation');
+     }else if(knownInvalidWire(journal.receipt.calls[0])&&mayRecoverInterpretation(session.snapshot(),env)){
+      additional?.diagnose?.('invalid_wire');
+      await recordRoute('invalid_interpretation');
+     }else throw error;
     }
     if(weak){
-     if(!strong||dispatch!=='allow'||journal.receipt.calls[1]||!contradictsIndependentProof(weak.value,session.snapshot(),env))return weak.value;
-     await recordRoute('semantic_contradiction');
+     const normalized=normalize(weak.value);
+     const snapshot=session.snapshot();
+     const assessed=assessInterpretation(normalized,snapshot,env);
+     if(assessed.failure)additional?.diagnose?.(assessed.failure);
+     if(assessed.prepared&&!selectedPreparation)selectedPreparation=assessed.prepared;
+     if(!strong||dispatch!=='allow'||journal.receipt.calls[1])return normalized;
+     if(assessed.failure&&assessed.eligible)await recordRoute('invalid_interpretation');
+     else if(contradictsIndependentProof(normalized,snapshot,env,serverProof())){
+      additional?.diagnose?.('semantic_contradiction');
+      await recordRoute('semantic_contradiction');
+     }else return normalized;
     }
    }
    if(!strong)throw new AssistantError('ASSISTANT_MODEL_CHANGED');
    if(journal.receipt.route?.reason==='semantic_contradiction'&&
-      !contradictsIndependentProof(journal.receipt.calls[0]?.value,session.snapshot(),env))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
+      !contradictsIndependentProof(journal.receipt.calls[0]?.value,session.snapshot(),env,serverProof()))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
+   if(journal.receipt.route?.reason==='invalid_interpretation'){
+    const snapshot=session.snapshot(),first=journal.receipt.calls[0];
+    const assessed=knownInvalidWire(first)?{failure:'invalid_wire' as const,eligible:mayRecoverInterpretation(snapshot,env)}:
+     assessInterpretation(first?.value,snapshot,env);
+    if(!assessed.failure||!assessed.eligible)throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
+    additional?.diagnose?.(assessed.failure);
+   }
    const index=strongUnderstandingIndex(journal.receipt)!;
    const selected=strong();
+   selectedPreparation=undefined;
    interpretedBy=selected.bound.modelVersion;
-   return (await nextModelCall(selected,journal,strongPilotUnderstanding(input,journal.receipt.calls[index]),index,dispatch)).value;
+   return normalize((await nextModelCall(selected,journal,strongPilotUnderstanding(input,journal.receipt.calls[index]),index,dispatch,false,deadline)).value);
   }},{
    current:()=>env,authorize,
+   reusePreparation:(intent,_state,current)=>current.dataRevision===env.dataRevision&&current.accessRevision===env.accessRevision&&
+     current.question===env.question&&isDeepStrictEqual(intent,selectedPreparation?.intent)?selectedPreparation?.compiled:undefined,
    observe:additional?.observe,
    review:async(input,reply,compiled)=>{
     if(local){additional?.reviewDecision?.('local_grammar');return true;}
     const verifyStarted=performance.now();
     const snapshot=session.snapshot();
-    const index=strongUnderstandingIndex(journal.receipt)===1?2:1;
-    const proof=!journal.receipt.calls[index]&&independentlyVerified(snapshot,env,compiled);
+    if(journal.receipt.route?.reason==='invalid_interpretation'){
+    const snapshot=session.snapshot(),first=journal.receipt.calls[0];
+    const assessed=knownInvalidWire(first)?{failure:'invalid_wire' as const,eligible:mayRecoverInterpretation(snapshot,env)}:
+     assessInterpretation(first?.value,snapshot,env);
+    if(!assessed.failure||!assessed.eligible)throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
+    additional?.diagnose?.(assessed.failure);
+   }
+   const index=strongUnderstandingIndex(journal.receipt)===1?2:1;
+    const existingReview=journal.receipt.calls[index];
+    const verified=independentlyVerified(snapshot,env,compiled,serverProof());
     additional?.observe?.('verify',performance.now()-verifyStarted);
-    if(proof){additional?.reviewDecision?.('server_proof');return true;}
+    if(verified&&!existingReview){additional?.reviewDecision?.('server_proof');return true;}
     if(journal.receipt.route?.reason==='semantic_contradiction')return false;
     additional?.reviewDecision?.('model_review');
-    return reviewNextUnderstanding(input,reply,snapshot,env,model!,journal,dispatch,compiled,index);
+    try{
+     const accepted=await reviewNextUnderstanding(input,reply,snapshot,env,weakModel(),journal,dispatch,compiled,index,deadline);
+     if(accepted)return true;
+     additional?.diagnose?.('review_reject');
+    }catch(error){
+     if(!(error instanceof TypeError)||error.message!=='NEXT_REVIEW_EVIDENCE_INVALID')throw error;
+     additional?.diagnose?.('review_invalid');
+     if(!verified)throw error;
+    }
+    if(!verified)return false;
+    additional?.reviewDecision?.('server_proof');return true;
    },
    tools:{guard:async task=>{await authorize();prepared=task;},read:async(query,task)=>{
     read=await readTool(query,task,interpretedBy);

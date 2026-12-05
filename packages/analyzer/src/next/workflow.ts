@@ -23,6 +23,7 @@ export type Services={
  current:()=>AccessContext;
  authorize:(context:AccessContext)=>Promise<void>;
  review:(input:ProviderInput,reply:Understanding,compiled:CompiledTask|null)=>Promise<boolean>;
+ reusePreparation?:(intent:Intent,state:State,env:Environment)=>CompiledTask|undefined;
  observe?:(stage:'prepare'|'execute',ms:number)=>void;
  tools:Parameters<typeof executeTask>[1];
 };
@@ -62,7 +63,7 @@ export function parseUnderstanding(raw:unknown,state:State,question:string):Unde
 function safeCode(error:unknown,fallback:string):string{
  if(error instanceof WorkflowError||error instanceof PreparationError)return /^[A-Z][A-Z_]{0,79}$/.test(error.code)?error.code:fallback;
  if(error instanceof ChangeError&&['ASSISTANT_CHANGE_SCOPE_REQUIRED','ASSISTANT_CHANGE_NEEDS_CHOICE','ASSISTANT_CHANGE_INVALID','ASSISTANT_CHAT_UNDO_UNAVAILABLE','ASSISTANT_COUNTERPARTY_SPLIT_REQUIRED','ASSISTANT_PURCHASE_REQUIRED','ASSISTANT_SPLIT_SUM_MISMATCH','ASSISTANT_REFUND_PAIR_REQUIRED'].includes(error.code))return error.code;
- if(error instanceof AssistantError&&['PILOT_RUN_COST_LIMIT','PILOT_REPLAY_MISSING','ASSISTANT_DELIVERY_UNKNOWN','ASSISTANT_PROVIDER_CHANGED','ASSISTANT_REQUEST_CHANGED','ASSISTANT_CALL_LIMIT','ASSISTANT_BUDGET_EXHAUSTED','ASSISTANT_RECONCILIATION_REQUIRED','ASSISTANT_TARIFF_STALE','ASSISTANT_MODEL_CHANGED','ASSISTANT_MONTHLY_PERIOD_CHANGED','AI_COST_RECONCILIATION_REQUIRED','AI_DELIVERY_UNKNOWN','AI_USER_COST_EXHAUSTED','AI_PROJECT_COST_EXHAUSTED','AI_PROVIDER_CONTRACT_CHANGED','AI_PROJECT_BUDGET_CHANGED','AI_REQUEST_CHANGED','AI_STATE_CHANGED','AI_CONTEXT_CHANGED','AI_REQUEST_CANCELLED','AI_QUOTA_PERIOD_CHANGED'].includes(error.code))return error.code;
+ if(error instanceof AssistantError&&['PILOT_RUN_COST_LIMIT','PILOT_REPLAY_MISSING','ASSISTANT_DELIVERY_UNKNOWN','ASSISTANT_PROVIDER_CHANGED','ASSISTANT_REQUEST_CHANGED','ASSISTANT_CALL_LIMIT','ASSISTANT_PILOT_ACCESS_DENIED','ASSISTANT_BUDGET_EXHAUSTED','ASSISTANT_RECONCILIATION_REQUIRED','ASSISTANT_COST_RESERVED','ASSISTANT_TARIFF_STALE','ASSISTANT_MODEL_UNAVAILABLE','ASSISTANT_TURN_DEADLINE','ASSISTANT_MODEL_CHANGED','ASSISTANT_MONTHLY_PERIOD_CHANGED','AI_COST_RECONCILIATION_REQUIRED','AI_COST_RESERVED','AI_DELIVERY_UNKNOWN','AI_USER_COST_EXHAUSTED','AI_PROJECT_COST_EXHAUSTED','AI_PROVIDER_CONTRACT_CHANGED','AI_PROJECT_BUDGET_CHANGED','AI_REQUEST_CHANGED','AI_STATE_CHANGED','AI_CONTEXT_CHANGED','AI_REQUEST_CANCELLED','AI_QUOTA_PERIOD_CHANGED'].includes(error.code))return error.code;
  if(error instanceof TypeError&&['UNSANITIZED_TEXT','INTENT_PROTOTYPE_INVALID','TASK_EVIDENCE_MISSING'].includes(error.message))return error.message;
  if(error instanceof TypeError&&['CALCULATOR_DEBT_BUDGET_INSUFFICIENT','CALCULATOR_DOWN_PAYMENT_MUST_BE_BELOW_PRICE','CALCULATOR_EVENT_OUTSIDE_PERIOD','CALCULATOR_INCOME_DROP_OUT_OF_RANGE','CALCULATOR_EARLY_CLOSE_TERM','CALCULATOR_PREPAY_COMPARISON_INPUT','CALCULATOR_RENT_INCREASE_INPUT'].includes(error.message))return error.message;
  return fallback; // Never return provider/DB exception text, prompts or identifiers.
@@ -137,7 +138,7 @@ export class PrototypeSession {
    const current=this.current(env,services);asOf=current.dataRevision;
    let compiled:CompiledTask|null;
    const prepareStarted=performance.now();
-   try{compiled=reply.intent?compileTask(this.state,current,reply.intent):null;}
+   try{compiled=reply.intent?(services.reusePreparation?.(reply.intent,this.state,current)??compileTask(this.state,current,reply.intent)):null;}
    catch(error){
     // A proven incompatible report scope is a safe clarification, not an
     // executable plan. Do not retry the model or read financial data.

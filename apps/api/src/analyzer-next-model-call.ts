@@ -13,7 +13,7 @@ export function nextCallFingerprint(input:CompletionInput){
  const stable=JSON.stringify(input,(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0)):value);
  return createHash('sha256').update('cashneuro-next-call/1\0'+stable).digest('hex');
 }
-export async function nextModelCall(model:AssistantModel,journal:AssistantJournal,input:CompletionInput,index:0|1|2=0,dispatch:'allow'|'replay_only'='allow',legacyPilot=false){
+export async function nextModelCall(model:AssistantModel,journal:AssistantJournal,input:CompletionInput,index:0|1|2=0,dispatch:'allow'|'replay_only'='allow',legacyPilot=false,deadline?:number){
  if(![0,1,2].includes(index)||!['allow','replay_only'].includes(dispatch)||typeof legacyPilot!=='boolean'||legacyPilot&&index!==0||
    !validNextReceiptRoute(journal.receipt)||input.phase!==nextReceiptPhases(journal.receipt)[index]||journal.receipt.calls.length<index)throw new AssistantError('ASSISTANT_CALL_LIMIT');
  if(input.phase==='check_changes'&&(journal.receipt.calls[index-1]?.state!=='received'||journal.receipt.calls[index-1]?.phase!=='understand'||
@@ -27,12 +27,14 @@ export async function nextModelCall(model:AssistantModel,journal:AssistantJourna
   return {value:structuredClone(old.value),usage:structuredClone(old.usage),replayed:true};
  }
  if(dispatch==='replay_only')throw new AssistantError('PILOT_REPLAY_MISSING');
+ if(deadline!==undefined&&performance.now()>=deadline)throw new AssistantError('ASSISTANT_TURN_DEADLINE');
  let attempted=false,sent=false,usage:Usage|undefined;
  try{
   const result=await model.complete(input,async()=>{
+   if(deadline!==undefined&&performance.now()>=deadline)throw new AssistantError('ASSISTANT_TURN_DEADLINE');
    if(attempted)throw new AssistantError('ASSISTANT_DUPLICATE_DISPATCH');attempted=true;
    await journal.reserve(index,model.bound);journal.receipt.calls.push({fingerprint,phase:input.phase,state:'sent'});await journal.persist();sent=true;
-  });
+  },undefined,deadline);
   if(!sent)throw new AssistantError('ASSISTANT_DISPATCH_NOT_RECORDED');
   usage=structuredClone(result.usage);const value=structuredClone(result.value);await journal.settle(index,structuredClone(usage));
   const changed=usage.modelVersion!==model.bound.modelVersion||usage.inputTokens>model.bound.inputTokens||usage.outputTokens>model.bound.outputTokens;

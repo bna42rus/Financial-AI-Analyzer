@@ -126,7 +126,7 @@ test('model prompts distinguish inherited read options and retain the original f
       assert.throws(()=>assertClosedSchema(reply(options),fresh.schema));
       assert.throws(()=>parseIntent(reply(options).intent),/INTENT_PROTOTYPE_INVALID/);
     }
-    const previous={...fresh,prompt:fresh.prompt
+    const previous={...fresh,prompt:fresh.prompt.split('\nВнешний объект')[0]!
       .replace('текущая задача — continue/pin, обновлённые условия экрана — continue/merge_ui, возврат к другой задаче — reference с её handle и conditions=pin.',
         'прежняя выборка — continue/pin, обновлённые условия экрана — continue/merge_ui.')
       .replace('Для двух периодов, явно заданных в вопросе, — read/custom; в options.comparisonPeriod укажи обе границы базы.',

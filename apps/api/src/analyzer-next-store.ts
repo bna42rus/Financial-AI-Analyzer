@@ -19,7 +19,7 @@ import {nextReceiptPhases,strongUnderstandingIndex,validNextReceiptRoute} from '
 import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {isAssistantProvider} from './analyzer-assistant-provider.ts';
 import type {AssistantProvider,StrongNextProvider} from './analyzer-assistant-provider.ts';
-import type {NextReviewDecision} from './analyzer-next-turn.ts';
+import type {NextDiagnosticCode,NextReviewDecision} from './analyzer-next-turn.ts';
 import {prepareFinance} from './finance.ts';
 import {analyzerTaskContext} from './analyzer-task-store.ts';
 import {analyzerCycle,analyzerQuota} from './analyzer.ts';
@@ -32,6 +32,7 @@ export type NextReply={id:string;answer:Answer;result:TurnResult;quota:Quota};
 export type NextTimings={version:'cashneuro-next-timings/2';understandMs:number;reviewMs:number;readMs:number;
  routeMs:number;prepareMs:number;verifyMs:number;executeMs:number;serverWallBeforeCommitMs:number;
  route:'server'|'primary'|'strong_direct'|'strong_escalated';routeReason?:NextModelRoute['reason'];reviewDecision:NextReviewDecision;
+ firstFailure?:Exclude<NextDiagnosticCode,'bare_intent_v1'>;normalization?:'bare_intent_v1';failureCode?:string;
  calls:{phase:string;model:string;ms:number;bytes:number|null;reserved:boolean}[]};
 export type NextExecution={answer:Answer;result:TurnResult;dependencyIds?:string[];timings?:NextTimings};
 export type NextStoreContext={session:PrototypeSession;environment:Environment;calendar:{now:Date;timezone:string};journal:AssistantJournal;strong?:StrongNextProvider;
@@ -78,7 +79,10 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    const now=await current(),old=(await own()).rows[0];
    if((await db.query('SELECT 1 FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rowCount)fail('AI_REQUEST_CANCELLED');
    if(old){
-    if(stableJSON(old.request)!==stableJSON(request))fail('AI_REQUEST_CHANGED');
+    if(old.request.version!==nextStoreVersion||stableJSON(old.request.body)!==stableJSON(body))fail('AI_REQUEST_CHANGED');
+    // Only an already committed answer can cross a release or catalog
+    // change. Pending claims retain the exact dispatch authorization.
+    if(old.state!=='completed'&&stableJSON(old.request)!==stableJSON(request))fail('AI_REQUEST_CHANGED');
     if(old.state==='cancelled')fail('AI_REQUEST_CANCELLED');
     if(old.input.timezone!==now.timezone)fail('AI_CONTEXT_CHANGED');
     return {row:old,now};
@@ -177,7 +181,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
     const billed=await db.query(`INSERT INTO commerce.analyzer_usage(user_id,request_id,anchor_at,period_start,units,input_tokens,output_tokens,provider,model,provider_version)
      SELECT user_id,request_id,anchor_at,period_start,1,(SELECT sum(input_tokens)::int FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2),(SELECT sum(output_tokens)::int FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2),provider,model,$3
      FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step=$4 AND state='received' AND usage_state='reported'`,
-    [userId,body.id,nextStoreVersion,assistantCallStep(receipt.route?.reason==='confirmed_truncation'?1:0)]);if(billed.rowCount!==1)fail('AI_STATE_CHANGED');
+    [userId,body.id,nextStoreVersion,assistantCallStep(strongUnderstandingIndex(receipt)??0)]);if(billed.rowCount!==1)fail('AI_STATE_CHANGED');
    }
    await db.query("UPDATE commerce.analyzer_request SET state='completed',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=$2 AND state='received'",[userId,body.id]);
    const reply:NextReply={id:body.id,answer,result,quota:await analyzerQuota(db,userId,true)};

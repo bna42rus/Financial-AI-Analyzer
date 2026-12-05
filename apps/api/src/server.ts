@@ -69,6 +69,7 @@ export async function createServer(config: Config) {
   }
   const financialProfile = config.profile === 'finance' ? await import('./finance-profile.ts') : null;
   const analyzer = config.profile === 'finance' ? await import('./analyzer.ts') : null;
+  const readyAssistant=config.assistantProvider?.readiness&&config.assistantProvider.readiness.weak!=='ready'?undefined:config.assistantProvider;
   const assistant = config.assistantProvider ? await import('./analyzer-assistant-store.ts') : null;
   const nextEngine=nextEmails?await import('./analyzer-next-engine.ts'):null;
   const classification = config.profile === 'finance' ? await import('./classification-store.ts') : null;
@@ -136,7 +137,7 @@ export async function createServer(config: Config) {
     }
     if (request.method === 'POST' && (origin !== config.origin || request.headers['content-type']?.split(';')[0] !== 'application/json')) return reply.code(403).send({ code: 'ORIGIN_DENIED' });
     const path = request.url.split('?')[0]!.replace(/^\/access\/profile\//,'/account/');
-    if (path === '/health' && request.method === 'GET') return { status: 'ok', profile: config.profile, ...(config.assistantProvider?{assistant:assistantWorkflowVersion}:{}),...(config.analyzerNextAll?{analyzerNext:'all-staging'}:{}) };
+    if (path === '/health' && request.method === 'GET') return { status: 'ok', profile: config.profile, ...(config.assistantProvider?{assistant:assistantWorkflowVersion,models:config.assistantProvider.readiness}:{}),...(config.analyzerNextAll?{analyzerNext:'all-staging'}:{}) };
     let db: PoolClient | undefined;
     try {
       if(config.profile==='finance'&&['/public/maintenance','/access/maintenance'].includes(path)&&request.method==='GET')return reply.send(await maintenanceStatus(config.pool));
@@ -362,7 +363,7 @@ export async function createServer(config: Config) {
           return reply.send(result);
         }
         if(path==='/finance/profile')result=await financialProfile!.financeProfile(db,s.user.id,request.body);
-        else if(path==='/finance/classification')result=await classification!.classificationStatus(db,s.user.id,request.body,config.classificationEnabled?config.assistantProvider:undefined);
+        else if(path==='/finance/classification')result=await classification!.classificationStatus(db,s.user.id,request.body,config.classificationEnabled?readyAssistant:undefined);
         else if(path==='/finance/assistant-profile'){if(!assistant)throw new HttpError(503,'AI_UNAVAILABLE');result=await assistant.assistantProfile(db,s.user.id,request.body);}
         else if(tasks&&path==='/finance/analyzer-context')result=await tasks.analyzerTaskContext(db,s.user.id,request.body);
         else if(tasks&&path==='/finance/analyzer-task-cancel')result=await tasks.cancelAnalyzerTask(db,s.user.id,request.body);
@@ -370,7 +371,7 @@ export async function createServer(config: Config) {
         else if(path==='/finance/ai-packages')result=await checkout!.aiPackCatalog(db,s.user.id,config.testPayments,seal);
         else if(path==='/finance/ai-topup')result=await checkout!.aiTopup(db,s.user,request.body,config.testPayments,seal);
         else if(path==='/finance/analyzer-answer-rows')result=await analyzer!.analyzerAnswerRows(db,s.user.id,request.body);
-        else if(path==='/finance/analyzer-state')result={...(assistant?{assistantProtocol:assistantWorkflowVersion,assistantProfile:await assistant.assistantProfile(db,s.user.id,{})}:{}),customerBudget:await customerBudget!.customerAiBudget(db,s.user.id),taskProtocol:tasks?'analyzer-task-protocol/2':undefined,...(tasks?{pendingTasks:await tasks.pendingAnalyzerTasks(db,s.user.id)}:{}),...await analyzer!.analyzerState(db,s.user.id,request.body,!!tasks||!!config.analyzerAdapter||!!config.yandexAnalyzer?.transport.allowed(s.user.email),!!tasks||!!config.yandexAnalyzer)};
+        else if(path==='/finance/analyzer-state')result={...(assistant?{assistantProtocol:assistantWorkflowVersion,assistantProfile:await assistant.assistantProfile(db,s.user.id,{}),modelAvailability:config.assistantProvider?.readiness}:{}),customerBudget:await customerBudget!.customerAiBudget(db,s.user.id),taskProtocol:tasks?'analyzer-task-protocol/2':undefined,...(tasks?{pendingTasks:await tasks.pendingAnalyzerTasks(db,s.user.id)}:{}),...await analyzer!.analyzerState(db,s.user.id,request.body,!!tasks||!!config.analyzerAdapter||!!config.yandexAnalyzer?.transport.allowed(s.user.email),!!tasks||!!config.yandexAnalyzer)};
         else if(path==='/finance/analyzer-chat')result=await analyzer!.analyzerChat(db,s.user.id,request.body);
         else if(path==='/finance/analyzer-query')result=await analyzer!.analyzerQuery(db,s.user.id,request.body,config.analyzerAdapter,config.yandexAnalyzer,s.user.email);
         else if(path==='/finance/analyzer-propose')result=await analyzer!.analyzerPropose(db,s.user.id,request.body);
