@@ -2169,3 +2169,25 @@ test('R11 dependent calculation uses the guarded ledger and retains its real inp
  assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
  assert.equal((await run(b)).json().result.replayed,true);assert.equal(calls,2);
 });
+
+test('R11 composed clarification survives real checkpoint and continues every section without a model',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const text='Расходы с 1 октября по 30 ноября 2026 года. На основе среднемесячных расходов рассчитай финансовую подушку на 6 месяцев.';
+ const presentation={format:'auto',detail:'normal'};
+ const step=(action:string,parameters:unknown)=>({version:intentVersion,action,binding:{mode:'new'},parameters,presentation});
+ outputs=[{relevance:'financial',intent:step('report',{steps:[
+  {key:'ledger',after:[],bindings:[],intent:step('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'с 1 октября по 30 ноября 2026 года'}],options:{}})},
+  {key:'reserve',after:['ledger'],bindings:[{field:'monthlyExpensesRubles',step:'ledger',fact:'monthly_average'}],intent:step('calculate',{calculator:'reserve',edits:[setLoan('reserveMonths',6,'6 месяцев')]})},
+ ]})}];
+ const b={...await body(),text},first=await run(b);
+ assert.equal(first.statusCode,200,first.body);assert.equal(first.json().result.status,'waiting',first.body);
+ assert.deepEqual(first.json().result.preparation.missing,['availableRubles']);assert.equal(calls,2);
+ const state=await saved(b);assert.equal(state.pending?.draft.kind,'composed_report');assert.equal(state.history.length,0);
+ assert.equal((await run(b)).json().result.replayed,true);assert.equal(calls,2);
+ const follow={...b,id:randomUUID(),text:'5000 рублей'},answer=await run(follow);
+ assert.equal(answer.statusCode,200,answer.body);assert.equal(answer.json().result.status,'completed',answer.body);assert.equal(calls,2);
+ assert.equal(answer.json().answer.report.sections[1].calculation.metrics[0].value,'4050000');
+ assert.equal(answer.json().answer.report.sections[1].calculation.metrics[2].value,'3550000');
+ assert.equal((await saved(b)).pending,null);assert.equal((await saved(b)).history.at(-1)?.kind,'composed_report');
+ assert.equal((await run(follow)).json().result.replayed,true);assert.equal(calls,2);
+});

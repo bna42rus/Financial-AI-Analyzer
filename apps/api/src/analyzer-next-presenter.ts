@@ -173,7 +173,11 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   }
   return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',facts:[],narrative:[],sections}};
  }
- if(result.status==='waiting'&&result.preparation.status==='waiting')return unavailable('Для расчёта уточните: '+result.preparation.missing.map(f=>fields[f]??'условие расчёта').join(', ')+'.',result.preparation.code,true);
+ if(result.status==='waiting'&&result.preparation.status==='waiting'){
+  const {composition,missing,code}=result.preparation;
+  const label=missing.map(f=>fields[f]??'условие расчёта').join(', ');
+  return unavailable(composition?'Для раздела '+composition.step+' из '+composition.count+' уточните: '+label+'. Остальные условия и связи сохранены. Расчёт начнётся после заполнения недостающих данных.':'Для расчёта уточните: '+label+'.',code,true);
+ }
  if(result.status==='explanation'&&result.preparation.status==='explanation'){
   const p=result.preparation;
   if(p.subject.kind==='concept'){const local=nextInformationText(p.subject.question)??reviewedLiquidityExplanation(sourceQuestion??p.subject.question);if(local)return {registryVersion,mode:'ai',text:local};}
@@ -219,6 +223,9 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='TASK_COMPOSITION_FACT_UNAVAILABLE'||code==='TASK_COMPOSITION_VALUE_INVALID')
   return unavailable('Не удалось получить подходящее подтверждённое значение для следующего расчёта. Уточните исходные данные или период; связанный расчёт не выполнен.',code,true);
  if(code==='TASK_COMPOSITION_SCOPE_UNRESOLVED')return unavailable('Не удалось однозначно разделить условия между частями задачи. Укажите каждую самостоятельную просьбу отдельно. Ничего из этого отчёта не выполнено.',code,true);
+ if(code==='TASK_COMPOSITION_CONTEXT_CHANGED')return unavailable('С момента уточнения изменились данные, доступ, дата или фильтры. Для безопасного пересчёта начните новую задачу с актуальными условиями (например, «Новый расчёт: …»).',code,true);
+ if(code==='TASK_COMPOSITION_CLARIFICATION_REQUIRED'||code==='TASK_COMPOSITION_CLARIFICATION_INVALID')
+  return unavailable('Составной расчёт ожидает недостающие параметры указанного ранее раздела. Укажите их с единицами измерения. Для другой задачи начните с «Новый вопрос:». Сохранённые условия не изменены.',code,true);
  if(code==='TASK_COMPOSITION_INPUT_REQUIRED')return unavailable('Для одной или нескольких частей задачи не хватает исходных данных. Уточните условия каждой части отдельно. Ничего из этого отчёта не выполнено.',code,true);
  if(code==='TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'||code==='TASK_COMPOSITION_LIMIT')return unavailable('В таком составном отчёте запрошенный формат или количество разделов пока не поддерживается. Разделите задачу на несколько запросов.',code);
  if(code==='TASK_NO_AI_UNSUPPORTED')return unavailable('Для этой формулировки нужен разбор модели. Можно задать один показатель и период, например «Мои расходы за октябрь 2025».',code);

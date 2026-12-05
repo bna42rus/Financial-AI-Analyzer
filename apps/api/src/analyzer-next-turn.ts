@@ -17,7 +17,7 @@ import {localReportIntent} from '../../../packages/analyzer/src/next/local-repor
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {localSourceIntent} from '../../../packages/analyzer/src/next/local-source.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
-import {dependentCompositionSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {dependentCompositionSignal,explicitNewCompositionTask} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
@@ -128,10 +128,11 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:presentNextResult(result,undefined)};
    }
   }
+  const pendingComposition=state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
   const clarification=state&&!dependent?localCalculatorClarification(localText,state):null;
-  const composed=state&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
-  const directLocal=composed?.intent??clarification??(state&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
-  const localProof=state&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
+  const composed=state&&!pendingComposition&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
+  const directLocal=composed?.intent??clarification??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
+  const localProof=state&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
   const local=directLocal??localProof?.intent;
   recordRoutingTime();
   if(localOnly!==null&&!local){

@@ -46,7 +46,12 @@ function effect(preparation:Preparation):unknown{
   return task.kind==='read'?{status:'ready',kind:'read',query:publicFields(task.node.query),presentation:task.presentation}:
    {status:'ready',kind:task.kind,inputs:publicFields(task.inputs),...('criterion'in task?{criterion:task.criterion,objective:task.objective}:{}),presentation:task.presentation};
  }
- if(preparation.status==='waiting')return {status:'waiting',missing:preparation.missing,code:preparation.code};
+ if(preparation.status==='waiting'){
+  const draft=preparation.state.pending?.draft;
+  if(draft?.kind==='composed_report')return {status:'waiting',kind:draft.kind,sections:publicFields(draft.sections),missing:preparation.missing,
+   composition:preparation.composition,code:preparation.code};
+  return {status:'waiting',missing:preparation.missing,code:preparation.code};
+ }
  if(preparation.status==='explanation')return {status:'explanation',subject:preparation.subject,historicalHandle:preparation.historical?.handle??null,...(preparation.detail?{detail:preparation.detail}:{})};
  return {status:'unsupported',code:preparation.code};
 }
@@ -56,7 +61,10 @@ function reviewContext(input:ProviderInput,reply:Understanding,state:State,env:E
  const candidate=resolved?{...reply,intent:resolved.intent}:reply;
  const preparation=resolved?.preparation;
  const inputEffect=preparation?effect(preparation):{status:reply.relevance};
- const payload=publicFields({version:nextReviewVersion,question:input.question,date:input.date,context:input.context,pendingInputs:state.pending?.draft??null,candidate,effect:inputEffect}) as {question:string;effect:unknown};
+ const pending=state.pending?.draft;
+ const pendingInputs=pending?.kind==='composed_report'?{kind:pending.kind,sections:pending.sections,
+  target:taskProjection(state).pending?.composition}:pending??null;
+ const payload=publicFields({version:nextReviewVersion,question:input.question,date:input.date,context:input.context,pendingInputs,candidate,effect:inputEffect}) as {question:string;effect:unknown};
  return {payload,intent:candidate.intent,task:preparation?.status==='ready'?preparation.task:null};
 }
 export function nextReviewInput(input:ProviderInput,reply:Understanding,state:State,env:Environment){
@@ -185,6 +193,10 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  const call=baseReviewCall(input,reply,state,env,stored,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
  const payload=call.input as {context:ProviderInput['context'];effect:{kind?:string;input?:{kind?:string;monthlyAdditionRubles?:string}}};
+ if(payload.effect.kind==='composed_report'&&(input.context.pending?.kind==='composed_report'||'composition' in payload.effect)){
+  return {...call,prompt:call.prompt+
+   '\nУточнение составного отчёта. sections содержит все сохранённые действия и связи, включая незаполненные поля. При waiting проверь, что missing относится к действительно отсутствующим исходным параметрам указанного composition.step, не к значениям из bindings. Не одобряй потерю целей, условий или уже заданного значения. При ответе на уточнение pendingInputs содержит исходный проверенный план: candidate меняет только запрошенное отсутствующее поле выбранного шага, остальные условия и связи должны остаться прежними. Цитируй только текущий question; не требуй повторять исходные условия. При конфликте отклони.'};
+ }
  if(payload.effect.kind==='composed_report'){
   const ordinary= {...call,prompt:call.prompt+
   '\nВ составном отчёте effect.sections расположены в исходном порядке самостоятельных просьб. Сверь каждую секцию с её отдельной исходной фразой: все действия, условия, числа, даты, фильтры, требуемые варианты и представление должны быть покрыты. Reject при потерянной зависимости, общей существенной оговорке, лишнем шаге или переносе условия из другой части. Не считай две фразы одной задачи двумя независимыми задачами. Никаких изменений данных.'};

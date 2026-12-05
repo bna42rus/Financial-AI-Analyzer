@@ -5,6 +5,7 @@ import {localLoanMonths,localLoanRate,localLoanTerms} from '../local-plan.ts';
 import {intentVersion} from './intent.ts';
 import type {Binding,CalculationParameters,SimpleIntent} from './intent.ts';
 import type {State} from './tasks.ts';
+import {compositionPendingTarget} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {asksForCapitalizationComparison} from './source-intent.ts';
@@ -300,13 +301,16 @@ function depositComparison(phrase:string,state:State):SimpleIntent|null{
  * fields. A bare value needs both an unambiguous target and its own unit. */
 export function localCalculatorClarification(question:string,state:State):SimpleIntent|null{
  const pending=state.pending;
- if(!pending||pending.draft.kind!=='calculation'||state.running)return null;
- const draft=pending.draft;
+ if(!pending||state.running)return null;
+ const composition=pending.draft.kind==='composed_report'?compositionPendingTarget(pending.draft):null;
+ const draft=pending.draft.kind==='calculation'?pending.draft:composition?
+  {kind:'calculation' as const,calculator:composition.section.calculator,input:composition.section.input,unresolvedFields:[]}:null;
+ if(!draft)return null;
  const spec=calculators.find(entry=>entry.kind===draft.calculator);
  if(!spec)return null;
  const quote=question.trim();
  const phrase=foldSource(quote).replace(/[.!?]+$/u,'');
- const targets=new Set([...requiredCalculatorFields(draft.calculator).filter(key=>draft.input[key]===undefined),...draft.unresolvedFields??[]]);
+ const targets=new Set(composition?composition.missing:[...requiredCalculatorFields(draft.calculator).filter(key=>draft.input[key]===undefined),...draft.unresolvedFields??[]]);
  if(!targets.size)return null;
  const named=/^([^:]+):\s*(.+)$/u.exec(phrase);
  const bareField=targets.size===1?[...targets][0]:undefined;
@@ -318,8 +322,8 @@ export function localCalculatorClarification(question:string,state:State):Simple
  const explicitZero=key==='monthlyAdditionRubles'&&explicitlyWithoutDepositContributions(literal);
  if(!named&&!explicitCapitalization&&!explicitZero&&
   !(/Rubles$/u.test(key)&&/^\d[\d ,.]*(?:руб(?:лей|ля|ль)?|₽)$/u.test(literal)||
-   /Percent$/u.test(key)&&/^\d+(?:[.,]\d+)?\s*%(?: годовых)?$/u.test(literal)||
-   key==='months'&&/^\d+\s*(?:месяц(?:а|ев)?|год(?:а)?|лет)$/u.test(literal)))return null;
+   (key==='percent'||/Percent$/u.test(key))&&/^\d+(?:[.,]\d+)?\s*%(?: годовых)?$/u.test(literal)||
+   (key==='months'||/Months$/u.test(key))&&/^\d+\s*(?:месяц(?:а|ев)?|год(?:а)?|лет)$/u.test(literal)))return null;
  const value=explicitCapitalization?literal.startsWith('с '):explicitZero?defaultDepositMonthlyAdditionRubles:parse(literal);
  return value===null||value===undefined?null:calculation(draft.calculator,{[key]:value},quote,{mode:'answer',clarification:pending.handle,option:null});
 }

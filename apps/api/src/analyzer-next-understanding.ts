@@ -26,6 +26,9 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
   '\nВнешний объект имеет ровно два ключа. Для финансового запроса: {"relevance":"financial","intent":{...поля плана...}}. Для неоднозначного: {"relevance":"ambiguous","intent":null}. Для постороннего: {"relevance":"unrelated","intent":null}. Никогда не возвращай поля плана в корне.'};
 
  if(stored?.fingerprint===nextCallFingerprint(envelope))return envelope;
+ if(input.context.pending?.kind==='composed_report')return {...envelope,prompt:envelope.prompt+
+  '\nОткрыто уточнение составного отчёта: context.pending.composition задаёт номер раздела и calculator, missing — только запрашиваемые поля. Для ответа используй calculate, этот calculator, binding.mode=answer, clarification=handle, option=null; edits только по missing, с дословными цитатами текущей реплики. Не переписывай остальные разделы и не заполняй поля связей. Новая самостоятельная задача допускается при явном «Новый вопрос:», «Новый расчёт:», «Новый отчёт:» или «Отдельная задача:». Не превращай неоднозначное число или исправление уже заданного условия в ответ на другой вопрос.'};
+
  if(input.context.pending||!sharedReportEvidence(input.question,input.date)){
   const previousComposition=withIndependentComposition(envelope,input);
   if(stored?.fingerprint===nextCallFingerprint(previousComposition))return previousComposition;

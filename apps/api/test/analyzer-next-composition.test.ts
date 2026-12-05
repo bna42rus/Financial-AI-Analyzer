@@ -63,8 +63,8 @@ test('no execution for foreign clause evidence, missing inputs, dependent steps 
  const missing=structuredClone(candidate) as any;
  missing.parameters.steps[1].intent.parameters.edits.pop();
  const incomplete=compileTask(state,{...env,question:'Расходы за октябрь 2025. Посчитай 12,5% от суммы.'},missing).preparation;
- assert.equal(incomplete.status,'unsupported');
- if(incomplete.status==='unsupported')assert.equal(incomplete.code,'TASK_COMPOSITION_INPUT_REQUIRED');
+ assert.equal(incomplete.status,'waiting');
+ if(incomplete.status==='waiting')assert.equal(incomplete.code,'TASK_COMPOSITION_INPUT_REQUIRED');
  const dependent=structuredClone(candidate) as any;dependent.parameters.steps[1].after=['s1'];
  assert.equal(compileTask(state,env,dependent).preparation.status,'unsupported');
  const unsupported=report([read,envelope('interface',{command:'compact'})]);

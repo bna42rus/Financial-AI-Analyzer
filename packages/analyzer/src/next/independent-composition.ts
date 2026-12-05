@@ -35,3 +35,8 @@ export function compositionReference(clause:string):boolean{
 export function dependentCompositionSignal(question:string):boolean{
  return independentReportClauses(question)?.slice(1).some(compositionReference)??false;
 }
+
+/** Explicit abandonment is never inferred from a bare value. */
+export function explicitNewCompositionTask(question:string):boolean{
+ return /^(?:(?:без ии)[.!?;,:]\s*)?(?:новый (?:вопрос|расчет|отчет)|отдельная задача):\s*\S/iu.test(question.trim().replace(/ё/gu,'е'));
+}

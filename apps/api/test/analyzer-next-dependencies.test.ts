@@ -76,7 +76,7 @@ test('wrong units/roles, incomplete or future months, missing/overwritten inputs
  check(r=>{r.parameters.steps[0].intent.parameters.metric='income';});
  check(r=>{r.parameters.steps[0].intent.parameters.options.statistic='mean';});
  check(r=>{r.parameters.steps[1].bindings[0].field='availableRubles';});
- check(r=>{r.parameters.steps[1].intent.parameters.edits.pop();});
+ // Missing literal fields now create a reviewed pending composition; see dedicated tests.
  check(r=>{r.parameters.steps[1].intent.parameters.edits.push(edit('monthlyExpensesRubles','50','50 рублей'));});
  check(r=>{r.parameters.steps[1].after=[];r.parameters.steps[1].bindings=[];});
  check(r=>{r.parameters.steps[0].intent.parameters.conditions[0].expression='с 2 сентября по 31 октября 2025 года';},
