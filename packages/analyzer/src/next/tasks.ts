@@ -389,10 +389,12 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   try{draft=mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
   const plan=goalPlan(draft),parent=prior&&active?.kind==='calculation'?active.handle:state.pending?.parent??null;
   if('missing' in plan){
+   draft.questionFields=[...plan.missing];
    const p=wait(state,env,draft,parent,plan.code,plan.missing);
    if(p.status!=='waiting')fail('TASK_GOAL_PLAN_INVALID');
    return {...p,goalMessage:plan.message};
   }
+  delete draft.questionFields;
   return start(state,env,{kind:'calculation',input:plan.execution.input,goal:{draft,execution:plan.execution}},intent.presentation,parent);
  }
  if(open?.kind==='goal'&&intent.action!=='explain'&&!(intent.binding.mode==='new'&&explicitNewCompositionTask(env.question)))
@@ -753,6 +755,9 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
  const next=clone(state);next.revision++;next.running=null;
  if(task.accessRevision!==env.accessRevision||task.dataRevision!==env.dataRevision||outcome.kind==='failed'){
   if(task.kind!=='source')next.failure=outcome.kind==='failed'?outcome.code:'TASK_RESULT_STALE';
+  if(task.kind==='calculation'&&task.goal&&outcome.kind==='failed'&&task.accessRevision===env.accessRevision&&task.dataRevision===env.dataRevision){
+   next.pending={handle:'q'+next.revision,draft:clone(task.goal.draft),parent:task.parent};next.active=task.parent;
+  }
   return {applied:true,state:next};
  }
  if(task.kind!==outcome.kind)fail('TASK_RESULT_KIND_MISMATCH');
@@ -793,7 +798,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
 export function taskProjection(state:State){
  const pending=state.pending;
  const composition=pending?.draft.kind==='composed_report'?compositionPendingTarget(pending.draft):null;
- const missing=composition?composition.missing:pending?.draft.kind==='goal'?goalMissing(pending.draft):pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...requiredCalculatorFields(pending.draft.calculator).filter(k=>(pending.draft as CalculationDraft).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:['metric'];
+ const missing=composition?composition.missing:pending?.draft.kind==='goal'?(pending.draft.questionFields??goalMissing(pending.draft)):pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...requiredCalculatorFields(pending.draft.calculator).filter(k=>(pending.draft as CalculationDraft).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:['metric'];
  const pendingProjection:{handle:string;kind:Draft['kind'];missing:string[];calculator?:CalculationDraft['calculator']|'loan';composition?:CompositionQuestion;goal?:ReturnType<typeof goalProjection>}|null=
   pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='goal'?{goal:goalProjection(pending.draft)}:pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:composition?{...(composition.section.kind==='pending_read'?{}:{calculator:composition.section.calculator}),composition:compositionQuestion(composition)}:{})}:null;
  return {active:state.active,pending:pendingProjection,tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:

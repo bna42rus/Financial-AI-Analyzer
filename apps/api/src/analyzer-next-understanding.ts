@@ -117,7 +117,7 @@ export function expandedUnderstandingCall(input:ProviderInput,stored?:CallReceip
  const call=previousUnderstandingCall(input,stored,profile);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(call))return call;
  const active=input.context.tasks.find(task=>task.handle===input.context.active);
- if(active?.calculator!=='deposit'&&input.context.pending?.calculator!=='deposit'&&!/вклад/iu.test(input.question))return call;
+ if((active?.kind!=='calculation'||active.calculator!=='deposit')&&input.context.pending?.calculator!=='deposit'&&!/вклад/iu.test(input.question))return call;
  return {...call,prompt:call.prompt+'\nДля deposit явно заданное отсутствие пополнений передавай как monthlyAdditionRubles=0 с цитатой. В новом вкладе без указаний пополнение по умолчанию нулевое. В продолжении без новых указаний сохраняется прежнее пополнение.'};
 }
 
@@ -263,7 +263,8 @@ function buildUnderstandingCall(input:ProviderInput,stored?:CallReceipt):Complet
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(report))return report;
  const filters=/(?:\b\d{1,2}:\d{2}|после \d{1,2} часов|т[- ]банк|тинькофф|сбер|озон банк|дубли|нет подкатегории|не связаны с покупками)/iu.test(input.question)?{...report,prompt:report.prompt+
   '\nФильтры read: bank/set — дословное имя банка. categories/set — «есть категория, но нет подкатегории», possibleDuplicate/set — «возможные дубли», linked/set — «ещё не связаны с покупками». «Платежи» или «списания» как отрицательные движения можно передать через amount/set. Для времени HH:mm в options.clock.from указывай первую допустимую минуту: «с 22:00» — 22:00, «после 22:00» — 22:01. Используй банковское время, сервер исключает операции без времени.'}:report;
- const recentlyActive=input.context.tasks.find(task=>task.handle===input.context.active)?.calculator;
+ const recentTask=input.context.tasks.find(task=>task.handle===input.context.active);
+ const recentlyActive=recentTask?.kind==='calculation'?recentTask.calculator:undefined;
  const calculators=[
   ['secured_loan',/ипотек|автокредит|первоначальн\p{L}* взнос/iu,'Ипотека и автокредит с явно указанными расходами: secured_loan, priceRubles, downPaymentRubles, annualRatePercent, months, upfrontFeesRubles, monthlyInsuranceRubles. Аннуитет.'],
   ['card_grace',/кредитк|льготн\p{L}* (?:период|срок)|кредитн\p{L}* карт/iu,'Кредитка по выписке: card_grace, statementRubles, alreadyPaidRubles и даты graceThrough/asOf в YYYY-MM-DD. Не угадывай условия договора.'],

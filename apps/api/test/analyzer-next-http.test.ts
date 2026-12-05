@@ -2447,6 +2447,11 @@ test('R11 goal context keeps down payment, initial savings, income and price sep
  if(savedGoal?.kind!=='calculation')assert.fail('result');
  assert.equal(savedGoal.goal?.values.priceRubles,'10000000.00');
  assert.equal((await run(finish)).json().result.replayed,true);assert.equal(calls,2);
+ const changed=await run({...b,id:randomUUID(),text:'Ставка вклада 10%'});
+ assert.equal(changed.statusCode,200,changed.body);assert.equal(changed.json().result.status,'completed',changed.body);
+ assert.equal(changed.json().answer.calculation.input.targetRubles,'3500000.00');
+ assert.equal(changed.json().answer.calculation.input.annualRatePercent,'10');
+ assert.equal(changed.json().answer.calculation.metrics[2].value,'31');assert.equal(calls,2);
  assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
 });
 

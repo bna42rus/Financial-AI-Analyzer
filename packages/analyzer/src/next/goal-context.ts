@@ -10,7 +10,7 @@ export type GoalValues=Partial<Record<MoneyField,string>>&{months?:number;annual
 type GoalField=keyof GoalValues;
 export type GoalEdit={[K in GoalField]-?:{field:K;value:NonNullable<GoalValues[K]>;quote:string}}[GoalField];
 export type GoalParameters={purpose:string|null;edits:GoalEdit[]};
-export type GoalDraft={kind:'goal';version:'cashneuro-goal-context/1';purpose:string;opening:string;values:GoalValues;evidence:Partial<Record<GoalField,string>>};
+export type GoalDraft={kind:'goal';version:'cashneuro-goal-context/1';purpose:string;opening:string;values:GoalValues;evidence:Partial<Record<GoalField,string>>;questionFields?:string[]};
 const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
 const en=(values:readonly string[])=>({type:'string',enum:values});
 const text={type:'string',minLength:1,maxLength:1000};
@@ -21,8 +21,9 @@ export const goalParametersSchema=closed({purpose:{anyOf:[text,{type:'null'}]},e
 ]}}});
 export function goalRequestSignal(question:string){
  const q=foldSource(question).replace(/"[^"]*"|'[^']*'/gu,' ');
- return /накопить|накоплени[яй]|откладывать|сбережени[яй]/u.test(q)&&/(?:сколько|как|план|хочу|нужно|цель)/u.test(q)&&
-  /(?:зарплат|зп(?!\p{L})|доход|расход|бюджет|на жизнь|хватал)/u.test(q);
+ return /(?<!\p{L})(?:накопить|откладывать|отложить|план накоплен\p{L}*|цель накоплен\p{L}*)(?!\p{L})/u.test(q)&&
+  /(?:сколько|как|план|хочу|нужно|цель)/u.test(q)&&
+  /(?<!\p{L})(?:зарплат\p{L}*|зп|доход(?:а|ы|ов|ом|ами)?|расход(?:ы|ов|ами|ам)?|бюджет\p{L}*|на жизнь|хватал\p{L}*)(?!\p{L})/u.test(q);
 }
 const amount='(?:\\d{1,3}(?: \\d{3})+|\\d+)(?:[.,]\\d{1,2})?\\s*(?:[кk](?!\\p{L})|тыс(?:яч[а-я]*)?\\.?|млн\\.?|миллион[а-я]*)?(?:\\s*(?:руб(?:лей|ля|ль)?\\.?|₽))?';
 const boundary='(?<![\\p{L}\\p{N}.,+\\-])',end='(?![\\p{L}\\p{N}%+\\-]|[.,]\\d)';
@@ -47,7 +48,13 @@ export function goalEvidence(question:string):Evidence[]{
  };
  for(const field of moneyFields){
   const before=new RegExp(boundary+labels[field]+'(?:\\s+(?:составляет|составит|будет|нужно|это|уже|на руки|после налогов|до налогов))*\\s*[:=—–-]?\\s*('+amount+')'+end,'gu');
-  for(const m of q.matchAll(before))add(field,money(m[1]!),m);
+  for(const m of q.matchAll(before)){
+   const tail=q.slice(m.index+m[0].length);
+   // Annual, weekly or daily figures must not be used as monthly budget.
+   if((field==='monthlyIncomeRubles'||field==='monthlyLivingRubles')&&/^\s*(?:в|за|на)\s+(?:год|недел\p{L}*|день|сутки)(?!\p{L})/u.test(tail))continue;
+   if(/^\s*(?:%|процент\p{L}*)/u.test(tail))continue;
+   add(field,money(m[1]!),m);
+  }
   if(suffix[field])for(const m of q.matchAll(new RegExp(boundary+'('+amount+')\\s+'+suffix[field]+'(?!\\p{L})','gu')))add(field,money(m[1]!),m);
  }
  for(const m of q.matchAll(/(?<!\p{L})(?:срок накопления|накопить за)\s*[:=—–-]?\s*(\d{1,3})\s*(лет|год(?:а)?|месяц(?:а|ев)?|мес\.?)(?!\p{L})/gu)){
@@ -73,7 +80,7 @@ export function goalMissing(draft:GoalDraft):string[]{
  if(v.monthlyLivingRubles===undefined&&v.months===undefined)missing.push('monthlyLivingRubles');
  return missing;
 }
-const correction=/^(?:исправь|исправьте|измени|измените|поменяй|поменяйте|уточняю|поправка|на самом деле)(?:[,: ]|$)/u;
+const correction=/^(?:исправь|исправьте|измени|измените|поменяй|поменяйте|уточняю|поправка|на самом деле|а теперь|теперь)(?:[,: ]|$)/u;
 function uniqueEvidence(question:string){
  const facts=new Map<GoalField,Evidence>();
  for(const fact of goalEvidence(question)){
@@ -83,7 +90,9 @@ function uniqueEvidence(question:string){
  return facts;
 }
 export function mergeGoal(params:GoalParameters,question:string,previous?:GoalDraft):GoalDraft{
- const q=foldSource(question),facts=uniqueEvidence(question);
+ const q=foldSource(question);
+ if(previous&&q===foldSource(previous.opening)&&params.purpose===null&&!params.edits.length)return structuredClone(previous);
+ const facts=uniqueEvidence(question);
  if(params.purpose!==null&&!sourceOccurrences(params.purpose,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
  if(previous&&params.purpose!==null&&!sourceOccurrences(params.purpose,previous.opening).length)throw new TypeError('TASK_GOAL_FIELD_CONFLICT');
  const draft:GoalDraft=previous?structuredClone(previous):{kind:'goal',version:'cashneuro-goal-context/1',purpose:params.purpose??'накопления',opening:question,values:{},evidence:{}};
@@ -132,9 +141,15 @@ export function goalPlan(draft:GoalDraft):GoalPlan{
 export function goalLocalEdits(question:string,draft:GoalDraft):GoalParameters|null{
  const q=foldSource(question),facts=goalEvidence(question);
  if(q===foldSource(draft.opening))return {purpose:null,edits:[]};
- if(!facts.length)return null;
+ if(!facts.length){
+  const missing=goalMissing(draft);
+  if(missing.length===1&&moneyFields.includes(missing[0] as MoneyField)&&/^\d[\d ]*(?:[.,]\d{1,2})?\s*(?:[кk]|тыс(?:яч[а-я]*)?\.?|млн\.?|миллион[а-я]*|руб(?:лей|ля|ль)?\.?|₽)[.!?]*$/u.test(q)){
+   const value=money(q.replace(/[.!?]+$/u,''));if(value!==null)return {purpose:null,edits:[{field:missing[0] as MoneyField,value,quote:question.trim()}]};
+  }
+  return null;
+ }
  const rest=q.split('').map((c,i)=>facts.some(f=>i>=f.start&&i<f.end)?' ':c).join('').replace(/[\s,.;:!?—–-]+/gu,' ').trim();
- if(rest&&!/^(?:(?:исправь|исправьте|измени|измените|поменяй|поменяйте|уточняю|поправка|на самом деле) )?(?:(?:и|в месяц|ежемесячно)(?: |$))*$/u.test(rest+' '))return null;
+ if(rest&&!/^(?:(?:исправь|исправьте|измени|измените|поменяй|поменяйте|уточняю|поправка|на самом деле|а теперь|теперь) )?(?:(?:и|в месяц|ежемесячно)(?: |$))*$/u.test(rest+' '))return null;
  if(new Set(facts.map(f=>f.field)).size!==facts.length)return null;
  return {purpose:null,edits:facts.map(({field,value,quote})=>({field,value,quote}) as GoalEdit)};
 }
@@ -143,5 +158,5 @@ export function goalAmbiguousTuple(question:string){
 }
 export function goalResultText(draft:GoalDraft,execution:GoalExecution,result:{metrics:{value:string}[]}){
  const contribution=BigInt(result.metrics[1]!.value),income=BigInt(calculatorRublesMinor(draft.values.monthlyIncomeRubles!));
- return 'Цель: '+fmt(BigInt(calculatorRublesMinor(draft.values.targetRubles!)))+'. '+(execution.incomeConditional?'Если указанный доход — сумма на руки, ': '')+'ежемесячно нужно откладывать '+fmt(contribution)+', останется '+fmt(income-contribution)+' на жизнь и другие расходы. Срок накопления — '+result.metrics[2]!.value+' мес. '+(draft.values.monthlyLivingRubles===undefined?'Достаточность остатка на жизнь не проверена: бюджет не указан. ':'Сумма на жизнь сохранена по указанному бюджету; неучтённые обязательства могут изменить результат. ')+(draft.values.annualRatePercent===undefined?'Базовый сценарий без процентов. Можно отдельно сравнить пополняемый вклад.':'Ставка — условие сценария, не гарантированная доходность.');
+ return 'Цель: '+fmt(BigInt(calculatorRublesMinor(draft.values.targetRubles!)))+'. '+(execution.incomeConditional?'Если указанный доход — сумма на руки, ': '')+ (execution.input.kind==='goal_term'?'ежемесячно можно откладывать до ':'для заданного срока ежемесячно нужно откладывать ')+fmt(contribution)+', останется '+fmt(income-contribution)+' на жизнь и другие расходы. Срок накопления — '+result.metrics[2]!.value+' мес. '+(draft.values.monthlyLivingRubles===undefined?'Достаточность остатка на жизнь не проверена: бюджет не указан. ':'Сумма на жизнь сохранена по указанному бюджету; неучтённые обязательства могут изменить результат. ')+(draft.values.annualRatePercent===undefined?'Базовый сценарий без процентов. Можно отдельно сравнить пополняемый вклад.':'Ставка — условие сценария, не гарантированная доходность.');
 }

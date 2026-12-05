@@ -40,5 +40,5 @@ export function pendingQuestionText(question:string,state:State):string|null{
  if(!explanation&&!missing.length)return null;
  const named=missing.map(field=>labels[field]??'недостающее условие').join(', ');
  const detail=generic&&missing.length===1?descriptions[missing[0]!]:undefined;
- return [explanation??detail, named?'Осталось уточнить: '+named+'.':null,'Уже заданные условия сохранены.'].filter(Boolean).join(' ');
+ return [explanation??detail, named?'Осталось уточнить: '+named+'.':null,generic&&credit?'Без этих условий нельзя точно определить платежи и проценты.':null,'Уже заданные условия сохранены.'].filter(Boolean).join(' ');
 }
