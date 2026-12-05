@@ -1,17 +1,17 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {goalBudgetQueries,buildGoalBudget,asksGoalOptimization} from '../src/next/goal-budget.ts';
-import {expenseOptimization,expenseOptimizationText} from '../src/next/goal-optimization.ts';
+import {expenseOptimization,expenseOptimizationText,goalRecurringText} from '../src/next/goal-optimization.ts';
 import {mergeGoal} from '../src/next/goal-context.ts';
 import type {Environment} from '../src/next/tasks.ts';
 import type {WidgetResult} from '../../finance-core/src/overview.ts';
 const env={date:'2026-12-05',global:{revision:1,filter:{},touched:{}},dataRevision:'d1',accessRevision:'a1',timezone:'Europe/Moscow'} as Environment;
 function evidence(deficit=false){
  const queries=goalBudgetQueries(env,true)!;
- const values:Record<string,string[]>={income:deficit?['8500000','8500000','8500000']:['20000000','20000000','20000000'],expenses:['7000000','9000000','8000000'],loan_principal:['1000000','1000000','1000000'],unresolved:['0','0','0'],other_transfers_out:['0','0','0'],cash_out:['0','0','0'],operation_count:['10','12','9']};
+ const values:Record<string,string[]>={income:deficit?['8500000','8500000','8500000']:['20000000','20000000','20000000'],expenses:['7000000','9000000','8000000'],loan_principal:['1000000','1000000','1000000'],unresolved:['0','0','0'],other_transfers_out:['0','0','0'],cash_out:['0','0','0'],operation_count:['10','12','9'],gross_expenses:['7000000','9000000','8000000']};
  const results=queries.map(({query},i)=>{
-  const v=values[query.metric]!,totals={[query.metric]:i<8?v.reduce((a,b)=>a+BigInt(b),0n).toString():v[i-8]!};
-  const points=i<7?v.map((n,j)=>({key:['2026-09-01','2026-10-01','2026-11-01'][j],values:{[query.metric]:n}})):i===7?[]:[
+  const v=values[query.metric]!,totals={[query.metric]:i<8||i===11?v.reduce((a,b)=>a+BigInt(b),0n).toString():v[i-8]!};
+  const points=i<7?v.map((n,j)=>({key:['2026-09-01','2026-10-01','2026-11-01'][j],values:{[query.metric]:n}})):i===7||i===11?[]:[
     {key:'food',label:'Продукты',values:{expenses:String(BigInt(v[i-8]!)-BigInt(['2000000','2500000','3000000'][i-8]!)-(i===9?500000n:0n))}},
     {key:'cafe',label:'Еда вне дома',values:{expenses:['2000000','2500000','3000000'][i-8]!}},
     ...(i===9?[{key:'hobby',label:'Развлечения',values:{expenses:'500000'}}]:[])
@@ -37,4 +37,13 @@ test('deficit is explicit; only a positive contribution may produce a goal term'
  const d={...draft,values:{...draft.values,monthlyIncomeRubles:'85000',monthlyLivingRubles:'100000'}};
  const p=expenseOptimization(d,evidence(true));
  assert.deepEqual(p.scenarios.map(s=>[s.availableMinor,s.months]),[['-1500000',null],['-1300000',null],['-1100000',null]]);
+});
+
+test('recurring summaries distinguish subscriptions from other payments and do not add savings twice',()=>{
+ const base={version:'cashneuro-analysis/1',statistic:'sum',unit:'money',value:'0',sum:'0',count:3,mean:null,median:null,minimum:null,maximum:null,notes:[]} as const;
+ const recurring={merchant:'Учебный сервис',count:3,totalMinor:'150000',typicalMinor:'50000',firstDate:'2026-09-15',lastDate:'2026-11-15',intervalDays:30,regular:true,filter:{},estimate:{monthlyMinor:'50000',yearlyMinor:'600000'},category:'subscriptions' as const};
+ const income={...base,notes:[],recurring:[{...recurring,merchant:'Работодатель',category:undefined,estimate:undefined}]};
+ const expenses={...base,notes:[],recurring:[recurring,{...recurring,merchant:'Обязательный платеж',category:undefined},{...recurring,merchant:'Разовая покупка',count:1,regular:false}]};
+ const text=goalRecurringText(income,expenses);
+ assert.match(text,/Работодатель/);assert.match(text,/Учебный сервис/);assert.match(text,/Обязательный платеж/);assert.doesNotMatch(text,/Разовая покупка/);assert.match(text,/не складываю/);
 });

@@ -3,6 +3,7 @@ import {calculateFinancial,calculatorRublesMinor} from '../calculators.ts';
 import {disposableIncome} from './goal-context.ts';
 import type {GoalDraft} from './goal-context.ts';
 import type {GoalBudgetEvidence} from './goal-budget.ts';
+import type {AnalysisResult} from '../analysis.ts';
 const m=(s:string)=>BigInt(calculatorRublesMinor(s));
 const rub=(n:bigint)=>(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');
 const fmt=(n:bigint)=>{const a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+(a%100n?','+(a%100n).toString().padStart(2,'0'):'')+' ₽';};
@@ -63,4 +64,22 @@ export function expenseOptimizationText(draft:GoalDraft,e:GoalBudgetEvidence){
  }
  parts.push('Повторяемость категории не доказывает обязательность или необязательность отдельных платежей. Проверьте покупки, подписки и обязательства. Ни операции, ни исходный бюджет не изменены.');
  return parts.join('\n\n');
+}
+
+/** Existing recurring detector supplies the evidence. Do not extrapolate
+ * unconfirmed income or combine merchant-level and category-level savings. */
+export function goalRecurringText(income:AnalysisResult|undefined,expenses:AnalysisResult|undefined){
+ if(!income||!expenses||!income.recurring||!expenses.recurring)return '';
+ const regularIncome=income.recurring.filter(p=>p.regular&&p.count>=3&&BigInt(p.typicalMinor)>0n).slice(0,5);
+ const regularExpenses=expenses.recurring.filter(p=>p.regular&&p.count>=3&&BigInt(p.typicalMinor)>0n);
+ const subscriptions=regularExpenses.filter(p=>p.category==='subscriptions');
+ const others=regularExpenses.filter(p=>p.category!=='subscriptions');
+ const describe=(p:typeof regularExpenses[number])=>p.merchant+' — '+p.count+' списаний, типичная сумма '+fmt(BigInt(p.typicalMinor))+(p.estimate?', оценка '+fmt(BigInt(p.estimate.monthlyMinor))+'/мес.':'');
+ return [
+  'Проверка регулярности поступлений и списаний',
+  regularIncome.length?'Повторяющиеся поступления: '+regularIncome.map(p=>p.merchant+' — '+p.count+' поступлений, типичная сумма '+fmt(BigInt(p.typicalMinor))).join('; ')+'. Это наблюдение по операциям, не гарантия будущего дохода.':'Достаточных признаков регулярных поступлений в показанной выборке нет. Это не доказывает отсутствия зарплаты.',
+  subscriptions.length?'Проверьте, нужны ли вам повторяющиеся подписки: '+subscriptions.slice(0,5).map(describe).join('; ')+'.':'Среди показанных устойчиво повторяющихся списаний не выявлено подтверждённых по категории кандидатов в подписки.',
+  others.length?'Другие повторяющиеся списания для проверки обязательств: '+others.slice(0,5).map(describe).join('; ')+'.':'',
+  'Повторные покупки и платежи не обязательно являются подписками. Отмена, активность услуг и будущие суммы не подтверждены. Возможную экономию по получателям не складываю с экономией по категориям.'
+ ].filter(Boolean).join('\n\n');
 }

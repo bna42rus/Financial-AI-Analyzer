@@ -15,7 +15,8 @@ import {seedAnalyzerStandardLedger} from './analyzer-standard-fixture.ts';
 import { createServer } from '../src/server.ts';
 import type { Config } from '../src/types.ts';
 import { token, hashPassword } from '../src/crypto.ts';
-import { prepareFinance, financeView, acceptAccount, importEpoch } from '../src/finance.ts';
+import { prepareFinance, financeView, acceptAccount, acceptObservation, editFinance, importEpoch } from '../src/finance.ts';
+import {calendarDay} from '../../../packages/finance-core/src/budgets.ts';
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {nextReviewVersion} from '../src/analyzer-next-review.ts';
@@ -2543,7 +2544,46 @@ test('R11 goal optimization compares historical category scenarios without chang
  assert.equal(calls,used);assert.equal((await run(req)).json().result.replayed,true);assert.equal(calls,used);
 });
 
- /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
+test('R11 goal optimization uses three observed months and recurring payments to produce numeric scenario alternatives',async()=>{
+ const today=calendarDay(new Date(),'Europe/Moscow'),[y,m]=today.split('-').map(Number);
+ await within(async db=>{
+  const initial=await financeView(db,'first');
+  const cafe=initial.categories.find(c=>c.name==='Еда вне дома'&&c.parentId===null)!;
+  const salary=initial.categories.find(c=>c.name==='Зарплата'&&c.parentId===null)!;
+  const food=initial.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
+  assert.ok(cafe&&salary&&food);
+  for(let i=0;i<3;i++){
+   const day=new Date(Date.UTC(y!,m!-4+i,15)).toISOString().slice(0,10);
+   const date={precision:'day' as const,date:day};
+   const current=await financeView(db,'first');
+   const {transactionId}=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{
+    accountId:account,operationDate:date,postedDate:date,amountMinor:'20000000',currency:'RUB',
+    merchantText:'Учебный работодатель',description:'Учебная зарплата',bankCategory:'Учебная категория',bankRefHmac:null,
+    versions:{parser:'synthetic-goal-1',normalizer:'1',sanitizer:'1'},
+   },'transfer_in');
+   const state=await financeView(db,'first');
+   await editFinance(db,'first',{actionId:randomUUID(),generation:state.generation,revision:state.revision,intent:{kind:'operation',id:transactionId,patch:{role:'income',categoryId:salary.id,subcategoryId:null}}});
+   await syntheticOperations(db,'first',1,account,cafe.id,'Учебное кафе',{date:day,amountMinor:String(-(2000000+i*500000))});
+   await syntheticOperations(db,'first',1,account,food.id,'Учебный повторный платеж',{date:day,amountMinor:'-50000'});
+  }
+ });
+ const b={...await body(),text:'Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?'};
+ outputs=[intent('goal',{purpose:null,edits:[]})];
+ const first=await run(b);assert.equal(first.statusCode,200,first.body);assert.equal(first.json().result.status,'completed',first.body);
+ const before=await saved(b);const used=calls;
+ const req={...b,id:randomUUID(),text:'Как сократить расходы?'},reply=await run(req);
+ assert.equal(reply.statusCode,200,reply.body);assert.equal(reply.json().result.status,'completed',reply.body);
+ const text=reply.json().answer.text.replace(/\s+/gu,' ');
+ assert.match(text,/Сокращение выбранных категорий на 10%: экономия 2 000 ₽\/мес\., бюджет на жизнь 98 000 ₽\/мес\., остаток 102 000 ₽\/мес\., срок накопления 34 мес\./);
+ assert.match(text,/Сокращение выбранных категорий на 20%: экономия 4 000 ₽\/мес\., бюджет на жизнь 96 000 ₽\/мес\., остаток 104 000 ₽\/мес\., срок накопления 34 мес\./);
+ assert.match(text,/Учебный работодатель/iu);assert.match(text,/Учебный повторный платеж/iu);
+ const after=await saved(b);if(after.pending?.draft.kind!=='goal')assert.fail('goal');
+ assert.equal(after.pending.draft.values.monthlyLivingRubles,'100000.00');assert.equal(after.pending.draft.values.targetRubles,'3500000.00');
+ assert.equal(after.active,before.active);assert.equal(calls,used);
+ assert.equal((await run(req)).json().result.replayed,true);assert.equal(calls,used);
+});
+
+/** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;
  assert.ok([2000,5000,10000].includes(delay));assert.ok(mode==='distinct'||mode==='same-mixed');

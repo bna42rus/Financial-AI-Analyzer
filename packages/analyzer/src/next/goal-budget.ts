@@ -39,7 +39,11 @@ export function goalBudgetQueries(env:Environment,optimize=false):ReportRead[]|n
  const presentation={format:'auto',detail:'normal'} as const;
  const base:ReportRead[]=[...metrics.map(metric=>({query:{name:'query_finances',metric,grouping:'time',comparison:'none',filter,options:{granularity:'month'}} as Query,presentation})),
   {query:{name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter,options:{topN:10}} as Query,presentation}];
- if(optimize)for(let i=0;i<3;i++)base.push({query:{name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter:{from:iso(new Date(Date.UTC(year!,month!-4+i,1))),through:iso(new Date(Date.UTC(year!,month!-3+i,0)))},options:{topN:50}},presentation});
+ if(optimize){
+  base[0]!.query.options={granularity:'month',purpose:'recurring',regularOnly:true};
+  for(let i=0;i<3;i++)base.push({query:{name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter:{from:iso(new Date(Date.UTC(year!,month!-4+i,1))),through:iso(new Date(Date.UTC(year!,month!-3+i,0)))},options:{topN:50}},presentation});
+  base.push({query:{name:'query_finances',metric:'gross_expenses',grouping:'none',comparison:'none',filter,options:{purpose:'recurring',regularOnly:true}},presentation});
+ }
  return base;
 }
 const sum=(values:bigint[])=>values.reduce((a,b)=>a+b,0n);
@@ -48,7 +52,7 @@ const max=(values:bigint[])=>values.reduce((a,b)=>a>b?a:b);
 const integer=(n:unknown):bigint=>{if(typeof n!=='string'||! /^-?(?:0|[1-9]\d*)$/u.test(n))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');return BigInt(n);};
 const fmt=(n:string|bigint)=>{const a=BigInt(n),v=a<0n?-a:a;return (a<0n?'−':'')+(v/100n).toLocaleString('ru-RU')+(v%100n?','+(v%100n).toString().padStart(2,'0'):'')+' ₽';};
 export function buildGoalBudget(queries:ReportRead[],results:WidgetResult[],env:Pick<Environment,'date'|'dataRevision'|'accessRevision'|'timezone'>&{global:{revision:number}}):GoalBudgetEvidence{
- if(![metrics.length+1,metrics.length+4].includes(queries.length)||results.length!==queries.length)throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
+ if(![metrics.length+1,metrics.length+5].includes(queries.length)||results.length!==queries.length)throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
  const from=queries[0]!.query.filter.from!,through=queries[0]!.query.filter.through!;
  const [year,month]=from.split('-').map(Number);
  const starts=Array.from({length:3},(_,i)=>iso(new Date(Date.UTC(year!,month!-1+i,1))));
@@ -73,13 +77,16 @@ export function buildGoalBudget(queries:ReportRead[],results:WidgetResult[],env:
  if(cat.filter.from!==from||cat.filter.through!==through||cat.comparisonFilter!==null||integer(cat.totals.expenses)!==sum(months.map(m=>BigInt(m.expensesMinor))))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
  const categories=cat.points.filter(p=>integer(p.values.expenses)>0n).slice(0,5).map(p=>({label:p.label,amountMinor:integer(p.values.expenses).toString()}));
  let optimization:BudgetOptimizationEvidence|undefined;
- if(queries.length===metrics.length+4){
+ if(queries.length===metrics.length+5){
+  const recurringRead=queries.at(-1)!.query,recurringResult=results.at(-1)!;
+  if(recurringRead.metric!=='gross_expenses'||recurringRead.options?.purpose!=='recurring'||recurringRead.filter.from!==from||recurringRead.filter.through!==through||recurringResult.filter.from!==from||recurringResult.filter.through!==through||recurringResult.comparisonFilter!==null||integer(recurringResult.totals.gross_expenses)<0n)throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
   const groups=new Map<string,{label:string;amounts:(bigint|null)[]}>();
   let truncated=false;
   for(let i=0;i<3;i++){
    const query=queries[metrics.length+1+i]!.query,r=results[metrics.length+1+i]!,month=months[i]!;
-   if(query.metric!=='expenses'||query.grouping!=='category'||query.filter.from!==month.month||r.filter.from!==query.filter.from||r.filter.through!==query.filter.through||r.comparisonFilter!==null||integer(r.totals.expenses)!==BigInt(month.expensesMinor))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
+   if(query.metric!=='expenses'||query.grouping!=='category'||query.filter.from!==month.month||query.filter.through!==iso(new Date(Date.UTC(Number(month.month.slice(0,4)),Number(month.month.slice(5,7)),0)))||r.filter.from!==query.filter.from||r.filter.through!==query.filter.through||r.comparisonFilter!==null||integer(r.totals.expenses)!==BigInt(month.expensesMinor))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
    const keys=new Set<string>();
+   if(r.groupCount<r.points.length||r.groupCount===r.points.length&&sum(r.points.map(p=>integer(p.values.expenses)))!==BigInt(month.expensesMinor))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
    if(r.groupCount>r.points.length)truncated=true;
    for(const p of r.points){
     if(keys.has(p.key))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
