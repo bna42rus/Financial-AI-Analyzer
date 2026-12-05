@@ -1,0 +1,27 @@
+/** Bound independent clauses without rewriting the source. This is only
+ * a structural boundary, not a proof of semantic independence. A composed
+ * candidate still needs the ordinary semantic gate unless each entire clause
+ * has an independently complete server parse. */
+export function independentReportClauses(question:string):string[]|null{
+ const parts:string[]=[],brackets:string[]=[];
+ let start=0,quote:string|null=null;
+ for(let i=0;i<question.length;i++){
+  const char=question[i]!;
+  if(quote){if(char===quote)quote=null;continue;}
+  if(char==='«'||char==='“'||char==='"'||char==="'"){
+   quote=char==='«'?'»':char==='“'?'”':char;continue;
+  }
+  if(char==='('||char==='['){brackets.push(char==='('?')':']');continue;}
+  if(char===')'||char===']'){if(brackets.pop()!==char)return null;continue;}
+  if(brackets.length)continue;
+  if(char!==';'&&(!/[.!?]/u.test(char)||!/\s/u.test(question[i+1]??'')))continue;
+  const clause=question.slice(start,char===';'?i:i+1).trim();
+  if(!clause)return null;
+  parts.push(clause);if(parts.length>5)return null;start=i+1;
+ }
+ if(quote||brackets.length)return null;
+ const last=question.slice(start).trim();
+ if(last)parts.push(last);
+ else if(question.trimEnd().endsWith(';'))return null;
+ return parts.length>=2&&parts.length<=5?parts:null;
+}

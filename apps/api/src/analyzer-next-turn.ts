@@ -5,7 +5,7 @@ import {nextModelCall} from './analyzer-next-model-call.ts';
 import {asksToCheckPreviousTotal,previousMerchantReport,reviewNextUnderstanding} from './analyzer-next-review.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
-import {contradictsIndependentProof,independentlyVerified,proveLocalTask,restoreBareUnderstanding} from './analyzer-next-verification.ts';
+import {contradictsIndependentProof,independentlyVerified,proveLocalComposition,proveLocalTask,restoreBareUnderstanding} from './analyzer-next-verification.ts';
 import {assessInterpretation,confirmedTruncation,knownInvalidWire,mayRecoverInterpretation,nextModelDeadlineMs,requiresIndependentStrongInterpretation,strongUnderstandingIndex} from './analyzer-next-routing.ts';
 import {sharedReportEvidence,sharedReportVerified} from './analyzer-next-report-proof.ts';
 import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
@@ -127,7 +127,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    }
   }
   const clarification=state?localCalculatorClarification(localText,state):null;
-  const directLocal=clarification??(state?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
+  const composed=state&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
+  const directLocal=composed?.intent??clarification??(state?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
   const local=directLocal??localProof?.intent;
   recordRoutingTime();
@@ -141,7 +142,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   let model:AssistantModel|undefined;
   const weakModel=()=>model??=getModel();
   let selectedPreparation:{intent:Intent;compiled:CompiledTask}|undefined=
-   localProof?{intent:localProof.intent,compiled:localProof.compiled}:undefined;
+   composed?{intent:composed.intent,compiled:composed.compiled}:localProof?{intent:localProof.intent,compiled:localProof.compiled}:undefined;
   let proof:ReturnType<typeof proveLocalTask>|undefined=state?localProof:undefined;
   const serverProof=()=>{if(proof===undefined)proof=proveLocalTask(session.snapshot(),env);return proof?.proof??null;};
   const normalize=(raw:unknown)=>{

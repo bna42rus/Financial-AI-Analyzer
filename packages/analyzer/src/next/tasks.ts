@@ -33,6 +33,7 @@ import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
 import {asksForSourceDate,resolveFinancialSource} from './local-source.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import {reportFollowUp} from './report-followup.ts';
+import {independentReportClauses} from './independent-composition.ts';
 
 type LoanResult=Extract<CalculatorResult,{kind:'loan'}>;
 type DepositResult=Extract<GeneralCalculatorResult,{kind:'deposit'}>;
@@ -47,7 +48,8 @@ export type LoanTask=Base&{kind:'loan';input:LoanDraft;results:LoanResult[];unre
 export type CalculationTask=Base&CalculationDraft&{result:GeneralCalculatorResult};
 export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';request:BudgetTaskRequest})|(Base&{kind:'proposal'})|
  (Base&{kind:'deposit_comparison';scenarios:string[]})|(Base&{kind:'calculation_comparison';scenarios:string[]})|
- (Base&{kind:'read_report';count:number;parts?:ReportRead[];globalRevision?:number});
+ (Base&{kind:'read_report';count:number;parts?:ReportRead[];globalRevision?:number})|
+ (Base&{kind:'composed_report';count:number});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
   lastSource?:{requestId:string;request:FinancialSourceRequest}};
@@ -56,16 +58,20 @@ type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:strin
 type Work=
   {kind:'proposal';change:NextChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[]}|
   {kind:'source';request:FinancialSourceRequest}|
-  {kind:'budgets';request:BudgetTaskRequest}|
+  {kind:'budgets';request:BudgetTaskRequest}|{kind:'composed_report';sections:CompositionSection[]}|
   {kind:'loan';input:LoanDraft;inputs:LoanInput[]}|{kind:'calculation';input:GeneralCalculatorInput}|
   {kind:'loan_comparison';inputs:LoanInput[];criterion:'interest'|'total_paid'|'payment';objective:'min'|'max'}|
   {kind:'deposit_comparison';inputs:DepositInput[];scenarios:string[];criterion:'interest'|'net_return'|'value';objective:'min'|'max';differentTerms?:true;capitalizationVariants?:true}|
   {kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]};
 export type Prepared=Header&Work;
 export type ReportRead={query:Query;presentation:Presentation};
+export type CompositionSection={key:string;presentation:Presentation}&(
+ {kind:'read';query:Query}|{kind:'calculation';input:GeneralCalculatorInput}|{kind:'loan';inputs:LoanInput[]});
+export type CompositionResult={key:string}&(
+ {kind:'read';result:WidgetResult}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]});
 export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
   {kind:'source';result:FinancialSourcesResult}|{kind:'calculation_comparison';results:GeneralCalculatorResult[]}|
-  {kind:'read_report';results:WidgetResult[]}|
+  {kind:'read_report';results:WidgetResult[]}|{kind:'composed_report';sections:CompositionResult[]}|
   {kind:'proposal';proposal:AssistantProposal}|{kind:'budgets';result:BudgetReadResult}|({kind:'loan_comparison';results:LoanResult[]}&RankedValues)|({kind:'deposit_comparison';results:DepositResult[]}&RankedValues);
 export type Preparation={status:'ready';state:State;task:Prepared}|
   {status:'waiting';state:State;code:string;missing:string[]}|
@@ -268,8 +274,38 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    return start(state,env,{kind:'read_report',queries},intent.presentation,previous.handle);
   }
   if(intent.binding.mode!=='new'||steps.length<2||steps.length>5||
-     steps.some(step=>step.after.length||step.bindings.length||step.intent.action!=='read'||step.intent.binding.mode!=='new'))
+     steps.some(step=>step.after.length||step.bindings.length||!['read','calculate'].includes(step.intent.action)||step.intent.binding.mode!=='new'))
    return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
+  if(steps.some(step=>step.intent.action==='calculate')){
+   // The existing report envelope is already a bounded graph. This slice
+   // executes only independent new read/calculator goals; a dependency or
+   // unavailable adapter is never silently discarded. Bind each step to its
+   // own source clause so money, dates and conditions cannot migrate between
+   // independent goals. Every child uses the ordinary registry/compiler.
+   const clauses=independentReportClauses(env.question);
+   if(!clauses||clauses.length!==steps.length)
+    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+   if(intent.presentation.format!=='auto'||intent.presentation.detail!=='normal')
+    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'};
+   const sections:CompositionSection[]=[];
+   for(const [index,step] of steps.entries()){
+    const p=prepareTask(state,{...env,question:clauses[index]!},step.intent);
+    if(p.status==='waiting')return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
+    if(p.status!=='ready'||p.task.parent!==null)
+     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+    const task=p.task,header={key:step.key,presentation:task.presentation};
+    if(step.intent.action==='read'&&task.kind==='read')sections.push({...header,kind:'read',query:task.node.query});
+    else if(step.intent.action==='calculate'&&(task.kind==='calculation'||task.kind==='loan')){
+     if(task.presentation.format!=='auto'||task.presentation.detail!=='normal')
+      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'};
+     sections.push(task.kind==='calculation'?{...header,kind:'calculation',input:task.input}:{...header,kind:'loan',inputs:task.inputs});
+    }else return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+   }
+   // The existing report renderer/fact namespace is bounded to five sections.
+   if(sections.reduce((count,s)=>count+(s.kind==='loan'?s.inputs.length:1),0)>5)
+    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_LIMIT'};
+   return start(state,env,{kind:'composed_report',sections},intent.presentation,null);
+  }
   const queries=steps.map(step=>{
    const p=prepareTask(state,env,step.intent);
    if(p.status!=='ready'||p.task.kind!=='read'||p.task.parent!==null)fail('TASK_REPORT_READ_INCOMPLETE');
@@ -419,6 +455,23 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
   if(results.length!==task.queries.length)fail('TASK_RESULT_KIND_MISMATCH');
   return {kind:'read_report',results:clone(results)};
  }
+ if(task.kind==='composed_report'){
+  const queries=task.sections.flatMap(section=>section.kind==='read'?[{query:section.query,presentation:section.presentation}]:[]);
+  if(queries.length&&!services.readReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
+  // Compute hypothetical values before private reads. No tool is allowed
+  // to mutate financial data in this report. All reads share the usual
+  // guarded readReport snapshot, then the whole result is guarded again.
+  const calculations=task.sections.map(section=>section.kind==='calculation'?
+   {key:section.key,kind:'calculation' as const,result:calculateFinancial(section.input) as GeneralCalculatorResult}:
+   section.kind==='loan'?{key:section.key,kind:'loan' as const,results:section.inputs.map(input=>calculateFinancial(input) as LoanResult)}:null);
+  const reads=queries.length?await services.readReport!(clone(queries)):[];
+  if(reads.length!==queries.length)fail('TASK_RESULT_KIND_MISMATCH');
+  let readIndex=0;
+  const sections:CompositionResult[]=task.sections.map((section,index)=>section.kind==='read'?
+   {key:section.key,kind:'read',result:clone(reads[readIndex++]!)}:calculations[index]!);
+  await services.guard(clone(task));
+  return {kind:'composed_report',sections:clone(sections)};
+ }
  if(task.kind==='proposal'){
   if(!services.propose)fail('TASK_ADAPTER_NOT_IN_PILOT');
   const proposal=await services.propose(clone(task.change),task.sourceAnswerId);await services.guard(clone(task));
@@ -466,6 +519,10 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
   next.book=acceptTaskResult(next.book,{status:'resolved',query:task.node.query,node:task.node,inheritedFrom:task.node.parent});
   stored={...common,kind:'read',node:clone(task.node),result:clone(outcome.result)};
  }else if(task.kind==='read_report'&&outcome.kind==='read_report')stored={...common,kind:'read_report',count:task.queries.length,parts:clone(task.queries),globalRevision:env.global.revision};
+ else if(task.kind==='composed_report'&&outcome.kind==='composed_report'){
+  if(outcome.sections.length!==task.sections.length||outcome.sections.some((section,index)=>section.key!==task.sections[index]?.key||section.kind!==task.sections[index]?.kind))fail('TASK_RESULT_KIND_MISMATCH');
+  stored={...common,kind:'composed_report',count:task.sections.length};
+ }
  else if(task.kind==='budgets'&&outcome.kind==='budgets')stored={...common,kind:'budgets',request:clone(task.request)};
  else if(task.kind==='proposal'&&outcome.kind==='proposal')stored={...common,kind:'proposal'};
  else if(task.kind==='deposit_comparison'&&outcome.kind==='deposit_comparison')stored={...common,kind:'deposit_comparison',scenarios:[...task.scenarios]};
@@ -492,6 +549,7 @@ export function taskProjection(state:State){
  const pending=state.pending;
  const missing=pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...requiredCalculatorFields(pending.draft.calculator).filter(k=>(pending.draft as CalculationDraft).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:['metric'];
  return {active:state.active,pending:pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:{})}:null,tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
+  task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count}:
   task.kind==='proposal'||task.kind==='read_report'?{handle:task.handle,kind:task.kind}:
   task.kind==='deposit_comparison'||task.kind==='calculation_comparison'?{handle:task.handle,kind:task.kind,scenarios:[...task.scenarios]}:
   task.kind==='budgets'?{handle:task.handle,kind:task.kind,view:task.request.view,date:task.request.date,named:!!task.request.names}:

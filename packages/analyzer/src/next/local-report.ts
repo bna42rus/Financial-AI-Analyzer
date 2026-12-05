@@ -347,7 +347,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  const compareRecent=/^(?:а )?(?:сравни(?:те)?|сопоставь(?:те)?)(?: (?:их|эти (?:два )?(?:месяца|периода|отчета)|(?:два последних|последние два) (?:месяца|периода|отчета)))?$/u.test(phrase);
  const compareSaved=/^(?:сравни(?:те)?|сопоставь(?:те)?) (?:два последних|последние два) (?:сохраненных )?отчета$/u.test(phrase);
  if(compareSaved&&!state.pending&&!state.running&&!state.failure){
-  const [first,second]=state.history.filter(task=>task.kind==='read'||task.kind==='read_report').slice(-2);
+  const [first,second]=state.history.filter(task=>task.kind==='read'||task.kind==='read_report'||task.kind==='composed_report').slice(-2);
   if(first?.kind==='read'&&second?.kind==='read'&&[first,second].every(task=>task.node.query.comparison==='none')){
    try{comparisonPeriodOrder([first.node.query.filter,second.node.query.filter],env.question,env.date);}
    catch(error){if(error instanceof TypeError)return null;throw error;}

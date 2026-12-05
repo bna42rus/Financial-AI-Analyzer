@@ -7,7 +7,8 @@ import {periodFacts,requestsMatchedMonths} from '../../../packages/analyzer/src/
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 import {sharedReportEvidence} from './analyzer-next-report-proof.ts';
-import {projectExplicitNewTask,specializedUnderstanding} from './analyzer-next-contract.ts';
+import {projectExplicitNewTask,specializedUnderstanding,understandingFamily} from './analyzer-next-contract.ts';
+import {independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
  const previous=expandedUnderstandingCall(input,stored,profile);
@@ -23,13 +24,34 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  const envelope={...projected,prompt:projected.prompt+
   '\nВнешний объект имеет ровно два ключа. Для финансового запроса: {"relevance":"financial","intent":{...поля плана...}}. Для неоднозначного: {"relevance":"ambiguous","intent":null}. Для постороннего: {"relevance":"unrelated","intent":null}. Никогда не возвращай поля плана в корне.'};
 
- if(stored?.fingerprint===nextCallFingerprint(envelope)||input.context.pending||!sharedReportEvidence(input.question,input.date))return envelope;
+ if(stored?.fingerprint===nextCallFingerprint(envelope))return envelope;
+ if(input.context.pending||!sharedReportEvidence(input.question,input.date))return withIndependentComposition(envelope,input);
  return {...envelope,
   schema:{anyOf:[{type:'object',additionalProperties:false,required:['relevance','intent'],
    properties:{relevance:{enum:['financial']},intent:independentReadReportSchema}},understandingSchema.anyOf[1]!]},
   input:{...input,context:{active:null,pending:null,tasks:[]}},
   prompt:`Составь финансовый отчёт из самостоятельных разделов по схеме JSON. Сохрани порядок и каждую выборку пользователя. Для каждого раздела укажи metric, grouping и одно period/set с буквальной цитатой общего периода. Сервер проверит все условия и выполнит расчёт. Не записывай данные и не добавляй показатели. При неоднозначности или постороннем вопросе передай intent:null и соответствующий relevance.`,
  };
+}
+
+/** Expand only an already broad contract; preserve the old exact wire for
+ * stored fingerprints above. The structural signal is not permission or proof. */
+function withIndependentComposition(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending)return call;
+ const clauses=independentReportClauses(input.question);
+ if(!clauses||!clauses.some(clause=>['read','loan','savings','calculator'].includes(understandingFamily(clause))))return call;
+ const schema=structuredClone(call.schema) as {anyOf:[{properties:{intent:{anyOf:any[]}}},unknown]};
+ const actions=schema.anyOf[0].properties.intent.anyOf;
+ const calculate=actions.find(action=>action.properties.action.enum[0]==='calculate');
+ const report=actions.find(action=>action.properties.action.enum[0]==='report');
+ if(!calculate||!report||!actions.some(action=>action.properties.action.enum[0]==='read'))return call;
+ const combined=structuredClone(independentReadReportSchema) as any;
+ const step=combined.properties.parameters.properties.steps.items.properties;
+ const binding=step.intent.properties.binding;
+ step.intent={anyOf:[step.intent,{...calculate,properties:{...calculate.properties,binding}}]};
+ schema.anyOf[0].properties.intent.anyOf=actions.filter(action=>action.properties.action.enum[0]!=='report').concat(combined);
+ return {...call,schema,prompt:call.prompt+
+  '\nДля самостоятельных новых чтений и гипотетических расчётов, явно разделённых на отдельные фразы, report может содержать read и calculate в исходном порядке. Один шаг на самостоятельную фразу, у каждого binding.mode=new, after и bindings пустые. Условия и дословные цитаты каждого шага только из его фразы. Не разделяй одну задачу с несколькими условиями, не теряй общие ограничения и не выдавай зависимые расчёты за независимые. Если нужна неподдерживаемая композиция, не подменяй её одной частью.'};
 }
 
 export function expandedUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{

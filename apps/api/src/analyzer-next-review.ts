@@ -39,6 +39,8 @@ function effect(preparation:Preparation):unknown{
   if(task.kind==='calculation_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),presentation:task.presentation};
   if(task.kind==='budgets')return {status:'ready',kind:'budgets',request:task.request,presentation:task.presentation};
   if(task.kind==='source')return {status:'ready',kind:'source',request:task.request,presentation:task.presentation};
+  if(task.kind==='composed_report')return {status:'ready',kind:task.kind,sections:publicFields(task.sections.map(section=>section.kind==='calculation'&&section.input.kind==='deposit'?
+   {...section,input:{...section.input,monthlyAdditionRubles:section.input.monthlyAdditionRubles??defaultDepositMonthlyAdditionRubles}}:section)),presentation:task.presentation};
   if(task.kind==='read_report')return {status:'ready',kind:task.kind,sections:publicFields(task.queries),presentation:task.presentation};
   return task.kind==='read'?{status:'ready',kind:'read',query:publicFields(task.node.query),presentation:task.presentation}:
    {status:'ready',kind:task.kind,inputs:publicFields(task.inputs),...('criterion'in task?{criterion:task.criterion,objective:task.objective}:{}),presentation:task.presentation};
@@ -182,6 +184,8 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  const call=baseReviewCall(input,reply,state,env,stored,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
  const payload=call.input as {context:ProviderInput['context'];effect:{kind?:string;input?:{kind?:string;monthlyAdditionRubles?:string}}};
+ if(payload.effect.kind==='composed_report')return {...call,prompt:call.prompt+
+  '\nВ составном отчёте effect.sections расположены в исходном порядке самостоятельных просьб. Сверь каждую секцию с её отдельной исходной фразой: все действия, условия, числа, даты, фильтры, требуемые варианты и представление должны быть покрыты. Reject при потерянной зависимости, общей существенной оговорке, лишнем шаге или переносе условия из другой части. Не считай две фразы одной задачи двумя независимыми задачами. Никаких изменений данных.'};
  if(reply.relevance==='ambiguous'||reply.intent?.action==='compare'){
   const reportScopes=reportComparisonProjection(state);
   if(reportScopes.length>1)return {...call,input:{...payload,context:{...payload.context,reportScopes}},prompt:call.prompt+

@@ -5,6 +5,7 @@ import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {deriveReportFact,factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
+import type {ReportSection} from '../../../packages/analyzer/src/report.ts';
 import {weekdayLabel} from '../../../packages/analyzer/src/next/weekdays.ts';
 import {asksForLoanOverpaymentDifference} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {calculatorText,uniformPrepaymentStrategy} from '../../../packages/analyzer/src/calculators.ts';
@@ -19,6 +20,18 @@ Object.assign(fields,{monthlyBudgetRubles:'общую сумму на погаш
 Object.assign(fields,{taxRubles:'сумму налога',elapsedMonths:'сколько полных месяцев прошло',earlyRatePercent:'годовую ставку пересчёта при закрытии',earlyCapitalization:'есть ли капитализация при пересчёте',
  daysBefore:'дни до смены ставки',daysAfter:'дни после смены ставки',yearDays:'базу начисления в днях',cashRubles:'сумму для взноса или вклада',depositRatePercent:'ставку вклада',
  currentRentRubles:'сумму прежней аренды',newRentRubles:'сумму новой аренды'});
+function readReportSection(answer:Answer,index:number):ReportSection{
+ const metric=answer.query!.metric;
+ const statistic=answer.analysis?.statistic;
+ const title=(answer.query!.filter.weekdays&&weekdayLabel(answer.query!.filter.weekdays))||
+  (answer.query!.filter.kind==='purchase'?(metric==='operation_count'?'Количество покупок':'Покупки'):analyzerLexicon.find(entry=>entry.family==='metric'&&entry.key===metric)?.label??'Операции');
+ const scope=(answer.query!.grouping==='account'||answer.query!.grouping==='category')&&answer.result!.points.length===1?answer.result!.points[0]!.label:null;
+ const label=statistic&&statistic!=='sum'?title+' · '+({mean:'среднее',median:'медиана',min:'минимум',max:'максимум'}[statistic]):title;
+ const {from,through}=answer.query!.filter;
+ const period=from&&through?(from===through?from:from+' — '+through):'';
+ const scoped=scope?label+' · '+scope:label;
+ return {index,label:period?scoped+' · '+period:scoped,answer:structuredClone(answer)};
+}
 export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,readAnswer?:Answer,reportAnswers?:Answer[],sourceQuestion?:string):Answer{
  if(result.status==='completed'){
   const out=result.outcome;
@@ -29,18 +42,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if(out.kind==='read_report'){
    if(!reportAnswers||reportAnswers.length!==out.results.length||reportAnswers.some((part,i)=>!part.query||!isDeepStrictEqual(part.result,out.results[i])))
     throw new TypeError('NEXT_RESULT_INVALID');
-   const sections=reportAnswers.map((answer,i)=>{
-    const metric=answer.query!.metric;
-    const statistic=answer.analysis?.statistic;
-    const title=(answer.query!.filter.weekdays&&weekdayLabel(answer.query!.filter.weekdays))||
-     (answer.query!.filter.kind==='purchase'?(metric==='operation_count'?'Количество покупок':'Покупки'):analyzerLexicon.find(entry=>entry.family==='metric'&&entry.key===metric)?.label??'Операции');
-    const scope=(answer.query!.grouping==='account'||answer.query!.grouping==='category')&&answer.result!.points.length===1?answer.result!.points[0]!.label:null;
-    const label=statistic&&statistic!=='sum'?title+' · '+({mean:'среднее',median:'медиана',min:'минимум',max:'максимум'}[statistic]):title;
-    const {from,through}=answer.query!.filter;
-    const period=from&&through?(from===through?from:from+' — '+through):'';
-    const scoped=scope?label+' · '+scope:label;
-    return {index:i+1,label:period?scoped+' · '+period:scoped,answer:structuredClone(answer)};
-   });
+   const sections=reportAnswers.map((answer,i)=>readReportSection(answer,i+1));
    const operation=sourceQuestion&&ledgerReportDerivation(sourceQuestion),facts=sections.flatMap(sectionFacts);
    function commonScope(key:'categoryIds'|'accountIds'){
     const [left,right]=reportAnswers!.map(a=>{const filter={...a.query!.filter};delete filter[key];if(key==='categoryIds')delete filter.subcategoryIds;return filter;});
@@ -58,6 +60,31 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      sections:[...sections,{index:3,label,derived,derivation:{operation,left,right}}]}};
    }
    return {registryVersion,mode:'ai',text:'Расчёты по запросу.',report:{version:'cashneuro-report/1',sections,facts,narrative:[]}};
+  }
+  if(out.kind==='composed_report'){
+   if(prepared?.kind!=='composed_report'||prepared.sections.length!==out.sections.length)
+    throw new TypeError('NEXT_RESULT_INVALID');
+   const expectedReads=prepared.sections.filter(section=>section.kind==='read').length;
+   if((reportAnswers?.length??0)!==expectedReads)throw new TypeError('NEXT_RESULT_INVALID');
+   const sections:ReportSection[]=[];
+   let readIndex=0;
+   for(const [i,result] of out.sections.entries()){
+    const expected=prepared.sections[i]!;
+    if(result.key!==expected.key||result.kind!==expected.kind)throw new TypeError('NEXT_RESULT_INVALID');
+    if(result.kind==='read'){
+     const answer=reportAnswers?.[readIndex++];
+     if(expected.kind!=='read'||!answer?.query||!isDeepStrictEqual(answer.query,expected.query)||!isDeepStrictEqual(answer.result,result.result))
+      throw new TypeError('NEXT_RESULT_INVALID');
+     sections.push(readReportSection(answer,sections.length+1));
+    }else if(result.kind==='calculation'){
+     sections.push({index:sections.length+1,label:'Расчёт '+(i+1),calculation:structuredClone(result.result)});
+    }else{
+     if(expected.kind!=='loan'||result.results.length!==expected.inputs.length)throw new TypeError('NEXT_RESULT_INVALID');
+     for(const calculation of result.results)sections.push({index:sections.length+1,
+      label:'Кредит '+(i+1)+' · '+(calculation.input.payment==='annuity'?'Аннуитет':'Дифференцированный платёж'),calculation:structuredClone(calculation)});
+    }
+   }
+   return {registryVersion,mode:'ai',text:'Независимые части задачи рассчитаны отдельно.',report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),narrative:[]}};
   }
   if(out.kind==='source'){
    return {registryVersion,mode:'ai',text:'Данные и справка из официального источника.',sources:structuredClone(out.result)};
@@ -156,6 +183,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   }
   if(p.subject.kind==='result'&&p.historical?.kind==='loan')return {registryVersion,mode:'ai',text:'Это сохранённый расчёт по условиям того вопроса. '+p.historical.results.map((r,i)=>'Вариант '+(i+1)+': срок '+r.months+' мес., проценты за весь срок '+factDisplay(r.interestMinor,'money')+', всего выплат '+factDisplay(r.totalPaidMinor,'money')+'.').join(' ')};
   if(p.subject.kind==='result'&&p.historical?.kind==='read')return {registryVersion,mode:'ai',text:'Это сохранённый результат по выбранным тогда условиям. '+p.historical.result.analysis+' При новом расчёте используются актуальные операции.'};
+  if(p.subject.kind==='result'&&p.historical?.kind==='composed_report')return {registryVersion,mode:'ai',text:'В сохранённом отчёте '+p.historical.count+' самостоятельных частей. Для продолжения расчёта укажите, какую именно часть нужно изменить.'};
   if(p.subject.kind==='result'&&p.historical?.kind==='read_report')return {registryVersion,mode:'ai',text:'В отчёте '+p.historical.count+' выборок. Каждая рассчитана по своему показателю и фильтрам на одном наборе операций. Условия можно открыть в «Как рассчитано» внутри нужного раздела.'};
   if(p.subject.kind==='concept'&&/аннуитет|дифференц|тип.{0,15}плат[её]ж/iu.test(p.subject.question))return {registryVersion,mode:'ai',text:'При аннуитетном кредите регулярный платёж обычно одинаковый: сначала больше процентов, затем больше погашение долга. При дифференцированном основной долг гасится равными частями, а проценты и общий платёж уменьшаются. Тип платежа указан в кредитном договоре и графике банка. Для сравнения нужны одинаковые сумма, ставка, срок и дополнительные условия.'};
   return unavailable('Уточните, какой термин или сохранённый результат нужно объяснить. Сейчас доступны объяснения типов кредитных платежей и выполненных расчётов.','NEXT_EXPLANATION_UNSUPPORTED',true);
@@ -166,6 +194,9 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   return unavailable('Уточните, что нужно посчитать или сравнить и за какой период.','MEANING_UNCLEAR',true);
  }
  const code='code'in result?result.code:result.preparation.status==='unsupported'?result.preparation.code:'NEXT_RESULT_INVALID';
+ if(code==='TASK_COMPOSITION_SCOPE_UNRESOLVED')return unavailable('Не удалось однозначно разделить условия между частями задачи. Укажите каждую самостоятельную просьбу отдельно. Ничего из этого отчёта не выполнено.',code,true);
+ if(code==='TASK_COMPOSITION_INPUT_REQUIRED')return unavailable('Для одной или нескольких частей задачи не хватает исходных данных. Уточните условия каждой части отдельно. Ничего из этого отчёта не выполнено.',code,true);
+ if(code==='TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'||code==='TASK_COMPOSITION_LIMIT')return unavailable('В таком составном отчёте запрошенный формат или количество разделов пока не поддерживается. Разделите задачу на несколько запросов.',code);
  if(code==='TASK_NO_AI_UNSUPPORTED')return unavailable('Для этой формулировки нужен разбор модели. Можно задать один показатель и период, например «Мои расходы за октябрь 2025».',code);
  if(code==='FINANCIAL_SOURCE_FUTURE_DATE')return unavailable('Официальное значение на будущую дату ещё не опубликовано.',code,true);
  if(code.startsWith('FINANCIAL_SOURCE_'))return unavailable('Сейчас не удалось получить подтверждение из официального источника.',code);

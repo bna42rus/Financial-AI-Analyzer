@@ -5,7 +5,8 @@ import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-c
 import {localReportIntent} from '../../../packages/analyzer/src/next/local-report.ts';
 import {defaultDepositMonthlyAdditionRubles} from '../../../packages/analyzer/src/calculators.ts';
 import {actionableClause} from './analyzer-next-clause.ts';
-import {parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
+import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
+import {independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {parseUnderstanding} from '../../../packages/analyzer/src/next/workflow.ts';
 
 function effective(task:Prepared){
@@ -27,6 +28,26 @@ export function proveLocalTask(state:State,env:Environment){
   const compiled=compileTask(state,env,intent);
   const proof=comparable(compiled);
   return proof||compiled.preparation.status==='waiting'?{intent,compiled,proof}:null;
+ }catch(error){
+  if(error instanceof PreparationError||error instanceof TypeError)return null;
+  throw error;
+ }
+}
+
+/** Reuse the complete local grammar for each whole independent clause.
+ * Do not turn a partial local match or a missing input into a proof. */
+export function proveLocalComposition(state:State,env:Environment){
+ if(state.running||state.pending||state.failure)return null;
+ const clauses=independentReportClauses(env.question);
+ if(!clauses)return null;
+ const parts=clauses.map(question=>proveLocalTask(state,{...env,question}));
+ if(parts.some(part=>!part?.proof||part.intent.binding.mode!=='new')||
+  !parts.some(part=>part?.intent.action==='calculate'))return null;
+ try{
+  const intent=parseIntent({version:intentVersion,action:'report',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},
+   parameters:{steps:parts.map((part,index)=>({key:'s'+(index+1),after:[],bindings:[],intent:part!.intent}))}});
+  const compiled=compileTask(state,env,intent);
+  return compiled.preparation.status==='ready'&&compiled.preparation.task.kind==='composed_report'?{intent,compiled}:null;
  }catch(error){
   if(error instanceof PreparationError||error instanceof TypeError)return null;
   throw error;
