@@ -210,7 +210,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if(p.subject.kind==='result'&&p.historical?.kind==='composed_report')return {registryVersion,mode:'ai',text:'В сохранённом отчёте '+p.historical.count+' самостоятельных частей. Для продолжения расчёта укажите, какую именно часть нужно изменить.'};
   if(p.subject.kind==='result'&&p.historical?.kind==='read_report')return {registryVersion,mode:'ai',text:'В отчёте '+p.historical.count+' выборок. Каждая рассчитана по своему показателю и фильтрам на одном наборе операций. Условия можно открыть в «Как рассчитано» внутри нужного раздела.'};
   if(p.subject.kind==='concept'&&/аннуитет|дифференц|тип.{0,15}плат[её]ж/iu.test(p.subject.question))return {registryVersion,mode:'ai',text:'При аннуитетном кредите регулярный платёж обычно одинаковый: сначала больше процентов, затем больше погашение долга. При дифференцированном основной долг гасится равными частями, а проценты и общий платёж уменьшаются. Тип платежа указан в кредитном договоре и графике банка. Для сравнения нужны одинаковые сумма, ставка, срок и дополнительные условия.'};
-  return unavailable('Уточните, какой термин или сохранённый результат нужно объяснить. Сейчас доступны объяснения типов кредитных платежей и выполненных расчётов.','NEXT_EXPLANATION_UNSUPPORTED',true);
+  return unavailable('Не удалось подготовить объяснение именно этого понятия. Уточните термин или контекст вопроса. Для расчёта по вашим данным укажите нужный показатель и условия.','NEXT_EXPLANATION_UNSUPPORTED',true);
  }
  if(result.status==='unrelated')return {registryVersion,mode:'redirect',text:'Я помогаю разбираться в финансах. Спросите о расходах, доходах или кредитном расчёте.'};
  if(result.status==='ambiguous'){

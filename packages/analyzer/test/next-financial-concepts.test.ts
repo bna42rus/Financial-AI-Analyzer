@@ -1,0 +1,18 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {financialConceptText,financialConcepts} from '../src/financial-concepts.ts';
+import {nextInformationText} from '../src/next/information.ts';
+test('every curated educational concept has an exact local definition through the next route',()=>{
+ for(const concept of financialConcepts)for(const form of concept.forms){
+  assert.equal(financialConceptText('Что такое '+form+'?'),concept.text,form);
+  assert.equal(nextInformationText('Объясни простыми словами '+form),concept.text,form);
+ }
+});
+test('capitalization typo resolves through shared term lexicon and is not a capability refusal',()=>{
+ for(const q of ['А что такое капиталзиация?','Что такое капитализация?','Объясни капитализацию простыми словами','Как работает капитализация процентов по вкладу?'])
+  assert.match(nextInformationText(q)??'',/начисленн.*процент/iu,q);
+});
+test('open concepts and requests with calculations, private data, fresh facts or actions are not swallowed by the glossary',()=>{
+ for(const q of ['Что такое дюрация?','Что такое ключевая ставка сегодня?','Что такое капитализация и рассчитай вклад','Объясни капитализацию. Посчитай мой доход','Что такое ПСК по моему кредиту?','Объясни облигации и купи их','Объясни какова ставка 12%','Что такое капитализация и инфляция?'])
+  assert.equal(financialConceptText(q),null,q);
+});

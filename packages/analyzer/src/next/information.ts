@@ -95,6 +95,8 @@ export function nextInformationText(question:string):string|null{
  const help=resolveLexeme('action',q.replace(/^а /u,'').replace(/ в этом приложении$/u,''));
  if(help.status==='known'&&help.key==='capabilities')return nextCapabilitiesText;
  if(/^(?:а )?(?:ты )?умеешь (?:ли )?(?:ты )?(?:посчитать|рассчитать|считать) вклад с капитализацией$/u.test(q))return 'Да, могу рассчитать вклад с капитализацией по заданным условиям. Нужны начальная сумма, годовая ставка, срок и выбор капитализации; пополнения учитываются отдельно. Модель использует равные месяцы, начисление процентов до пополнения и округление до копейки.';
+ // Prefer a complete concept match over capability fallback.
+ const concept=localFinancialExplanation(question,{turns:[]});if(concept)return concept;
  // Reuse the existing bounded capability grammar, with the actual new-route
  // inventory instead of its legacy overview or change-capable fallback.
  const capability=assistantCapabilityText(question,false,false);
@@ -103,7 +105,7 @@ export function nextInformationText(question:string):string|null{
   if(capability.startsWith('По этой формулировке'))return 'Не могу однозначно определить нужную функцию по этому вопросу. Опишите результат: я уточню, доступен ли он и какие условия нужны. '+nextCapabilitiesText;
   return capability;
  }
- return localFinancialExplanation(question,{turns:[]});
+ return null;
 }
 
 /** Answer the supported qualitative comparison only after ordinary intent review. */

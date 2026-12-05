@@ -1,5 +1,6 @@
 import type {Conversation} from './assistant-conversation.ts';
 import {resolveLexeme} from './next/lexicon.ts';
+import {financialConceptText} from './financial-concepts.ts';
 
 // Qualitative definitions, only for complete concept questions. Unknown words,
 // numbers, personal calculations and compound requests use the normal planner.
@@ -17,6 +18,7 @@ const definitions=[
  {term:/возврат[а-я]* покупк[а-я]*/gu,text:'Возврат покупки связан с исходным расходом и уменьшает итоговые расходы по этой покупке. Это отличается от нового заработка. Важно учитывать связь операций, даты и выбранный период, чтобы не посчитать возврат или покупку дважды.'},
 ];
 export function localFinancialExplanation(question:string,state:Pick<Conversation,'turns'>):string|null{
+ const concept=financialConceptText(question);if(concept)return concept;
  const text=question.normalize('NFKC').toLocaleLowerCase('ru').replaceAll('ё','е').replace(/\s+/gu,' ').trim().replace(/[\p{L}]+/gu,word=>{
   const found=resolveLexeme('financial_term',word,true);
   return found.status==='known'&&['capitalization','inflation','diversification'].includes(found.key)?found.canonical:word;

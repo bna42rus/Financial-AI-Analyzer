@@ -2268,6 +2268,26 @@ test('R11 composed clarification of a read metric retains selection and replays 
  assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
 });
 
+test('R11 financial concepts use shared educational definitions without model dispatch or ledger mutation',async()=>{
+ const b=await body();
+ for(const [text,expected] of [
+  ['А что такое капиталзиация?',/начисленн.*процент/iu],
+  ['Что означает ПСК?',/стоимость кредита/iu],
+  ['Как работает рефинансирование?',/нового кредита/iu],
+  ['Объясни простыми словами денежный поток',/поступления и списания/iu],
+  ['Что такое облигации?',/долговая ценная бумага/iu],
+  ['Что такое кассовый разрыв?',/доступных денег недостаточно/iu],
+  ['Что такое страховая франшиза?',/часть убытка/iu],
+  ['Что такое ключевая ставка?',/денежно-кредитной политики/iu],
+ ] as const){
+  const answer=await run({...b,id:randomUUID(),text});assert.equal(answer.statusCode,200,answer.body);
+  assert.equal(answer.json().result.status,'explanation',answer.body);assert.match(answer.json().answer.text,expected);
+  assert.equal(answer.json().result.understandingCalls,0);assert.equal(calls,0);
+ }
+ assert.equal((await saved(b)).history.length,0);
+ assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
+});
+
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;
