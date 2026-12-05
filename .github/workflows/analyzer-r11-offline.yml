@@ -1,0 +1,42 @@
+name: R11 isolated offline checks
+on:
+  push:
+    branches:
+      - feature/analyzer-r11-independent-composition-20261205
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: r11-offline-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  types-and-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned dependencies
+        run: |
+          npm install --global pnpm@11.25.0 --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify exact revision
+        run: |
+          git rev-parse HEAD
+          node --version
+          pnpm --version
+      - name: Typecheck Analyzer core and API
+        run: |
+          pnpm --filter @finance/api exec tsc -p ../../packages/analyzer/tsconfig.next.json
+          pnpm --filter @finance/api exec tsc --noEmit
+      - name: Independent composition and contract regressions
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm --filter @finance/api exec node --import tsx --test test/analyzer-next-composition.test.ts test/analyzer-next-contract.test.ts test/analyzer-next-resilience.test.ts test/analyzer-next-review.test.ts test/analyzer-next-foundation.test.ts test/analyzer-next-review-retry.test.ts
+      - name: Analyzer core regression
+        if: ${{ !cancelled() }}
+        run: node --test packages/analyzer/test/next-*.test.ts
