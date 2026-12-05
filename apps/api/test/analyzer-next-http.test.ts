@@ -2581,6 +2581,13 @@ test('R11 goal optimization uses three observed months and recurring payments to
  assert.equal(after.pending.draft.values.monthlyLivingRubles,'100000.00');assert.equal(after.pending.draft.values.targetRubles,'3500000.00');
  assert.equal(after.active,before.active);assert.equal(calls,used);
  assert.equal((await run(req)).json().result.replayed,true);assert.equal(calls,used);
+ const apply={...b,id:randomUUID(),text:'Примени сценарий экономии 10%'},applied=await run(apply);
+ assert.equal(applied.statusCode,200,applied.body);assert.equal(applied.json().result.status,'completed',applied.body);
+ assert.equal(applied.json().answer.calculation.input.monthlyAdditionRubles,'102000.00');assert.equal(applied.json().answer.calculation.metrics[2].value,'34');
+ assert.equal((await run(apply)).json().result.replayed,true);
+ const repeated=await run({...b,id:randomUUID(),text:'Примени сценарий экономии 10%'});assert.equal(repeated.json().result.code,'TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED');
+ const savedAfter=(await saved(b)).history.at(-1);if(savedAfter?.kind!=='calculation')assert.fail('calculation');
+ assert.equal(savedAfter.goal?.values.monthlyLivingRubles,'98000.00');assert.equal(calls,used);
 });
 
 test('R11 related goals compare deposit alternatives and continue into a future mortgage without losing the saving objective',async()=>{

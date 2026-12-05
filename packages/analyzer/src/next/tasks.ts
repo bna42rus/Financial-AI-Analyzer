@@ -44,6 +44,7 @@ import {asksGoalBudget,acceptsGoalBudget,goalBudgetQueries,buildGoalBudget,goalB
 import type {GoalDraft,GoalExecution} from './goal-context.ts';
 import {relatedRequest,updateRelated,relatedPlan,rememberRelated} from './goal-related.ts';
 import type {GoalRelated} from './goal-related.ts';
+import {optimizationChoice,optimizationBasis,adoptOptimization} from './goal-optimization.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
 
@@ -395,9 +396,10 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(prior&&open?.kind==='goal'&&intent.binding.mode!=='answer')fail('TASK_GOAL_CLARIFICATION_REQUIRED');
   if(intent.binding.mode==='answer'&&(!prior||state.pending?.handle!==intent.binding.clarification||intent.binding.option!==null))fail('TASK_CLARIFICATION_REFERENCE_INVALID');
   if(!prior&&(intent.binding.mode!=='new'||!goalRequestSignal(env.question)))fail('TASK_GOAL_SCOPE_UNRESOLVED');
+  const choice=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?optimizationChoice(env.question):null;
   const related=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?relatedRequest(env.question,prior):null;
   let draft:GoalDraft;
-  try{draft=related?clone(prior!):mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
+  try{draft=related||choice!==null?clone(prior!):mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
   const parent=prior&&active&&'goal' in active?active.handle:state.pending?.parent??null;
   if(prior&&(asksGoalBudget(env.question)||asksGoalOptimization(env.question))&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
    if(genericBudgetDelegation(env.question)&&!(prior.questionFields??goalMissing(prior)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))fail('TASK_GOAL_CLARIFICATION_REQUIRED');
@@ -408,6 +410,9 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    const candidate=draft.budgetCandidate,income=disposableIncome(draft);
    if(!candidate||!candidate.eligible||!goalBudgetFresh(candidate,env)||income===undefined||draft.values.incomeBasis==='gross'&&!draft.netIncome||BigInt(calculatorRublesMinor(income))<=BigInt(candidate.maximumOutflowMinor)||draft.values.monthlyLivingRubles!==undefined)fail('TASK_GOAL_BUDGET_CONFIRMATION_REQUIRED');
    const amount=goalBudgetRubles(candidate);draft.values.monthlyLivingRubles=amount;draft.evidence.monthlyLivingRubles=env.question;draft.budgetSource={from:candidate.from,through:candidate.through,dataRevision:candidate.dataRevision,amountRubles:amount};delete draft.budgetCandidate;
+  }
+  if(choice!==null){try{adoptOptimization(draft,choice,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
+   delete draft.related;
   }
   if(related){try{updateRelated(env.question,draft,related);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}}
   // An explicitly named saving rate/term is a base goal edit, not a
@@ -808,6 +813,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
  if(task.kind==='read_report'&&task.goalBudget&&outcome.kind==='read_report'){
   let candidate;try{candidate=buildGoalBudget(task.queries,outcome.results,env);}catch{fail('TASK_GOAL_BUDGET_RESULT_INVALID');}
   const draft={...clone(task.goalBudget),budgetCandidate:candidate};
+  if(candidate.optimization)draft.optimizationBasis=optimizationBasis(draft);else delete draft.optimizationBasis;
   if(next.history.length>=100)fail('TASK_HISTORY_LIMIT');
   next.history.push({handle:'t'+(next.history.length+1),requestId:task.requestId,dataRevision:task.dataRevision,kind:'read_report',count:task.queries.length});
   next.pending={handle:'q'+next.revision,draft,parent:task.parent};next.active=task.parent;next.failure=null;return {applied:true,state:next};

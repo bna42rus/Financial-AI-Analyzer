@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {goalBudgetQueries,buildGoalBudget,asksGoalOptimization} from '../src/next/goal-budget.ts';
-import {expenseOptimization,expenseOptimizationText,goalRecurringText} from '../src/next/goal-optimization.ts';
+import {expenseOptimization,expenseOptimizationText,goalRecurringText,optimizationChoice,optimizationBasis,adoptOptimization} from '../src/next/goal-optimization.ts';
 import {mergeGoal} from '../src/next/goal-context.ts';
 import type {Environment} from '../src/next/tasks.ts';
 import type {WidgetResult} from '../../finance-core/src/overview.ts';
@@ -46,4 +46,18 @@ test('recurring summaries distinguish subscriptions from other payments and do n
  const expenses={...base,notes:[],recurring:[recurring,{...recurring,merchant:'Обязательный платеж',category:undefined},{...recurring,merchant:'Разовая покупка',count:1,regular:false}]};
  const text=goalRecurringText(income,expenses);
  assert.match(text,/Работодатель/);assert.match(text,/Учебный сервис/);assert.match(text,/Обязательный платеж/);assert.doesNotMatch(text,/Разовая покупка/);assert.match(text,/не складываю/);
+});
+
+test('explicit optimization selection is single-use, checks goal inputs and revision, and does not mutate operations',()=>{
+ const d=structuredClone(draft);d.budgetCandidate=evidence();d.optimizationBasis=optimizationBasis(d);
+ assert.equal(optimizationChoice('Примени сценарий экономии 10%'),10);
+ assert.equal(optimizationChoice('Примени сценарий экономии 10% и удали операции'),null);
+ assert.throws(()=>adoptOptimization(structuredClone(d),10,{...env,dataRevision:'d2'}),/TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED/);
+ const changed=structuredClone(d);changed.values.monthlyLivingRubles='90000';
+ assert.throws(()=>adoptOptimization(changed,10,env),/TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED/);
+ adoptOptimization(d,10,{...env,question:'Примени сценарий экономии 10%'});
+ assert.equal(d.values.monthlyLivingRubles,'98000.00');assert.equal(d.budgetSource?.optimizationPercent,10);
+ assert.equal(d.values.targetRubles,'3500000.00');assert.equal(d.budgetCandidate,undefined);
+ assert.throws(()=>adoptOptimization(d,10,env),/TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED/);
+ assert.equal(expenseOptimization(d,evidence()).scenarios.length,0);
 });

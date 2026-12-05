@@ -2,14 +2,36 @@
 import {calculateFinancial,calculatorRublesMinor} from '../calculators.ts';
 import {disposableIncome} from './goal-context.ts';
 import type {GoalDraft} from './goal-context.ts';
+import {goalBudgetFresh} from './goal-budget.ts';
 import type {GoalBudgetEvidence} from './goal-budget.ts';
+import type {Environment} from './tasks.ts';
+import {foldSource} from './source-literals.ts';
 import type {AnalysisResult} from '../analysis.ts';
 const m=(s:string)=>BigInt(calculatorRublesMinor(s));
 const rub=(n:bigint)=>(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');
 const fmt=(n:bigint)=>{const a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+(a%100n?','+(a%100n).toString().padStart(2,'0'):'')+' ₽';};
+export function optimizationChoice(question:string):10|20|null{
+ const match=/^(?:выбираю|прими|примите|применяй|примени|примените|используй|используйте) (?:вариант|сценарий) экономии (10|20)\s*%[.!?]*$/u.exec(foldSource(question));
+ return match?Number(match[1]) as 10|20:null;
+}
+export function optimizationBasis(draft:GoalDraft){
+ const v=draft.values;
+ return JSON.stringify([v.targetRubles,v.initialRubles,v.monthlyIncomeRubles,v.incomeBasis,draft.netIncome?.amountRubles,v.monthlyLivingRubles,v.months,v.annualRatePercent,!!draft.ambiguousTerms,draft.budgetSource?.optimizationPercent]);
+}
+export function adoptOptimization(draft:GoalDraft,percent:10|20,env:Environment){
+ const candidate=draft.budgetCandidate;
+ if(!candidate||!goalBudgetFresh(candidate,env)||draft.optimizationBasis!==optimizationBasis(draft))throw new TypeError('TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED');
+ const selected=expenseOptimization(draft,candidate).scenarios.find(s=>s.percent===percent);
+ if(!selected||BigInt(selected.savingMinor)<=0n)throw new TypeError('TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED');
+ const amount=rub(BigInt(selected.budgetMinor));
+ draft.values.monthlyLivingRubles=amount;draft.evidence.monthlyLivingRubles=env.question;
+ draft.budgetSource={from:candidate.from,through:candidate.through,dataRevision:candidate.dataRevision,amountRubles:amount,optimizationPercent:percent};
+ delete draft.budgetCandidate;delete draft.optimizationBasis;
+}
 export type OptimizationScenario={percent:0|10|20;savingMinor:string;budgetMinor:string;availableMinor:string;months:number|null;deadlineShortfallMinor:string|null};
 export function expenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence):{scenarios:OptimizationScenario[];reason?:string}{
  const o=e.optimization,income=disposableIncome(draft),v=draft.values;
+ if(draft.budgetSource?.optimizationPercent)return {scenarios:[],reason:'Бюджет уже рассчитан с сокращением расходов. Чтобы не вычитать экономию повторно, сначала укажите новый исходный бюджет на жизнь.'};
  if(!o?.recurring.length)return {scenarios:[],reason:'Не найдено достаточно повторяющихся потенциально сокращаемых категорий.'};
  if(e.issues.length)return {scenarios:[],reason:'Сначала нужно проверить неполные или неопределённые данные: общий эффект для бюджета пока не доказан.'};
  if(income===undefined||v.incomeBasis==='gross'&&!draft.netIncome)return {scenarios:[],reason:'Для влияния на бюджет нужен ежемесячный доход на руки.'};
@@ -60,7 +82,7 @@ export function expenseOptimizationText(draft:GoalDraft,e:GoalBudgetEvidence){
    const a=BigInt(s.availableMinor);
    parts.push((s.percent===0?'Без сокращения':'Сокращение выбранных категорий на '+s.percent+'%')+': экономия '+fmt(BigInt(s.savingMinor))+'/мес., бюджет на жизнь '+fmt(BigInt(s.budgetMinor))+'/мес., '+(a<0n?'дефицит '+fmt(-a)+'/мес.':'остаток '+fmt(a)+'/мес.')+(s.months===null?'':', срок накопления '+s.months+' мес.')+(s.deadlineShortfallMinor===null?'':', недостаёт для заданного срока '+fmt(BigInt(s.deadlineShortfallMinor))+'/мес.')+'.');
   }
-  parts.push('10% и 20% — альтернативные сценарии, а не суммируемые меры. Для применения выбранного варианта укажите подтверждённую сумму на жизнь.');
+  parts.push('10% и 20% — альтернативные сценарии, а не суммируемые меры. Если категории входят в ваш бюджет и сокращение выполнимо, напишите «примени сценарий экономии 10%» или «примени сценарий экономии 20%». Будет изменено только условие расчёта, а не операции или финансовые обязательства.');
  }
  parts.push('Повторяемость категории не доказывает обязательность или необязательность отдельных платежей. Проверьте покупки, подписки и обязательства. Ни операции, ни исходный бюджет не изменены.');
  return parts.join('\n\n');
