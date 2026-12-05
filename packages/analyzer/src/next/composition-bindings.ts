@@ -6,15 +6,20 @@ import type {Fact,ReportSection} from '../report.ts';
 import {readCapability,registryVersion} from '../registry.ts';
 import type {Query} from '../registry.ts';
 import {parseCalculatorInput} from '../calculators.ts';
+import type {LoanInput} from '../calculators.ts';
 import type {GeneralCalculatorInput,GeneralCalculatorKind} from './calculation.ts';
 import type {CompositionSection,CompositionDraftSection,CompositionResult} from './tasks.ts';
 import type {Presentation,ReportStep} from './intent.ts';
 
 export const compositionBindingFields=['baseRubles','monthlyExpensesRubles','monthlyIncomeRubles','targetRubles','reserveRubles'] as const;
+export const compositionLoanBindingFields=['principalRubles'] as const;
 export const compositionFactKeys=['total','monthly_average','ending','interest','contributed','principal','payment','total_paid','target','shortfall','share'] as const;
 export type CompositionBinding=ReportStep['bindings'][number];
 export type BoundCalculationSection={key:string;kind:'bound_calculation';presentation:Presentation;calculator:GeneralCalculatorKind;
  input:Record<string,unknown>;bindings:CompositionBinding[];asOf:string};
+
+export type BoundLoanSection={key:string;kind:'bound_loan';presentation:Presentation;calculator:'loan';
+ input:Partial<Omit<LoanInput,'kind'>>&{payment:LoanInput['payment']};bindings:CompositionBinding[];asOf:string};
 
 function completedMonths(query:Query,asOf:string):number|null{
  const {from,through,postedFrom,postedThrough}=query.filter;
@@ -57,7 +62,7 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
   if(!expense&&!income||field!=='baseRubles'&&!(expense&&field==='monthlyExpensesRubles')&&!(income&&field==='monthlyIncomeRubles'))return null;
   return {key:'monthly_average',label:expense?'Среднемесячные расходы':'Среднемесячные доходы',monthly:true};
  }
- if(section.kind==='loan'||section.kind==='pending_loan'){
+ if(section.kind==='loan'||section.kind==='pending_loan'||section.kind==='bound_loan'){
   // An incomplete source exposes only its declared output capability.
   // The actual value is resolved from the completed, guarded calculation.
   if((section.kind==='loan'?section.inputs.length!==1:!section.input.payment)||field!=='baseRubles')return null;
@@ -70,6 +75,12 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
 }
 export function supportsCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
  return descriptor(section,binding,asOf)!==null;
+}
+/** Explicitly selected monetary amount, not evidence of affordability,
+ * availability of funds or bank approval. No generic unit coercion. */
+export function supportsLoanCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
+ return binding.field==='principalRubles'&&binding.fact!=='monthly_average'&&
+  descriptor(section,{...binding,field:'baseRubles'},asOf)!==null;
 }
 const unavailable=():never=>{throw new TypeError('TASK_COMPOSITION_FACT_UNAVAILABLE');};
 function sourceFact(section:CompositionSection,result:CompositionResult,binding:CompositionBinding,index:number,asOf:string):Fact{
@@ -86,6 +97,9 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
    result.result.filter.postedFrom!==section.query.filter.postedFrom||result.result.filter.postedThrough!==section.query.filter.postedThrough)return unavailable();
   if(d.monthly&&result.result.operationCount===0)return unavailable();
   report={index,label:d.label,answer:{registryVersion,mode:'deterministic',text:'',query:section.query,result:result.result}};
+ }else if(result.kind==='bound_loan'){
+  if(section.kind!=='bound_loan')return unavailable();
+  report={index,label:d.label,calculation:result.result};
  }else if(result.kind==='loan'){
   if(result.results.length!==1)return unavailable();
   report={index,label:d.label,calculation:result.results[0]!};
@@ -107,19 +121,36 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
 }
 /** Called on already completed preceding sections only. All facts remain
  * server-owned; the final calculator uses the original closed schema. */
-export function resolveBoundCompositionInput(section:BoundCalculationSection,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
+function boundValues(section:BoundCalculationSection|BoundLoanSection,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
  const facts:Fact[]=[],bindings:{field:string;ref:string}[]=[];
  for(const binding of section.bindings){
   const index=previous.findIndex(part=>part.key===binding.step);
   const source=previous[index],result=results[index];
   if(!source||!result||Object.hasOwn(section.input,binding.field))return unavailable();
-  const fact=sourceFact(source,result,binding,index+1,section.asOf);
+  if(section.kind==='bound_loan'&&!supportsLoanCompositionBinding(source,binding,section.asOf))return unavailable();
+  const fact=sourceFact(source,result,section.kind==='bound_loan'?{...binding,field:'baseRubles'}:binding,index+1,section.asOf);
   facts.push(fact);bindings.push({field:binding.field,ref:fact.ref});
  }
+ return {bindings,facts};
+}
+export function resolveBoundCompositionInput(section:BoundCalculationSection,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
+ const {bindings,facts}=boundValues(section,previous,results);
  try{
   const input=parseCalculatorInput(bindReportValues({kind:section.calculator,...section.input},bindings,facts));
   if(input.kind==='loan'||input.kind!==section.calculator)throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
   return {input:input as GeneralCalculatorInput,facts};
+ }catch(error){
+  if(error instanceof TypeError)throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
+  throw error;
+ }
+}
+
+export function resolveBoundLoanInput(section:BoundLoanSection,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
+ const {bindings,facts}=boundValues(section,previous,results);
+ try{
+  const input=parseCalculatorInput(bindReportValues({kind:'loan',...section.input,prepayments:section.input.prepayments??[],rateChanges:section.input.rateChanges??[]},bindings,facts));
+  if(input.kind!=='loan'||input.payment!==section.input.payment)throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
+  return {input,facts};
  }catch(error){
   if(error instanceof TypeError)throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
   throw error;

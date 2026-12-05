@@ -6,7 +6,7 @@ import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {deriveReportFact,factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
 import type {Fact,ReportSection} from '../../../packages/analyzer/src/report.ts';
-import {resolveBoundCompositionInput} from '../../../packages/analyzer/src/next/composition-bindings.ts';
+import {resolveBoundCompositionInput,resolveBoundLoanInput} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 import {weekdayLabel} from '../../../packages/analyzer/src/next/weekdays.ts';
 import {asksForLoanOverpaymentDifference} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {calculatorText,uniformPrepaymentStrategy} from '../../../packages/analyzer/src/calculators.ts';
@@ -79,9 +79,10 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      sections.push(readReportSection(answer,sections.length+1));
     }else if(result.kind==='calculation'){
      sections.push({index:sections.length+1,label:'Расчёт '+(i+1),calculation:structuredClone(result.result)});
-    }else if(result.kind==='bound_calculation'){
-     if(expected.kind!=='bound_calculation')throw new TypeError('NEXT_RESULT_INVALID');
-     const resolved=resolveBoundCompositionInput(expected,prepared.sections.slice(0,i),out.sections.slice(0,i));
+    }else if(result.kind==='bound_calculation'||result.kind==='bound_loan'){
+     if(expected.kind!=='bound_calculation'&&expected.kind!=='bound_loan')throw new TypeError('NEXT_RESULT_INVALID');
+     const resolved=expected.kind==='bound_loan'?resolveBoundLoanInput(expected,prepared.sections.slice(0,i),out.sections.slice(0,i)):
+      resolveBoundCompositionInput(expected,prepared.sections.slice(0,i),out.sections.slice(0,i));
      if(!isDeepStrictEqual(resolved.input,result.result.input)||!isDeepStrictEqual(resolved.facts,result.facts))throw new TypeError('NEXT_RESULT_INVALID');
      for(const [j,fact]of result.facts.entries()){
       const binding=expected.bindings[j]!;

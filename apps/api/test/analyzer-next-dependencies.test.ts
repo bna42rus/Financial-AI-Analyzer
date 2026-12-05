@@ -177,3 +177,38 @@ test('scenario facts have explicit monetary roles; balances, unqualified reserve
   assert.equal(supportsCompositionBinding(source,{field:'baseRubles',step:'source',fact:'unavailable'},env.date),false);
  }
 });
+
+test('explicit dependent principal is calculated from a confirmed read and can feed a later percentage',async()=>{
+ const q='Расходы с 1 сентября по 31 октября 2025 года. На основе этой суммы рассчитай аннуитетный кредит под 0% на 12 месяцев. Посчитай 25% от полученной суммы платежа.';
+ const e={...env,question:q};
+ const loan=envelope('calculate',{calculator:'loan',edits:[edit('annualRatePercent','0','0%'),edit('months',12,'12 месяцев'),edit('payment','annuity','аннуитетный')]});
+ const raw=envelope('report',{steps:[
+  {key:'ledger',after:[],bindings:[],intent:read},
+  {key:'loan',after:['ledger'],bindings:[{field:'principalRubles',step:'ledger',fact:'total'}],intent:loan},
+  {key:'share',after:['loan'],bindings:[{field:'baseRubles',step:'loan',fact:'payment'}],intent:envelope('calculate',{calculator:'percentage',edits:[edit('percent','25','25%')]})}
+ ]});
+ const compiled=compileTask(emptyState(scope),e,raw).preparation;
+ assert.equal(compiled.status,'ready');
+ const {reply,sends,batches}=await run({scenario:{env:e,raw}});
+ assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));assert.equal(sends,2);assert.equal(batches,1);
+ const report=reply.answer.report!;
+ assert.equal(report.sections.length,3);
+ const result=report.sections[1]!.calculation,share=report.sections[2]!.calculation;
+ if(result?.kind!=='loan'||share?.kind!=='percentage'||share.input.kind!=='percentage')assert.fail('typed results');
+ assert.equal(result.principalMinor,'28800');assert.equal(result.regularPaymentMinor,'2400');
+ assert.equal(result.totalPaidMinor,'28800');assert.equal(result.interestMinor,'0');
+ assert.equal(share.input.baseRubles,'24.00');assert.equal(share.metrics[1]!.value,'600');
+ assert.ok(report.facts.some(f=>f.ref==='s1.total'&&f.value==='28800'));
+ for(const mutation of [
+  (r:any)=>{r.parameters.steps[1].bindings[0].fact='monthly_average';},
+  (r:any)=>{r.parameters.steps[0].intent.parameters.metric='operation_count';},
+  (r:any)=>{r.parameters.steps[1].intent.parameters.edits.pop();},
+  (r:any)=>{r.parameters.steps[1].intent.parameters.edits.push(edit('principalRubles','120','12 месяцев'));},
+  (r:any)=>{r.parameters.steps[1].bindings[0].field='availableRubles';},
+ ]){
+  const wrong=structuredClone(raw);mutation(wrong);
+  assert.equal(compileTask(emptyState(scope),e,wrong).preparation.status,'unsupported');
+ }
+ const empty=await run({scenario:{env:e,raw},empty:true});
+ assert.equal(empty.reply.result.status,'failed');assert.ok(!empty.reply.answer.report);
+});

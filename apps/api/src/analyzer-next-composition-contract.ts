@@ -5,6 +5,7 @@
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {dependentCompositionSignal,explicitNewCompositionTask} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import type {CompletionInput} from './assistant-workflow.ts';
+import {compositionLoanBindingFields} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 
 type Schema={type?:string;enum?:unknown[];properties?:Record<string,Schema>;required?:string[];additionalProperties?:boolean;
  anyOf?:Schema[];items?:Schema;minItems?:number;maxItems?:number;[key:string]:unknown};
@@ -106,4 +107,16 @@ export function extendedCompositionFactContract(call:CompletionInput,input:Provi
  const previous='Резерв: reserve.target и reserve.shortfall; вклад: ending, interest, contributed; процент: share; один вариант кредита: principal, payment, interest, total_paid. baseRubles может брать допустимый денежный факт; targetRubles и reserveRubles — только reserve.target.';
  const current='Резерв: target (целевой резерв), shortfall (сколько не хватает); вклад: ending, interest, contributed; процент: share; один вариант кредита: principal, payment, interest, total_paid; savings_goal и goal_term: target (цель), ending (расчётный итог накоплений); loan_capacity: principal, payment, interest; loan_term: interest, total_paid. baseRubles принимает допустимый денежный факт. targetRubles принимает reserve.target, reserve.shortfall, savings_goal.target или goal_term.target только если пользователь явно выбрал эту сумму как новую цель. reserveRubles — только reserve.target. Не путай размер дефицита с полной целью, расчётный итог сценария с фактическим балансом, расчётную сумму кредита с одобрением банка.';
  return call.prompt.includes(previous)?{...call,prompt:call.prompt.replace(previous,current)}:call;
+}
+
+/** Add a single typed loan input without rewriting historical wire contracts. */
+export function boundLoanCompositionContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending||!dependentCompositionSignal(input.question))return call;
+ const schema=structuredClone(call.schema) as Schema;
+ const report=schema.anyOf?.[0]?.properties?.intent?.anyOf?.find(entry=>entry.properties?.action?.enum?.[0]==='report');
+ const step=report?.properties?.parameters?.properties?.steps?.items?.properties;
+ const field=step?.bindings?.items?.properties?.field;
+ if(!field?.enum||!step?.intent?.anyOf?.some(entry=>entry.properties?.action?.enum?.[0]==='calculate'))return call;
+ field.enum=[...new Set([...field.enum,...compositionLoanBindingFields])];
+ return {...call,schema,prompt:call.prompt+'\\nДля кредита допускается binding principalRubles только из явно выбранного денежного факта более раннего раздела (не monthly_average). Обязательно один явно указанный тип платежа. Остальные условия кредита — буквальные edits; если ставка или срок не заданы, оставь их для уточнения. Не подставляй оборот вместо остатка, не выводи одобрение или доступность кредита из расчётной суммы. principalRubles в bindings предназначен только для loan; остальные поля и контракты прежние.'};
 }

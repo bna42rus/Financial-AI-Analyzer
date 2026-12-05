@@ -192,7 +192,7 @@ export function localComposedLoanClarification(question:string,state:State):Simp
  const pending=state.pending;
  if(!pending||pending.draft.kind!=='composed_report'||state.running||state.failure)return null;
  const target=compositionPendingTarget(pending.draft);
- if(target?.section.kind!=='pending_loan'||target.missing.length!==1)return null;
+ if(!target||target.section.kind!=='pending_loan'&&target.section.kind!=='bound_loan'||target.missing.length!==1)return null;
  const field=target.missing[0],quote=question.trim(),phrase=foldSource(quote).replace(/[.!?]+$/u,'');
  const binding={mode:'answer',clarification:pending.handle,option:null} as const;
  if(field==='annualRatePercent'){

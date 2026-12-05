@@ -34,8 +34,8 @@ import {asksForSourceDate,resolveFinancialSource} from './local-source.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import {reportFollowUp} from './report-followup.ts';
 import {compositionReference,dependentCompositionSignal,explicitNewCompositionTask,independentReportClauses} from './independent-composition.ts';
-import {resolveBoundCompositionInput,supportsCompositionBinding} from './composition-bindings.ts';
-import type {BoundCalculationSection} from './composition-bindings.ts';
+import {resolveBoundCompositionInput,resolveBoundLoanInput,supportsCompositionBinding,supportsLoanCompositionBinding} from './composition-bindings.ts';
+import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
 
 type LoanResult=Extract<CalculatorResult,{kind:'loan'}>;
@@ -70,7 +70,7 @@ type Work=
   {kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]};
 export type Prepared=Header&Work;
 export type ReportRead={query:Query;presentation:Presentation};
-export type CompositionSection=BoundCalculationSection|({key:string;presentation:Presentation}&(
+export type CompositionSection=BoundCalculationSection|BoundLoanSection|({key:string;presentation:Presentation}&(
  {kind:'read';query:Query}|{kind:'calculation';input:GeneralCalculatorInput}|{kind:'loan';inputs:LoanInput[]}));
 /** Authenticated pending state; these sections are not executable Work. */
 export type PendingLoanSection={kind:'pending_loan';key:string;calculator:'loan';input:LoanDraft;presentation:Presentation};
@@ -81,7 +81,7 @@ export type CompositionDraft={kind:'composed_report';version:'cashneuro-composit
 export type CompositionQuestion={step:number;count:number}&({calculator:BoundCalculationSection['calculator']|'loan'}|{action:'read'});
 export type CompositionResult={key:string}&(
  {kind:'read';result:WidgetResult}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]}|
- {kind:'bound_calculation';result:GeneralCalculatorResult;facts:Fact[]});
+ {kind:'bound_calculation';result:GeneralCalculatorResult;facts:Fact[]}|{kind:'bound_loan';result:LoanResult;facts:Fact[]});
 export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
   {kind:'source';result:FinancialSourcesResult}|{kind:'calculation_comparison';results:GeneralCalculatorResult[]}|
   {kind:'read_report';results:WidgetResult[]}|{kind:'composed_report';sections:CompositionResult[]}|
@@ -133,8 +133,9 @@ function compositionMissing(section:BoundCalculationSection):string[]{
 export function compositionPendingTarget(draft:CompositionDraft){
  for(const [index,section]of draft.sections.entries()){
   if(section.kind==='pending_read')return {section,missing:['metric'],step:index+1,count:draft.sections.length};
-  if(section.kind!=='bound_calculation'&&section.kind!=='pending_loan')continue;
-  const missing=section.kind==='pending_loan'?missingLoanFields(section.input):compositionMissing(section);
+  if(section.kind!=='bound_calculation'&&section.kind!=='pending_loan'&&section.kind!=='bound_loan')continue;
+  const missing=section.kind==='pending_loan'?missingLoanFields(section.input):section.kind==='bound_loan'?
+   missingLoanFields(section.input).filter(field=>!section.bindings.some(binding=>binding.field===field)):compositionMissing(section);
   if(missing.length)return {section,missing,step:index+1,count:draft.sections.length};
  }
  return null;
@@ -189,7 +190,7 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
     intent.presentation.format!=='auto'||intent.presentation.detail!=='normal'||!intent.parameters.edits.length||
     intent.parameters.edits.some(edit=>edit.op!=='set'||!target.missing.includes(edit.field)))
   return unsupported('TASK_COMPOSITION_CLARIFICATION_REQUIRED');
- if(target.section.kind==='pending_loan'){
+ if(target.section.kind==='pending_loan'||target.section.kind==='bound_loan'){
   // Delegate to the existing loan compiler in an isolated child state.
   // Never publish that child state or let it replace other sections.
   const child=clone(state);
@@ -200,10 +201,14 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
   if(!input)return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');
   const expected=clone(target.section.input) as Record<string,unknown>;
   for(const edit of intent.parameters.edits)if(edit.op==='set')expected[edit.field]=clone(edit.value);
-  if(canonical(expected)!==canonical(input)||missingLoanFields(input).length>=target.missing.length)
+  const bound=target.section.kind==='bound_loan'?target.section.bindings.map(binding=>binding.field):[];
+  if(canonical(expected)!==canonical(input)||missingLoanFields(input).filter(field=>!bound.includes(field)).length>=target.missing.length)
    return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');
   const next=clone(draft);
-  next.sections[target.step-1]={...target.section,input};
+  if(target.section.kind==='bound_loan'){
+   if(!input.payment||input.payment!==target.section.input.payment)return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');
+   next.sections[target.step-1]={...target.section,input:{...input,payment:input.payment}};
+  }else next.sections[target.step-1]={...target.section,input};
   return finishComposition(state,env,next);
  }
  let resolved;
@@ -222,9 +227,9 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
     canonical([...resolved.missing].sort())!==canonical(expectedMissing))
   return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');
  next.sections[target.step-1]=changed;
- if(next.sections.some((section,index)=>section.kind==='bound_calculation'&&section.bindings.some(binding=>{
+ if(next.sections.some((section,index)=>(section.kind==='bound_calculation'||section.kind==='bound_loan')&&section.bindings.some(binding=>{
   const source=next.sections.slice(0,index).find(part=>part.key===binding.step);
-  return !source||!supportsCompositionBinding(source,binding,next.date);
+  return !source||!(section.kind==='bound_loan'?supportsLoanCompositionBinding(source,binding,next.date):supportsCompositionBinding(source,binding,next.date));
  })))return unsupported('TASK_COMPOSITION_BINDING_UNSUPPORTED');
  return finishComposition(state,env,next);
 }
@@ -424,16 +429,25 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     if(step.after.length||step.bindings.length){
      const dependencies=[...new Set(step.bindings.map(binding=>binding.step))];
      if(!step.bindings.length||dependencies.length!==step.after.length||step.after.some(key=>!dependencies.includes(key))||
-       step.intent.action!=='calculate'||step.intent.parameters.calculator==='loan'||
+       step.intent.action!=='calculate'||
        step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal'||
        step.bindings.some(binding=>{
         const source=sections.find(section=>section.key===binding.step);
-        return !source||!supportsCompositionBinding(source,binding,env.date);
+        return !source||!(step.intent.action==='calculate'&&step.intent.parameters.calculator==='loan'?
+         supportsLoanCompositionBinding(source,binding,env.date):supportsCompositionBinding(source,binding,env.date));
        }))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
      const boundFields=step.bindings.map(binding=>binding.field);
      if(step.intent.parameters.edits.some(edit=>boundFields.includes(edit.field)))
       return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_CONFLICT'};
      const p=prepareTask(state,{...env,question},step.intent);
+     if(step.intent.parameters.calculator==='loan'){
+      const d=p.status==='waiting'?p.state.pending?.draft:null;
+      if(p.status!=='waiting'||p.code!=='TASK_INPUT_REQUIRED'||d?.kind!=='loan'||!d.input.payment||
+         d.unresolvedFields?.length||p.state.pending?.parent!==null||boundFields.some(field=>!p.missing.includes(field)))
+       return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
+      sections.push({key:step.key,kind:'bound_loan',calculator:'loan',input:{...d.input,payment:d.input.payment},bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});
+      continue;
+     }
      if(p.status!=='waiting'||p.code!=='TASK_INPUT_REQUIRED'||p.state.pending?.draft.kind!=='calculation'||p.state.pending.parent!==null||
        p.state.pending.draft.unresolvedFields?.length||boundFields.some(field=>!p.missing.includes(field)))
       return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
@@ -645,11 +659,17 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
   const sections:CompositionResult[]=[];
   // All reads are independent and already share a guarded snapshot.
   // Subsequent calculations consume only preceding typed facts, in order.
-  if(task.sections.some(section=>section.kind==='bound_calculation'))await services.guard(clone(task));
+  if(task.sections.some(section=>section.kind==='bound_calculation'||section.kind==='bound_loan'))await services.guard(clone(task));
   for(const [index,section] of task.sections.entries()){
    if(section.kind==='read'){sections.push({key:section.key,kind:'read',result:clone(reads[readIndex++]!)});continue;}
-   if(section.kind!=='bound_calculation'){sections.push(calculations[index]!);continue;}
+   if(section.kind!=='bound_calculation'&&section.kind!=='bound_loan'){sections.push(calculations[index]!);continue;}
    try{
+    if(section.kind==='bound_loan'){
+     const resolved=resolveBoundLoanInput(section,task.sections.slice(0,index),sections);
+     const result=calculateFinancial(resolved.input) as LoanResult;
+     sections.push({key:section.key,kind:'bound_loan',result,facts:resolved.facts});
+     continue;
+    }
     const resolved=resolveBoundCompositionInput(section,task.sections.slice(0,index),sections);
     const result=calculateFinancial(resolved.input) as GeneralCalculatorResult;
     sections.push({key:section.key,kind:'bound_calculation',result,facts:resolved.facts});

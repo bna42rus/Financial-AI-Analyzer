@@ -10,7 +10,7 @@ import {account,catalog,id,scope} from '../../../packages/analyzer/test/fixtures
 import {nextUnderstandingCall,previousNextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import {strongPilotUnderstanding,previousStrongPilotUnderstanding,createStrongSyntheticModel} from '../src/analyzer-next-strong-pilot.ts';
 import {nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
-import {compactCompositionContract} from '../src/analyzer-next-composition-contract.ts';
+import {compactCompositionContract,extendedCompositionFactContract} from '../src/analyzer-next-composition-contract.ts';
 import {assistantWireBody} from '../src/assistant-transport.ts';
 import {executeNextTurn} from '../src/analyzer-next-turn.ts';
 import {proveLocalComposition} from '../src/analyzer-next-verification.ts';
@@ -79,7 +79,11 @@ test('dependent graph retains all prior child capabilities and omits impossible 
  const graph=actions(fresh).find(a=>a.properties.action.enum[0]==='report');
  assert.deepEqual(actions(fresh).map(a=>a.properties.action.enum[0]),['report']);
  const oldGraph=actions(old).find(a=>a.properties.action.enum[0]==='report');
- assert.deepEqual(graph.properties.parameters,oldGraph.properties.parameters);
+ const graphWithoutLoan=structuredClone(graph.properties.parameters);
+ const fields=graphWithoutLoan.properties.steps.items.properties.bindings.items.properties.field;
+ assert.ok(fields.enum.includes('principalRubles'));
+ fields.enum=fields.enum.filter((field:string)=>field!=='principalRubles');
+ assert.deepEqual(graphWithoutLoan,oldGraph.properties.parameters);
  assert.match(fresh.prompt,/reserve\.shortfall, savings_goal\.target/);
  assert.match(strongPilotUnderstanding(i).prompt,/reserve\.shortfall, savings_goal\.target/);
  assert.deepEqual(graph.properties.presentation.properties.format.enum,['auto']);
@@ -94,7 +98,7 @@ test('dependent graph retains all prior child capabilities and omits impossible 
 test('both model roles reconstruct exact pre-optimization and new fingerprints',()=>{
  for(const i of [input(question),input('У меня пять тысяч рублей',pending.state)]){
   for(const [old,build] of [[previousNextUnderstandingCall,nextUnderstandingCall],[previousStrongPilotUnderstanding,strongPilotUnderstanding]] as const){
-   for(const c of [old(i),compactCompositionContract(old(i),i),build(i)])for(const state of ['sent','received','unknown'] as const){
+   for(const c of [old(i),compactCompositionContract(old(i),i),extendedCompositionFactContract(compactCompositionContract(old(i),i),i),build(i)])for(const state of ['sent','received','unknown'] as const){
     const receipt={phase:'understand' as const,state,fingerprint:nextCallFingerprint(c)};
     assert.deepEqual(build(i,receipt),c);
     assert.notEqual(nextCallFingerprint(build({...i,question:i.question+' Уточни.'},receipt)),receipt.fingerprint);
