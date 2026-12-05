@@ -26,6 +26,7 @@ export function scalarValue(field:string,literal:string,explicit:boolean):Scalar
  if(field==='percent'||field.endsWith('Percent')){
   // The field's declared schema still validates signed/unsigned values.
   const sign=/^(?:минус |[-−])/u.exec(literal),rate=localLoanRate(literal.slice(sign?.[0].length??0));
+  if(sign&&!['netReturnPercent','inflationPercent','changePercent'].includes(field))return null;
   return rate===null?null:sign?'-'+rate:rate;
  }
  if(field==='months'||field.endsWith('Months')){

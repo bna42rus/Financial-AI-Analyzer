@@ -2431,9 +2431,16 @@ test('R11 goal context keeps down payment, initial savings, income and price sep
  if(state.pending?.draft.kind!=='goal')assert.fail('goal');
  assert.equal(state.pending.draft.values.targetRubles,'3500000.00');assert.equal(state.pending.draft.values.initialRubles,'50000.00');
  assert.equal(state.pending.draft.values.priceRubles,'10000000.00');assert.equal(state.pending.draft.values.monthlyIncomeRubles,'200000.00');
- for(const question of ['годовую ставку чего?','50к, 10%, 20 лет','Спасибо!']){
+ for(const question of ['годовую ставку чего?','Спасибо!']){
   const reply=await run({...b,id:randomUUID(),text:question});assert.equal(reply.statusCode,200,reply.body);assert.equal(reply.json().result.status,'explanation',reply.body);assert.deepEqual(await saved(b),state);assert.equal(calls,2);
  }
+ const tuple=await run({...b,id:randomUUID(),text:'50к, 10%, 20 лет'});
+ assert.equal(tuple.json().result.status,'waiting',tuple.body);assert.equal(tuple.json().result.preparation.code,'TASK_GOAL_TERMS_ROLE_REQUIRED');assert.equal(calls,2);
+ const role=await run({...b,id:randomUUID(),text:'Ставка и срок ипотеки'});
+ assert.equal(role.json().result.status,'waiting',role.body);assert.equal(calls,2);
+ const separate=await saved(b);if(separate.pending?.draft.kind!=='goal')assert.fail('goal');
+ assert.equal(separate.pending.draft.mortgageTerms?.months,240);assert.equal(separate.pending.draft.mortgageTerms?.annualRatePercent,'10');
+ assert.equal(separate.pending.draft.values.annualRatePercent,undefined);assert.equal(separate.pending.draft.values.months,undefined);
  const repeat=await run({...b,id:randomUUID(),text});assert.equal(repeat.json().result.status,'waiting',repeat.body);assert.equal(calls,2);
  state=await saved(b);if(state.pending?.draft.kind!=='goal')assert.fail('goal lost');
  assert.equal(state.pending.draft.values.initialRubles,'50000.00');
@@ -2445,7 +2452,7 @@ test('R11 goal context keeps down payment, initial savings, income and price sep
  assert.match(done.json().answer.text,/сумма на руки/iu);assert.equal(calls,2);
  const savedGoal=(await saved(b)).history.at(-1);assert.equal(savedGoal?.kind,'calculation');
  if(savedGoal?.kind!=='calculation')assert.fail('result');
- assert.equal(savedGoal.goal?.values.priceRubles,'10000000.00');
+ assert.equal(savedGoal.goal?.values.priceRubles,'10000000.00');assert.equal(savedGoal.goal?.mortgageTerms?.months,240);
  assert.equal((await run(finish)).json().result.replayed,true);assert.equal(calls,2);
  const changed=await run({...b,id:randomUUID(),text:'Ставка вклада 10%'});
  assert.equal(changed.statusCode,200,changed.body);assert.equal(changed.json().result.status,'completed',changed.body);

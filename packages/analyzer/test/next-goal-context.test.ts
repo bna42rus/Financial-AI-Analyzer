@@ -17,7 +17,15 @@ test('typed saving roles preserve the objective and refuse conflicting evidence'
  const corrected=mergeGoal({purpose:null,edits:[]},'Теперь цель 4000000 рублей',next);
  assert.equal(corrected.values.targetRubles,'4000000.00');
  assert.equal(mergeGoal({purpose:null,edits:[]},question,corrected).values.targetRubles,'4000000.00');
- assert.equal(goalLocalEdits('50к, 10%, 20 лет',next),null);
+ const tuple='50к, 10%, 20 лет',candidate=mergeGoal(goalLocalEdits(tuple,next)!,tuple,next);
+ assert.deepEqual(candidate.values,next.values);assert.equal(candidate.ambiguousTerms?.months,240);
+ const choice='Ставка и срок ипотеки',resolved=mergeGoal(goalLocalEdits(choice,candidate)!,choice,candidate);
+ assert.deepEqual(resolved.values,next.values);assert.equal(resolved.ambiguousTerms,undefined);assert.equal(resolved.mortgageTerms?.months,240);assert.equal(resolved.mortgageTerms?.annualRatePercent,'10');
+ const unresolvedAmount=mergeGoal(goalLocalEdits('75к, 10%, 20 лет',next)!,'75к, 10%, 20 лет',next);
+ const selected=mergeGoal(goalLocalEdits(choice,unresolvedAmount)!,choice,unresolvedAmount);
+ assert.equal(selected.ambiguousTerms?.role,'mortgage');
+ const skipped=mergeGoal(goalLocalEdits('Пока не учитывай эти условия',selected)!,'Пока не учитывай эти условия',selected);
+ assert.equal(skipped.ambiguousTerms,undefined);assert.equal(skipped.values.initialRubles,'50000.00');
  assert.equal(goalLocalEdits('На жизнь 100000 рублей в месяц и покажи расходы',next),null);
 });
 test('existing calculators give a conditional affordable baseline or a budget conflict, never a false success',()=>{
@@ -32,4 +40,17 @@ test('existing calculators give a conditional affordable baseline or a budget co
  if(!('missing' in conflict))assert.fail('deficit');assert.equal(conflict.code,'TASK_GOAL_BUDGET_CONFLICT');
  const limited=goalPlan(mergeGoal({purpose:null,edits:[]},'на жизнь 190000 рублей, срок накопления 36 месяцев',b));
  if(!('missing' in limited))assert.fail('insufficient budget');assert.equal(limited.code,'TASK_GOAL_BUDGET_CONFLICT');
+});
+
+test('gross income and actual disposable income remain separate confirmed facts',()=>{
+ const first='Хочу накопить 3500000 рублей, зарплата 200к до налогов, сколько откладывать?';
+ const initial=mergeGoal({purpose:'накопить',edits:[]},first);
+ const q='На руки 174000 рублей в месяц',edits=goalLocalEdits(q,initial);
+ assert.ok(edits);const net=mergeGoal(edits!,q,initial);
+ assert.equal(net.values.monthlyIncomeRubles,'200000.00');assert.equal(net.values.incomeBasis,'gross');assert.equal(net.netIncome?.amountRubles,'174000.00');
+ const saved=mergeGoal({purpose:null,edits:[]},'Накоплено 50000 рублей, на жизнь 74000 рублей',net);
+ const plan=goalPlan(saved);if(!('execution' in plan))assert.fail(plan.message);
+ assert.equal(plan.execution.incomeConditional,false);
+ assert.equal(plan.execution.monthlyAvailableMinor,'10000000');
+ assert.throws(()=>mergeGoal({purpose:null,edits:[]},'На руки 160000 рублей',net),/TASK_GOAL_FIELD_CONFLICT/);
 });

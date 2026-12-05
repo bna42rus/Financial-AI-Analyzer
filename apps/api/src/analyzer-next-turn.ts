@@ -26,7 +26,7 @@ import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/anal
 import {localContextInformation,localResultExplanation,needsDailyDepositTerms,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
-import {goalLocalEdits,goalAmbiguousTuple,goalRequestSignal} from '../../../packages/analyzer/src/next/goal-context.ts';
+import {goalLocalEdits,goalRequestSignal} from '../../../packages/analyzer/src/next/goal-context.ts';
 import type {State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {TurnResult,PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -89,7 +89,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }
   const independent=hasRoute||dependent?null:nextInformationText(localText);
   const state=independent||hasRoute?null:session.snapshot();
-  const information=independent??(state&&!dependent?localContextInformation(localText,state):null)??(state?.pending?.draft.kind==='goal'&&goalAmbiguousTuple(localText)?'Уточните, к чему относятся сумма, ставка и срок: к накоплениям или будущему кредиту? Уже известные цель, доход и накопления сохранены. Для базового плана нужна сумма на жизнь; ставка необязательна.':null);
+  const information=independent??(state&&!dependent?localContextInformation(localText,state):null);
   if(information){
    recordRoutingTime();
    await authorize();

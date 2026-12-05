@@ -7,7 +7,7 @@ import {contextualRate} from './contextual-rate.ts';
 import {sharedLoanGroupRate} from './loan-group.ts';
 import {courtesyText} from './courtesy.ts';
 import {pendingQuestionText} from './pending-information.ts';
-import {loanCapitalizationExplanation,unpaidInterestAnswer,interestTreatmentField,interestTreatmentMessage} from './loan-interest-treatment.ts';
+import {loanCapitalizationExplanation,unpaidInterestAnswer,interestTreatmentField} from './loan-interest-treatment.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
