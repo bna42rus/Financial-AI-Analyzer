@@ -625,6 +625,30 @@ test('RES07 the independent strong model produces a complete report through ordi
  }finally{await target.close();}
 });
 
+test('RES14 diagnostics count failed known usage and exclude raw request data',async()=>{
+ const b={...await body(),text:'Проверь, что означают условия этого отчёта, synthetic-private-marker'};
+ outputs=[{relevance:'financial',intent:{private:'synthetic-secret-provider-value'}}];
+ const failed=await run(b);assert.equal(failed.json().result.status,'failed');
+ assert.equal((await run(b)).json().result.replayed,true);assert.equal(calls,1);
+ const result=(await pg.control.query('SELECT control.analyzer_diagnostics(1,true) AS projection')).rows[0].projection;
+ assert.equal(result.version,'cashneuro-analyzer-diagnostics/1');
+ assert.equal(result.summary.requests,1);
+ assert.equal(result.summary.errors,1);assert.equal(result.summary.calls,1);
+ assert.ok(BigInt(result.summary.paid_atoms)>0n);assert.equal(result.summary.held_atoms,'0');
+ assert.equal(result.records[0].cause,'invalid_wire');
+ const encoded=JSON.stringify(result);
+ for(const hidden of ['synthetic-private-marker','synthetic-secret-provider-value',b.id,b.chatId,account,'first@example.test'])
+  assert.ok(!encoded.includes(hidden),hidden);
+ await assert.rejects(pg.control.query('SELECT receipt FROM finance.assistant_run'),/permission denied/u);
+ await assert.rejects(pg.finance.query('SELECT control.analyzer_diagnostics(1,true)'),/permission denied/u);
+ const control=await createServer({profile:'control',pool:pg.control,baseURL:'https://admin.example.test',origin:'https://admin.example.test',
+  authSecret:token(),wrappingKey:config.wrappingKey,environment:'test'});
+ try{
+  const unauthenticated=await control.app.inject({method:'GET',url:'/control/analyzer-diagnostics?days=1&errors=1'});
+  assert.ok([401,403].includes(unauthenticated.statusCode),unauthenticated.body);
+ }finally{await control.close();}
+});
+
 test('staging routing preparation verifies the cookie session and checks capacity without deleting chats',async()=>{
  const firstChat=await body();
  const funded={spentAtoms:'0',heldAtoms:'0',limitAtoms:'100000000000'};

@@ -1,6 +1,6 @@
 import {ServerMaintenance} from './ServerMaintenance';
 import {useEffect,useRef,useState} from 'react';
-import {Users,ClipboardList,CreditCard,Tag,MailPlus,Mail,History,RefreshCw,UserRound,Wrench} from 'lucide-react';
+import {Users,ClipboardList,CreditCard,Tag,MailPlus,Mail,History,RefreshCw,UserRound,Wrench,Activity} from 'lucide-react';
 import {OperationDialog} from '../../web/src/OperationDialog';
 import {Notifications} from '../../web/src/Notifications';
 import {LegalFooter} from '../../web/src/LegalPages';
@@ -10,6 +10,7 @@ import {useNewPasswordFields} from '../../web/src/NewPasswordFields';
 import {SignOutConfirmation} from '../../web/src/SignOutConfirmation';
 import {api,ApiError,readLink} from '../../web/src/server-client';
 import type {Session} from '../../web/src/server-client';
+import {ServerAnalyzerDiagnostics} from './ServerAnalyzerDiagnostics';
 import {ServerAdminHistory} from './ServerAdminHistory';
 import {ServerCheckoutQueue} from './ServerCheckoutQueue';
 import {ServerCommerceCatalog} from './ServerCommerceCatalog';
@@ -27,7 +28,7 @@ const initialLink=readLink();
 const sections=[
  {id:'users',name:'Пользователи и доступ',Icon:Users},{id:'requests',name:'Заявки',Icon:ClipboardList},
  {id:'payments',name:'Платежи',Icon:CreditCard},{id:'invitations',name:'Приглашения',Icon:MailPlus},
- {id:'tariffs',name:'Тарифы',Icon:Tag},{id:'deliveries',name:'Письма',Icon:Mail},{id:'history',name:'История',Icon:History},{id:'maintenance',name:'Техработы',Icon:Wrench}
+ {id:'tariffs',name:'Тарифы',Icon:Tag},{id:'deliveries',name:'Письма',Icon:Mail},{id:'history',name:'История',Icon:History},{id:'analyzer',name:'Анализатор',Icon:Activity},{id:'maintenance',name:'Техработы',Icon:Wrench}
 ];
 export function ServerAdmin(){return <Notifications><AdminWorkspace/></Notifications>;}
 function AdminWorkspace(){
@@ -87,6 +88,7 @@ function AdminWorkspace(){
   {tab==='tariffs'&&<ServerCommerceCatalog refresh={refresh}/>}
   {tab==='invitations'&&<ServerInvitations refresh={refresh} target={route.id}/>}
   {tab==='deliveries'&&<ServerDeliveries refresh={refresh} target={route.id}/>}
+  {tab==='analyzer'&&<ServerAnalyzerDiagnostics refresh={refresh}/>}
   {tab==='maintenance'&&<ServerMaintenance refresh={refresh}/>}
   {tab==='history'&&<ServerAdminHistory refresh={refresh} initialSearch={route.search}/>}
  </main>

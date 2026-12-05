@@ -398,6 +398,13 @@ export async function createServer(config: Config) {
         else if(path==='/finance/imports')result=await importIngestion!.importHistory(db,s.user.id,request.method==='GET'?{}:request.body);
         else if(path==='/finance/edit')result=await finance.editFinance(db,s.user.id,request.body);
         else result=await finance.queryHistory(db,s.user.id,(await finance.prepareFinance(db,s.user.id)).generation,path==='/finance/history'?{}:request.body);
+      } else if(config.profile==='control'&&path==='/control/analyzer-diagnostics'&&request.method==='GET'){
+        await requireAdmin(auth,db,request);
+        const params=new URL(request.url,config.baseURL).searchParams;
+        const days=params.get('days')??'7',errors=params.get('errors')??'0';
+        if(!['1','7','30'].includes(days)||!['0','1'].includes(errors)||[...params.keys()].some(key=>key!=='days'&&key!=='errors'))
+          throw new HttpError(400,'ANALYZER_DIAGNOSTICS_FILTER_INVALID');
+        result=(await db.query('SELECT control.analyzer_diagnostics($1,$2) AS projection',[Number(days),errors==='1'])).rows[0].projection;
       } else if(config.profile==='control'&&path==='/control/history'&&request.method==='POST'){
         await requireAdmin(auth,db,request);result=await adminHistory(db,request);
       } else if (path === '/control/requests' && config.profile === 'control' && request.method === 'GET') {
