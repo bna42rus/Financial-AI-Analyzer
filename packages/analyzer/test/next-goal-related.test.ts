@@ -53,3 +53,24 @@ test('completed scenario conditions survive switching tools and zero-capital sav
  const changed=relatedPlan(z);if(!('kind' in changed)||changed.kind!=='calculation_comparison')assert.fail('comparison');
  assert.equal(z.related?.months,24);
 });
+
+test('rate sensitivity and terminal investment shocks reuse the existing calculators and preserve the base goal',()=>{
+ const d=draft(),before=structuredClone(d.values);
+ updateRelated('Сравни ставки вклада',d,'rate_stress');
+ assert.ok('missing' in relatedPlan(d));
+ updateRelated('Ставка вклада 10%, альтернативная ставка 5%',d,'rate_stress');
+ let p=relatedPlan(d);if(!('kind' in p)||p.kind!=='calculation_comparison')assert.fail('comparison');
+ const rates=p.inputs.map(calculateFinancial);
+ const [base,high,low]=rates;if(base?.kind!=='deposit'||high?.kind!=='deposit'||low?.kind!=='deposit')assert.fail('deposits');
+ assert.equal(base.contributedMinor,'355000000');assert.equal(high.contributedMinor,low.contributedMinor);
+ assert.ok(BigInt(high.endingMinor)>BigInt(low.endingMinor));assert.match(relatedText({kind:'rate_stress',draft:d},rates),/не прогноз/);
+ updateRelated('Сравни вклад и инвестиции',d,'investment');
+ assert.ok('missing' in relatedPlan(d));updateRelated('Ставка вклада 10%, рост стоимости портфеля 15%, падение стоимости портфеля 20%, издержки инвестиций 10000 рублей',d,'investment');
+ p=relatedPlan(d);if(!('kind' in p)||p.kind!=='calculation_comparison')assert.fail('comparison');
+ const results=p.inputs.map(calculateFinancial),gain=results[2]!,loss=results[3]!;
+ if(gain.kind!=='investment_change'||loss.kind!=='investment_change'||!('metrics' in gain)||!('metrics' in loss))assert.fail('investment');
+ assert.equal(gain.metrics[4]!.value,'407250000');assert.equal(loss.metrics[4]!.value,'283000000');
+ assert.match(relatedText({kind:'investment',draft:d},results),/не годовая доходность/);
+ assert.equal(relatedRequest('падение стоимости портфеля 120%',d),null);
+ assert.deepEqual(d.values,before);
+});

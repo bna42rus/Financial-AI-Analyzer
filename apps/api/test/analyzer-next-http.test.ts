@@ -2615,6 +2615,22 @@ test('R11 related goals compare deposit alternatives and continue into a future 
  assert.equal(calls,used);assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
 });
 
+test('R11 investment stress compares explicit alternative rates and portfolio gain or loss on a saved objective',async()=>{
+ const b={...await body(),text:'Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?'};
+ outputs=[intent('goal',{purpose:null,edits:[]})];
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const used=calls,send=(text:string)=>run({...b,id:randomUUID(),text});
+ const rates=await send('Сравни ставки вклада');assert.equal(rates.json().result.status,'waiting',rates.body);
+ const stress=await send('Ставка вклада 10%, альтернативная ставка 5%');assert.equal(stress.statusCode,200,stress.body);assert.equal(stress.json().result.status,'completed',stress.body);assert.equal(stress.json().answer.report.sections.length,3);
+ assert.match(stress.json().answer.text,/не прогноз/);
+ const request=await send('Сравни вклад и инвестиции');assert.equal(request.json().result.status,'waiting',request.body);
+ const done=await send('Ставка вклада 10%, рост стоимости портфеля 15%, падение стоимости портфеля 20%, издержки инвестиций 10000 рублей');
+ assert.equal(done.statusCode,200,done.body);assert.equal(done.json().result.status,'completed',done.body);
+ const sections=done.json().answer.report.sections;assert.equal(sections.length,4);assert.equal(sections[2].calculation.metrics[4].value,'407250000');assert.equal(sections[3].calculation.metrics[4].value,'283000000');
+ assert.match(done.json().answer.text,/не годовая доходность/);
+ const back=await send('Вернись к накоплениям');assert.equal(back.json().result.status,'completed',back.body);assert.equal(back.json().answer.calculation.input.annualRatePercent,'0');assert.equal(calls,used);
+});
+
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;
