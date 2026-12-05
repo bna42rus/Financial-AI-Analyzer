@@ -13,6 +13,8 @@ import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.t
 
 export const strongPilotProtocol='cashneuro-strong-direct/1';
 
+import {goalUnderstandingContract} from './analyzer-next-goal-contract.ts';
+
 export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
  const previous=previousStrongPilotUnderstanding(input,stored);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
@@ -22,7 +24,9 @@ export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(compacted))return compacted;
  const extended=extendedCompositionFactContract(compacted,projected);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(extended))return extended;
- return boundLoanCompositionContract(extended,projected);
+ const bound=boundLoanCompositionContract(extended,projected);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(bound))return bound;
+ return goalUnderstandingContract(bound,projected);
 }
 
 /** Keep the complete previous role and fingerprint search for paid receipts. */

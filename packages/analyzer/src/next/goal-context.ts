@@ -1,0 +1,147 @@
+/** Chat-owned saving objective; the calculator is an execution choice.
+ * Literal evidence is independently checked by role, not just by number. */
+import {calculatorRublesMinor,calculateFinancial} from '../calculators.ts';
+import {parseMoneyLiteral} from '../money-literals.ts';
+import {localLoanRate} from '../loan-rate-literal.ts';
+import {foldSource,sourceOccurrences} from './source-literals.ts';
+export const moneyFields=['targetRubles','initialRubles','priceRubles','monthlyIncomeRubles','monthlyLivingRubles'] as const;
+type MoneyField=typeof moneyFields[number];
+export type GoalValues=Partial<Record<MoneyField,string>>&{months?:number;annualRatePercent?:string;incomeBasis?:'net'|'gross'};
+type GoalField=keyof GoalValues;
+export type GoalEdit={[K in GoalField]-?:{field:K;value:NonNullable<GoalValues[K]>;quote:string}}[GoalField];
+export type GoalParameters={purpose:string|null;edits:GoalEdit[]};
+export type GoalDraft={kind:'goal';version:'cashneuro-goal-context/1';purpose:string;opening:string;values:GoalValues;evidence:Partial<Record<GoalField,string>>};
+const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
+const en=(values:readonly string[])=>({type:'string',enum:values});
+const text={type:'string',minLength:1,maxLength:1000};
+const decimal={type:'string',minLength:1,maxLength:40,pattern:'^[0-9][0-9 ]*(?:[.,][0-9]{1,2})?$'};
+export const goalParametersSchema=closed({purpose:{anyOf:[text,{type:'null'}]},edits:{type:'array',maxItems:8,items:{anyOf:[
+ closed({field:en(moneyFields),value:decimal,quote:text}),closed({field:en(['annualRatePercent']),value:decimal,quote:text}),
+ closed({field:en(['months']),value:{type:'integer',minimum:1,maximum:600},quote:text}),closed({field:en(['incomeBasis']),value:en(['net','gross']),quote:text})
+]}}});
+export function goalRequestSignal(question:string){
+ const q=foldSource(question).replace(/"[^"]*"|'[^']*'/gu,' ');
+ return /накопить|накоплени[яй]|откладывать|сбережени[яй]/u.test(q)&&/(?:сколько|как|план|хочу|нужно|цель)/u.test(q)&&
+  /(?:зарплат|зп(?!\p{L})|доход|расход|бюджет|на жизнь|хватал)/u.test(q);
+}
+const amount='(?:\\d{1,3}(?: \\d{3})+|\\d+)(?:[.,]\\d{1,2})?\\s*(?:[кk](?!\\p{L})|тыс(?:яч[а-я]*)?\\.?|млн\\.?|миллион[а-я]*)?(?:\\s*(?:руб(?:лей|ля|ль)?\\.?|₽))?';
+const boundary='(?<![\\p{L}\\p{N}.,+\\-])',end='(?![\\p{L}\\p{N}%+\\-]|[.,]\\d)';
+const labels:Record<MoneyField,string>={
+ targetRubles:'(?:целевая сумма|сумма цели|цель накопления|цель|первоначальный взнос|(?:нужно|хочу|планирую) накопить(?: на (?:первоначальный взнос|квартиру|машину|автомобиль|отпуск|ремонт|резерв))?)',
+ initialRubles:'(?:(?:уже )?накоплено|(?:уже )?накопил(?:а)?|начальный капитал|начальная сумма|уже есть|текущие накопления)',
+ priceRubles:'(?:(?:цена|стоимость)(?: квартиры| жилья| дома| машины| автомобиля| покупки| объекта)?)',
+ monthlyIncomeRubles:'(?:зп|зарплата|ежемесячный доход|доход в месяц|доход|получаю)',
+ monthlyLivingRubles:'(?:ежемесячные расходы|расходы в месяц|расходы|на жизнь(?: нужно| оставляю)?|бюджет на жизнь|оставлять на жизнь)'
+};
+const suffix:Partial<Record<MoneyField,string>>={initialRubles:'(?:уже )?(?:накоплено|накопил(?:а)?|есть в накоплениях)',monthlyLivingRubles:'(?:в месяц )?на жизнь',monthlyIncomeRubles:'(?:в месяц )?(?:зарплата|доход)'};
+type Evidence=GoalEdit&{start:number;end:number};
+const rubles=(minor:bigint)=>(minor/100n).toString()+'.'+(minor%100n).toString().padStart(2,'0');
+const fmt=(n:bigint)=>rubles(n).replace('.',',')+' ₽';
+function money(literal:string){
+ try{const v=BigInt(parseMoneyLiteral(literal.trim().replace(/(?<=\d)\s*[кk]$/u,' тыс')));return v>=0n&&v<=1_000_000_000_000_000n?rubles(v):null;}catch{return null;}
+}
+export function goalEvidence(question:string):Evidence[]{
+ const q=foldSource(question),result:Evidence[]=[];
+ const add=(field:GoalField,value:unknown,m:RegExpExecArray)=>{
+  if(value!==null&&value!==undefined)result.push({field,value,quote:m[0].trim(),start:m.index,end:m.index+m[0].length} as Evidence);
+ };
+ for(const field of moneyFields){
+  const before=new RegExp(boundary+labels[field]+'(?:\\s+(?:составляет|составит|будет|нужно|это|уже|на руки|после налогов|до налогов))*\\s*[:=—–-]?\\s*('+amount+')'+end,'gu');
+  for(const m of q.matchAll(before))add(field,money(m[1]!),m);
+  if(suffix[field])for(const m of q.matchAll(new RegExp(boundary+'('+amount+')\\s+'+suffix[field]+'(?!\\p{L})','gu')))add(field,money(m[1]!),m);
+ }
+ for(const m of q.matchAll(/(?<!\p{L})(?:срок накопления|накопить за)\s*[:=—–-]?\s*(\d{1,3})\s*(лет|год(?:а)?|месяц(?:а|ев)?|мес\.?)(?!\p{L})/gu)){
+  const n=Number(m[1])*(m[2]!.startsWith('мес')?1:12);if(n>=1&&n<=600)add('months',n,m);
+ }
+ for(const m of q.matchAll(/(?<!\p{L})(?:доходность накоплений|доходность вклада|ставка (?:по )?вклад(?:а|у|е)?|процент по вкладу)\s*[:=—–-]?\s*(\d+(?:[.,]\d{1,2})?\s*(?:%|процент(?:а|ов)?)(?: годовых)?)(?!\p{L})/gu))add('annualRatePercent',localLoanRate(m[1]!),m);
+ // Income basis must be attached to a recognized income literal.
+ for(const e of result.filter(f=>f.field==='monthlyIncomeRubles')){
+  const basis=/(на руки|после налогов|до налогов|до вычета налогов)/u.exec(e.quote)??/^\s+(на руки|после налогов|до налогов|до вычета налогов)(?!\p{L})/u.exec(q.slice(e.end));
+  if(basis){const start=e.end+(basis.index??0);result.push({field:'incomeBasis',value:basis[1]!.startsWith('до ')?'gross':'net',quote:basis[1]!,start:sourceOccurrences(basis[1]!,e.quote).length?e.start:start,end:sourceOccurrences(basis[1]!,e.quote).length?e.end:start+basis[0].length});}
+ }
+ return result;
+}
+function equal(field:GoalField,a:unknown,b:unknown){
+ if(typeof a==='string'&&typeof b==='string'&&field!=='incomeBasis'){try{return calculatorRublesMinor(a)===calculatorRublesMinor(b);}catch{return false;}}
+ return a===b;
+}
+export function goalProjection(draft:GoalDraft){return {purpose:draft.purpose,values:structuredClone(draft.values)};}
+export function goalMissing(draft:GoalDraft):string[]{
+ const v=draft.values;
+ const missing=moneyFields.filter(f=>f!=='priceRubles'&&f!=='monthlyLivingRubles'&&v[f]===undefined) as string[];
+ if(v.incomeBasis==='gross')missing.push('goal_net_income');
+ if(v.monthlyLivingRubles===undefined&&v.months===undefined)missing.push('monthlyLivingRubles');
+ return missing;
+}
+const correction=/^(?:исправь|исправьте|измени|измените|поменяй|поменяйте|уточняю|поправка|на самом деле)(?:[,: ]|$)/u;
+function uniqueEvidence(question:string){
+ const facts=new Map<GoalField,Evidence>();
+ for(const fact of goalEvidence(question)){
+  const old=facts.get(fact.field);if(old&&!equal(fact.field,old.value,fact.value))throw new TypeError('TASK_GOAL_FIELD_CONFLICT');
+  if(!old)facts.set(fact.field,fact);
+ }
+ return facts;
+}
+export function mergeGoal(params:GoalParameters,question:string,previous?:GoalDraft):GoalDraft{
+ const q=foldSource(question),facts=uniqueEvidence(question);
+ if(params.purpose!==null&&!sourceOccurrences(params.purpose,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
+ if(previous&&params.purpose!==null&&!sourceOccurrences(params.purpose,previous.opening).length)throw new TypeError('TASK_GOAL_FIELD_CONFLICT');
+ const draft:GoalDraft=previous?structuredClone(previous):{kind:'goal',version:'cashneuro-goal-context/1',purpose:params.purpose??'накопления',opening:question,values:{},evidence:{}};
+ const missing=goalMissing(draft);
+ const bare=previous&&missing.length===1&&moneyFields.includes(missing[0] as MoneyField)&&/^\d[\d ]*(?:[.,]\d{1,2})?\s*(?:[кk]|тыс(?:яч[а-я]*)?\.?|млн\.?|миллион[а-я]*|руб(?:лей|ля|ль)?\.?|₽)[.!?]*$/u.test(q)?money(q.replace(/[.!?]+$/u,'')):null;
+ for(const edit of params.edits){
+  if(!sourceOccurrences(edit.quote,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
+  const actual=facts.get(edit.field);
+  if(actual){
+   if(!equal(edit.field,actual.value,edit.value)||!sourceOccurrences(edit.quote,actual.quote).length&&!sourceOccurrences(actual.quote,edit.quote).length)throw new TypeError('TASK_GOAL_ROLE_EVIDENCE');
+  }else if(bare!==null&&edit.field===missing[0]&&equal(edit.field,bare,edit.value))facts.set(edit.field,{...edit,start:0,end:q.length});
+  else throw new TypeError('TASK_GOAL_ROLE_EVIDENCE');
+ }
+ for(const fact of facts.values()){
+  const old=draft.values[fact.field];
+  if(old!==undefined&&!equal(fact.field,old,fact.value)&&!correction.test(q))throw new TypeError('TASK_GOAL_FIELD_CONFLICT');
+  Object.assign(draft.values,{[fact.field]:fact.value});draft.evidence[fact.field]=fact.quote;
+ }
+ return draft;
+}
+export type GoalExecution={input:{kind:'goal_term';targetRubles:string;initialRubles:string;annualRatePercent:string;monthlyAdditionRubles:string}|{kind:'savings_goal';targetRubles:string;initialRubles:string;annualRatePercent:string;months:number};monthlyAvailableMinor:string;incomeConditional:boolean};
+type GoalPlan={missing:string[];code:string;message:string}|{execution:GoalExecution};
+export function goalPlan(draft:GoalDraft):GoalPlan{
+ const v=draft.values,missing=goalMissing(draft),m=(value:string)=>BigInt(calculatorRublesMinor(value));
+ const summary=[v.targetRubles!==undefined?'Цель — '+fmt(m(v.targetRubles)):null,v.initialRubles!==undefined?'уже накоплено '+fmt(m(v.initialRubles)):null,
+  v.monthlyIncomeRubles!==undefined?'указанный доход '+fmt(m(v.monthlyIncomeRubles))+' в месяц':null,v.priceRubles!==undefined?'цена покупки '+fmt(m(v.priceRubles)):null].filter(Boolean).join('; ');
+ const prefix=summary?summary+'. ':'';
+ if(missing.length){
+  const labels:Record<string,string>={targetRubles:'сколько всего нужно накопить',initialRubles:'сколько уже накоплено',monthlyIncomeRubles:'доход в месяц',monthlyLivingRubles:'сколько нужно оставлять на жизнь в месяц с учётом обязательных расходов',goal_net_income:'доход после налогов (на руки)'};
+  return {missing,code:'TASK_GOAL_INPUT_REQUIRED',message:prefix+'Уточните '+missing.map(f=>labels[f]??f).join(' и ')+'. Для базового плана ставку можно не указывать: рассчитаю без процентов.'};
+ }
+ const target=m(v.targetRubles!),initial=m(v.initialRubles!),income=m(v.monthlyIncomeRubles!),available=income-(v.monthlyLivingRubles===undefined?0n:m(v.monthlyLivingRubles));
+ const conflict=(message:string):GoalPlan=>({missing:['goal_budget_choice'],code:'TASK_GOAL_BUDGET_CONFLICT',message:prefix+message+' Цель и остальные условия сохранены.'});
+ if(available<0n)return conflict('Указанные расходы превышают доход на '+fmt(-available)+' в месяц. Сначала нужно устранить дефицит. Уточните, какую статью бюджета или источник дохода можно изменить.');
+ if(target>initial&&available===0n&&v.months===undefined)return conflict('Свободных денег для регулярных накоплений сейчас нет. Уточните, какое условие бюджета можно изменить.');
+ const rate=v.annualRatePercent??'0',input:GoalExecution['input']=v.months!==undefined?{kind:'savings_goal',targetRubles:v.targetRubles!,initialRubles:v.initialRubles!,annualRatePercent:rate,months:v.months}:
+  {kind:'goal_term',targetRubles:v.targetRubles!,initialRubles:v.initialRubles!,annualRatePercent:rate,monthlyAdditionRubles:rubles(target<=initial?0n:available)};
+ try{
+  const result=calculateFinancial(input);
+  if(!('metrics' in result)||result.kind!=='savings_goal'&&result.kind!=='goal_term')throw new TypeError('TASK_GOAL_PLAN_INVALID');
+  const addition=BigInt(result.metrics[1]!.value);
+  if(BigInt(result.metrics[3]!.value)<target||addition>available)return conflict('Для заданного срока нужно откладывать '+fmt(addition)+' в месяц, а доступно не более '+fmt(available)+'. Уточните, можно ли увеличить взнос или продлить срок.');
+ }catch{return conflict('При заданных условиях цель не достигается в пределах поддерживаемого срока расчёта. Уточните бюджет или срок накопления.');}
+ return {execution:{input,monthlyAvailableMinor:available.toString(),incomeConditional:v.incomeBasis!=='net'}};
+}
+export function goalLocalEdits(question:string,draft:GoalDraft):GoalParameters|null{
+ const q=foldSource(question),facts=goalEvidence(question);
+ if(q===foldSource(draft.opening))return {purpose:null,edits:[]};
+ if(!facts.length)return null;
+ const rest=q.split('').map((c,i)=>facts.some(f=>i>=f.start&&i<f.end)?' ':c).join('').replace(/[\s,.;:!?—–-]+/gu,' ').trim();
+ if(rest&&!/^(?:(?:исправь|исправьте|измени|измените|поменяй|поменяйте|уточняю|поправка|на самом деле) )?(?:(?:и|в месяц|ежемесячно)(?: |$))*$/u.test(rest+' '))return null;
+ if(new Set(facts.map(f=>f.field)).size!==facts.length)return null;
+ return {purpose:null,edits:facts.map(({field,value,quote})=>({field,value,quote}) as GoalEdit)};
+}
+export function goalAmbiguousTuple(question:string){
+ return /^\d[\d .,]*(?:[кk]|тыс(?:яч[а-я]*)?|млн|руб(?:лей|ля|ль)?|₽)\s*,\s*\d+(?:[.,]\d{1,2})?\s*%\s*,\s*\d{1,3}\s*(?:лет|год(?:а)?|месяц(?:а|ев)?)[.!?]*$/u.test(foldSource(question));
+}
+export function goalResultText(draft:GoalDraft,execution:GoalExecution,result:{metrics:{value:string}[]}){
+ const contribution=BigInt(result.metrics[1]!.value),income=BigInt(calculatorRublesMinor(draft.values.monthlyIncomeRubles!));
+ return 'Цель: '+fmt(BigInt(calculatorRublesMinor(draft.values.targetRubles!)))+'. '+(execution.incomeConditional?'Если указанный доход — сумма на руки, ': '')+'ежемесячно нужно откладывать '+fmt(contribution)+', останется '+fmt(income-contribution)+' на жизнь и другие расходы. Срок накопления — '+result.metrics[2]!.value+' мес. '+(draft.values.monthlyLivingRubles===undefined?'Достаточность остатка на жизнь не проверена: бюджет не указан. ':'Сумма на жизнь сохранена по указанному бюджету; неучтённые обязательства могут изменить результат. ')+(draft.values.annualRatePercent===undefined?'Базовый сценарий без процентов. Можно отдельно сравнить пополняемый вклад.':'Ставка — условие сценария, не гарантированная доходность.');
+}

@@ -2416,6 +2416,40 @@ test('R11 protected clarification cannot replace a known savings target; courtes
  assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
 });
 
+test('R11 goal context keeps down payment, initial savings, income and price separate and calculates a budget-constrained baseline',async()=>{
+ const text='хочу купить квартиру, зп 200к, нужно накопить на первоначальный взнос 3,5 млн, сколько нужно откладывать в месяц, чтобы хватало еще и мне';
+ outputs=[intent('goal',{purpose:'первоначальный взнос',edits:[
+  {field:'targetRubles',value:'3500000',quote:'первоначальный взнос 3,5 млн'},
+  {field:'monthlyIncomeRubles',value:'200000',quote:'зп 200к'}
+ ]})];
+ const b={...await body(),text},first=await run(b);
+ assert.equal(first.statusCode,200,first.body);assert.equal(first.json().result.status,'waiting',first.body);
+ assert.match(first.json().answer.text,/на жизнь/iu);assert.match(first.json().answer.text,/без процентов/iu);assert.equal(calls,2);
+ const a={...b,id:randomUUID(),text:'50 тысяч накоплено, цена квартиры 10 миллионов'},second=await run(a);
+ assert.equal(second.statusCode,200,second.body);assert.equal(second.json().result.status,'waiting',second.body);assert.equal(calls,2);
+ let state=await saved(b);assert.equal(state.pending?.draft.kind,'goal');
+ if(state.pending?.draft.kind!=='goal')assert.fail('goal');
+ assert.equal(state.pending.draft.values.targetRubles,'3500000.00');assert.equal(state.pending.draft.values.initialRubles,'50000.00');
+ assert.equal(state.pending.draft.values.priceRubles,'10000000.00');assert.equal(state.pending.draft.values.monthlyIncomeRubles,'200000.00');
+ for(const question of ['годовую ставку чего?','50к, 10%, 20 лет','Спасибо!']){
+  const reply=await run({...b,id:randomUUID(),text:question});assert.equal(reply.statusCode,200,reply.body);assert.equal(reply.json().result.status,'explanation',reply.body);assert.deepEqual(await saved(b),state);assert.equal(calls,2);
+ }
+ const repeat=await run({...b,id:randomUUID(),text});assert.equal(repeat.json().result.status,'waiting',repeat.body);assert.equal(calls,2);
+ state=await saved(b);if(state.pending?.draft.kind!=='goal')assert.fail('goal lost');
+ assert.equal(state.pending.draft.values.initialRubles,'50000.00');
+ const finish={...b,id:randomUUID(),text:'На жизнь 100000 рублей в месяц'},done=await run(finish);
+ assert.equal(done.statusCode,200,done.body);assert.equal(done.json().result.status,'completed',done.body);
+ const calculation=done.json().answer.calculation;assert.equal(calculation.kind,'goal_term');
+ assert.equal(calculation.input.targetRubles,'3500000.00');assert.equal(calculation.input.initialRubles,'50000.00');
+ assert.equal(calculation.input.annualRatePercent,'0');assert.equal(calculation.metrics[1].value,'10000000');assert.equal(calculation.metrics[2].value,'35');
+ assert.match(done.json().answer.text,/сумма на руки/iu);assert.equal(calls,2);
+ const savedGoal=(await saved(b)).history.at(-1);assert.equal(savedGoal?.kind,'calculation');
+ if(savedGoal?.kind!=='calculation')assert.fail('result');
+ assert.equal(savedGoal.goal?.values.priceRubles,'10000000.00');
+ assert.equal((await run(finish)).json().result.replayed,true);assert.equal(calls,2);
+ assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
+});
+
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;

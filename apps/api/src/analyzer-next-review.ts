@@ -35,7 +35,7 @@ function publicFields(raw:unknown):unknown{
 function effect(preparation:Preparation):unknown{
  if(preparation.status==='ready'){
   const task=preparation.task;
-  if(task.kind==='calculation')return {status:'ready',kind:'calculation',input:publicFields(task.input),presentation:task.presentation};
+  if(task.kind==='calculation')return {status:'ready',kind:'calculation',input:publicFields(task.input),presentation:task.presentation,...(task.goal?{goal:publicFields(task.goal.draft),monthlyAvailableMinor:task.goal.execution.monthlyAvailableMinor}: {})};
   if(task.kind==='proposal')return {status:'ready',kind:'proposal',change:task.change,sourceAnswerId:task.sourceAnswerId,presentation:task.presentation};
   if(task.kind==='deposit_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),criterion:task.criterion,objective:task.objective,presentation:task.presentation,...(task.differentTerms?{differentTerms:true}:{})};
   if(task.kind==='calculation_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),presentation:task.presentation};
@@ -49,6 +49,7 @@ function effect(preparation:Preparation):unknown{
  }
  if(preparation.status==='waiting'){
   const draft=preparation.state.pending?.draft;
+  if(draft?.kind==='goal')return {status:'waiting',kind:'goal',goal:publicFields(draft),missing:preparation.missing,code:preparation.code};
   if(draft?.kind==='composed_report')return {status:'waiting',kind:draft.kind,sections:publicFields(draft.sections),missing:preparation.missing,
    composition:preparation.composition,code:preparation.code};
   return {status:'waiting',missing:preparation.missing,code:preparation.code};

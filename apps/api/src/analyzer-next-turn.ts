@@ -25,6 +25,8 @@ import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
 import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/analyzer/src/budget-read.ts';
 import {localContextInformation,localResultExplanation,needsDailyDepositTerms,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
+import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
+import {goalLocalEdits,goalAmbiguousTuple,goalRequestSignal} from '../../../packages/analyzer/src/next/goal-context.ts';
 import type {State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {TurnResult,PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -87,7 +89,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }
   const independent=hasRoute||dependent?null:nextInformationText(localText);
   const state=independent||hasRoute?null:session.snapshot();
-  const information=independent??(state&&!dependent?localContextInformation(localText,state):null);
+  const information=independent??(state&&!dependent?localContextInformation(localText,state):null)??(state?.pending?.draft.kind==='goal'&&goalAmbiguousTuple(localText)?'Уточните, к чему относятся сумма, ставка и срок: к накоплениям или будущему кредиту? Уже известные цель, доход и накопления сохранены. Для базового плана нужна сумма на жизнь; ставка необязательна.':null);
   if(information){
    recordRoutingTime();
    await authorize();
@@ -129,12 +131,15 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:presentNextResult(result,undefined)};
    }
   }
-  const pendingComposition=state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
+  const pendingGoal=state?.pending?.draft.kind==='goal'&&!explicitNewCompositionTask(localText)?state.pending:null;
+  const goalEdits=pendingGoal?.draft.kind==='goal'?goalLocalEdits(localText,pendingGoal.draft):null;
+  const goalLocal:Intent|null=goalEdits&&pendingGoal?{version:intentVersion,action:'goal',binding:{mode:'answer',clarification:pendingGoal.handle,option:null},parameters:goalEdits,presentation:{format:'auto',detail:'normal'}}:null;
+  const pendingComposition=!!pendingGoal||state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
   const clarification=state&&!dependent?(localCalculatorClarification(localText,state)??localComposedLoanClarification(localText,state)??localComposedReadClarification(localText,state)):null;
   const composed=state&&!pendingComposition&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
-  const directLocal=composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
+  const directLocal=goalLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
-  const local=directLocal??localProof?.intent;
+  const local=!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined;
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();

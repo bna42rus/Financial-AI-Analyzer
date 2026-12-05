@@ -14,6 +14,11 @@ export function pendingQuestionText(question:string,state:State):string|null{
  const capital=/^(?:(?:а )?(?:какую|какая) (?:начальную|накопленную) сумму|(?:а )?(?:начальная|накопленная) сумма чего|что значит (?:начальная|накопленная) сумма)$/u.test(q);
  const generic=/^(?:какие (?:именно )?(?:данные|условия|параметры) (?:еще )?нужны(?: и почему (?:ты|вы) без них не мож(?:ешь|ете) ответить точно)?|что (?:еще )?(?:нужно|уточнить)|зачем (?:это|эти данные|это уточнение)|почему (?:это|эти данные) нужны|я не понимаю (?:вопрос|уточнение))$/u.test(q);
  if(!rate&&!term&&!capital&&!generic)return null;
+ if(pending.draft.kind==='goal'){
+  if(rate)return 'Для базового плана накопления ставка не обязательна. Если сравнивать вклад, речь о годовой доходности накоплений, а не о ставке ипотеки. Уже заданные условия сохранены.';
+  if(term)return 'Срок накопления и срок будущего кредита — разные условия. Для базового плана можно определить срок из доступной ежемесячной суммы. Уже заданные условия сохранены.';
+  return 'Сохраняю вашу цель, уже известные накопления, доход и бюджет. Уточните только недостающие условия из предыдущего вопроса.';
+ }
  const target=pending.draft.kind==='composed_report'?compositionPendingTarget(pending.draft):null;
  const d=target?.section.kind==='pending_loan'||target?.section.kind==='bound_loan'?{kind:'loan' as const,input:target.section.input}:
   target?.section.kind==='bound_calculation'?{kind:'calculation' as const,calculator:target.section.calculator,input:target.section.input}:

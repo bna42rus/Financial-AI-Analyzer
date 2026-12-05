@@ -13,6 +13,8 @@ import {compositionBindingFields,compositionFactKeys} from '../../../packages/an
 
 import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract} from './analyzer-next-composition-contract.ts';
 
+import {goalUnderstandingContract} from './analyzer-next-goal-contract.ts';
+
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
  const previous=previousNextUnderstandingCall(input,stored,profile);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
@@ -22,7 +24,9 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(compacted))return compacted;
  const extended=extendedCompositionFactContract(compacted,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(extended))return extended;
- return boundLoanCompositionContract(extended,input);
+ const bound=boundLoanCompositionContract(extended,input);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(bound))return bound;
+ return goalUnderstandingContract(bound,input);
 }
 
 /** R11 prior contract, retained verbatim for historical fingerprints. */

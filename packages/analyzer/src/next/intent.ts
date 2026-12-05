@@ -19,6 +19,9 @@ import {analysisOptionsSchema} from '../analysis.ts';
 import type {AnalysisOptions} from '../analysis.ts';
 import type {LedgerSubject} from './ledger-evidence.ts';
 
+import {goalParametersSchema} from './goal-context.ts';
+import type {GoalParameters} from './goal-context.ts';
+
 export const intentVersion = 'cashneuro-intent-prototype/1';
 const en = (values: readonly string[]) => ({type:'string', enum:values});
 const text = {type:'string', minLength:1, maxLength:1000};
@@ -58,6 +61,7 @@ const calculationSchema = {anyOf:calculatorCapabilities.map(({kind,schema}) => {
 })};
 type Envelope<A extends string,P> = {version:typeof intentVersion; action:A; binding:Binding; parameters:P; presentation:Presentation};
 export type SimpleIntent =
+  | Envelope<'goal',GoalParameters>
   | Envelope<'read',{metric:Query['metric']|null; grouping:Query['grouping']|null; comparison:Query['comparison']|null; conditions:ConditionEdit[]; options:AnalysisOptions}>
   | Envelope<'budgets',BudgetTaskRequest>
   | Envelope<'calculate',CalculationParameters>
@@ -72,6 +76,7 @@ export type SimpleIntent =
 export type ReportStep = {key:string; after:string[]; intent:SimpleIntent; bindings:{field:string; step:string; fact:string}[]};
 export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[]}>;
 const envelope = (action:string, parameters:unknown) => closed({version:en([intentVersion]), action:en([action]), binding:bindingSchema, parameters, presentation:presentationSchema});
+export const goalIntentSchema=envelope('goal',goalParametersSchema);
 export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,view:en(budgetViews)}});
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
 export const sourceIntentSchema=envelope('source',financialSourceSchema);
@@ -112,7 +117,7 @@ export const independentReadReportSchema=closed({
 function invalid():never {throw new TypeError('INTENT_PROTOTYPE_INVALID');}
 function unique(values:string[]) {if(new Set(values).size!==values.length) invalid();}
 function checkSimple(intent:SimpleIntent) {
-  if(intent.action==='calculate') unique(intent.parameters.edits.map(e=>e.field));
+  if(intent.action==='calculate'||intent.action==='goal') unique(intent.parameters.edits.map(e=>e.field));
   if(intent.action==='read') unique(intent.parameters.conditions.map(e=>e.field));
   if(intent.action==='compare') unique(intent.parameters.scenarios);
 }
@@ -129,7 +134,7 @@ export function parseIntent(raw:unknown):Intent {
       assertClosedSchema(frame,reportSchema({type:'null'}));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
         assertClosedSchema(step.intent,{anyOf:simpleSchemas});
-    } else assertClosedSchema(raw,{anyOf:simpleSchemas});
+    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,goalIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
   if(intent.action!=='report') {checkSimple(intent); return intent;}
