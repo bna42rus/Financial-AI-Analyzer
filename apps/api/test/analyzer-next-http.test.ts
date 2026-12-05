@@ -2281,18 +2281,21 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
  try{
   for(let i=0;i<fixtureUsers;i++)users.push(await seedLoadUser(i));
   const classifiers=mode==='same-mixed'?[await seedLoadUser(fixtureUsers,true),await seedLoadUser(fixtureUsers+1,true)]:[];
+  const backlogOwner=mode==='same-mixed'?await seedLoadUser(fixtureUsers+2):undefined;
   const localUser=users[0]!,baseline:number[]=[];
   for(let i=0;i<3;i++)baseline.push(await checkLocal(await taskFor(localUser,true)));
   t.diagnostic('R11_REAL_LOAD_BASE '+JSON.stringify({delay,mode,local:sample(baseline),poolMax:pg.finance.options.max,limits:dispatchLimits}));
   const rounds=mode==='distinct'?[1,5,10,20].map(size=>({name:'distinct-'+size,users:users.slice(0,size),classify:false})):
    [{name:'same-20',users:Array.from({length:20},()=>users[0]!),classify:false},
     {name:'mixed-5',users:users.slice(0,5),classify:true},
-    {name:'mixed-backlog',users:[...Array.from({length:12},()=>users[0]!),...users.slice(1,5)],classify:true}];
+    {name:'mixed-backlog',users:[...Array.from({length:12},()=>backlogOwner!),...users.slice(1,5)],classify:true}];
   for(const round of rounds){
    // Each classification scenario must use previously unclassified operations.
-   const classifier=classifiers[round.name==='mixed-backlog'?1:0];
+   const backlog=round.name==='mixed-backlog';
+   const classifier=classifiers[backlog?1:0];
+   const roundLocalUser=backlog?backlogOwner!:localUser;
    const tasks:Task[]=[];for(const user of round.users)tasks.push(await taskFor(user));
-   const local:Task[]=[];for(let i=0;i<3;i++)local.push(await taskFor(localUser,true));
+   const local:Task[]=[];for(let i=0;i<3;i++)local.push(await taskFor(roundLocalUser,true));
    if(round.classify)await within(db=>enqueueClassification(db,classifier!.id),classifier!.id);
    let poolWaiting=0,poolBusy=0,poolTotal=0,queueDepth=0,quietSamples=0;
    peak=0;peakUser=0;
@@ -2305,7 +2308,6 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
     if(active>0&&busy===0&&pg.finance.waitingCount===0)quietSamples++;
    },20);
    const launch=async(task:Task)=>{const start=performance.now(),response=await ask(task);return {task,response,ms:Math.round(performance.now()-start)};};
-   const backlog=round.name==='mixed-backlog';
    const pending=(backlog?tasks.slice(0,12):tasks).map(launch);
    let classification:Promise<boolean>|undefined;
    try{
@@ -2365,7 +2367,7 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
     assert.ok(poolTotal<=10);assert.ok(quietSamples>0,'no pool-idle sample during active model network waits');
     if(round.name==='distinct-1'||round.name==='distinct-5'||round.name==='mixed-5')assert.equal(completedMs.length,tasks.length);
     if(backlog){
-     const outsiders=replies.filter(entry=>entry.task.user.id!==localUser.id);
+     const outsiders=replies.filter(entry=>entry.task.user.id!==roundLocalUser.id);
      assert.equal(outsiders.length,4);
      for(const entry of outsiders)assert.equal(entry.response.json().result.status,'completed',entry.response.body);
     }

@@ -152,7 +152,7 @@ export async function runClassificationStage(pool:Pool,provider:AssistantProvide
      VALUES($1,$2,'classification',$3,'sent','cashneuro-categories/1',$4,$5,$5,'not_sent')`,[userId,id,digest(input),model.bound.modelVersion,policy.projectPeriodStart]);
      await reserveCost(db,{userId,requestId:id,step:'classification',anchorAt:policy.projectPeriodStart,periodStart:policy.projectPeriodStart},policy,model.bound,true);
      await provider.authorizeDispatch(db,policy,true);
-    }),undefined,{owner:userId,continuation:false});sent=true;
+    }),undefined,{owner:userId});sent=true;
    });
    if(!sent)throw Error('CLASSIFICATION_DISPATCH_NOT_RECORDED');knownUsage=completed.usage;
    if(await settle(knownUsage))throw Error('CLASSIFICATION_PROVIDER_CHANGED');

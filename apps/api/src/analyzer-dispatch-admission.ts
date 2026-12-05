@@ -23,10 +23,10 @@ export async function dispatchProjectState(db:PoolClient,policy:CostPolicy){
   [policy.projectId,policy.projectPeriodStart,policy.projectPeriodEnd])).rows[0]!;
 }
 
-type Waiter={owner:string;continuation:boolean;stopAt:number;attempt:()=>Promise<void>;resolve:()=>void;reject:(error:unknown)=>void};
-type Queue={waiters:Waiter[];blocked:Map<string,number>;continuationBurst:number};
+type Waiter={owner:string;stopAt:number;attempt:()=>Promise<void>;resolve:()=>void;reject:(error:unknown)=>void};
+type Queue={waiters:Waiter[];blocked:Map<string,number>};
 const queues=new Map<string,Queue>();
-const pollMs=50, maxContinuationBurst=2;
+const pollMs=50;
 /** Aggregate process-local backlog, without exposing user or request data. */
 export function dispatchQueueDepth(project:string){return queues.get(project)?.waiters.length??0;}
 
@@ -38,8 +38,9 @@ function rotateOwner(queue:Queue,owner:string){
 
 /** One short admission transaction at a time per project in this process.
  * A saturated user is temporarily skipped; a saturated project waits.
- * Round-robin owners within eligible classes, at most two successful
- * continuation admissions before a fresh admission when one is eligible.
+ * Rotate owners after successful admission, preserve FIFO within each
+ * owner. Unconditional continuation priority was measured and rejected:
+ * it prematurely expired fresh slots, reducing completed tasks.
  * SQL locks/reservations still arbitrate between processes and accounts.
  * No database connection is retained across the poll or model request. */
 async function drain(project:string,queue:Queue){
@@ -49,9 +50,7 @@ async function drain(project:string,queue:Queue){
    for(const w of [...queue.waiters])if(now>=w.stopAt){remove(queue,w);w.reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));}
    if(!queue.waiters.length)break;
    for(const [owner,until] of queue.blocked)if(until<=now||!queue.waiters.some(w=>w.owner===owner))queue.blocked.delete(owner);
-   const eligible=queue.waiters.filter(w=>!queue.blocked.has(w.owner));
-   const fresh=eligible.find(w=>!w.continuation),continuation=eligible.find(w=>w.continuation);
-   const waiter=continuation&&(!fresh||queue.continuationBurst<maxContinuationBurst)?continuation:fresh;
+   const waiter=queue.waiters.find(w=>!queue.blocked.has(w.owner));
    if(!waiter){
     await delay(Math.max(0,Math.min(pollMs,...queue.waiters.map(w=>w.stopAt-performance.now()))));
     continue;
@@ -59,7 +58,6 @@ async function drain(project:string,queue:Queue){
    try{
     await waiter.attempt();
     remove(queue,waiter);
-    queue.continuationBurst=waiter.continuation?Math.min(maxContinuationBurst,queue.continuationBurst+1):0;
     rotateOwner(queue,waiter.owner);
     waiter.resolve();
    }catch(error){
@@ -80,14 +78,14 @@ async function drain(project:string,queue:Queue){
  }
 }
 
-export function awaitDispatchAdmission(project:string,attempt:()=>Promise<void>,deadline:number|undefined,scope:{owner:string;continuation:boolean}):Promise<void>{
+export function awaitDispatchAdmission(project:string,attempt:()=>Promise<void>,deadline:number|undefined,scope:{owner:string}):Promise<void>{
  const existing=queues.get(project);
  if(existing&&existing.waiters.length>=dispatchLimits.queueSize)return Promise.reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));
  const stopAt=Math.min(performance.now()+dispatchLimits.queueMs,deadline??Infinity);
  if(stopAt<=performance.now())return Promise.reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));
- const queue=existing??{waiters:[],blocked:new Map<string,number>(),continuationBurst:0};
+ const queue=existing??{waiters:[],blocked:new Map<string,number>()};
  return new Promise<void>((resolve,reject)=>{
-  queue.waiters.push({owner:scope.owner,continuation:scope.continuation,attempt,stopAt,resolve,reject});
+  queue.waiters.push({owner:scope.owner,attempt,stopAt,resolve,reject});
   if(!existing){queues.set(project,queue);void drain(project,queue);}
  });
 }
