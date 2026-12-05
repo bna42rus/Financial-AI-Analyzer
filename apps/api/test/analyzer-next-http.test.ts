@@ -2311,6 +2311,39 @@ test('R11 dependent calculation binds a confirmed ledger amount to loan principa
  assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
 });
 
+test('R11 contextual rate-only continuation keeps loan and deposit inputs and requests a specific clarification for a bare number',async()=>{
+ for(const [opening,kind] of [
+  ['Кредит 500000 рублей под 22% на 15 лет аннуитетный','loan'],
+  ['Вклад 500000 рублей под 22% на 15 лет с капитализацией','deposit'],
+ ] as const){
+  const b={...await body(),text:opening},first=await run(b);
+  assert.equal(first.statusCode,200,first.body);assert.equal(first.json().result.status,'completed',first.body);
+  const original=await saved(b);const previous=original.history.at(-1)!;
+  const ambiguity=await run({...b,id:randomUUID(),text:'а 69'});
+  assert.equal(ambiguity.statusCode,200,ambiguity.body);assert.match(ambiguity.json().answer.text,/годовая ставка.*срок.*сумма/iu);
+  assert.deepEqual((await saved(b)).history,original.history);
+  const mismatch=await run({...b,id:randomUUID(),text:'а теперь 69% вместо 21%'});
+  assert.equal(mismatch.statusCode,200,mismatch.body);assert.match(mismatch.json().answer.text,/не совпадает/iu);
+  assert.deepEqual((await saved(b)).history,original.history);
+  for(const [text,rate] of [['69%','69'],['то же самое но 22%','22'],['а теперь 69% заместо 22%','69']] as const){
+   const follow={...b,id:randomUUID(),text},result=await run(follow);
+   assert.equal(result.statusCode,200,result.body);assert.equal(result.json().result.status,'completed',result.body);
+   const active=(await saved(b)).history.at(-1)!;
+   assert.equal(active.kind,kind==='loan'?'loan':'calculation');
+   if(active.kind==='loan'&&previous.kind==='loan'){
+    assert.deepEqual(active.input,{...previous.input,annualRatePercent:rate});
+    assert.equal(active.results[0]!.input.months,180);
+   }else if(active.kind==='calculation'&&previous.kind==='calculation'){
+    assert.deepEqual(active.input,{...previous.input,annualRatePercent:rate});
+    assert.equal(active.result.input.kind,'deposit');
+   }else assert.fail('context family changed');
+   assert.equal(result.json().result.understandingCalls,0);assert.equal((await run(follow)).json().result.replayed,true);
+  }
+  assert.equal(calls,0);
+ }
+ assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
+});
+
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;

@@ -7,6 +7,7 @@ import type {Binding,CalculationParameters,SimpleIntent} from './intent.ts';
 import type {State} from './tasks.ts';
 import {compositionPendingTarget} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
+import {contextualRate} from './contextual-rate.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {asksForCapitalizationComparison} from './source-intent.ts';
 import {explicitlyWithoutDepositContributions,requiredCalculatorFields} from './calculation.ts';
@@ -416,6 +417,10 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   if(change)return calculation('secured_loan',change,quote,{mode:'continue',conditions:'pin'});
  }
  if(active.calculator==='deposit'){
+  if(active.result.input.kind==='deposit'&&!active.unresolvedFields?.length){
+   const next=contextualRate(quote,active.result.input.annualRatePercent);
+   if(next?.kind==='set')return calculation('deposit',{annualRatePercent:next.value},quote,{mode:'continue',conditions:'pin'});
+  }
   if(explicitlyWithoutDepositContributions(phrase))return calculation('deposit',{monthlyAdditionRubles:defaultDepositMonthlyAdditionRubles},quote,{mode:'continue',conditions:'pin'});
   if(asksForCapitalizationComparison(quote)&&!active.unresolvedFields?.length)return calculation('deposit',{},quote,{mode:'continue',conditions:'pin'});
   const addition=/^(?:(?:а )?если |теперь )пополнять (?:вклад )?по (.+?) в конце каждого месяца$/u.exec(phrase);

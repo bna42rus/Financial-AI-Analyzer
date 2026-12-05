@@ -9,6 +9,7 @@ import {compositionPendingTarget} from './tasks.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {chartTarget,paymentChoice} from './source-intent.ts';
 import {foldSource} from './source-literals.ts';
+import {contextualRate} from './contextual-rate.ts';
 
 type LoanEdit=Extract<CalculationParameters,{calculator:'loan'}>['edits'][number];
 const frame={version:intentVersion} as const;
@@ -163,6 +164,10 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
 
  const unchangedSchedule=!active.input.prepayments?.length&&!active.input.rateChanges?.length;
  if(unchangedSchedule){
+  if(active.input.annualRatePercent!==undefined){
+   const next=contextualRate(quote,active.input.annualRatePercent);
+   if(next?.kind==='set')return calculation(keep,[{field:'annualRatePercent',op:'set',value:next.value,quote}]);
+  }
   const change=phrase.replace(/^(?:а если|теперь|тогда) /u,'');
   const rate=/^(?:ставка|ставку на|со ставкой) (.+?)(?:, (?:все прочее то же|остальное без изменений))?$/u.exec(change);
   const annual=!rate?null:/^нулев(?:ая|ой|ую)(?: ставка)?$/u.test(rate[1]!)?'0':localLoanRate(rate[1]!);

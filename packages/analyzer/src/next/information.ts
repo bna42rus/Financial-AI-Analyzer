@@ -3,6 +3,7 @@
 import {assistantCapabilityText} from '../assistant-feedback.ts';
 import {localFinancialExplanation} from '../financial-explanations.ts';
 import {foldSource} from './source-literals.ts';
+import {contextualRate} from './contextual-rate.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
@@ -36,6 +37,15 @@ const localQuestions:[RegExp,string][]=[
 export function localContextInformation(question:string,state:State):string|null{
  const q=question.toLocaleLowerCase('ru-RU').replaceAll('ё','е').trim().replace(/[.?!]+$/u,'');
  const task=state.history.find(item=>item.handle===state.active);
+ if(!state.pending&&!state.running&&!state.failure){
+  const rate=task?.kind==='loan'&&!task.unresolvedFields?.length&&!task.input.prepayments?.length&&!task.input.rateChanges?.length?task.input.annualRatePercent:
+   task?.kind==='calculation'&&task.result.input.kind==='deposit'&&!task.unresolvedFields?.length?task.result.input.annualRatePercent:undefined;
+  if(rate!==undefined){
+   const change=contextualRate(question,rate);
+   if(change?.kind==='ambiguous')return 'Уточните, что меняется в предыдущем расчёте: годовая ставка в процентах, срок или сумма? Остальные условия сохраню.';
+   if(change?.kind==='conflict')return 'В предыдущем расчёте годовая ставка '+rate.replace('.',',')+'%. Указанная прежняя ставка с ней не совпадает. Уточните, какую ставку установить или какой расчёт продолжить.';
+  }
+ }
  if(/^(?:составь понятный план действий из моего финансового разбора|не трогай мои данные,? просто покажи возможный план)$/u.test(q)){
   if(task?.kind==='read')return `${task.result.analysis} Проверьте период и операции расчёта, затем выберите одну повторяющуюся статью, которую сможете отслеживать. После следующего периода сравните тот же показатель при тех же условиях.`;
   if(task?.kind==='read_report')return 'Откройте условия каждого раздела отчёта и проверьте, что периоды сопоставимы. Выберите один показатель для контроля и повторите его расчёт после следующего периода.';
