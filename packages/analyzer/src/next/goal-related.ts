@@ -8,9 +8,11 @@ import type {GoalDraft} from './goal-context.ts';
 import {foldSource} from './source-literals.ts';
 import {mortgageProgramChoice,mortgageProgramLabels} from './mortgage-program.ts';
 import type {MortgageProgram} from './mortgage-program.ts';
+import {goalMarketEvidenceText} from './goal-market.ts';
+import type {GoalMarketEvidence} from './goal-market.ts';
 import {scalarValue} from './clarification-scalars.ts';
 export type RelatedKind='savings'|'mortgage'|'rate_stress'|'investment'|'income_stress';
-export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;gainPercent?:string;lossPercent?:string;investmentFeesRubles?:string;incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;downPaymentFromGoal?:true;completed?:true};
+export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;rateSource?:GoalMarketEvidence;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;gainPercent?:string;lossPercent?:string;investmentFeesRubles?:string;incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;downPaymentFromGoal?:true;completed?:true};
 export type GoalRelated={kind:RelatedKind;draft:GoalDraft};
 type Plan={missing:string[];message:string}|{kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]}|{kind:'loan';inputs:LoanInput[];input:Omit<LoanInput,'kind'|'payment'>};
 const m=(s:string)=>BigInt(calculatorRublesMinor(s));
@@ -105,7 +107,7 @@ export function updateRelated(question:string,draft:GoalDraft,kind:RelatedKind|'
  if(program){
   if(draft.related?.kind!=='mortgage')updateRelated('Рассчитай ипотеку',draft,'mortgage');
   const stage=draft.related!;
-  if(stage.mortgageProgram!==program){delete stage.ratePercent;delete stage.completed;stage.mortgageProgram=program;}
+  if(stage.mortgageProgram!==program){delete stage.ratePercent;delete stage.rateSource;delete stage.completed;stage.mortgageProgram=program;}
   return;
  }
  if(saveRequest.test(q)||rateStressRequest.test(q)||investmentRequest.test(q)||incomeStressRequest.test(q)||mortgageRequest.test(q)||compareFollowup.test(q)&&draft.related?.completed){
@@ -116,7 +118,7 @@ export function updateRelated(question:string,draft:GoalDraft,kind:RelatedKind|'
    draft.related={kind};
   }else if(kind!=='mortgage'){
    const savedSavings=draft.relatedScenarios?.savings;
-   draft.related={kind,ratePercent:savedSavings?.ratePercent??draft.values.annualRatePercent,months:draft.values.months};
+   draft.related={kind,ratePercent:savedSavings?.ratePercent??draft.values.annualRatePercent,...(savedSavings?.rateSource?{rateSource:structuredClone(savedSavings.rateSource)}:{}),months:draft.values.months};
   }else{
    // A goal amount is a down payment only if its source explicitly says so.
    const quote=draft.evidence.targetRubles??'';
@@ -129,6 +131,7 @@ export function updateRelated(question:string,draft:GoalDraft,kind:RelatedKind|'
  const edits=relatedEdits(q,draft.related);
  if(!edits)throw new TypeError('TASK_GOAL_ROLE_EVIDENCE');
  Object.assign(draft.related,edits);
+ if(edits.ratePercent!==undefined)delete draft.related.rateSource;
  delete draft.related.completed;
  if(edits.months!==undefined)delete draft.related.derivedMonths;
  if(edits.downPaymentRubles!==undefined)delete draft.related.downPaymentFromGoal;
@@ -221,7 +224,7 @@ export function rememberRelated(draft:GoalDraft){
  draft.related.completed=true;
  draft.relatedScenarios={...draft.relatedScenarios,[draft.related.kind]:structuredClone(draft.related)};
 }
-export function relatedText(related:GoalRelated,results:CalculatorResult[]){
+function relatedTextCore(related:GoalRelated,results:CalculatorResult[]){
  const d=related.draft,s=d.related!,v=d.values;
  if(related.kind==='income_stress'){
   if(results.length!==2||results.some(r=>r.kind!=='income_stress'||!('metrics' in r)))throw new TypeError('TASK_RESULT_KIND_MISMATCH');
@@ -291,4 +294,9 @@ export function relatedText(related:GoalRelated,results:CalculatorResult[]){
    (remaining===null?'. Для оценки бюджета нужны чистый доход и расходы на жизнь.':'. '+(remaining>=0n?'После максимального платежа и заданных расходов остаётся до '+fmt(remaining)+' в месяц на резерв и дальнейшие накопления.':'Дефицит при максимальном платеже — '+fmt(-remaining)+' в месяц.') );
  });
  return 'Условный расчёт будущей ипотеки'+(s.mortgageProgram?' ('+mortgageProgramLabels[s.mortgageProgram]+', право на программу не проверено)':'')+': цена '+fmt(m(v.priceRubles!))+', первоначальный взнос '+fmt(m(s.downPaymentRubles!))+', кредит '+fmt(m(v.priceRubles!)-m(s.downPaymentRubles!))+', '+s.ratePercent+'% годовых на '+s.months+' мес. Взнос рассматривается как будущий, не как уже имеющийся капитал. '+(!d.netIncome&&v.incomeBasis!=='net'?'Если указанный доход — на руки. ':'')+'\n\n'+lines.join('\n\n')+'\n\n'+conclusion+'\n\n'+(s.housingCostsRubles===undefined?'Расходы на содержание жилья и страховку не указаны: остаток предварительный и не учитывает их.':'Дополнительные ежемесячные расходы на жильё учтены в размере '+fmt(housing)+'.')+' Если часть прежнего бюджета (например, аренда) после покупки исчезнет, её нужно отдельно скорректировать. Не учтены разовые расходы сделки и другие неизвестные условия; это не одобрение и не официальная ПСК. Можно уточнить будущие расходы или вернуться к плану накоплений.';
+}
+
+export function relatedText(related:GoalRelated,results:CalculatorResult[]){
+ const text=relatedTextCore(related,results),source=related.draft.related?.rateSource;
+ return text+(source?'\n\n'+goalMarketEvidenceText(source):'');
 }

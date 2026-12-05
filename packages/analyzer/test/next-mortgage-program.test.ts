@@ -24,7 +24,7 @@ test('goal program survives rate delegation and switching invalidates prior rate
  updateRelated('Военная ипотека',d,'mortgage');
  assert.equal(d.related?.months,240);
  assert.equal(d.related?.ratePercent,undefined);
- assert.equal(d.related?.downPaymentRubles,'3500000');
+ assert.equal(d.related?.downPaymentRubles,'3500000.00');
  assert.deepEqual(goalMarketRequest('возьми среднюю',d),{kind:'market_reference',product:'mortgage_military'});
 });
 test('weighted rates require comparable program, scenario, period, unique bank and positive weights',()=>{

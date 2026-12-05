@@ -14,7 +14,8 @@ import {nextInformationText,reviewedLiquidityExplanation} from '../../../package
 import {analyzerLexicon} from '../../../packages/analyzer/src/next/lexicon.ts';
 import {goalResultText,disposableIncome} from '../../../packages/analyzer/src/next/goal-context.ts';
 import {buildGoalBudget,goalBudgetText} from '../../../packages/analyzer/src/next/goal-budget.ts';
-import {relatedText} from '../../../packages/analyzer/src/next/goal-related.ts';
+import {relatedText,relatedPlan} from '../../../packages/analyzer/src/next/goal-related.ts';
+import {applyGoalMarket,goalMarketEvidenceText} from '../../../packages/analyzer/src/next/goal-market.ts';
 import {expenseOptimizationText,goalRecurringText} from '../../../packages/analyzer/src/next/goal-optimization.ts';
 import {interestTreatmentMessage} from '../../../packages/analyzer/src/next/loan-interest-treatment.ts';
 
@@ -120,7 +121,19 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    return {registryVersion,mode:'ai',text:boundFacts.length?'Расчёты выполнены с использованием проверенных результатов предыдущих разделов.':'Независимые части задачи рассчитаны отдельно.',report:{version:'cashneuro-report/1',sections,facts,narrative}};
   }
   if(out.kind==='source'){
-   return {registryVersion,mode:'ai',text:out.result.request.kind==='market_reference'?'Исторические рыночные ориентиры из официальной статистики. Это не персональные условия банка. Для условного расчёта укажите выбранную ставку; ранее заданные условия сохранены.': 'Данные и справка из официального источника.',sources:structuredClone(out.result)};
+   if(out.application){
+    const gm=prepared?.kind==='source'?prepared.goalMarket:undefined;
+    const draft=gm&&prepared?.kind==='source'&&prepared.request.kind==='market_reference'?applyGoalMarket(gm.draft,prepared.request,out.result,gm.selection,gm.date):null;
+    if(!draft||!draft.related?.rateSource)throw new TypeError('NEXT_RESULT_INVALID');
+    const plan=relatedPlan(draft);
+    if(out.application.kind==='missing'&&'missing' in plan)return {registryVersion,mode:'ai',text:goalMarketEvidenceText(draft.related.rateSource)+' '+plan.message,sources:structuredClone(out.result)};
+    if('missing' in plan||out.application.kind==='missing'||plan.kind!==out.application.kind||out.application.results.length!==plan.inputs.length||out.application.results.some((r,i)=>!isDeepStrictEqual(r.input,plan.inputs[i])))throw new TypeError('NEXT_RESULT_INVALID');
+    const sections=out.application.results.map((calculation,i)=>({index:i+1,label:plan.kind==='loan'?(i===0?'Аннуитетный график':'Дифференцированный график'):plan.scenarios[i]!,calculation:structuredClone(calculation)}));
+    return {registryVersion,mode:'ai',text:relatedText({kind:draft.related.kind,draft},out.application.results),sources:structuredClone(out.result),report:{version:'cashneuro-report/1',sections,facts:sections.flatMap(sectionFacts),narrative:[]}};
+   }
+   const product=out.result.request.kind==='market_reference'?out.result.request.product:null;
+   const text=product==='deposit'?'Исторические средневзвешенные ставки из официальной статистики. Для условного расчёта напишите «возьми среднюю ставку до года» или «возьми среднюю ставку свыше года», в зависимости от срока размещения. Это не персональные условия банка.':product==='mortgage_market'||product==='retail_credit'?'Исторические рыночные ориентиры из официальной статистики. Это не персональные условия банка. Для условного расчёта укажите выбранную ставку; ранее заданные условия сохранены.':product?'Средневзвешенная ставка по выбранной программе не подтверждена. Рыночную ставку вместо неё не подставляю. Указана проверенная страница источника, не индивидуальные условия кредита.':'Данные и справка из официального источника.';
+   return {registryVersion,mode:'ai',text,sources:structuredClone(out.result)};
   }
   if(out.kind==='proposal'){
    if(prepared?.kind!=='proposal')throw new TypeError('NEXT_RESULT_INVALID');

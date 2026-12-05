@@ -28,8 +28,8 @@ async function marketReference(request:Extract<FinancialSourceRequest,{kind:'mar
   mortgage_family:{title:'Банк ДОМ.РФ: семейная ипотека',url:'https://domrfbank.ru/mortgage/programs/family-mortgage/'},
   mortgage_it:{title:'Банк ДОМ.РФ: ИТ-ипотека',url:'https://domrfbank.ru/mortgage/programs/mortgage-it/'},
   mortgage_far_east_arctic:{title:'Банк ДОМ.РФ: дальневосточная и арктическая ипотека',url:'https://domrfbank.ru/mortgage/programs/far-east/'},
-  mortgage_military:{title:'Росвоенипотека: программы НИС',url:'https://www.rosvoenipoteka.ru/qa/tipovie_voprosi_otveti/priobretenie_kvartiri'},
-  mortgage_military_family:{title:'Росвоенипотека: программы НИС',url:'https://www.rosvoenipoteka.ru/qa/tipovie_voprosi_otveti/priobretenie_kvartiri'}
+  mortgage_military:{title:'Росвоенипотека: программы НИС',url:'https://www.rosvoenipoteka.ru/kontakti_new/tipovie_voprosi_otveti/priobretenie_kvartiri'},
+  mortgage_military_family:{title:'Росвоенипотека: программы НИС',url:'https://www.rosvoenipoteka.ru/kontakti_new/tipovie_voprosi_otveti/priobretenie_kvartiri'}
  } as const;
  if(request.product!=='deposit'&&request.product!=='mortgage_market'&&request.product!=='retail_credit'){
   if(request.product==='mortgage_rural')error('FINANCIAL_SOURCE_UNAVAILABLE');

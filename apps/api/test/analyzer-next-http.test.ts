@@ -2668,8 +2668,9 @@ test('R11 market reference delegation preserves savings context and does not sen
  assert.equal(found.statusCode,200,found.body);assert.equal(found.json().result.status,'completed',found.body);
  assert.equal(found.json().answer.sources.request.product,'deposit');assert.equal(found.json().answer.sources.sources[0].facts[1].value,'12.8% годовых');
  const after=await saved(b);assert.deepEqual(after.pending,before.pending);assert.equal(after.active,before.active);
- const calculated=await send('Ставка вклада 12,8%');assert.equal(calculated.json().result.status,'completed',calculated.body);
- assert.equal(calculated.json().answer.report.sections[2].calculation.input.annualRatePercent,'12.8');assert.equal(calls,used);assert.equal(urls.length,2);
+ const calculated=await send('Возьми среднюю ставку до года');assert.equal(calculated.json().result.status,'completed',calculated.body);
+ assert.equal(calculated.json().answer.report.sections[2].calculation.input.annualRatePercent,'12.8');assert.equal(calculated.json().answer.sources.request.product,'deposit');assert.match(calculated.json().answer.text,/Исторический|исторический/);assert.equal(calls,used);assert.equal(urls.length,2);
+ const applied=await saved(b);assert.equal(applied.pending,null);assert.equal(applied.history.at(-1).goal.related.rateSource.ratePercent,'12.8');
 });
 
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */

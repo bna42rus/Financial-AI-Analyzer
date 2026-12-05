@@ -1,12 +1,54 @@
-import type {FinancialSourceRequest} from '../financial-sources.ts';
+import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import type {GoalDraft} from './goal-context.ts';
 import {mortgageMarketProduct} from './mortgage-program.ts';
 import {foldSource} from './source-literals.ts';
-export function goalMarketRequest(question:string,draft:GoalDraft):Extract<FinancialSourceRequest,{kind:'market_reference'}>|null{
- const q=foldSource(question).replace(/[.!?]+$/u,'');
- const s=draft.related;
+type MarketRequest=Extract<FinancialSourceRequest,{kind:'market_reference'}>;
+export type MarketRateSelection='mortgage'|'short'|'long';
+export type GoalMarketEvidence={product:MarketRequest['product'];selection:MarketRateSelection;ratePercent:string;label:string;url:string;publishedDate:string;period:string;retrievedAt:string};
+const normalize=(question:string)=>foldSource(question).replace(/[.!?]+$/u,'');
+const delegation=/^(?:не знаю(?: ставку| процентную ставку)?|возьми среднюю(?: ставку)?|возьмите среднюю(?: ставку)?|подбери среднюю ставку|используй среднюю ставку)$/u;
+const depositChoice=/^(?:возьми|возьмите|используй|используйте|подбери) среднюю ставку (?:по вкладам )?(до года|до 1 года|до одного года|свыше года|свыше 1 года|больше года)$/u;
+export function goalMarketRequest(question:string,draft:GoalDraft):MarketRequest|null{
+ const q=normalize(question),s=draft.related;
  if(!s||s.ratePercent!==undefined||s.kind==='income_stress')return null;
- if(q==='не знаю'&&draft.questionFields?.length===1&&['comparison_rate','mortgage_rate'].includes(draft.questionFields[0]!))return {kind:'market_reference',product:s.kind==='mortgage'?mortgageMarketProduct(s.mortgageProgram??'market'):'deposit'};
- if(!/^(?:не знаю(?: ставку| процентную ставку)|возьми среднюю(?: ставку)?|возьмите среднюю(?: ставку)?|найди среднюю ставку|посмотри актуальную ставку|подбери среднюю ставку)$/u.test(q))return null;
+ if(q==='не знаю'&&!(draft.questionFields?.length===1&&['comparison_rate','mortgage_rate'].includes(draft.questionFields[0]!)))return null;
+ if(!delegation.test(q)&&!(/^(?:найди среднюю ставку|посмотри актуальную ставку)$/u.test(q))&&!(s.kind!=='mortgage'&&depositChoice.test(q)))return null;
  return {kind:'market_reference',product:s.kind==='mortgage'?mortgageMarketProduct(s.mortgageProgram??'market'):'deposit'};
+}
+export function goalMarketSelection(question:string,draft:GoalDraft):MarketRateSelection|null{
+ const q=normalize(question),request=goalMarketRequest(question,draft);
+ if(!request)return null;
+ if(draft.related?.kind==='mortgage')return delegation.test(q)?'mortgage':null;
+ const choice=depositChoice.exec(q);
+ return choice?(choice[1]!.startsWith('до ')?'short':'long'):null;
+}
+/** Only the server's dated, exact nominal rate fact may enter a calculation.
+ * Neither a source title, PСК, a marketing maximum nor a different program
+ * is a numeric substitute. Deposit placement band is explicitly selected. */
+export function applyGoalMarket(draft:GoalDraft,request:MarketRequest,result:FinancialSourcesResult,selection:MarketRateSelection,date:string):GoalDraft|null{
+ const s=draft.related;
+ if(!s||s.ratePercent!==undefined||s.kind==='income_stress'||draft.ambiguousTerms)return null;
+ const product=s.kind==='mortgage'?mortgageMarketProduct(s.mortgageProgram??'market'):'deposit';
+ if(request.product!==product||result.version!=='cashneuro-financial-sources/1'||result.request.kind!=='market_reference'||result.request.product!==product||result.sources.length!==1)return null;
+ // Currently connected quantitative CBR adapters only. Program-specific
+ // qualitative guidance must never be treated as a numerical reference.
+ if(selection==='mortgage'?product!=='mortgage_market':product!=='deposit')return null;
+ const source=result.sources[0]!,label=selection==='mortgage'?'Средневзвешенная ставка по рыночным ИЖК':selection==='short'?'Средневзвешенная ставка: до 1 года':'Средневзвешенная ставка: свыше 1 года';
+ if(!source.publishedDate||!/^https:\/\/www\.cbr\.ru\/statistics\/bank_sector\/int_rat\/(?:0[1-9]|1[0-2])\d{2}\/$/u.test(source.url)||!/^\d{4}-\d{2}-\d{2}$/u.test(date)||!/^\d{4}-\d{2}-\d{2}$/u.test(source.publishedDate)||source.publishedDate>date||!Number.isFinite(Date.parse(source.retrievedAt)))return null;
+ const periods=source.facts.filter(f=>f.label==='Период наблюдения'&&f.unit==='text');
+ const period=periods[0]?.value;
+ if(periods.length!==1||!period||!/^\d{4}-(?:0[1-9]|1[0-2])$/u.test(period))return null;
+ const [year,month]=period.split('-').map(Number),end=new Date(Date.UTC(year!,month!,0)).toISOString().slice(0,10);
+ if(end>source.publishedDate||end>date||Date.parse(date)-Date.parse(end)>100*86400000||source.url.slice(-5,-1)!==period.slice(5)+period.slice(2,4))return null;
+ const facts=source.facts.filter(f=>f.label===label&&f.unit==='percent');
+ const value=facts.length===1?/^(\d{1,3}(?:[.,]\d{1,2})?)% годовых$/u.exec(facts[0]!.value)?.[1]?.replace(',','.'):undefined;
+ if(value===undefined||Number(value)>100)return null;
+ const next=structuredClone(draft);
+ next.related!.ratePercent=value;
+ next.related!.rateSource={product,selection,ratePercent:value,label,url:source.url,publishedDate:source.publishedDate,period,retrievedAt:source.retrievedAt};
+ delete next.related!.completed;
+ return next;
+}
+export function goalMarketEvidenceText(evidence:GoalMarketEvidence):string{
+ return 'Использован исторический ориентир Банка России: '+evidence.label+', '+evidence.ratePercent+'% годовых за '+evidence.period+' (публикация '+evidence.publishedDate+'). Источник: '+evidence.url+'. Это не персональная ставка договора и не прогноз; для вклада предполагается сохранение ставки или реинвестирование на условиях сценария.';
 }
