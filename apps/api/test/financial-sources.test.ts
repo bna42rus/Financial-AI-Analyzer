@@ -68,3 +68,36 @@ test('program reference never substitutes general market or retail rates',async(
  assert.match(r.sources[0]!.notice!,/не подтверждена/);
  await assert.rejects(readFinancialSources({kind:'market_reference',product:'mortgage_rural'},'2026-11-17',fetcher,now),/UNAVAILABLE/);
 });
+
+test('military and military family offers are separate; standard acquisition rate excludes refinance and PСК',async()=>{
+ const urls:string[]=[];
+ const page=(heading:string,section:string,rate:string,down:string)=>'<h1>'+heading+'</h1><p>Семейная ипотека Ипотечное кредитование</p><p>'+section+': Процентная ставка – '+rate+'% годовых Минимальный первоначальный взнос - от '+down+'% Подробные условия программы</p><p>Рефинансирование: Процентная ставка – от 99% годовых</p><p>ПСК 42%</p>';
+ const fetcher:typeof fetch=async(u,o)=>{
+  const url=String(u);urls.push(url);assert.equal(o?.redirect,'error');
+  if(url.includes('/semeynaya_ipoteka/'))return new Response(page(url.endsWith('pao_promsvyazbank')?'ПАО «Банк ПСБ»':'АО «Банк ДОМ.РФ»','Условия программы',url.endsWith('pao_promsvyazbank')?'от 2,0':'от 6,00','20,1'));
+  return new Response(page(url.includes('/vtb/')?'Ипотечное кредитование Банк ВТБ (ПАО)':'Ипотечное кредитование ПАО «Банк ПСБ»','Стандартные условия',url.includes('/vtb/')?'19,00':'от 18,25','5').replace('Подробные условия программы','Подробные условия стандартного кредитования'));
+ };
+ const a=await readFinancialSources({kind:'market_reference',product:'mortgage_military'},'2026-11-17',fetcher,now);
+ assert.deepEqual(a.sources.map(s=>s.facts[0]!.value),['19.00% годовых','от 18.25% годовых']);
+ assert.ok(a.sources.every(s=>s.publishedDate===undefined&&s.notice?.includes('средневзвешенная ставка не рассчитана')));
+ const b=await readFinancialSources({kind:'market_reference',product:'mortgage_military_family'},'2026-11-17',fetcher,now);
+ assert.deepEqual(b.sources.map(s=>s.facts[0]!.value),['от 2.0% годовых','от 6.00% годовых']);
+ assert.equal(urls.length,4);assert.ok(urls.every(u=>u.startsWith('https://rosvoenipoteka.ru/prgramms/kreditnie_programmi/')));
+ await readFinancialSources({kind:'market_reference',product:'mortgage_military_family'},'2026-11-17',fetcher,now);assert.equal(urls.length,4);
+});
+test('military offers fail closed on wrong heading or refinancing-only; partial source is labelled',async()=>{
+ const request={kind:'market_reference',product:'mortgage_military'};
+ const wrong='<h1>Ипотечное кредитование Банк ВТБ</h1><p>Рефинансирование: Процентная ставка – 9% годовых Минимальный первоначальный взнос - от 5%</p>';
+ await assert.rejects(readFinancialSources(request,'2026-11-17',async()=>new Response(wrong),now),/UNAVAILABLE/);
+ const good='<h1>Ипотечное кредитование Банк ВТБ (ПАО)</h1><p>Стандартные условия: Процентная ставка –19,00% годовых Минимальный первоначальный взнос - от 5% Подробные условия стандартного кредитования</p>';
+ const r=await readFinancialSources(request,'2026-11-17',async(u)=>new Response(String(u).includes('/vtb/')?good:wrong),now);
+ assert.equal(r.sources.length,1);assert.match(r.sources[0]!.notice!,/часть запрошенной выборки/);
+});
+test('NIS uses exact year in official contribution table and computes a labelled monthly equivalent',async()=>{
+ const table='<h1>Ежегодные взносы</h1><p>Размер ежегодного накопительного взноса</p><table><tr><th>Год</th><th>Сумма взноса, руб.</th></tr><tr><td>2026</td><td>411&nbsp;184,9</td></tr><tr><td>2025</td><td>395 370,1</td></tr></table><table><tr><td>2026</td><td>99999</td><td>99999</td></tr></table>';
+ const fetcher:typeof fetch=async(u)=>{assert.equal(String(u),'https://rosvoenipoteka.ru/rp/lichnaya_informaciya/ejegodnie_vznosi');return new Response(table);};
+ const request={kind:'market_reference',product:'nis_contribution'};
+ const r=await readFinancialSources(request,'2026-11-17',fetcher,now);
+ assert.equal(r.sources[0]!.facts[1]!.minor,'41118490');assert.equal(r.sources[0]!.facts[2]!.minor,'3426541');assert.match(r.sources[0]!.notice!,/не является гарантированным платежом/);
+ await assert.rejects(readFinancialSources(request,'2027-01-01',fetcher,now),/UNAVAILABLE/);
+});

@@ -27,6 +27,9 @@ export function asksForSourceDate(question:string){
 }
 export function marketReferenceQuestion(question:string):Extract<FinancialSourceRequest,{kind:'market_reference'}>|null{
  const q=foldSource(question).replace(/[.?!]+$/u,'');
+ if(/^(?:(?:какой|какая|сколько|покажи|найди)(?: сейчас)? )?(?:ежегодный взнос нис|ежегодный накопительный взнос нис|накопительный взнос по военной ипотеке|размер ежегодного взноса нис)(?: в этом году| на текущий год)?$/u.test(q))return {kind:'market_reference',product:'nis_contribution'};
+ const offers=/^(?:(?:покажи|найди|сравни|какие) )?(?:банки|предложения банков|ставки банков) по (военной ипотеке|семейной военной ипотеке|военной семейной ипотеке)$/u.exec(q);
+ if(offers)return {kind:'market_reference',product:offers[1]==='военной ипотеке'?'mortgage_military':'mortgage_military_family'};
  const program=mortgageProgramRateQuestion(question);
  if(program)return {kind:'market_reference',product:mortgageMarketProduct(program)};
  const prefix=/^(?:(?:покажи|покажите|найди|найдите|проверь|проверьте|посмотри|посмотрите) |какая (?:сейчас )?|какие (?:сейчас )?)?/u;

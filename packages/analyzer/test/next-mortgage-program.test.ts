@@ -33,3 +33,10 @@ test('weighted rates require comparable program, scenario, period, unique bank a
  assert.equal(weightedMortgageRate([a,b],'family','same-term','2026-11'),700);
  for(const rows of [[a],[a,{...b,weight:0n}],[a,{...b,program:'military' as const}],[a,{...b,scenario:'different'}],[a,{...b,period:'2026-10'}],[a,{...b,bankId:'a'}],[a,{...b,nominalBasisPoints:10001}]])assert.equal(weightedMortgageRate(rows,'family','same-term','2026-11'),null);
 });
+
+test('local source requests distinguish public NIS contributions from acquisition bank offers',()=>{
+ assert.deepEqual(marketReferenceQuestion('Ежегодный взнос НИС'),{kind:'market_reference',product:'nis_contribution'});
+ assert.deepEqual(marketReferenceQuestion('Сравни предложения банков по семейной военной ипотеке'),{kind:'market_reference',product:'mortgage_military_family'});
+ assert.deepEqual(marketReferenceQuestion('Какие банки по военной ипотеке'),{kind:'market_reference',product:'mortgage_military'});
+ assert.equal(marketReferenceQuestion('Ежегодный взнос НИС и удали операции'),null);
+});
