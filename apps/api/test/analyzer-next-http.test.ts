@@ -2519,7 +2519,12 @@ test('R11 goal budget diagnosis reads historical facts without replacing the ope
  assert.match(reply.json().answer.text,/Диагностика по сохранённым операциям/);assert.match(reply.json().answer.text,/полнота импорта не подтверждаются/);
  const after=await saved(b);if(after.pending?.draft.kind!=='goal'||before.pending?.draft.kind!=='goal')assert.fail('goal');
  assert.deepEqual(after.pending.draft.values,before.pending.draft.values);assert.ok(after.pending.draft.budgetCandidate);
- assert.equal(after.pending.draft.budgetCandidate.months.length,3);assert.equal(calls,used);
+ assert.equal(after.pending.draft.budgetCandidate.months.length,3);assert.equal(after.history.at(-1)?.requestId,req.id);assert.equal(calls,used);
+ const candidate=after.pending.draft.budgetCandidate;
+ if(!candidate.eligible){
+  const declined=await run({...b,id:randomUUID(),text:'Используй рассчитанный бюджет'});
+  assert.equal(declined.statusCode,200,declined.body);assert.equal(declined.json().result.status,'failed',declined.body);assert.equal(declined.json().result.code,'TASK_GOAL_BUDGET_CONFIRMATION_REQUIRED');assert.deepEqual(await saved(b),after);assert.equal(calls,used);
+ }
  const replay=await run(req);assert.equal(replay.json().result.replayed,true);assert.equal(calls,used);
  assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
 });

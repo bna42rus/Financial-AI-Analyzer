@@ -793,6 +793,8 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
  if(task.kind==='read_report'&&task.goalBudget&&outcome.kind==='read_report'){
   let candidate;try{candidate=buildGoalBudget(task.queries,outcome.results,env);}catch{fail('TASK_GOAL_BUDGET_RESULT_INVALID');}
   const draft={...clone(task.goalBudget),budgetCandidate:candidate};
+  if(next.history.length>=100)fail('TASK_HISTORY_LIMIT');
+  next.history.push({handle:'t'+(next.history.length+1),requestId:task.requestId,dataRevision:task.dataRevision,kind:'read_report',count:task.queries.length});
   next.pending={handle:'q'+next.revision,draft,parent:task.parent};next.active=task.parent;next.failure=null;return {applied:true,state:next};
  }
  if(next.history.length>=100)fail('TASK_HISTORY_LIMIT');
