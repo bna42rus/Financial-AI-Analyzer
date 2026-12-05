@@ -39,7 +39,7 @@ jobs:
           pnpm --filter @finance/api exec node --import tsx --test test/analyzer-next-composition.test.ts test/analyzer-next-dependencies.test.ts test/analyzer-next-composition-clarification.test.ts test/analyzer-next-composition-contract.test.ts test/analyzer-next-contract.test.ts test/analyzer-next-resilience.test.ts test/analyzer-next-review.test.ts test/analyzer-next-foundation.test.ts test/analyzer-next-review-retry.test.ts test/analyzer-next-review-recovery.test.ts test/analyzer-next-strong-pilot.test.ts test/analyzer-dispatch-admission.test.ts
       - name: Analyzer core regression
         if: ${{ !cancelled() }}
-        run: node --test packages/analyzer/test/next-*.test.ts
+        run: node --experimental-transform-types --test packages/analyzer/test/next-*.test.ts
   postgres-recovery:
     runs-on: ubuntu-latest
     timeout-minutes: 15
