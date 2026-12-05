@@ -192,3 +192,27 @@ test('ordinary Staging enables the admitted strong profile only for its configur
  strong=[];await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email));
  strong=[{...model,max_model_len:2000}];await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email),/STRONG_CATALOG_LIMITS_CHANGED/);
 });
+
+test('all-Staging next canary admits one explicit entitled-account candidate without granting legacy access',async()=>{
+ const settings=monthlyClassificationAdmission(legacy(),totals,'d'.repeat(64),at);
+ const original=structuredClone(settings),email='canary@example.test';
+ const pool={async query(sql:string){return {rows:sql.includes('current_user')?[{role:'finance_api',name:'finance_staging'}]:[]};}} as unknown as Pool;
+ let gets=0;
+ const fetcher:typeof fetch=async(_url,options)=>{
+  assert.equal(options?.method,'GET');gets++;
+  return Response.json({data:[{id:'openai/gpt-oss-120b',context_length:131072,max_model_len:131072},
+   {id:'deepseek-ai/DeepSeek-V4-Pro',context_length:1048576,max_model_len:1048576}]});
+ };
+ await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email),/CONFIGURATION_DENIED/);
+ await assert.rejects(createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,'bad email',true),/CONFIGURATION_DENIED/);
+ await assert.rejects(createStagingAssistantProvider(pool,{...legacy(),sourceSha256:'d'.repeat(64)},fetcher,'d'.repeat(64),()=>at,undefined,email,true),/CONFIGURATION_DENIED/);
+ assert.equal(gets,0);
+ const on=await createStagingAssistantProvider(pool,settings,fetcher,'d'.repeat(64),()=>at,undefined,email,true);
+ assert.equal(gets,1);
+ assert.equal(on.allowed(email),false);
+ assert.equal(on.allowed(settings.allowedEmails[0]!),true);
+ assert.equal(on.strongForNextRequest?.(email)?.model().bound.modelVersion,'deepseek-ai/DeepSeek-V4-Pro');
+ assert.equal(on.strongForNextRequest?.(settings.allowedEmails[0]!),undefined);
+ assert.equal(on.strongForNextRequest?.('other@example.test'),undefined);
+ assert.deepEqual(settings,original);
+});

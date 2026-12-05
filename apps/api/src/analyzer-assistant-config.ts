@@ -5,6 +5,7 @@ import { stagingDatabase } from './runtime-key.ts';
 import { assistantRuntimeManifest } from './analyzer-assistant-manifest.ts';
 import { createStagingAssistantProvider } from './analyzer-assistant-provider.ts';
 import { AssistantError } from '../../../packages/analyzer/src/assistant-plan.ts';
+import { nextAllSetting } from './analyzer-next-config.ts';
 
 export function stagingStrongEmail(env:NodeJS.ProcessEnv){
  const enabled=env.CASHNEURO_ANALYZER_DEEPSEEK;
@@ -22,5 +23,5 @@ export async function loadAssistantProvider(environment: string, profile: string
   stagingDatabase(environment,databaseUrl);
   const settings = await privateJson(join(process.env.CREDENTIALS_DIRECTORY,'assistant-cloud.json'));
   const manifest = await assistantRuntimeManifest();
-  return createStagingAssistantProvider(pool,settings,fetch,manifest.sourceSha256,undefined,undefined,stagingStrongEmail(process.env));
+  return createStagingAssistantProvider(pool,settings,fetch,manifest.sourceSha256,undefined,undefined,stagingStrongEmail(process.env),nextAllSetting(process.env.CASHNEURO_ANALYZER_NEXT_ALL));
 }

@@ -45,10 +45,16 @@ export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, p
 
 /** Explicit, short-lived Staging pilot. It cannot be constructed from a test
  * provider, activate Production, select arbitrary endpoints or retry a POST. */
-export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel, strongEmail?:string): Promise<AssistantProvider> {
+export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel, strongEmail?:string, allStagingNext=false): Promise<AssistantProvider> {
   const settings = checkAssistantStagingSettings(raw,now());
   if (sourceSha256 !== settings.sourceSha256) throw new AssistantError('ASSISTANT_RELEASE_CHANGED');
-  if(strongEmail!==undefined&&(!settings.monthly||!settings.allowedEmails.includes(strongEmail)))
+  // The historical single-account permit remains unchanged. In explicit
+  // all-Staging v2 mode, a root-configured canary email may instead use
+  // its existing customer entitlement. It does NOT gain provider.allowed
+  // access: HTTP authorization and the empty-workspace guard still run.
+  if(strongEmail!==undefined&&(!settings.monthly||
+      strongEmail!==strongEmail.toLowerCase()||!/^[^\s@]{1,100}@[^\s@]{1,150}\.[^\s@]{1,50}$/u.test(strongEmail)||
+      (!settings.allowedEmails.includes(strongEmail)&&allStagingNext!==true)))
     throw new AssistantError('ASSISTANT_STAGING_CONFIGURATION_DENIED');
   const identity = (await pool.query('SELECT current_user AS role,current_database() AS name')).rows[0];
   if (identity?.role !== 'finance_api' || identity.name !== 'finance_staging') throw new AssistantError('ASSISTANT_DATABASE_DENIED');
