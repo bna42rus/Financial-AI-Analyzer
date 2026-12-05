@@ -4,6 +4,7 @@ import {assistantCapabilityText} from '../assistant-feedback.ts';
 import {localFinancialExplanation} from '../financial-explanations.ts';
 import {foldSource} from './source-literals.ts';
 import {contextualRate} from './contextual-rate.ts';
+import {sharedLoanGroupRate} from './loan-group.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
@@ -39,7 +40,7 @@ export function localContextInformation(question:string,state:State):string|null
  const task=state.history.find(item=>item.handle===state.active);
  if(!state.pending&&!state.running&&!state.failure){
   const rate=task?.kind==='loan'&&!task.unresolvedFields?.length&&!task.input.prepayments?.length&&!task.input.rateChanges?.length?task.input.annualRatePercent:
-   task?.kind==='calculation'&&task.result.input.kind==='deposit'&&!task.unresolvedFields?.length?task.result.input.annualRatePercent:undefined;
+   task?.kind==='calculation'&&task.result.input.kind==='deposit'&&!task.unresolvedFields?.length?task.result.input.annualRatePercent:sharedLoanGroupRate(state)??undefined;
   if(rate!==undefined){
    const change=contextualRate(question,rate);
    if(change?.kind==='ambiguous')return 'Уточните, что меняется в предыдущем расчёте: годовая ставка в процентах, срок или сумма? Остальные условия сохраню.';

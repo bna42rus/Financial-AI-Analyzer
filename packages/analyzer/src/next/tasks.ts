@@ -35,6 +35,7 @@ import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-s
 import {reportFollowUp} from './report-followup.ts';
 import {compositionReference,dependentCompositionSignal,explicitNewCompositionTask,independentReportClauses} from './independent-composition.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,supportsCompositionBinding,supportsLoanCompositionBinding} from './composition-bindings.ts';
+import {localLoanGroupPlan} from './loan-group.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
 
@@ -54,7 +55,7 @@ export type CalculationTask=Base&CalculationDraft&{result:GeneralCalculatorResul
 export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';request:BudgetTaskRequest})|(Base&{kind:'proposal'})|
  (Base&{kind:'deposit_comparison';scenarios:string[]})|(Base&{kind:'calculation_comparison';scenarios:string[]})|
  (Base&{kind:'read_report';count:number;parts?:ReportRead[];globalRevision?:number})|
- (Base&{kind:'composed_report';count:number});
+ (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][]});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
   lastSource?:{requestId:string;request:FinancialSourceRequest}};
@@ -392,6 +393,14 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   return {status:'explanation',state:clone(state),subject:clone(intent.parameters.subject),historical:clone(historical),...(intent.presentation.detail!=='normal'?{detail:intent.presentation.detail}:{})};
  }
  if(intent.action==='report'){
+  // A list of alternative loan amounts is one task with shared terms.
+  // Never rely on model-generated inherited values or drop variants.
+  const group=localLoanGroupPlan(env.question,state);
+  if(group&&canonical(group.intent)===canonical(intent)){
+   const sections:CompositionSection[]=group.drafts.map((drafts,index)=>({key:'s'+(index+1),kind:'loan',presentation:intent.presentation,inputs:drafts.flatMap(loanInputs)}));
+   if(sections.reduce((count,section)=>count+(section.kind==='loan'?section.inputs.length:1),0)>5)fail('TASK_COMPOSITION_LIMIT');
+   return start(state,env,{kind:'composed_report',sections},intent.presentation,group.parent);
+  }
   const steps=intent.parameters.steps;
   if(intent.binding.mode==='continue'){
    const previous=selected(state,intent.binding),follow=reportFollowUp(env.question);
@@ -730,7 +739,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
  }else if(task.kind==='read_report'&&outcome.kind==='read_report')stored={...common,kind:'read_report',count:task.queries.length,parts:clone(task.queries),globalRevision:env.global.revision};
  else if(task.kind==='composed_report'&&outcome.kind==='composed_report'){
   if(outcome.sections.length!==task.sections.length||outcome.sections.some((section,index)=>section.key!==task.sections[index]?.key||section.kind!==task.sections[index]?.kind))fail('TASK_RESULT_KIND_MISMATCH');
-  stored={...common,kind:'composed_report',count:task.sections.length};
+  stored={...common,kind:'composed_report',count:task.sections.length,...(task.sections.length>=2&&task.sections.every(section=>section.kind==='loan')?{loanGroups:task.sections.map(section=>clone((section as Extract<CompositionSection,{kind:'loan'}>).inputs))}:{})};
  }
  else if(task.kind==='budgets'&&outcome.kind==='budgets')stored={...common,kind:'budgets',request:clone(task.request)};
  else if(task.kind==='proposal'&&outcome.kind==='proposal')stored={...common,kind:'proposal'};

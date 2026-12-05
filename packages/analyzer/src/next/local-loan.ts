@@ -54,6 +54,12 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
  const quote=question.trim();
  if(!quote||quote.length>1000)return null;
  const phrase=foldSource(quote).replace(/[?!.]+$/u,'').trimEnd();
+ // A clearly specified duration alone opens a normal loan draft.
+ const partial=/^(?:(?:посчитай|рассчитай) )?кредит(?: на)? (\d{1,3} (?:лет|года?|месяц(?:а|ев)?))(?: (аннуитетный|дифференцированный))?$/u.exec(phrase);
+ if(partial){
+  const months=localLoanMonths(partial[1]!),payment=partial[2]?exactPayment(partial[2]):null;
+  if(months!==null&&months>=1&&months<=600)return calculation(newLoan,[{field:'months',op:'set',value:months,quote},...(payment?[{field:'payment',op:'set',value:payment,quote} as const]:[])]);
+ }
  const installment=/^(?:(?:посчитай|рассчитай) )?(?:беспроцентную рассрочку|беспроцентная рассрочка) (?:на )?(.+?) на (.+)$/u.exec(phrase);
  const personal=/^(?:посчитай|рассчитай) (?:график возврата )?личного долга (.+?) без процентов на (.+)$/u.exec(phrase);
  const noInterest=installment??personal;
