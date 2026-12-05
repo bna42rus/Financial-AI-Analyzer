@@ -21,7 +21,7 @@ const aliases:Record<string,string[]>={
 export function scalarValue(field:string,literal:string,explicit:boolean):ScalarEdit['value']|null{
  if(field.endsWith('Rubles')){
   if(!explicit&&!/^\d[\d ,.]*\s*(?:[кk]|тыс(?:яч[а-я]*)?\.?|млн\.?|миллион[а-я]*|руб(?:лей|ля|ль)?\.?|р\.?|₽)$/u.test(literal))return null;
-  try{const n=BigInt(parseMoneyLiteral(literal.replace(/(?<=\d)\s*[кk]$/u,' тыс')));return n<0n||n>1000000000000000n?null:(n/100n)+'.'+(n%100n).toString().padStart(2,'0');}catch{return null;}
+  try{const n=BigInt(parseMoneyLiteral(literal.replace(/(?<=\d)\s*[кk]$/u,' тыс')));return n<0n||n>1000000000000000n?null:(n/100n).toString()+(n%100n?'.'+(n%100n).toString().padStart(2,'0'):'');}catch{return null;}
  }
  if(field==='percent'||field.endsWith('Percent')){
   // The field's declared schema still validates signed/unsigned values.

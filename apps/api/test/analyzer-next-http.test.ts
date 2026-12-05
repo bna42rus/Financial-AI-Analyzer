@@ -2471,6 +2471,22 @@ test('R11 typed clarification resolves multiple missing scalar roles and explici
  assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
 });
 
+test('R11 loan interest treatment cannot be silently replaced by ordinary amortization or a deposit',async()=>{
+ const b={...await body(),text:'Кредит 120000 рублей под 12% на 12 месяцев с капитализацией'};
+ const first=await run(b);assert.equal(first.statusCode,200,first.body);assert.equal(first.json().result.status,'waiting',first.body);
+ assert.equal(first.json().result.preparation.code,'TASK_LOAN_INTEREST_TREATMENT_REQUIRED');assert.match(first.json().answer.text,/невыплаченных процентов/);
+ const initial=await saved(b);assert.equal(initial.pending?.draft.kind,'loan');if(initial.pending?.draft.kind!=='loan')assert.fail('loan');
+ assert.equal(initial.pending.draft.input.principalRubles,'120000.00');assert.equal(initial.pending.draft.input.months,12);assert.equal(calls,0);
+ const unsupported=await run({...b,id:randomUUID(),text:'Проценты прибавляются к долгу'});assert.equal(unsupported.json().result.status,'explanation',unsupported.body);
+ assert.match(unsupported.json().answer.text,/пока не поддерживается/);assert.deepEqual(await saved(b),initial);
+ const explanation=await run({...b,id:randomUUID(),text:'Что такое капитализация кредита?'});assert.match(explanation.json().answer.text,/основному долгу/);assert.deepEqual(await saved(b),initial);
+ const done=await run({...b,id:randomUUID(),text:'Обычный кредит без капитализации'});
+ assert.equal(done.statusCode,200,done.body);assert.equal(done.json().result.status,'completed',done.body);
+ for(const s of done.json().answer.report.sections){assert.equal(s.calculation.kind,'loan');assert.equal(s.calculation.principalMinor,'12000000');assert.equal(s.calculation.months,12);}
+ assert.equal(calls,0);
+ assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
+});
+
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;

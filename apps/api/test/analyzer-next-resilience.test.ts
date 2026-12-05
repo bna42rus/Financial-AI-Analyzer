@@ -155,7 +155,10 @@ test('R11-06 typed clarification consumes one owned field and retains independen
  const state=emptyState(scope);
  const pending={handle:'c1',parent:null,draft:{kind:'calculation',calculator:'deposit',input:{principalRubles:'120000',annualRatePercent:'10'}}} as NonNullable<typeof state.pending>;
  state.pending=pending;
- for(const text of ['6 месяцев','на полгода','с капитализацией и сравни с кредитом'])
+ const unit=localCalculatorClarification('6 месяцев',state);
+ if(unit?.action!=='calculate')assert.fail('unique duration role');
+ assert.deepEqual(unit.parameters.edits,[{field:'months',op:'set',value:6,quote:'6 месяцев'}]);
+ for(const text of ['6','на полгода','с капитализацией и сравни с кредитом'])
   assert.equal(localCalculatorClarification(text,state),null);
  const term=localCalculatorClarification('Срок: 6 месяцев.',state);
  if(term?.action!=='calculate')assert.fail('explicit field');

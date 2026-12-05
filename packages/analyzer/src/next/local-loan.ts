@@ -10,6 +10,7 @@ import {resolveLexeme} from './lexicon.ts';
 import {chartTarget,paymentChoice} from './source-intent.ts';
 import {foldSource} from './source-literals.ts';
 import {contextualRate} from './contextual-rate.ts';
+import {stripLoanCapitalization,ordinaryLoanTreatment,interestTreatmentField} from './loan-interest-treatment.ts';
 
 type LoanEdit=Extract<CalculationParameters,{calculator:'loan'}>['edits'][number];
 const frame={version:intentVersion} as const;
@@ -54,6 +55,7 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
  const quote=question.trim();
  if(!quote||quote.length>1000)return null;
  const phrase=foldSource(quote).replace(/[?!.]+$/u,'').trimEnd();
+ if(state.pending?.draft.kind==='loan'&&state.pending.draft.unresolvedFields?.includes(interestTreatmentField)&&ordinaryLoanTreatment(quote))return calculation({mode:'answer',clarification:state.pending.handle,option:null},[]);
  // A clearly specified duration alone opens a normal loan draft.
  const partial=/^(?:(?:посчитай|рассчитай) )?кредит(?: на)? (\d{1,3} (?:лет|года?|месяц(?:а|ев)?))(?: (аннуитетный|дифференцированный))?$/u.exec(phrase);
  if(partial){
@@ -76,7 +78,7 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
   principal.replace(/(^| )кредит: /u,'$1кредит ')+' под '+rate+' на '+duration:scheduled?.[1];
  const base=both?phrase.replace(/^(?:условный кредит[:,]? (?:беру )?)/u,'кредит ').replace(/[.;] (?:посчитай|рассчитай|покажи) оба вида платежей и разницу (?:в )?переплат[ые]$/u,''):
   scheduledTerms??quote.replace(/[?!.]\s+(?:сколько платить (?:каждый месяц|в месяц)|какой ежемесячный платеж)[?!.]*$/iu,'');
- const terms=localLoanTerms(noInterest?'кредит '+noInterest[1]+' под 0% на '+noInterest[2]+' аннуитетный':base,exactPayment);
+ const terms=localLoanTerms(noInterest?'кредит '+noInterest[1]+' под 0% на '+noInterest[2]+' аннуитетный':stripLoanCapitalization(base)??base,exactPayment);
  if(terms){
   let prepayments:LoanInput['prepayments'];
   if(scheduled){

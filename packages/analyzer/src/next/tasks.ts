@@ -28,6 +28,7 @@ import {calculateFinancial,parseCalculatorInput,calculatorRublesMinor} from '../
 import type {LoanInput,CalculatorResult} from '../calculators.ts';
 import {calculatorDraft,requiredCalculatorFields} from './calculation.ts';
 import {calculatorCapabilities} from '../calculators.ts';
+import {ambiguousLoanTreatment,ordinaryLoanTreatment,interestTreatmentField} from './loan-interest-treatment.ts';
 import type {CalculationDraft,GeneralCalculatorInput,GeneralCalculatorResult} from './calculation.ts';
 import {hasWeekdaySource} from './weekdays.ts';
 import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
@@ -331,6 +332,8 @@ function prepareLoan(state:State,env:Environment,intent:Extract<Intent,{action:'
   const target=lookup(state,intent.binding.handle);
   if(target.variant!==null&&target.task.kind==='loan'){input=clone(target.task.results[target.variant]!.input);unresolved=[];}
  }
+ if(ambiguousLoanTreatment(env.question,!!pending||!!previous))unresolved=[...new Set([...unresolved,interestTreatmentField])];
+ if(ordinaryLoanTreatment(env.question))unresolved=unresolved.filter(field=>field!==interestTreatmentField);
  const draft=input as Record<string,unknown>;
  if(pending?.kind==='loan'&&!preservesClarification(draft,[...missingLoanFields(input),...unresolved],params.edits,env.question,['principalRubles','annualRatePercent','months','payment','prepayments','rateChanges']))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
  for(const edit of params.edits){
@@ -342,7 +345,7 @@ function prepareLoan(state:State,env:Environment,intent:Extract<Intent,{action:'
  }
  delete draft.kind;
  const parent=previous?.handle??null,missing=[...new Set([...['principalRubles','annualRatePercent','months'].filter(key=>draft[key]===undefined),...unresolved])];
- if(missing.length)return wait(state,env,{kind:'loan',input,unresolvedFields:unresolved},parent,'TASK_INPUT_REQUIRED',missing);
+ if(missing.length)return wait(state,env,{kind:'loan',input,unresolvedFields:unresolved},parent,unresolved.includes(interestTreatmentField)?'TASK_LOAN_INTEREST_TREATMENT_REQUIRED':'TASK_INPUT_REQUIRED',missing);
  let inputs:LoanInput[];
  try{inputs=loanInputs(input);}catch{return wait(state,env,{kind:'loan',input},parent,'TASK_LOAN_CONDITION_CONFLICT',['loan_conditions']);}
  return start(state,env,{kind:'loan',input,inputs},intent.presentation,parent);
@@ -379,6 +382,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
  const open=state.pending?.draft;
+ if(intent.action==='calculate'&&intent.parameters.calculator!=='loan'&&ambiguousLoanTreatment(env.question,open?.kind==='loan'))fail('TASK_LOAN_INTEREST_TREATMENT_REQUIRED');
+ if(open?.kind==='loan'&&open.unresolvedFields?.includes(interestTreatmentField)&&intent.action==='calculate'&&intent.binding.mode==='new'&&!explicitNewCompositionTask(env.question))fail('TASK_LOAN_INTEREST_TREATMENT_REQUIRED');
  if(intent.action==='goal'){
   const restart=intent.binding.mode==='new'&&explicitNewCompositionTask(env.question);
   if(open&&open.kind!=='goal'&&!restart)fail('TASK_CONTEXT_INCOMPATIBLE');

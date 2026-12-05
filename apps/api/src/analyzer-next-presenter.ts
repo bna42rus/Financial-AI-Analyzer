@@ -13,6 +13,7 @@ import {calculatorText,uniformPrepaymentStrategy} from '../../../packages/analyz
 import {nextInformationText,reviewedLiquidityExplanation} from '../../../packages/analyzer/src/next/information.ts';
 import {analyzerLexicon} from '../../../packages/analyzer/src/next/lexicon.ts';
 import {goalResultText} from '../../../packages/analyzer/src/next/goal-context.ts';
+import {interestTreatmentMessage} from '../../../packages/analyzer/src/next/loan-interest-treatment.ts';
 
 const unavailable=(text:string,code:string,clarify=false):Answer=>({registryVersion,mode:clarify?'clarification':'unavailable',text,notice:{kind:clarify?'clarification':'error',code}});
 const fields:Record<string,string>={principalRubles:'сумму кредита',annualRatePercent:'годовую ставку',months:'срок в месяцах',metric:'что посчитать: расходы, доходы или другой показатель',loan_conditions:'совместимые условия кредита',payment:'тип платежа',prepayments:'условия досрочных платежей',rateChanges:'изменения ставки'};
@@ -178,6 +179,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(result.status==='waiting'&&result.preparation.status==='waiting'){
   const {composition,missing,code,goalMessage}=result.preparation;
   if(goalMessage)return unavailable(goalMessage,code,true);
+  if(code==='TASK_LOAN_INTEREST_TREATMENT_REQUIRED')return unavailable(interestTreatmentMessage+' Остальные условия сохранены.',code,true);
   const label=missing.map(f=>fields[f]??'условие расчёта').join(', ');
   return unavailable(composition?'Для раздела '+composition.step+' из '+composition.count+' уточните: '+label+'. Остальные условия и связи сохранены. Расчёт начнётся после заполнения недостающих данных.':'Для расчёта уточните: '+label+'.',code,true);
  }
@@ -230,6 +232,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='TASK_COMPOSITION_CLARIFICATION_REQUIRED'||code==='TASK_COMPOSITION_CLARIFICATION_INVALID')
   return unavailable('Составной расчёт ожидает недостающие параметры указанного ранее раздела. Укажите их с единицами измерения. Для другой задачи начните с «Новый вопрос:». Сохранённые условия не изменены.',code,true);
  if(code==='TASK_GOAL_FIELD_CONFLICT'||code==='TASK_GOAL_ROLE_EVIDENCE'||code==='TASK_GOAL_CLARIFICATION_REQUIRED'||code==='TASK_GOAL_SCOPE_UNRESOLVED')return unavailable('Не удалось однозначно связать число с вашей целью или условиями. Назовите параметр явно, например «уже накоплено …», «на жизнь … в месяц». Уже подтверждённые условия не изменены.',code,true);
+ if(code==='TASK_LOAN_INTEREST_TREATMENT_REQUIRED')return unavailable(interestTreatmentMessage,code,true);
  if(code==='TASK_CLARIFICATION_FIELD_CONFLICT')return unavailable('Ответ меняет уже заданное условие. Уточните только запрошенный параметр с единицей измерения. Прежние условия сохранены. Для отдельного расчёта начните с «Новый расчёт:».',code,true);
  if(code==='TASK_COMPOSITION_INPUT_REQUIRED')return unavailable('Для одной или нескольких частей задачи не хватает исходных данных. Уточните условия каждой части отдельно. Ничего из этого отчёта не выполнено.',code,true);
  if(code==='TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'||code==='TASK_COMPOSITION_LIMIT')return unavailable('В таком составном отчёте запрошенный формат или количество разделов пока не поддерживается. Разделите задачу на несколько запросов.',code);
