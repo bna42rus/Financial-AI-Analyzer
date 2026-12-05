@@ -172,7 +172,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
      await reserve(db,index,bound);
      if(deadline!==undefined&&performance.now()>=deadline)throw new AssistantError('ASSISTANT_TURN_DEADLINE');
      await writeReceipt(db,{...receipt,calls:[...receipt.calls,call]});
-    }),deadline);
+    }),deadline,{owner:userId,continuation:index>0});
     receipt.calls.push(call);
    },
    async recordSettlement(index,call){

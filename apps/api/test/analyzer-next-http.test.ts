@@ -2286,7 +2286,8 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
   t.diagnostic('R11_REAL_LOAD_BASE '+JSON.stringify({delay,mode,local:sample(baseline),poolMax:pg.finance.options.max,limits:dispatchLimits}));
   const rounds=mode==='distinct'?[1,5,10,20].map(size=>({name:'distinct-'+size,users:users.slice(0,size),classify:false})):
    [{name:'same-20',users:Array.from({length:20},()=>users[0]!),classify:false},
-    {name:'mixed-5',users:users.slice(0,5),classify:true}];
+    {name:'mixed-5',users:users.slice(0,5),classify:true},
+    {name:'mixed-backlog',users:[...Array.from({length:12},()=>users[0]!),...users.slice(1,5)],classify:true}];
   for(const round of rounds){
    const tasks:Task[]=[];for(const user of round.users)tasks.push(await taskFor(user));
    const local:Task[]=[];for(let i=0;i<3;i++)local.push(await taskFor(localUser,true));
@@ -2301,12 +2302,19 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
     queueDepth=Math.max(queueDepth,dispatchQueueDepth(project));
     if(active>0&&busy===0&&pg.finance.waitingCount===0)quietSamples++;
    },20);
-   const pending=tasks.map(async task=>{const start=performance.now(),response=await ask(task);return {task,response,ms:Math.round(performance.now()-start)};});
+   const launch=async(task:Task)=>{const start=performance.now(),response=await ask(task);return {task,response,ms:Math.round(performance.now()-start)};};
+   const backlog=round.name==='mixed-backlog';
+   const pending=(backlog?tasks.slice(0,12):tasks).map(launch);
    let classification:Promise<boolean>|undefined;
    try{
     const until=performance.now()+15_000;
     while(active===0&&performance.now()<until)await delayLoad(25);
     assert.ok(active>0,'no model dispatch began');
+    if(backlog){
+     while((active<2||dispatchQueueDepth(project)<4)&&performance.now()<until)await delayLoad(25);
+     assert.ok(active>=2&&dispatchQueueDepth(project)>=4,'saturated owner was not established');
+     pending.push(...tasks.slice(12).map(launch));
+    }
     if(round.classify){classification=runClassificationStage(pg.finance,loadProvider);void classification.catch(()=>{});}
     for(const task of local){localMs.push(await checkLocal(task));await delayLoad(50);}
     if(round.name==='distinct-1'){
@@ -2354,7 +2362,12 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
     assert.equal(dispatchQueueDepth(project),0);assert.ok(peak<=dispatchLimits.activeProject&&peakUser<=dispatchLimits.activeUser);
     assert.ok(poolTotal<=10);assert.ok(quietSamples>0,'no pool-idle sample during active model network waits');
     if(round.name==='distinct-1'||round.name==='distinct-5'||round.name==='mixed-5')assert.equal(completedMs.length,tasks.length);
-    if(round.name==='mixed-5'){
+    if(backlog){
+     const outsiders=replies.filter(entry=>entry.task.user.id!==localUser.id);
+     assert.equal(outsiders.length,4);
+     for(const entry of outsiders)assert.equal(entry.response.json().result.status,'completed',entry.response.body);
+    }
+    if(round.classify){
      assert.equal(classificationPosts-beforeClass,1);
      const states=await within(db=>financeView(db,classifier!.id),classifier!.id);
      assert.ok(states.operations.every(o=>o.classification.category.source==='ai'));
@@ -2363,7 +2376,7 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
     }
     const modelCount=sent;
     const replay=await ask(tasks[0]!);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);assert.equal(sent,modelCount);
-    t.diagnostic('R11_REAL_LOAD '+JSON.stringify({delay,mode,scenario:round.name,requests:tasks.length,outcomes,posts:sent-before,assistantPosts:assistantPosts-beforeAssistant,classificationPosts:classificationPosts-beforeClass,
+    t.diagnostic('R11_REAL_LOAD '+JSON.stringify({delay,mode,projectLimit:dispatchLimits.activeProject,scenario:round.name,requests:tasks.length,outcomes,posts:sent-before,assistantPosts:assistantPosts-beforeAssistant,classificationPosts:classificationPosts-beforeClass,
      peakProvider:peak,peakUser,peakPoolWaiting:poolWaiting,peakPoolBusy:poolBusy,poolTotal,peakQueueDepth:queueDepth,idleWhileModelSamples:quietSamples,
      durationMs:Math.round(performance.now()-started),all:sample(elapsed),completed:sample(completedMs),busy:sample(busyMs),local:sample(localMs),
      model:sample(modeledMs),modelOverheadIncludingQueue:sample(overheadMs),failedAdmission:sample(failedAdmissionMs),projectSpentAtoms:ledger.spent,heldAtoms:budget.reserved_atoms,quota}));

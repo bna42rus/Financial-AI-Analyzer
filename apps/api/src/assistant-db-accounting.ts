@@ -1,4 +1,4 @@
-import {dispatchLimits} from './analyzer-dispatch-admission.ts';
+import {dispatchLimits,userDispatchCapacityCode} from './analyzer-dispatch-admission.ts';
 /** Shared SQL accounting for both assistant workflows. Caller holds its short
  * authorized transaction. Settlement deliberately survives access revocation. */
 import type {PoolClient} from 'pg';
@@ -26,7 +26,7 @@ export async function assertUserDispatchCapacity(db:PoolClient,userId:string,par
  if(outstanding?.n){
   if(outstanding.needs_reconciliation)throw new HttpError(409,'AI_COST_RECONCILIATION_REQUIRED');
   if(!parallel)throw new HttpError(409,'AI_COST_RESERVED');
-  if(outstanding.n>=dispatchLimits.activeUser)throw new HttpError(409,'AI_DISPATCH_CAPACITY');
+  if(outstanding.n>=dispatchLimits.activeUser)throw new HttpError(409,userDispatchCapacityCode);
  }
 }
 
