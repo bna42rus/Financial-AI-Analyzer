@@ -2673,6 +2673,29 @@ test('R11 market reference delegation preserves savings context and does not sen
  const applied=await saved(b);assert.equal(applied.pending,null);const last=applied.history.at(-1);assert.ok(last?.kind==='calculation_comparison');assert.equal(last.goal?.related?.rateSource?.ratePercent,'12.8');
 });
 
+test('R11 split mortgage and conditional NIS coverage continue the saved objective without a new model call',async t=>{
+ resetFinancialSourceCacheForTests();t.after(resetFinancialSourceCacheForTests);
+ const year=calendarDay(new Date(),'Europe/Moscow').slice(0,4);
+ const urls:string[]=[];
+ t.mock.method(globalThis,'fetch',async(u:RequestInfo|URL)=>{urls.push(String(u));return new Response('<h1>Ежегодные взносы</h1><p>Размер ежегодного накопительного взноса</p><table><tr><th>Год</th><th>Сумма взноса, руб.</th></tr><tr><td>'+year+'</td><td>411 184,9</td></tr></table>');});
+ const b={...await body(),text:'Хочу купить квартиру, нужно накопить на первоначальный взнос 3,5 млн, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, цена квартиры 10 млн, сколько откладывать?'};
+ outputs=[intent('goal',{purpose:null,edits:[]})];
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const used=calls,send=(text:string)=>run({...b,id:randomUUID(),text});
+ assert.equal((await send('Семейная ипотека')).json().result.status,'waiting');
+ const split=await send('Ставка ипотеки 6%, срок ипотеки 15 лет, льготная часть 5 млн, ставка рыночной части 18%');
+ assert.equal(split.json().result.status,'completed',split.body);assert.equal(split.json().answer.report.sections.length,4);
+ assert.match(split.json().answer.report.sections[0].label,/льготная часть/);assert.match(split.json().answer.report.sections[1].label,/рыночная часть/);
+ assert.equal(split.json().answer.report.sections[1].calculation.principalMinor,'150000000');
+ assert.equal((await send('Военная ипотека')).json().result.status,'waiting');
+ const loan=await send('Ставка ипотеки 18%');assert.equal(loan.json().result.status,'completed',loan.body);
+ const nis=await send('Учти текущий взнос НИС');assert.equal(nis.json().result.status,'completed',nis.body);
+ assert.match(nis.json().answer.text,/только в первые 12 месяцев/);assert.equal(nis.json().answer.sources.request.product,'nis_contribution');
+ assert.deepEqual(urls,['https://rosvoenipoteka.ru/rp/lichnaya_informaciya/ejegodnie_vznosi']);assert.equal(calls,used);
+ const state=await saved(b);const last=state.history.at(-1);assert.ok(last?.kind==='loan'&&last.goal);assert.equal(last.goal.related?.nisMonthlyRubles,'34265.41');
+ assert.equal(last.goal.values.targetRubles,'3500000.00');
+});
+
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;

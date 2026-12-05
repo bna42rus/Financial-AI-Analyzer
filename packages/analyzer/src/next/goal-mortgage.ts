@@ -4,6 +4,7 @@ import type {LoanInput,CalculatorResult} from '../calculators.ts';
 import type {GoalDraft} from './goal-context.ts';
 import type {RelatedStage} from './goal-related.ts';
 import type {FinancialSourcesResult} from '../financial-sources.ts';
+import {foldSource} from './source-literals.ts';
 export const familyRuleUrl='https://xn--90aivcdt6dxbc.xn--p1ai/articles/news/v-programmu-semeynaya-ipoteka-vneseny-izmeneniya/';
 export const nisContributionUrl='https://rosvoenipoteka.ru/rp/lichnaya_informaciya/ejegodnie_vznosi';
 export type FamilyProfile={children?:number;youngAtContract?:boolean;region?:'capital'|'other';housing?:'primary'|'construction'|'other';ordinary?:true};
@@ -32,6 +33,7 @@ export function familyProfileClause(q:string):Partial<FamilyProfile>|null{
 }
 export function familyRuleMissing(draft:GoalDraft):{missing:string[];message:string}|null{
  const s=draft.related!,p=s.familyProfile??{},v=draft.values;
+ const downRubles=s.downPaymentFromGoal?(/(?<!\p{L})первоначальный взнос(?!\p{L})/u.test(foldSource(draft.evidence.targetRubles??''))?v.targetRubles:undefined):s.downPaymentRubles;
  const missing:string[]=[];
  if(p.children===undefined)missing.push('family_children');
  if(p.youngAtContract===undefined)missing.push('family_age_at_contract');
@@ -39,12 +41,12 @@ export function familyRuleMissing(draft:GoalDraft):{missing:string[];message:str
  if(p.housing===undefined)missing.push('family_housing');
  if(p.ordinary!==true)missing.push('family_rule_scope');
  if(v.priceRubles===undefined)missing.push('priceRubles');
- if(s.downPaymentRubles===undefined)missing.push('mortgage_down_payment');
+ if(downRubles===undefined)missing.push('mortgage_down_payment');
  if(missing.length)return {missing,message:'Для подбора условной ставки по опубликованной шкале уточните: '+missing.map(f=>({family_children:'число детей (например, «двое детей»)',family_age_at_contract:'будет ли хотя бы один ребёнок младше 7 лет именно на дату договора (например, «младшему на дату договора 3 года»)',family_region:'регион покупки (Москва/МО/СПб/ЛО или «другой регион»)',family_housing:'новостройка, строительство дома или вторичка',family_rule_scope:'обычная шкала без особых условий (напишите «обычная шкала»; можно вместо этого указать свою условную ставку)',priceRubles:'цена покупки',mortgage_down_payment:'первоначальный взнос'})[f]??f).join('; ')+'.'};
  // Exceptions, construction, secondary-market and large-down-payment options
  // need their own cap and verified conditions; do not silently select a tier.
  if(!p.children||!p.youngAtContract||p.housing!=='primary')return {missing:['mortgage_rate'],message:'Эта конфигурация не покрыта обычной шкалой покупки новостройки. Возможны особые условия. Укажите условную ставку по подходящей программе или смените программу; право на льготу не установлено.'};
- const price=minor(v.priceRubles!),down=minor(s.downPaymentRubles!);
+ const price=minor(v.priceRubles!),down=minor(downRubles!);
  if(price<=0n||down>=price)return {missing:['mortgage_down_payment'],message:'Первоначальный взнос должен быть меньше цены покупки.'};
  if(down*2n>=price)return {missing:['mortgage_rate'],message:'Взнос составляет не менее 50% стоимости. Для семейной ипотеки возможна отдельная базовая ставка; обычную шкалу без проверки этого исключения не подставляю. Укажите условную ставку после проверки условий банка.'};
  return null;
