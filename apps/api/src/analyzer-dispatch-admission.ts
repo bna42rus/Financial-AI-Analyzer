@@ -17,6 +17,8 @@ export async function dispatchProjectState(db:PoolClient,policy:CostPolicy){
 
 type Waiter={ready:()=>void};
 const queues=new Map<string,Waiter[]>();
+/** Aggregate process-local backlog, without user or financial data. */
+export function dispatchQueueDepth(project:string){return queues.get(project)?.length??0;}
 
 /** One FIFO per process for short admission attempts, outside all DB locks.
  * Atomic project/user limits in the ledger arbitrate between processes. */

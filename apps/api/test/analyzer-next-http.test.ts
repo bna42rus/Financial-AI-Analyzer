@@ -1,4 +1,8 @@
 import {reserveCost} from '../src/analyzer-cost.ts';
+import {dispatchLimits,dispatchQueueDepth} from '../src/analyzer-dispatch-admission.ts';
+import {enqueueClassification,runClassificationStage} from '../src/classification-store.ts';
+import {initialSemantics} from '../../../packages/finance-core/src/model.ts';
+import {setTimeout as delayLoad} from 'node:timers/promises';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import { test, before, after, beforeEach } from 'node:test';
@@ -2190,4 +2194,182 @@ test('R11 composed clarification survives real checkpoint and continues every se
  assert.equal(answer.json().answer.report.sections[1].calculation.metrics[2].value,'3550000');
  assert.equal((await saved(b)).pending,null);assert.equal((await saved(b)).history.at(-1)?.kind,'composed_report');
  assert.equal((await run(follow)).json().result.replayed,true);assert.equal(calls,2);
+});
+
+
+/** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
+test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
+ const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;
+ assert.ok([2000,5000,10000].includes(delay));assert.ok(mode==='distinct'||mode==='same-mixed');
+ const project='test/r11-realistic-load',policy={projectId:project,projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'};
+ const fixtureUsers=mode==='distinct'?20:6;
+ const users:{id:string;cookie:string;ip:string;generation:string;amount:string}[]=[];
+ let sent=0,active=0,peak=0,peakUser=0,classificationPosts=0,assistantPosts=0;
+ const mock:typeof fetch=async(_url,options)=>{
+  const wire=JSON.parse(String(options?.body)),input=JSON.parse(wire.messages[1].content);
+  active++;sent++;peak=Math.max(peak,active);
+  const classification=Array.isArray(input.operations)&&Array.isArray(input.catalog);
+  if(classification)classificationPosts++;else assistantPosts++;
+  try{
+   const counts=(await pg.owner.query("SELECT user_id,count(*)::int AS n FROM commerce.ai_cost_reservation WHERE project_id=$1 AND state='reserved' GROUP BY user_id",[project])).rows;
+   peakUser=Math.max(peakUser,...counts.map(r=>Number(r.n)));
+   assert.ok(counts.reduce((sum,r)=>sum+Number(r.n),0)<=dispatchLimits.activeProject);
+   assert.ok(peakUser<=dispatchLimits.activeUser);
+   await delayLoad(delay,undefined,{signal:options?.signal??undefined});
+   const value=classification?{decisions:input.operations.map((o:any)=>({ref:o.ref,category:input.catalog.find((c:any)=>c.name==='Продукты'&&c.parent===null).ref,subcategory:null,confidence:96}))}:
+    input.version===nextReviewVersion?{version:nextReviewVersion,decision:'accept',conditions:[{quote:input.question,covered:true}]}:
+    read([{field:'period',op:'set',expression:'сентябрь 2026'}]);
+   const prompt=classification?600:500,completion=classification?60:50;
+   return Response.json({model:wire.model,usage:{prompt_tokens:prompt,completion_tokens:completion,total_tokens:prompt+completion},
+    choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(value)}}]});
+  }finally{active--;}
+ };
+ const loadProvider=createTestAssistantProvider(pg.finance,mock,policy);
+ const target=await createServer({...config,assistantProvider:loadProvider,analyzerNextEmails:undefined,analyzerNextAll:true});
+ const requestFor=(user:{cookie:string;ip:string},path:string,payload:unknown)=>target.fastify.inject({method:'POST',url:path,
+  remoteAddress:user.ip,payload:payload as Record<string,unknown>,headers:{origin:config.origin,cookie:user.cookie,'content-type':'application/json'}});
+ async function seedLoadUser(index:number,classification=false){
+  const id=index===0?'first':index===1?'second':'load-'+index,ip=index===0?'127.0.0.1':'192.0.2.'+(index+1);
+  if(index>=2){
+   await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic load user',$2,true,now(),now())",[id,id+'@example.test']);
+   await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[id]);
+  }
+  if(index>0){
+   await pg.owner.query("INSERT INTO identity.auth_account(id,user_id,account_id,provider_id,password,created_at,updated_at) VALUES($1,$2,$2,'credential',$3,now(),now())",[id+'-account',id,await hashPassword(password)]);
+   await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES($1,date_trunc('milliseconds',clock_timestamp()-interval '1 day'),'Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')",[id]);
+   await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1",[id]);
+  }
+  const amount=String(2*(12345+index));
+  const gen=await within(async db=>{
+   const state=await financeView(db,id);
+   if(index>0){
+    const acc=randomUUID(),cat=state.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!.id;
+    await acceptAccount(db,id,importEpoch(state),{id:acc,bankId:'tbank',systemName:'Synthetic load account',type:'bank_account'});
+    await syntheticOperations(db,id,2,acc,cat,classification?'Пятёрочка':'Synthetic load shop', {amountMinor:String(-(12345+index))});
+    if(classification)await db.query('UPDATE finance.transaction SET semantics=$2 WHERE user_id=$1',[id,JSON.stringify(initialSemantics('purchase','Пятёрочка'))]);
+   }
+   return state.generation;
+  },id);
+  if(index===0)return {id,cookie,ip,generation:gen,amount};
+  const login=await target.fastify.inject({method:'POST',url:'/auth/sign-in/email',remoteAddress:ip,
+   payload:{email:id+'@example.test',password},headers:{origin:config.origin,'content-type':'application/json'}});
+  assert.equal(login.statusCode,200,login.body);
+  const user={id,cookie:login.cookies.map(c=>c.name+'='+c.value).join('; '),ip,generation:gen,amount};
+  assert.equal((await requestFor(user,'/finance/assistant-profile',{timezone:'Europe/Moscow'})).statusCode,200);
+  return user;
+ }
+ const taskFor=async(user:typeof users[number],local=false)=>{
+  const created=await requestFor(user,'/finance/analyzer-chat',{id:randomUUID(),create:true});assert.equal(created.statusCode,200,created.body);
+  const context=await requestFor(user,'/finance/analyzer-context',{generation:user.generation});assert.equal(context.statusCode,200,context.body);
+  return {user,body:{id:randomUUID(),chatId:created.json().id as string,chatEpoch:created.json().chatEpoch as string,generation:user.generation,
+   globalRevision:context.json().revision as number,text:local?'Покажи расходы за сентябрь 2026 по категориям':'Что показывают сохранённые операции по расходам за сентябрь 2026 по категориям?'}};
+ };
+ type Task=Awaited<ReturnType<typeof taskFor>>;
+ const ask=(task:Task)=>requestFor(task.user,'/finance/analyzer-task',task.body);
+ const sample=(values:number[])=>{
+  const sorted=[...values].sort((a,b)=>a-b);
+  return {n:sorted.length,p50:sorted.length?sorted[Math.ceil(sorted.length*.5)-1]:null,p95:sorted.length?sorted[Math.ceil(sorted.length*.95)-1]:null,max:sorted.at(-1)??null};
+ };
+ async function checkLocal(task:Task){
+  const started=performance.now(),reply=await ask(task),ms=Math.round(performance.now()-started);
+  assert.equal(reply.statusCode,200,reply.body);
+  assert.equal(reply.json().result.status,'completed',reply.body);
+  assert.equal(reply.json().result.understandingCalls,0);
+  assert.equal(reply.json().answer.result.totals.expenses,task.user.amount);
+  return ms;
+ }
+ try{
+  for(let i=0;i<fixtureUsers;i++)users.push(await seedLoadUser(i));
+  const classifier=mode==='same-mixed'?await seedLoadUser(fixtureUsers,true):undefined;
+  const localUser=users[0]!,baseline:number[]=[];
+  for(let i=0;i<3;i++)baseline.push(await checkLocal(await taskFor(localUser,true)));
+  t.diagnostic('R11_REAL_LOAD_BASE '+JSON.stringify({delay,mode,local:sample(baseline),poolMax:pg.finance.options.max,limits:dispatchLimits}));
+  const rounds=mode==='distinct'?[1,5,10,20].map(size=>({name:'distinct-'+size,users:users.slice(0,size),classify:false})):
+   [{name:'same-20',users:Array.from({length:20},()=>users[0]!),classify:false},
+    {name:'mixed-5',users:users.slice(0,5),classify:true}];
+  for(const round of rounds){
+   const tasks:Task[]=[];for(const user of round.users)tasks.push(await taskFor(user));
+   const local:Task[]=[];for(let i=0;i<3;i++)local.push(await taskFor(localUser,true));
+   if(round.classify)await within(db=>enqueueClassification(db,classifier!.id),classifier!.id);
+   let poolWaiting=0,poolBusy=0,poolTotal=0,queueDepth=0,quietSamples=0;
+   peak=0;peakUser=0;
+   const before=sent,beforeClass=classificationPosts,beforeAssistant=assistantPosts;
+   const started=performance.now(),elapsed:number[]=[],localMs:number[]=[];
+   const monitor=setInterval(()=>{
+    const busy=pg.finance.totalCount-pg.finance.idleCount;
+    poolWaiting=Math.max(poolWaiting,pg.finance.waitingCount);poolBusy=Math.max(poolBusy,busy);poolTotal=Math.max(poolTotal,pg.finance.totalCount);
+    queueDepth=Math.max(queueDepth,dispatchQueueDepth(project));
+    if(active>0&&busy===0&&pg.finance.waitingCount===0)quietSamples++;
+   },20);
+   const pending=tasks.map(async task=>{const start=performance.now(),response=await ask(task);return {task,response,ms:Math.round(performance.now()-start)};});
+   let classification:Promise<boolean>|undefined;
+   try{
+    const until=performance.now()+15_000;
+    while(active===0&&performance.now()<until)await delayLoad(25);
+    assert.ok(active>0,'no model dispatch began');
+    if(round.classify){classification=runClassificationStage(pg.finance,loadProvider);void classification.catch(()=>{});}
+    for(const task of local){localMs.push(await checkLocal(task));await delayLoad(50);}
+    if(round.name==='distinct-1'){
+     const duplicate=await ask(tasks[0]!);
+     assert.equal(duplicate.statusCode,409,duplicate.body);assert.equal(duplicate.json().code,'AI_REQUEST_IN_PROGRESS');
+     const sameChat={...tasks[0]!,body:{...tasks[0]!.body,id:randomUUID()}};
+     const conflict=await ask(sameChat);assert.equal(conflict.statusCode,409,conflict.body);assert.equal(conflict.json().code,'AI_REQUEST_IN_PROGRESS');
+    }
+    const replies=await Promise.all(pending);
+    if(classification)assert.equal(await classification,true);
+    const outcomes:Record<string,number>={},completedMs:number[]=[],busyMs:number[]=[];
+    for(const {task,response,ms} of replies){
+     elapsed.push(ms);assert.equal(response.statusCode,200,response.body);
+     const {result,answer}=response.json(),code=result.code??result.status;
+     outcomes[code]=(outcomes[code]??0)+1;
+     if(result.status==='completed'){
+      completedMs.push(ms);assert.equal(answer.result.totals.expenses,task.user.amount);
+     }else{
+      assert.equal(code,'ASSISTANT_DISPATCH_BUSY',response.body);
+      busyMs.push(ms);assert.equal(answer.result,undefined);
+     }
+    }
+    const ids=tasks.map(task=>task.body.id);
+    const receipts=(await pg.owner.query("SELECT request_id,receipt FROM finance.assistant_run WHERE request_id=ANY($1::uuid[])",[ids])).rows;
+    assert.equal(receipts.length,tasks.length);
+    const settled=(await pg.owner.query("SELECT request_id,step,state,settled_atoms FROM commerce.ai_cost_reservation WHERE project_id=$1 AND request_id=ANY($2::uuid[])",[project,ids])).rows;
+    assert.equal(settled.length,assistantPosts-beforeAssistant);assert.ok(settled.every(r=>r.state==='settled'&&BigInt(r.settled_atoms)>0n));
+    const modeledMs:number[]=[],overheadMs:number[]=[],failedAdmissionMs:number[]=[];
+    for(const row of receipts){
+     const result=row.receipt.result.result,slots=settled.filter(s=>s.request_id===row.request_id);
+     assert.equal(slots.length,row.receipt.calls.length);
+     assert.ok(row.receipt.calls.every((c:any)=>c.state==='received'&&c.usage));
+     if(result.status==='completed')assert.equal(slots.length,2);
+     else assert.ok(slots.length<=1);
+     for(const call of row.receipt.result.timings.calls){
+      if(call.reserved){modeledMs.push(call.ms);overheadMs.push(Math.max(0,call.ms-delay));}
+      else failedAdmissionMs.push(call.ms);
+     }
+    }
+    const quota=(await pg.owner.query("SELECT count(*)::int AS n FROM commerce.analyzer_usage WHERE request_id=ANY($1::uuid[])",[ids])).rows[0].n;
+    assert.equal(quota,completedMs.length);
+    const ledger=(await pg.owner.query("SELECT count(*)::int AS calls,count(*) FILTER(WHERE state IN ('unknown','reserved'))::int AS unsettled,coalesce(sum(settled_atoms),0)::text AS spent FROM commerce.ai_cost_reservation WHERE project_id=$1",[project])).rows[0];
+    const budget=(await pg.owner.query("SELECT spent_atoms,reserved_atoms FROM commerce.ai_project_budget WHERE project_id=$1",[project])).rows[0];
+    assert.equal(ledger.calls,sent);assert.equal(ledger.unsettled,0);assert.equal(budget.reserved_atoms,'0');assert.equal(budget.spent_atoms,ledger.spent);
+    assert.equal(dispatchQueueDepth(project),0);assert.ok(peak<=dispatchLimits.activeProject&&peakUser<=dispatchLimits.activeUser);
+    assert.ok(poolTotal<=10);assert.ok(quietSamples>0,'no pool-idle sample during active model network waits');
+    if(round.name==='distinct-1'||round.name==='distinct-5'||round.name==='mixed-5')assert.equal(completedMs.length,tasks.length);
+    if(round.name==='mixed-5'){
+     assert.equal(classificationPosts-beforeClass,1);
+     const states=await within(db=>financeView(db,classifier!.id),classifier!.id);
+     assert.ok(states.operations.every(o=>o.classification.category.source==='ai'));
+     assert.equal((await pg.owner.query("SELECT count(*)::int AS n FROM commerce.analyzer_usage WHERE user_id=$1",[classifier!.id])).rows[0].n,0);
+     assert.equal((await pg.owner.query("SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE user_id=$1 AND step='classification' AND state='settled'",[classifier!.id])).rows[0].n,1);
+    }
+    const modelCount=sent;
+    const replay=await ask(tasks[0]!);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);assert.equal(sent,modelCount);
+    t.diagnostic('R11_REAL_LOAD '+JSON.stringify({delay,mode,scenario:round.name,requests:tasks.length,outcomes,posts:sent-before,assistantPosts:assistantPosts-beforeAssistant,classificationPosts:classificationPosts-beforeClass,
+     peakProvider:peak,peakUser,peakPoolWaiting:poolWaiting,peakPoolBusy:poolBusy,poolTotal,peakQueueDepth:queueDepth,idleWhileModelSamples:quietSamples,
+     durationMs:Math.round(performance.now()-started),all:sample(elapsed),completed:sample(completedMs),busy:sample(busyMs),local:sample(localMs),
+     model:sample(modeledMs),modelOverheadIncludingQueue:sample(overheadMs),failedAdmission:sample(failedAdmissionMs),projectSpentAtoms:ledger.spent,heldAtoms:budget.reserved_atoms,quota}));
+   }finally{
+    clearInterval(monitor);await Promise.allSettled(pending);if(classification)await classification.catch(()=>{});
+   }
+  }
+ }finally{await target.close();}
 });

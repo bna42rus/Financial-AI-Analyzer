@@ -60,3 +60,30 @@ jobs:
         env:
           SECURITY_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/postgres
         run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 --test-name-pattern='R11 invalid weak review|ordinary HTTP recovers a known invalid interpretation|R11 dependent calculation|R11 composed clarification' test/analyzer-next-http.test.ts
+  realistic-load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        delay: [2000, 5000, 10000]
+        mode: [distinct, same-mixed]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned dependencies
+        run: |
+          npm install --global pnpm@11.25.0 --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Start disposable PostgreSQL 18
+        run: bash .github/scripts/start-isolated-postgres.sh
+      - name: Realistic delayed transport load
+        env:
+          SECURITY_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/postgres
+          R11_LOAD_DELAY_MS: ${{ matrix.delay }}
+          R11_LOAD_MODE: ${{ matrix.mode }}
+        run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 --test-name-pattern='R11 realistic synthetic load' test/analyzer-next-http.test.ts
