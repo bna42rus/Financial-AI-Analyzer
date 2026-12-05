@@ -45,7 +45,7 @@ import type {GoalDraft,GoalExecution} from './goal-context.ts';
 import {relatedRequest,updateRelated,relatedPlan,rememberRelated} from './goal-related.ts';
 import type {GoalRelated} from './goal-related.ts';
 import {optimizationChoice,optimizationBasis,adoptOptimization} from './goal-optimization.ts';
-import {goalMarketRequest} from './local-source.ts';
+import {goalMarketRequest} from './goal-market.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
 

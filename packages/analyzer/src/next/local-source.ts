@@ -4,14 +4,7 @@ import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import type {State} from './tasks.ts';
-import type {GoalDraft} from './goal-context.ts';
-export function goalMarketRequest(question:string,draft:GoalDraft):Extract<FinancialSourceRequest,{kind:'market_reference'}>|null{
- const q=foldSource(question).replace(/[.!?]+$/u,'');
- const s=draft.related;
- if(!s||s.ratePercent!==undefined||s.kind==='income_stress')return null;
- if(!/^(?:не знаю(?: ставку| процентную ставку)?|возьми среднюю(?: ставку)?|возьмите среднюю(?: ставку)?|найди среднюю ставку|посмотри актуальную ставку|подбери среднюю ставку)$/u.test(q))return null;
- return {kind:'market_reference',product:s.kind==='mortgage'?'mortgage_market':'deposit'};
-}
+
 
 
 const currencies=[

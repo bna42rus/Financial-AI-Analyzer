@@ -9,7 +9,7 @@ import type {GoalBudgetEvidence} from './goal-budget.ts';
 import {relatedRequest} from './goal-related.ts';
 import type {RelatedStage} from './goal-related.ts';
 import {optimizationChoice} from './goal-optimization.ts';
-import {goalMarketRequest} from './local-source.ts';
+import {goalMarketRequest} from './goal-market.ts';
 export const moneyFields=['targetRubles','initialRubles','priceRubles','monthlyIncomeRubles','monthlyLivingRubles'] as const;
 type MoneyField=typeof moneyFields[number];
 export type GoalValues=Partial<Record<MoneyField,string>>&{months?:number;annualRatePercent?:string;incomeBasis?:'net'|'gross'};
