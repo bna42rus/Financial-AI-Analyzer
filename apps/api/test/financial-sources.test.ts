@@ -59,14 +59,29 @@ test('market reference accepts nonbreaking HTML spaces and still rejects differe
  resetFinancialSourceCacheForTests();await assert.rejects(run(marketHtml().replace('операциям в рублях','операциям в долларах')),/FORMAT_CHANGED/);
 });
 
-test('program reference never substitutes general market or retail rates',async()=>{
+const familyFixture='<h1>В программу «Семейная ипотека» внесены изменения</h1><p>24 сентября 2026</p><p>Уточняется, что на всей территории Российской Федерации (за исключением четырех столичных регионов) будут действовать следующие условия:</p>'+[
+ [2,10,'пятью и более детьми'],[4,10,'четырьмя детьми'],[6,10,'тремя детьми'],[8,8,'двумя детьми'],[10,6,'одним ребенком']
+].map(([rate,cap,child])=>'<p>'+rate+'% годовых, '+cap+' млн руб. максимальная сумма кредита – для семей с '+child+', '+(child==='одним ребенком'?'не достигшим 7 лет':'где хотя бы один ребенок не достиг 7 лет')+' на момент заключения договора;</p>').join('')+'<p>Для столичных регионов, включая Москву, Санкт-Петербург, Московскую и Ленинградскую области, устанавливаются такие условия:</p>'+[
+ [4,18,'пятью и более детьми'],[6,18,'четырьмя детьми'],[8,18,'тремя детьми'],[10,15,'двумя детьми'],[12,12,'одним ребенком']
+].map(([rate,cap,child])=>'<p>'+rate+'% годовых, '+cap+' млн руб. максимальная сумма кредита – для семей с '+child+', '+(child==='одним ребенком'?'не достигшим 7 лет':'где хотя бы один ребенок не достиг 7 лет')+' на момент заключения договора;</p>').join('')+'<p>При этом ставка по льготному кредиту на строительство частного дома или его завершение останется 6%. Помимо этого, вводится максимальный срок субсидирования льготного ипотечного кредита – до 15 лет.</p><p>Указанные изменения начнут действовать на новые договоры, выданные с 1 октября 2026 года.</p>';
+const cbrFamilyFixture='<h1>Семейная ипотека на срок свыше 15 лет</h1><p>9 октября 2026 года</p><p>период государственного субсидирования ставки теперь ограничен 15 годами</p><p>ставка может быть увеличена не более чем на 4 процентных пункта, но не выше ключевой ставки на тот момент плюс 3 процентных пункта</p>';
+test('family mortgage reference separates dated nominal rule rows by geography and child count, never calls them weighted averages',async()=>{
  const urls:string[]=[];
- const fetcher:typeof fetch=async(u)=>{urls.push(String(u));return new Response('<title>Семейная ипотека</title><p>6%</p>');};
+ const fetcher:typeof fetch=async(u)=>{urls.push(String(u));return new Response(String(u).includes('cbr.ru')?cbrFamilyFixture:familyFixture);};
  const r=await readFinancialSources({kind:'market_reference',product:'mortgage_family'},'2026-11-17',fetcher,now);
- assert.deepEqual(urls,['https://domrfbank.ru/mortgage/programs/family-mortgage/']);
- assert.ok(r.sources[0]!.facts.every(f=>f.unit!=='percent'));
- assert.match(r.sources[0]!.notice!,/не подтверждена/);
+ assert.equal(urls.length,2);assert.equal(r.sources.length,2);
+ const f=r.sources[0]!.facts;
+ assert.equal(f.find(v=>v.label==='Другие регионы, 2 детей — номинальная ставка по шкале')?.value,'8% годовых');
+ assert.equal(f.find(v=>v.label==='Москва, МО, Санкт-Петербург, ЛО, 2 детей — номинальная ставка по шкале')?.value,'10% годовых');
+ assert.equal(f.find(v=>v.label==='Москва, МО, Санкт-Петербург, ЛО, 2 детей — максимальная льготная сумма')?.minor,'1500000000');
+ assert.match(r.sources[0]!.notice!,/не средневзвешенная ставка/);assert.equal(r.sources[0]!.publishedDate,'2026-09-24');
  await assert.rejects(readFinancialSources({kind:'market_reference',product:'mortgage_rural'},'2026-11-17',fetcher,now),/UNAVAILABLE/);
+});
+test('family mortgage references reject malformed schedule, duplicate rows and dates before effective date',async()=>{
+ const request={kind:'market_reference',product:'mortgage_family'};
+ await assert.rejects(readFinancialSources(request,'2026-09-30',async()=>new Response(familyFixture),now),/DATE_CHANGED/);
+ await assert.rejects(readFinancialSources(request,'2026-11-17',async()=>new Response(familyFixture.replace('двумя детьми','тремя детьми')),now),/FORMAT_CHANGED/);
+ await assert.rejects(readFinancialSources(request,'2026-11-17',async()=>new Response('<title>Семейная ипотека 6%</title>'),now),/DATE_CHANGED/);
 });
 
 test('military and military family offers are separate; standard acquisition rate excludes refinance and PСК',async()=>{

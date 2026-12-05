@@ -20,10 +20,13 @@ test('goal program survives rate delegation and switching invalidates prior rate
  assert.equal(d.related?.mortgageProgram,'family');
  assert.deepEqual(goalMarketRequest('возьми среднюю',d),{kind:'market_reference',product:'mortgage_family'});
  updateRelated('Ставка ипотеки 6%, срок ипотеки 20 лет',d,'mortgage');
- assert.ok('kind' in relatedPlan(d));
+ assert.deepEqual((relatedPlan(d) as {missing:string[]}).missing,['mortgage_post_subsidy_rate']);
+ updateRelated('Ставка после льготного периода 10%',d,'mortgage');
+ const plan=relatedPlan(d);assert.ok('kind' in plan&&plan.kind==='loan');assert.deepEqual(plan.inputs[0]!.rateChanges,[{month:181,annualRatePercent:'10'}]);
  updateRelated('Военная ипотека',d,'mortgage');
  assert.equal(d.related?.months,240);
  assert.equal(d.related?.ratePercent,undefined);
+ assert.equal(d.related?.postSubsidyRatePercent,undefined);
  assert.equal(d.related?.downPaymentRubles,'3500000.00');
  assert.deepEqual(goalMarketRequest('возьми среднюю',d),{kind:'market_reference',product:'mortgage_military'});
 });

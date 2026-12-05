@@ -12,7 +12,7 @@ import {goalMarketEvidenceText} from './goal-market.ts';
 import type {GoalMarketEvidence} from './goal-market.ts';
 import {scalarValue} from './clarification-scalars.ts';
 export type RelatedKind='savings'|'mortgage'|'rate_stress'|'investment'|'income_stress';
-export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;rateSource?:GoalMarketEvidence;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;gainPercent?:string;lossPercent?:string;investmentFeesRubles?:string;incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;downPaymentFromGoal?:true;completed?:true};
+export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;rateSource?:GoalMarketEvidence;postSubsidyRatePercent?:string;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;gainPercent?:string;lossPercent?:string;investmentFeesRubles?:string;incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;downPaymentFromGoal?:true;completed?:true};
 export type GoalRelated={kind:RelatedKind;draft:GoalDraft};
 type Plan={missing:string[];message:string}|{kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]}|{kind:'loan';inputs:LoanInput[];input:Omit<LoanInput,'kind'|'payment'>};
 const m=(s:string)=>BigInt(calculatorRublesMinor(s));
@@ -87,6 +87,11 @@ function relatedEdits(q:string,stage:RelatedStage):Partial<RelatedStage>|null{
    const val=scalarValue('months',term[1]!,true);if(typeof val!=='number')return null;edits.months=val;continue;
   }
   if(stage.kind==='mortgage'){
+   const after=/^(?:ставка (?:после льготного периода|после 15 лет|с 181 месяца)|ставка после окончания субсидирования)\s*[:=]?\s*(\d+(?:[.,]\d{1,2})?\s*%)$/u.exec(clause);
+   if(after){
+    if(stage.mortgageProgram!=='family'||edits.postSubsidyRatePercent!==undefined)return null;
+    const value=scalarValue('annualRatePercent',after[1]!,true);if(typeof value!=='string')return null;edits.postSubsidyRatePercent=value;continue;
+   }
    const down=/^(?:первоначальный взнос|взнос по ипотеке)\s*[:=]?\s*(.+)$/u.exec(clause);
    const costs=/^(?:дополнительные расходы на жилье|расходы на содержание жилья|страховка и содержание)\s*[:=]?\s*(.+?)(?: в месяц)?$/u.exec(clause);
    const match=down??costs;
@@ -107,7 +112,7 @@ export function updateRelated(question:string,draft:GoalDraft,kind:RelatedKind|'
  if(program){
   if(draft.related?.kind!=='mortgage')updateRelated('Рассчитай ипотеку',draft,'mortgage');
   const stage=draft.related!;
-  if(stage.mortgageProgram!==program){delete stage.ratePercent;delete stage.rateSource;delete stage.completed;stage.mortgageProgram=program;}
+  if(stage.mortgageProgram!==program){delete stage.ratePercent;delete stage.rateSource;delete stage.postSubsidyRatePercent;delete stage.completed;stage.mortgageProgram=program;}
   return;
  }
  if(saveRequest.test(q)||rateStressRequest.test(q)||investmentRequest.test(q)||incomeStressRequest.test(q)||mortgageRequest.test(q)||compareFollowup.test(q)&&draft.related?.completed){
@@ -210,11 +215,13 @@ export function relatedPlan(draft:GoalDraft):Plan{
  if(s.downPaymentRubles===undefined)missing.push('mortgage_down_payment');
  if(s.ratePercent===undefined)missing.push('mortgage_rate');
  if(s.months===undefined)missing.push('mortgage_months');
- if(missing.length)return wait(missing,'Для условного расчёта ипотеки уточните: '+missing.map(f=>({priceRubles:'цена покупки',mortgage_down_payment:'первоначальный взнос',mortgage_rate:'номинальная ставка'+(s.mortgageProgram?' ('+mortgageProgramLabels[s.mortgageProgram]+')':'')+'; если не знаете, напишите «возьми среднюю»',mortgage_months:'срок ипотеки'})[f]??f).join(', ')+'.');
+ if(s.mortgageProgram==='family'&&s.months!==undefined&&s.months>180&&s.postSubsidyRatePercent===undefined)missing.push('mortgage_post_subsidy_rate');
+ if(missing.length)return wait(missing,'Для условного расчёта ипотеки уточните: '+missing.map(f=>({priceRubles:'цена покупки',mortgage_down_payment:'первоначальный взнос',mortgage_rate:'номинальная ставка'+(s.mortgageProgram?' ('+mortgageProgramLabels[s.mortgageProgram]+')':'')+'; если не знаете, напишите «возьми среднюю»',mortgage_months:'срок ипотеки',mortgage_post_subsidy_rate:'условная ставка после 15 лет (например, «ставка после льготного периода 10%»); для новых договоров с 01.10.2026 субсидирование ограничено 15 годами, не предполагаю неизменную ставку'})[f]??f).join(', ')+'.');
  const principal=m(v.priceRubles!)-m(s.downPaymentRubles!);
  if(principal<=0n)return wait(['mortgage_down_payment'],'Первоначальный взнос должен быть меньше цены покупки для расчёта кредита. Проверьте сумму.');
- const input={principalRubles:rub(principal),annualRatePercent:s.ratePercent!,months:s.months!};
- const inputs=(['annuity','differentiated'] as const).map(payment=>({kind:'loan' as const,...input,payment,prepayments:[],rateChanges:[]}));
+ const rateChanges=s.mortgageProgram==='family'&&s.months!>180?[{month:181,annualRatePercent:s.postSubsidyRatePercent!}]:[];
+ const input={principalRubles:rub(principal),annualRatePercent:s.ratePercent!,months:s.months!,rateChanges};
+ const inputs=(['annuity','differentiated'] as const).map(payment=>({kind:'loan' as const,...input,payment,prepayments:[]}));
  for(const i of inputs)parseCalculatorInput(i);
  return {kind:'loan',input,inputs};
 }
@@ -293,7 +300,7 @@ function relatedTextCore(related:GoalRelated,results:CalculatorResult[]){
   return (r.input.payment==='annuity'?'Аннуитетный':'Дифференцированный')+' график: первый платёж '+fmt(first)+', максимальный '+fmt(peak)+', проценты '+fmt(BigInt(r.interestMinor))+', всего выплат '+fmt(BigInt(r.totalPaidMinor))+
    (remaining===null?'. Для оценки бюджета нужны чистый доход и расходы на жизнь.':'. '+(remaining>=0n?'После максимального платежа и заданных расходов остаётся до '+fmt(remaining)+' в месяц на резерв и дальнейшие накопления.':'Дефицит при максимальном платеже — '+fmt(-remaining)+' в месяц.') );
  });
- return 'Условный расчёт будущей ипотеки'+(s.mortgageProgram?' ('+mortgageProgramLabels[s.mortgageProgram]+', право на программу не проверено)':'')+': цена '+fmt(m(v.priceRubles!))+', первоначальный взнос '+fmt(m(s.downPaymentRubles!))+', кредит '+fmt(m(v.priceRubles!)-m(s.downPaymentRubles!))+', '+s.ratePercent+'% годовых на '+s.months+' мес. Взнос рассматривается как будущий, не как уже имеющийся капитал. '+(!d.netIncome&&v.incomeBasis!=='net'?'Если указанный доход — на руки. ':'')+'\n\n'+lines.join('\n\n')+'\n\n'+conclusion+'\n\n'+(s.housingCostsRubles===undefined?'Расходы на содержание жилья и страховку не указаны: остаток предварительный и не учитывает их.':'Дополнительные ежемесячные расходы на жильё учтены в размере '+fmt(housing)+'.')+' Если часть прежнего бюджета (например, аренда) после покупки исчезнет, её нужно отдельно скорректировать. Не учтены разовые расходы сделки и другие неизвестные условия; это не одобрение и не официальная ПСК. Можно уточнить будущие расходы или вернуться к плану накоплений.';
+ return 'Условный расчёт будущей ипотеки'+(s.mortgageProgram?' ('+mortgageProgramLabels[s.mortgageProgram]+', право на программу не проверено)':'')+': цена '+fmt(m(v.priceRubles!))+', первоначальный взнос '+fmt(m(s.downPaymentRubles!))+', кредит '+fmt(m(v.priceRubles!)-m(s.downPaymentRubles!))+', '+s.ratePercent+'% годовых'+(s.mortgageProgram==='family'&&s.months!>180?' первые 180 мес., затем заданные '+s.postSubsidyRatePercent+'% с 181-го месяца; общий срок ':' на ')+s.months+' мес. '+(s.mortgageProgram==='family'&&s.months!>180?'Ставка после льготного периода — пользовательский сценарий, не прогноз и не подтверждение условия договора; разъяснение Банка России: https://www.cbr.ru/press/event/?id=32901. ':'')+'Взнос рассматривается как будущий, не как уже имеющийся капитал. '+(!d.netIncome&&v.incomeBasis!=='net'?'Если указанный доход — на руки. ':'')+'\n\n'+lines.join('\n\n')+'\n\n'+conclusion+'\n\n'+(s.housingCostsRubles===undefined?'Расходы на содержание жилья и страховку не указаны: остаток предварительный и не учитывает их.':'Дополнительные ежемесячные расходы на жильё учтены в размере '+fmt(housing)+'.')+' Если часть прежнего бюджета (например, аренда) после покупки исчезнет, её нужно отдельно скорректировать. Не учтены разовые расходы сделки и другие неизвестные условия; это не одобрение и не официальная ПСК. Можно уточнить будущие расходы или вернуться к плану накоплений.';
 }
 
 export function relatedText(related:GoalRelated,results:CalculatorResult[]){

@@ -10,7 +10,7 @@ const clean=(s:string)=>decoded(s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<st
 const publicCache=new Map<string,{expires:number;promise:Promise<VerifiedSource|VerifiedSource[]>}>();
 const guidance={tax_deposits:{title:'ФНС: налогообложение доходов физических лиц',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/'},tax_deductions:{title:'ФНС: налоговые вычеты',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/nalog_vichet/'},deposit_insurance:{title:'АСВ: страхование вкладов',url:'https://www.asv.org.ru/insurance/'},credit_insurance:{title:'Банк России: страхование',url:'https://www.cbr.ru/insurance/'},investment_risks:{title:'Банк России: защита инвесторов',url:'https://www.cbr.ru/protection_rights/'}} as const;
 async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml'){
- const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru'].includes(u.hostname)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
+ const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
  const response=await fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/xml,text/xml,text/html',...init.headers}});if(!response.ok||response.url&&response.url!==url)error();
  const reader=response.body?.getReader();if(!reader)error();const chunks:Uint8Array[]=[];let size=0;
  try{while(true){const v=await reader.read();if(v.done)break;size+=v.value.length;if(size>512000)error('FINANCIAL_SOURCE_TOO_LARGE');chunks.push(v.value);}}finally{await reader.cancel();}
@@ -74,14 +74,47 @@ async function nisContribution(date:string,fetcher:typeof fetch,retrievedAt:stri
  facts:[{label:'Год',value:year,unit:'text'},{label:'Ежегодный накопительный взнос НИС',value:money(minor),unit:'money',minor:minor.toString()},{label:'Условный месячный эквивалент (1/12 годового взноса)',value:money(monthly),unit:'money',minor:monthly.toString()}],
  notice:'Годовая сумма по опубликованной таблице, не остаток именного счёта. Месячный эквивалент рассчитан делением на 12 и не является гарантированным платежом по кредиту. Право на НИС, фактическое перечисление, накопления и условия займа не проверены. Дата обновления страницы не указана.'};
 }
+const familyRuleUrl='https://xn--90aivcdt6dxbc.xn--p1ai/articles/news/v-programmu-semeynaya-ipoteka-vneseny-izmeneniya/';
+const familyDurationUrl='https://www.cbr.ru/press/event/?id=32901';
+/** The dated public announcement is a rule reference, not an issuance-weighted
+ * average or an offer. Reject missing rows and ambiguous geography. */
+async function familyReferences(date:string,fetcher:typeof fetch,retrievedAt:string):Promise<VerifiedSource[]>{
+ const html=await bounded(fetcher,familyRuleUrl,{},'html'),text=clean(html).replace(/\u00a0|\u202f/gu,' ');
+ const publication='2026-09-24',effective='2026-10-01';
+ if(date<effective||!text.includes('24 сентября 2026')||!/новые договоры,\s*выданные с 1 октября 2026 года/iu.test(text))error('FINANCIAL_SOURCE_DATE_CHANGED');
+ const region=/на всей территории Российской Федерации\s*\(за исключением четырех столичных регионов\)\s*будут действовать следующие условия:\s*([\s\S]*?)Для столичных регионов,\s*включая Москву,\s*Санкт-Петербург,\s*Московскую и Ленинградскую области,\s*устанавливаются такие условия:\s*([\s\S]*?)При этом ставка по льготному кредиту/iu.exec(text);
+ if(!region)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+ const facts:VerifiedSource['facts']=[{label:'Дата начала применения к новым договорам',value:effective,unit:'text'},{label:'Условие шкалы ставок',value:'Хотя бы один ребёнок младше 7 лет на дату договора; приобретение жилья, не все специальные случаи.',unit:'text'}];
+ const children=['пятью и более детьми','четырьмя детьми','тремя детьми','двумя детьми','одним ребенком'];
+ for(const [index,section] of [region[1]!,region[2]!].entries()){
+  const rows=[...section.matchAll(/(\d{1,2})%\s*годовых,\s*(\d{1,2})\s*млн\s*руб\.\s*максимальная сумма кредита\s*[–—-]\s*для семей с (пятью и более детьми|четырьмя детьми|тремя детьми|двумя детьми|одним ребенком),\s*(?:где хотя бы один ребенок не достиг 7 лет|не достигшим 7 лет)\s*на момент заключения договора/giu)];
+  if(rows.length!==5||new Set(rows.map(r=>r[3])).size!==5||children.some(c=>!rows.some(r=>r[3]===c)))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+  for(const [i,child] of children.entries()){
+   const row=rows.find(r=>r[3]===child)!,rate=decimalPercent(row[1]!),cap=BigInt(row[2]!)*100000000n;
+   if(cap<=0n||Number(rate)<=0||Number(rate)>30)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+   const label=(index===0?'Другие регионы':'Москва, МО, Санкт-Петербург, ЛО')+', '+(i===0?'5+ детей':(5-i)+' '+(i===4?'ребёнок':'детей'));
+   facts.push({label:label+' — номинальная ставка по шкале',value:rate+'% годовых',unit:'percent'},{label:label+' — максимальная льготная сумма',value:money(cap),unit:'money',minor:cap.toString()});
+  }
+ }
+ if(!/ставка по льготному кредиту на строительство частного дома[\s\S]{0,250}останется 6%/iu.test(text)||!/максимальный срок субсидирования льготного ипотечного кредита\s*[–—-]\s*до 15 лет/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+ facts.push({label:'Строительство частного дома по условиям программы',value:'6% годовых',unit:'percent'},{label:'Максимальный срок субсидирования',value:'15 лет',unit:'text'});
+ const sources:VerifiedSource[]=[{id:'s1',title:'Объясняем.рф: опубликованные изменения семейной ипотеки',url:familyRuleUrl,retrievedAt,publishedDate:publication,facts,notice:'Датированная публикация о правилах с 01.10.2026, не средневзвешенная ставка, не подтверждение действующих на дату обращения условий или права на льготу. Не охватывает все особые категории, исключения и банковские требования; применимость нужно проверить отдельно.'}];
+ // Verify the duration guidance separately; it never becomes a future key-rate forecast.
+ try{
+  const cbr=clean(await bounded(fetcher,familyDurationUrl,{},'html')).replace(/\u00a0|\u202f/gu,' ');
+  if(!cbr.includes('9 октября 2026 года')||!/период государственного субсидирования ставки теперь ограничен 15 годами/iu.test(cbr)||!/увеличена не более чем на 4 процентных пункта/iu.test(cbr)||!/ключевой ставки на тот момент плюс 3 процентных пункта/iu.test(cbr))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+  sources.push({id:'s2',title:'Банк России: семейная ипотека свыше 15 лет',url:familyDurationUrl,retrievedAt,publishedDate:'2026-10-09',facts:[{label:'Субсидирование',value:'до 15 лет',unit:'text'},{label:'Сценарий изменения ставки после льготного периода',value:'до +4 процентных пунктов, с ограничением по будущей ключевой ставке и условиям договора',unit:'text'}],notice:'Разъяснение от 09.10.2026. Будущая ключевая ставка неизвестна; это не прогноз и не обязательное повышение по конкретному договору.'});
+ }catch{sources[0]!.notice+=' Дополнительное разъяснение Банка России не удалось подтвердить.';}
+ return sources;
+}
 async function marketReference(request:Extract<FinancialSourceRequest,{kind:'market_reference'}>,date:string,fetcher:typeof fetch,retrievedAt:string):Promise<VerifiedSource|VerifiedSource[]>{
  if(request.product==='nis_contribution')return nisContribution(date,fetcher,retrievedAt);
+ if(request.product==='mortgage_family')return familyReferences(date,fetcher,retrievedAt);
  if(request.product==='mortgage_military'||request.product==='mortgage_military_family')return militaryReferences(request.product,fetcher,retrievedAt);
  // A program cannot inherit a pooled market or retail rate. Until a
  // comparable official weighted dataset is connected, only verified
  // program-specific guidance is returned, never a numeric fallback.
  const programSources={
-  mortgage_family:{title:'Банк ДОМ.РФ: семейная ипотека',url:'https://domrfbank.ru/mortgage/programs/family-mortgage/'},
   mortgage_it:{title:'Банк ДОМ.РФ: ИТ-ипотека',url:'https://domrfbank.ru/mortgage/programs/mortgage-it/'},
   mortgage_far_east_arctic:{title:'Банк ДОМ.РФ: дальневосточная и арктическая ипотека',url:'https://domrfbank.ru/mortgage/programs/far-east/'},
 
