@@ -2165,7 +2165,7 @@ test('R11 dependent calculation uses the guarded ledger and retains its real inp
  assert.equal(reserve.metrics[0].value,'4050000');assert.equal(reserve.metrics[2].value,'3550000');
  assert.ok(answer.report.facts.some((f:any)=>f.ref==='s1.monthly_average'&&f.value==='675000'));
  const deps=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',['first',b.id])).rows.map(r=>r.transaction_id);
- assert.ok(deps.includes(transactions[0]));assert.ok(deps.length>=12);
+ for(const index of [1,2,3,4,8,10,11,12,13,15,16,17])assert.ok(deps.includes(transactions.get(index)),`missing contributing transaction ${index}`);
  assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
  assert.equal((await run(b)).json().result.replayed,true);assert.equal(calls,2);
 });

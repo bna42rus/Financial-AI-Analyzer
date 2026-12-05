@@ -109,7 +109,7 @@ test('real ledger total becomes monthly flow, then reserve, then a second derive
  assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));assert.equal(sends,2);assert.equal(batches,1);
  const report=reply.answer.report!;assert.equal(report.sections.length,3);
  const reserve=report.sections[1]!.calculation,share=report.sections[2]!.calculation;
- if(reserve?.kind!=='reserve'||share?.kind!=='percentage')assert.fail('typed results');
+ if(reserve?.kind!=='reserve'||reserve.input.kind!=='reserve'||share?.kind!=='percentage'||share.input.kind!=='percentage')assert.fail('typed results');
  assert.equal(reserve.input.monthlyExpensesRubles,'144.00');
  assert.equal(reserve.metrics[0]!.value,'86400');assert.equal(reserve.metrics[2]!.value,'81400');
  assert.equal(share.input.baseRubles,'864.00');assert.equal(share.metrics[1]!.value,'21600');
