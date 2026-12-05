@@ -137,11 +137,17 @@ function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Int
   const conditions:Parameters['conditions']=[{field:'kind',op:'set',expression:'покупок'},...(countAndMean[1]?[setPeriod(countAndMean[1])]:[])];
   return report([baseRead('operation_count',conditions),baseRead('gross_expenses',conditions,{statistic:'mean'})]);
  }
- const ends=/^(?:какая |покажи )?самая крупная и самая маленькая покупка(?: (за .+))?$/u.exec(phrase);
- if(ends&&(!ends[1]||isExactPeriodLiteral(ends[1],date))){
-  const conditions:Parameters['conditions']=[{field:'kind',op:'set',expression:'покупка'},...(ends[1]?[setPeriod(ends[1])]:[])];
-  return report([baseRead('gross_expenses',conditions,{statistic:'max',topN:1},'operation'),
-   baseRead('gross_expenses',conditions,{statistic:'min',topN:1,direction:'asc'},'operation')]);
+ const purchaseCount=/^(?:сколько покупок (?:было|(?:я )?сделал[а]?)|(?:покажи|посчитай) (?:количество|число) покупок)(?: (за .+|в .+))?$/u.exec(phrase);
+ if(purchaseCount&&(!purchaseCount[1]||isExactPeriodLiteral(purchaseCount[1],date)))
+  return baseRead('operation_count',[{field:'kind',op:'set',expression:'покупок'},...(purchaseCount[1]?[setPeriod(purchaseCount[1])]:[])]);
+ const purchaseExtremum=String.raw`сам(?:ая|ую) (?:крупн(?:ая|ую)|больш(?:ая|ую)|дорог(?:ая|ую)|маленьк(?:ая|ую)|дешев(?:ая|ую))`;
+ const extrema=new RegExp(`^(?:(?:какая|покажи|найди) )?(${purchaseExtremum})(?: и (${purchaseExtremum}))? (покупк(?:а|у))(?: (.+))?$`,'u').exec(phrase);
+ if(extrema&&(!extrema[4]||isExactPeriodLiteral(extrema[4],date))){
+  const conditions:Parameters['conditions']=[{field:'kind',op:'set',expression:extrema[3]!},...(extrema[4]?[setPeriod(extrema[4])]:[])];
+  const extremes=[extrema[1],extrema[2]].filter(Boolean).map(operand=>/маленьк|дешев/u.test(operand!)?'min':'max');
+  if(new Set(extremes).size!==extremes.length)return null;
+  const reads=extremes.map(statistic=>baseRead('gross_expenses',conditions,{statistic,topN:1,...(statistic==='min'?{direction:'asc' as const}:{})},'operation'));
+  return reads.length===1?reads[0]!:report(reads);
  }
  if(/^сколько расходов исключено из аналитики$/u.test(phrase))
   return baseRead('expenses',[{field:'inclusion',op:'set',expression:'исключено из аналитики'}]);
@@ -253,6 +259,10 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
   return baseRead('expenses',[setPeriod(threshold[1]!),{field:'kind',op:'set',expression:threshold[2]!},
    {field:'amount',op:'set',expression:threshold[3]!}],{},phrase.endsWith('по категориям')?'category':'none');
  }
+ const purchasesByAmount=/^(?:покажи|найди|выведи) (покупки) (.+?) ((?:от|не менее|не меньше|дороже|строго дороже|больше|строго больше) [\d \u00a0\u202f]+(?:[.,]\d{1,2})? ?(?:рублей|рубля|рубль|₽))$/u.exec(phrase);
+ if(purchasesByAmount&&isExactPeriodLiteral(purchasesByAmount[2]!,env.date))
+  return baseRead('expenses',[setPeriod(purchasesByAmount[2]!),{field:'kind',op:'set',expression:purchasesByAmount[1]!},
+   {field:'amount',op:'set',expression:purchasesByAmount[3]!}],{},'operation');
  const extra=additionalLocalReport(phrase,env.date)??quotedRead(phrase,env);
  if(extra)return extra;
  const excludeBank=/^(?:посчитай|покажи)(?: расходы)? по всем банкам,? (кроме [\p{L} -]+?)(?: (за .+))?$/u.exec(phrase);

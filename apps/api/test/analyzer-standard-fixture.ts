@@ -34,13 +34,13 @@ const ledger:readonly Entry[]=[
  ['2026-12-03','T','transfer_out',-700,'Смысл не определён'],
 ];
 
-export async function seedAnalyzerStandardLedger(db:PoolClient,user:string){
+export async function seedAnalyzerStandardLedger(db:PoolClient,user:string,extra?:Entry){
  const first=await financeView(db,user);
  const accounts={T:randomUUID(),S:randomUUID()};
  await acceptAccount(db,user,importEpoch(first),{id:accounts.T,bankId:'tbank',type:'bank_account',systemName:'Учебный счёт Т-Банка'});
  await acceptAccount(db,user,importEpoch(first),{id:accounts.S,bankId:'sber',type:'bank_account',systemName:'Учебный счёт Сбера'});
  const transactions=new Map<number,string>();
- for(const [index,[day,bank,kind,rubles,merchant,category]] of ledger.entries()){
+ for(const [index,[day,bank,kind,rubles,merchant,category]] of (extra?[...ledger,extra]:ledger).entries()){
   const date={precision:'day',date:day};
   const {transactionId}=await acceptObservation(db,user,importEpoch(first),randomUUID(),null,{
    accountId:accounts[bank],operationDate:date,postedDate:date,amountMinor:String(rubles*100),currency:'RUB',

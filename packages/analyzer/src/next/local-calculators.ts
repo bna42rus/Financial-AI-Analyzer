@@ -344,6 +344,12 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   const priceRubles=money(affordability[1]!)??(/^сто тысяч рублей$/u.test(affordability[1]!)?'100000':null);
   if(priceRubles!==null)return calculation('affordability',{priceRubles},quote);
  }
+ const runway=/^(?:сколько месяцев|на сколько месяцев) хватит(?: накоплений в размере)? (.+?) при (?:ежемесячных расходах (.+)|расходах (.+?) (?:в месяц|ежемесячно))$/u.exec(phrase);
+ if(runway){
+  const initialRubles=money(runway[1]!),monthlyExpensesRubles=money(runway[2]??runway[3]!);
+  if(initialRubles!==null&&monthlyExpensesRubles!==null)
+   return calculation('cash_runway',{initialRubles,monthlyExpensesRubles},quote);
+ }
  if(/^на сколько месяцев хватит накоплений без дохода$/u.test(phrase))return calculation('cash_runway',{},quote);
  if(/^что будет с бюджетом при увеличении аренды$/u.test(phrase))return calculation('rent_increase',{},quote);
  if(/^составь кассовый план до следующей зарплаты$/u.test(phrase))return calculation('cash_schedule',{},quote);

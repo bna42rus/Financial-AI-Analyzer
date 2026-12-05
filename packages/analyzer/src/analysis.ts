@@ -154,9 +154,25 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
  return answer;
 }
 
+export function operationExtremum(query:Query){
+ const statistic=query.options?.statistic;
+ return (statistic==='min'||statistic==='max')&&query.grouping==='operation'&&query.comparison==='none'&&
+  query.metric==='gross_expenses'&&query.filter.kind==='purchase'&&query.options?.topN===1;
+}
+
 /** Group-level statistics use the exact drill-down filter, including comparison-only buckets. */
 export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string){
  const analysis=analyzeFinancialRows(query,rows,catalog,result,asOf),stat=query.options?.statistic;
+ if(operationExtremum(query)&&result.tablePoints){
+  const extrema=analysis.value===null?[]:result.tablePoints.filter(point=>point.values[query.metric]===analysis.value);
+  const previewSize=50;
+  result.points=extrema.slice(0,previewSize);
+  result.tablePoints=extrema;
+  result.groupCount=extrema.length;
+  result.analysis='Покупок с этим значением: '+extrema.length+'.'+
+    (extrema.length>previewSize?' Первые '+previewSize+' показаны в ответе.':'');
+  return analysis;
+ }
  if(stat&&stat!=='sum')for(const p of new Set([...(result.points??[]),...(result.tablePoints??[])])){
   const current=analyzeFinancialRows({...query,comparison:'none',options:{statistic:stat}},rows,catalog,{...result,filter:p.filter,comparisonFilter:null,totals:p.values});
   p.values={...p.values,[query.metric]:current.value??'0'};

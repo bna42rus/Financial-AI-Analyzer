@@ -2017,3 +2017,78 @@ test('R11-04/05 one weak report is sufficient, and a verified different scope re
   assert.deepEqual(receipt.calls.map((call:any)=>call.phase),['understand','understand']);
  }finally{await target.close();}
 });
+
+test('standard S-A HTTP checks purchase statistics and inclusive amounts, merchant totals and savings duration',async t=>{
+ const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const revision=await within(async db=>(await financeView(db,'first')).revision);
+ const ask=async(text:string)=>{
+  const reply=await run({...await body(),text});assert.equal(reply.statusCode,200,reply.body);
+  const {answer,result}=reply.json();
+  assert.equal(result.status,'completed',text+' '+(result.code??''));
+  assert.equal(result.understandingCalls,0,text);
+  return answer;
+ };
+ const counted=await ask('Сколько покупок было в октябре 2026?');
+ assert.equal(counted.query.metric,'operation_count');
+ assert.equal(counted.query.filter.kind,'purchase');
+ assert.equal(counted.analysis.value,'5');
+ const selection=async(answer:any,expected:number[])=>{
+  const selected=await request('/finance/operations-selection',{generation,revision,query:{filter:{...answer.query.filter,metric:answer.query.metric}}});
+  assert.equal(selected.statusCode,200,selected.body);
+  assert.deepEqual(selected.json().operationIds.sort(),expected.map(id=>transactions.get(id)).sort());
+ };
+ await selection(counted,[1,2,3,4,8]);
+ for(const [text,stat,value,id] of [
+  ['Самая большая покупка октября 2026','max','240000',1],
+  ['Покажи самую большую покупку за октябрь 2026','max','240000',1],
+  ['Самая маленькая покупка октября 2026','min','50000',8],
+ ] as const){
+  const answer=await ask(text);
+  assert.equal(answer.analysis.statistic,stat);
+  assert.equal(answer.analysis.value,value);
+  assert.equal(answer.query.filter.kind,'purchase');
+  assert.equal(answer.query.filter.from,'2026-10-01');
+  assert.equal(answer.query.filter.through,'2026-10-31');
+  assert.equal(answer.result.points[0]?.operationId,transactions.get(id));
+ }
+ const merchants=await ask('Покажи расходы за ноябрь 2026 по магазинам.');
+ assert.equal(merchants.analysis.value,'740000');
+ assert.equal(merchants.query.grouping,'merchant');
+ assert.deepEqual(merchants.result.points.map((row:any)=>row.values.expenses).sort(),['260000','200000','90000','120000','50000','20000'].sort());
+ const from=await ask('Покажи покупки за октябрь 2026 от 1000 рублей.');
+ const greater=await ask('Покажи покупки за октябрь 2026 строго дороже 1000 рублей.');
+ assert.equal(from.query.filter.amountFrom,'100000');
+ assert.equal(greater.query.filter.amountFrom,'100001');
+ await selection(from,[1,3,4]);await selection(greater,[1,3]);
+ for(const [text,fullMonths,remaining] of [
+  ['Сколько месяцев хватит 90000 при расходах 30000 в месяц?','3','0'],
+  ['На сколько месяцев хватит накоплений в размере 95000 рублей при ежемесячных расходах 30000 рублей?','3','500000'],
+ ] as const){
+  const {calculation}=await ask(text);
+  assert.equal(calculation.kind,'cash_runway');
+  assert.equal(calculation.metrics.find((m:any)=>m.unit==='count')?.value,fullMonths);
+  assert.equal(calculation.metrics.at(-1)?.value,remaining);
+ }
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+ assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
+ t.diagnostic('Standard IDs: S11 S14 S15 S28 S41 S55, with inflection, strictness and cash remainder contrasts');
+});
+
+test('standard S-A HTTP shows tied purchase maxima in the answer and drill-down',async()=>{
+ const ids=await within(db=>seedAnalyzerStandardLedger(db,'first',['2026-10-25','S','purchase',-2400,'Учебный магазин F','food']));
+ const b={...await body(),text:'Покажи самую дорогую покупку за октябрь 2026.'};
+ const response=await run(b);assert.equal(response.statusCode,200,response.body);
+ const {result,answer}=response.json();
+ assert.equal(result.status,'completed',response.body);
+ assert.equal(result.understandingCalls,0);
+ assert.equal(answer.analysis.value,'240000');assert.equal(answer.result.groupCount,2);
+ const expected=[ids.get(1),ids.get(21)].sort();
+ assert.deepEqual(answer.result.points.map((row:any)=>row.operationId).sort(),expected);
+ assert.equal(answer.result.tablePoints,undefined);
+ const details=await request('/finance/analyzer-answer-rows',{answerId:b.id,offset:0});
+ assert.equal(details.statusCode,200,details.body);
+ assert.deepEqual(details.json().points.map((row:any)=>row.operationId).sort(),expected);
+ assert.equal(details.json().total,2);
+ assert.equal(calls,0);
+});
