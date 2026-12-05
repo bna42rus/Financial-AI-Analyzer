@@ -186,7 +186,7 @@ export class PrototypeSession {
   }catch(error){
    const code=safeCode(error,phase);
    if(task){
-    try{const finished=finishTask(this.state,env,task,{kind:'failed',code});this.state=finished.state;}catch{/* Original safe error is sufficient. */}
+    try{const current=this.current(env,services);const finished=finishTask(this.state,current,task,{kind:'failed',code});this.state=finished.state;}catch{/* Original safe error is sufficient. */}
    }
    return result({status:code==='TASK_SUPERSEDED'?'discarded':'failed',code});
   }

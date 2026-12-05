@@ -2455,6 +2455,22 @@ test('R11 goal context keeps down payment, initial savings, income and price sep
  assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
 });
 
+test('R11 typed clarification resolves multiple missing scalar roles and explicit corrections locally',async()=>{
+ const b={...await body(),text:'Кредит на 15 лет'};
+ const first=await run(b);assert.equal(first.json().result.status,'waiting',first.body);assert.equal(calls,0);
+ const updated=await run({...b,id:randomUUID(),text:'500к, 0%'});
+ assert.equal(updated.statusCode,200,updated.body);assert.equal(updated.json().result.status,'completed',updated.body);
+ for(const section of updated.json().answer.report.sections){assert.equal(section.calculation.principalMinor,'50000000');assert.equal(section.calculation.months,180);}
+ assert.equal(calls,0);
+ const c={...await body(),text:'Кредит на 12 месяцев'};
+ assert.equal((await run(c)).json().result.status,'waiting');
+ const changed=await run({...c,id:randomUUID(),text:'Исправь срок 24 месяца, сумма кредита 120к, ставка 0%'});
+ assert.equal(changed.statusCode,200,changed.body);assert.equal(changed.json().result.status,'completed',changed.body);
+ for(const section of changed.json().answer.report.sections){assert.equal(section.calculation.principalMinor,'12000000');assert.equal(section.calculation.months,24);}
+ assert.equal(calls,0);
+ assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
+});
+
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;

@@ -27,6 +27,7 @@ import {assistantAmountLiteral} from '../assistant-money.ts';
 import {calculateFinancial,parseCalculatorInput,calculatorRublesMinor} from '../calculators.ts';
 import type {LoanInput,CalculatorResult} from '../calculators.ts';
 import {calculatorDraft,requiredCalculatorFields} from './calculation.ts';
+import {calculatorCapabilities} from '../calculators.ts';
 import type {CalculationDraft,GeneralCalculatorInput,GeneralCalculatorResult} from './calculation.ts';
 import {hasWeekdaySource} from './weekdays.ts';
 import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
@@ -63,7 +64,7 @@ export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;re
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
   lastSource?:{requestId:string;request:FinancialSourceRequest}};
 export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string};
-type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null};
+type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null;recovery?:{pending:State['pending'];active:string|null;globalRevision:number;date:string;timezone:string|null}};
 type Work=
   {kind:'proposal';change:NextChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[]}|
   {kind:'source';request:FinancialSourceRequest}|
@@ -247,7 +248,8 @@ function freezeTask<T>(value:T):T{
 function start(state:State,env:Environment,body:Work,presentation:Presentation,parent:string|null):Preparation{
  const next=clone(state);next.revision++;next.running={requestId:env.requestId,revision:next.revision};
  if(body.kind!=='source'){next.pending=null;next.failure=null;if(parent===null)next.active=null;}
- const task:Prepared=freezeTask(clone({...body,requestId:env.requestId,scope:env.scope,revision:next.revision,dataRevision:env.dataRevision,accessRevision:env.accessRevision,presentation,parent}));
+ const recovery=body.kind!=='source'&&body.kind!=='proposal'&&(state.pending||state.active)?{pending:state.pending,active:state.active,globalRevision:env.global.revision,date:env.date,timezone:env.timezone??null}:undefined;
+ const task:Prepared=freezeTask(clone({...body,requestId:env.requestId,scope:env.scope,revision:next.revision,dataRevision:env.dataRevision,accessRevision:env.accessRevision,presentation,parent,...(recovery?{recovery}:{})}));
  return {status:'ready',state:next,task};
 }
 const pick=(filter:OperationsFilter,field:Condition)=>Object.fromEntries(conditionFields[field].filter(k=>Object.hasOwn(filter,k)).map(k=>[k,filter[k]])) as OperationsFilter;
@@ -330,7 +332,7 @@ function prepareLoan(state:State,env:Environment,intent:Extract<Intent,{action:'
   if(target.variant!==null&&target.task.kind==='loan'){input=clone(target.task.results[target.variant]!.input);unresolved=[];}
  }
  const draft=input as Record<string,unknown>;
- if(pending?.kind==='loan'&&!preservesClarification(draft,[...missingLoanFields(input),...unresolved],params.edits))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
+ if(pending?.kind==='loan'&&!preservesClarification(draft,[...missingLoanFields(input),...unresolved],params.edits,env.question,['principalRubles','annualRatePercent','months','payment','prepayments','rateChanges']))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
  for(const edit of params.edits){
   unresolved=unresolved.filter(field=>field!==edit.field);
   if(edit.op==='clear')delete draft[edit.field];else {
@@ -355,7 +357,7 @@ function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{a
  const pending=intent.binding.mode==='answer'?state.pending?.draft:null;
  if(pending&&pending.kind!=='calculation'||previous&&previous.kind!=='calculation')fail('TASK_CONTEXT_INCOMPATIBLE');
  const prior=pending?.kind==='calculation'?pending:previous?.kind==='calculation'?previous:undefined;
- if(pending?.kind==='calculation'&&!preservesClarification(pending.input,[...requiredCalculatorFields(pending.calculator).filter(field=>pending.input[field]===undefined),...pending.unresolvedFields??[]],intent.parameters.edits))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
+ if(pending?.kind==='calculation'&&!preservesClarification(pending.input,[...requiredCalculatorFields(pending.calculator).filter(field=>pending.input[field]===undefined),...pending.unresolvedFields??[]],intent.parameters.edits,env.question,Object.keys(calculatorCapabilities.find(c=>c.kind===pending.calculator)?.schema.properties??{}).filter(field=>field!=='kind')))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
  let resolved;
  try{resolved=calculatorDraft(intent.parameters,env.question,prior);}catch(e){if(e instanceof TypeError&&/^TASK_[A-Z_]+$/.test(e.message))fail(e.message);throw e;}
  const parent=previous?.handle??null;
@@ -755,8 +757,17 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
  const next=clone(state);next.revision++;next.running=null;
  if(task.accessRevision!==env.accessRevision||task.dataRevision!==env.dataRevision||outcome.kind==='failed'){
   if(task.kind!=='source')next.failure=outcome.kind==='failed'?outcome.code:'TASK_RESULT_STALE';
-  if(task.kind==='calculation'&&task.goal&&outcome.kind==='failed'&&task.accessRevision===env.accessRevision&&task.dataRevision===env.dataRevision){
-   next.pending={handle:'q'+next.revision,draft:clone(task.goal.draft),parent:task.parent};next.active=task.parent;
+  const recoverable=outcome.kind==='failed'&&task.accessRevision===env.accessRevision&&task.dataRevision===env.dataRevision&&
+   !/ACCESS|AUTH|STALE|SUPERSEDED|SCOPE|CANCEL|CONTEXT_CHANGED|DELIVERY_UNKNOWN|RECONCILIATION_REQUIRED/u.test(outcome.code);
+  const recovery=task.recovery;
+  if(recoverable&&recovery&&recovery.globalRevision===env.global.revision&&recovery.date===env.date&&recovery.timezone===(env.timezone??null)){
+   next.active=recovery.active;
+   if(recovery.pending)next.pending={...clone(recovery.pending),handle:'q'+next.revision};
+   // Restore only the last committed draft, not an unexecuted tool result.
+   // The next user turn can supply the missing data again; no automatic retry.
+   next.failure=null;
+  }else if(recoverable&&task.kind==='calculation'&&task.goal&&!recovery){
+   next.pending={handle:'q'+next.revision,draft:clone(task.goal.draft),parent:task.parent};next.active=task.parent;next.failure=null;
   }
   return {applied:true,state:next};
  }

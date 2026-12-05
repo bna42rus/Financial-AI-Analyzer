@@ -11,6 +11,7 @@ import {contextualRate} from './contextual-rate.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {asksForCapitalizationComparison} from './source-intent.ts';
 import {explicitlyWithoutDepositContributions,requiredCalculatorFields} from './calculation.ts';
+import {scalarClarificationEdits} from './clarification-scalars.ts';
 
 type Values=Record<string,unknown>;
 type Parse=(literal:string)=>unknown;
@@ -304,6 +305,12 @@ export function localCalculatorClarification(question:string,state:State):Simple
  const pending=state.pending;
  if(!pending||state.running)return null;
  const composition=pending.draft.kind==='composed_report'?compositionPendingTarget(pending.draft):null;
+ const loanDraft=pending.draft.kind==='loan'?pending.draft:composition?.section.kind==='pending_loan'||composition?.section.kind==='bound_loan'?{kind:'loan' as const,input:composition.section.input,unresolvedFields:[]}:null;
+ if(loanDraft&&!loanDraft.unresolvedFields?.length){
+  const missing=composition?composition.missing:['principalRubles','annualRatePercent','months'].filter(field=>(loanDraft.input as Record<string,unknown>)[field]===undefined);
+  const edits=scalarClarificationEdits(question,['principalRubles','annualRatePercent','months','payment'],missing);
+  if(edits?.length&&(!composition||edits.every(edit=>missing.includes(edit.field))))return calculation('loan',Object.fromEntries(edits.map(edit=>[edit.field,edit.value])),question.trim(),{mode:'answer',clarification:pending.handle,option:null});
+ }
  const draft=pending.draft.kind==='calculation'?pending.draft:composition?.section.kind==='bound_calculation'?
   {kind:'calculation' as const,calculator:composition.section.calculator,input:composition.section.input,unresolvedFields:[]}:null;
  if(!draft)return null;
@@ -313,6 +320,8 @@ export function localCalculatorClarification(question:string,state:State):Simple
  const phrase=foldSource(quote).replace(/[.!?]+$/u,'');
  const targets=new Set(composition?composition.missing:[...requiredCalculatorFields(draft.calculator).filter(key=>draft.input[key]===undefined),...draft.unresolvedFields??[]]);
  if(!targets.size)return null;
+ const scalar=scalarClarificationEdits(question,spec.fields.map(([field])=>field),[...targets]);
+ if(scalar?.length&&(!composition||scalar.every(edit=>targets.has(edit.field))))return calculation(draft.calculator,Object.fromEntries(scalar.map(edit=>[edit.field,edit.value])),quote,{mode:'answer',clarification:pending.handle,option:null});
  const named=/^([^:]+):\s*(.+)$/u.exec(phrase);
  const bareField=targets.size===1?[...targets][0]:undefined;
  const field=spec.fields.find(([key,label])=>targets.has(key)&&(named?label===named[1]:key===bareField));

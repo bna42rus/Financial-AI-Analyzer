@@ -132,6 +132,26 @@ test('foreign scope, unknown alias, forged quote and reused request fail before 
  assert.throws(()=>h.prepare('Другая сумма',loan([set('principalRubles','500000','Не было в вопросе')],keep)),/TASK_EVIDENCE_MISSING/);
  assert.throws(()=>prepareTask(h.state,{...h.env,requestId:h.state.history[0]!.requestId},initial()),/TASK_REQUEST_REUSED/);assert.equal(h.reads,0);
 });
+test('failed execution restores the previous pending loan and active selection with a fresh handle, not a result',async()=>{
+ const h=harness();
+ const initialQuestion='Кредит 120000 рублей на 12 месяцев';
+ const opened=h.prepare(initialQuestion,loan([set('principalRubles','120000','120000 рублей'),set('months',12,'12 месяцев')]));
+ assert.equal(opened.status,'waiting');const before=structuredClone(h.state.pending!);
+ const prepared=ready(h.prepare('12%',loan([set('annualRatePercent','12','12%')],{mode:'answer',clarification:before.handle,option:null})));
+ h.finish(prepared,{kind:'failed',code:'TOOL_FAILED'});
+ assert.deepEqual(h.state.pending?.draft,before.draft);assert.notEqual(h.state.pending?.handle,before.handle);
+ assert.equal(h.state.history.length,0);assert.equal(h.state.failure,null);
+ const next=ready(h.prepare('0%',loan([set('annualRatePercent','0','0%')],{mode:'answer',clarification:h.state.pending!.handle,option:null})));
+ h.env.accessRevision='a2';h.finish(next,{kind:'failed',code:'ACCESS_DENIED'});
+ assert.equal(h.state.pending,null);assert.equal(h.state.history.length,0);assert.equal(h.state.failure,'ACCESS_DENIED');
+});
+test('failed read preserves a previously committed selection and does not create a result',async()=>{
+ const h=harness();await h.turn('Расходы за октябрь 2025',read('expenses',[{field:'period',op:'set',expression:'октябрь 2025'}]));
+ const before=h.state.active;
+ const next=ready(h.prepare('Доходы за сентябрь 2025',read('income',[{field:'period',op:'set',expression:'сентябрь 2025'}])));
+ h.finish(next,{kind:'failed',code:'TOOL_FAILED'});assert.equal(h.state.active,before);assert.equal(h.state.history.length,1);assert.equal(h.state.failure,null);
+});
+
 test('late completion and data/access revision changes cannot become a successful active result',async()=>{
  const h=harness();const old=ready(h.prepare('120000, 12%, 12 месяцев',initial()));const oldResult=await executeTask(old,h.services);
  const newer=ready(h.prepare('Сентябрь 2025',read('expenses',[{field:'period',op:'set',expression:'Сентябрь 2025'}])));
