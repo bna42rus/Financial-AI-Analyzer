@@ -44,7 +44,7 @@ import {asksGoalBudget,acceptsGoalBudget,goalBudgetQueries,buildGoalBudget,goalB
 import type {GoalDraft,GoalExecution} from './goal-context.ts';
 import {relatedRequest,updateRelated,relatedPlan,rememberRelated} from './goal-related.ts';
 import type {GoalRelated} from './goal-related.ts';
-import {optimizationChoice,optimizationBasis,adoptOptimization} from './goal-optimization.ts';
+import {optimizationChoice,optimizationBasis,adoptOptimization,categoryOptimizationRequest,acceptsCategoryOptimization,adoptCategoryOptimization,categoryExpenseOptimizationText} from './goal-optimization.ts';
 import {goalMarketRequest,goalMarketSelection,applyGoalMarket} from './goal-market.ts';
 import type {MarketRateSelection} from './goal-market.ts';
 import {familyRuleMissing} from './goal-mortgage.ts';
@@ -402,23 +402,39 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(intent.binding.mode==='answer'&&(!prior||state.pending?.handle!==intent.binding.clarification||intent.binding.option!==null))fail('TASK_CLARIFICATION_REFERENCE_INVALID');
   if(!prior&&(intent.binding.mode!=='new'||!goalRequestSignal(env.question)))fail('TASK_GOAL_SCOPE_UNRESOLVED');
   const choice=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?optimizationChoice(env.question):null;
+  const custom=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?categoryOptimizationRequest(env.question):null;
+  const customAccept=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length&&acceptsCategoryOptimization(env.question);
   const related=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?relatedRequest(env.question,prior):null;
   let draft:GoalDraft;
-  try{draft=related||choice!==null?clone(prior!):mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
+  try{draft=related||choice!==null||custom||customAccept?clone(prior!):mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
   const parent=prior&&active&&'goal' in active?active.handle:state.pending?.parent??null;
+  if(custom){
+   draft.optimizationSelection=custom;
+   const candidate=draft.budgetCandidate;
+   if(candidate?.optimization?.allRecurring&&goalBudgetFresh(candidate,env)){
+    draft.optimizationBasis=optimizationBasis(draft);draft.questionFields=['goal_optimization_choice'];
+    const p=wait(state,env,draft,parent,'TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED',draft.questionFields);
+    if(p.status!=='waiting')fail('TASK_GOAL_PLAN_INVALID');
+    return {...p,goalMessage:categoryExpenseOptimizationText(draft,candidate)};
+   }
+   const queries=goalBudgetQueries(env,true);if(!queries)fail('TASK_GOAL_BUDGET_SCOPE_REQUIRED');
+   return start(state,env,{kind:'read_report',queries,goalBudget:draft},intent.presentation,parent);
+  }
+  if(customAccept){try{adoptCategoryOptimization(draft,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}delete draft.related;}
   const market=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?goalMarketRequest(env.question,prior):null;
   const familyDelegated=market&&goalMarketSelection(env.question,prior!)==='family_rule';
   if(familyDelegated){draft.related!.familyRuleRequested=true;}
   else if(market){const selection=goalMarketSelection(env.question,prior!);return start(state,env,{kind:'source',request:market,...(selection?{goalMarket:{draft,selection,date:env.date}}:{})},intent.presentation,parent);}
   if(prior&&(asksGoalBudget(env.question)||asksGoalOptimization(env.question))&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
    if(genericBudgetDelegation(env.question)&&!(prior.questionFields??goalMissing(prior)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))fail('TASK_GOAL_CLARIFICATION_REQUIRED');
+   delete draft.optimizationSelection;
    const queries=goalBudgetQueries(env,asksGoalOptimization(env.question));if(!queries)fail('TASK_GOAL_BUDGET_SCOPE_REQUIRED');
    return start(state,env,{kind:'read_report',queries,goalBudget:draft},intent.presentation,parent);
   }
   if(prior&&acceptsGoalBudget(env.question)&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
    const candidate=draft.budgetCandidate,income=disposableIncome(draft);
    if(!candidate||!candidate.eligible||!goalBudgetFresh(candidate,env)||income===undefined||draft.values.incomeBasis==='gross'&&!draft.netIncome||BigInt(calculatorRublesMinor(income))<=BigInt(candidate.maximumOutflowMinor)||draft.values.monthlyLivingRubles!==undefined)fail('TASK_GOAL_BUDGET_CONFIRMATION_REQUIRED');
-   const amount=goalBudgetRubles(candidate);draft.values.monthlyLivingRubles=amount;draft.evidence.monthlyLivingRubles=env.question;draft.budgetSource={from:candidate.from,through:candidate.through,dataRevision:candidate.dataRevision,amountRubles:amount};delete draft.budgetCandidate;
+   const amount=goalBudgetRubles(candidate);draft.values.monthlyLivingRubles=amount;draft.evidence.monthlyLivingRubles=env.question;draft.budgetSource={from:candidate.from,through:candidate.through,dataRevision:candidate.dataRevision,amountRubles:amount};delete draft.budgetCandidate;delete draft.optimizationSelection;delete draft.optimizationBasis;
   }
   if(choice!==null){try{adoptOptimization(draft,choice,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
    delete draft.related;

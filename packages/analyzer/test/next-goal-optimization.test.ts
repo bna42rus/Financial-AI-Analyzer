@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {goalBudgetQueries,buildGoalBudget,asksGoalOptimization} from '../src/next/goal-budget.ts';
-import {expenseOptimization,expenseOptimizationText,goalRecurringText,optimizationChoice,optimizationBasis,adoptOptimization} from '../src/next/goal-optimization.ts';
+import {expenseOptimization,expenseOptimizationText,goalRecurringText,optimizationChoice,optimizationBasis,adoptOptimization,categoryOptimizationRequest,categoryExpenseOptimization,adoptCategoryOptimization,categoryExpenseOptimizationText} from '../src/next/goal-optimization.ts';
 import {mergeGoal} from '../src/next/goal-context.ts';
 import type {Environment} from '../src/next/tasks.ts';
 import type {WidgetResult} from '../../finance-core/src/overview.ts';
@@ -60,4 +60,33 @@ test('explicit optimization selection is single-use, checks goal inputs and revi
  assert.equal(d.values.targetRubles,'3500000.00');assert.equal(d.budgetCandidate,undefined);
  assert.throws(()=>adoptOptimization(d,10,env),/TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED/);
  assert.equal(expenseOptimization(d,evidence()).scenarios.length,0);
+});
+
+test('user-selected categories use exact observed labels and individual percentages, not the default allowlist',()=>{
+ const d=structuredClone(draft),e=evidence();
+ d.budgetCandidate=e;
+ d.optimizationSelection=categoryOptimizationRequest('Сократи категорию «Продукты» на 15%; категорию «Еда вне дома» на 10%')!;
+ assert.deepEqual(d.optimizationSelection,[{label:'продукты',percent:15},{label:'еда вне дома',percent:10}]);
+ d.optimizationBasis=optimizationBasis(d);
+ const p=categoryExpenseOptimization(d,e);if('reason' in p)assert.fail(p.reason);
+ assert.equal(p.scenario.savingMinor,'950000');assert.equal(p.scenario.budgetMinor,'9050000');assert.equal(p.scenario.availableMinor,'10950000');assert.equal(p.categories[0]!.observedMinimumMinor,'5000000');
+ assert.equal(d.values.monthlyLivingRubles,'100000.00');assert.match(categoryExpenseOptimizationText(d,e),/ни исходный бюджет не изменены/iu);
+ assert.throws(()=>adoptOptimization(structuredClone(d),10,env),/CONFIRMATION_REQUIRED/);
+ assert.throws(()=>adoptCategoryOptimization(structuredClone(d),{...env,dataRevision:'d2'}),/CONFIRMATION_REQUIRED/);
+ adoptCategoryOptimization(d,{...env,question:'Примени выбранный сценарий экономии'});
+ assert.equal(d.values.monthlyLivingRubles,'90500.00');assert.equal(d.budgetSource?.optimizationCategories?.length,2);assert.equal(d.optimizationSelection,undefined);
+ assert.throws(()=>adoptCategoryOptimization(d,env),/CONFIRMATION_REQUIRED/);
+ assert.equal(expenseOptimization(d,e).scenarios.length,0);
+});
+test('custom optimization refuses missing, duplicate, non-recurring and ambiguous labels or mixed actions',()=>{
+ assert.equal(categoryOptimizationRequest('Сократи категорию «Продукты» на 101%'),null);
+ assert.equal(categoryOptimizationRequest('Сократи категорию «Продукты» на 15% и удали операции'),null);
+ assert.equal(categoryOptimizationRequest('Сократи категорию «Продукты» на 15%; категорию продукты на 10%'),null);
+ const d=structuredClone(draft),e=evidence();
+ for(const label of ['развлечения','несуществующая категория']){
+  d.optimizationSelection=[{label,percent:10}];assert.ok('reason' in categoryExpenseOptimization(d,e));
+ }
+ d.optimizationSelection=[{label:'продукты',percent:15}];
+ const duplicate=structuredClone(e);duplicate.optimization!.allRecurring!.push({...duplicate.optimization!.allRecurring!.find(x=>x.key==='food')!,key:'another'});
+ assert.ok('reason' in categoryExpenseOptimization(d,duplicate));
 });

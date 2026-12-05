@@ -14,13 +14,29 @@ export function optimizationChoice(question:string):10|20|null{
  const match=/^(?:выбираю|прими|примите|применяй|примени|примените|используй|используйте) (?:вариант|сценарий) экономии (10|20)\s*%[.!?]*$/u.exec(foldSource(question));
  return match?Number(match[1]) as 10|20:null;
 }
+export type CategoryReduction={label:string;percent:number};
+export function categoryOptimizationRequest(question:string):CategoryReduction[]|null{
+ const q=foldSource(question).replace(/[.!?]+$/u,'');
+ const clauses=q.split(/\s*;\s*/u);
+ if(!clauses.length||clauses.length>5)return null;
+ const selection:CategoryReduction[]=[];
+ for(const [i,clause] of clauses.entries()){
+  const m=/^(?:(?:сократи|сократите|уменьши|уменьшите|рассчитай сокращение|рассчитайте сокращение) )?(?:расходы по категории|категорию|категории|расходы на категорию) (?:"([^"]{1,100})"|([\p{L}\p{N} -]{1,100})) на (\d{1,3})\s*%$/u.exec(clause);
+  if(!m||i===0&&!/^(?:сократи|сократите|уменьши|уменьшите|рассчитай сокращение|рассчитайте сокращение) /u.test(clause))return null;
+  const label=(m[1]??m[2]!).trim(),percent=Number(m[3]);
+  if(!label||percent<1||percent>100||selection.some(v=>v.label===label))return null;
+  selection.push({label,percent});
+ }
+ return selection;
+}
+export function acceptsCategoryOptimization(question:string){return /^(?:примени|примените|используй|используйте|выбираю) (?:выбранный|рассчитанный) сценарий экономии[.!?]*$/u.test(foldSource(question));}
 export function optimizationBasis(draft:GoalDraft){
  const v=draft.values;
- return JSON.stringify([v.targetRubles,v.initialRubles,v.monthlyIncomeRubles,v.incomeBasis,draft.netIncome?.amountRubles,v.monthlyLivingRubles,v.months,v.annualRatePercent,!!draft.ambiguousTerms,draft.budgetSource?.optimizationPercent]);
+ return JSON.stringify([v.targetRubles,v.initialRubles,v.monthlyIncomeRubles,v.incomeBasis,draft.netIncome?.amountRubles,v.monthlyLivingRubles,v.months,v.annualRatePercent,!!draft.ambiguousTerms,draft.budgetSource?.optimizationPercent,draft.budgetSource?.optimizationCategories,draft.optimizationSelection]);
 }
 export function adoptOptimization(draft:GoalDraft,percent:10|20,env:Environment){
  const candidate=draft.budgetCandidate;
- if(!candidate||!goalBudgetFresh(candidate,env)||draft.optimizationBasis!==optimizationBasis(draft))throw new TypeError('TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED');
+ if(draft.optimizationSelection||!candidate||!goalBudgetFresh(candidate,env)||draft.optimizationBasis!==optimizationBasis(draft))throw new TypeError('TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED');
  const selected=expenseOptimization(draft,candidate).scenarios.find(s=>s.percent===percent);
  if(!selected||BigInt(selected.savingMinor)<=0n)throw new TypeError('TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED');
  const amount=rub(BigInt(selected.budgetMinor));
@@ -29,9 +45,10 @@ export function adoptOptimization(draft:GoalDraft,percent:10|20,env:Environment)
  delete draft.budgetCandidate;delete draft.optimizationBasis;
 }
 export type OptimizationScenario={percent:0|10|20;savingMinor:string;budgetMinor:string;availableMinor:string;months:number|null;deadlineShortfallMinor:string|null};
+type OptimizationAmounts=Omit<OptimizationScenario,'percent'>;
 export function expenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence):{scenarios:OptimizationScenario[];reason?:string}{
  const o=e.optimization,income=disposableIncome(draft),v=draft.values;
- if(draft.budgetSource?.optimizationPercent)return {scenarios:[],reason:'Бюджет уже рассчитан с сокращением расходов. Чтобы не вычитать экономию повторно, сначала укажите новый исходный бюджет на жизнь.'};
+ if(draft.budgetSource?.optimizationPercent||draft.budgetSource?.optimizationCategories)return {scenarios:[],reason:'Бюджет уже рассчитан с сокращением расходов. Чтобы не вычитать экономию повторно, сначала укажите новый исходный бюджет на жизнь.'};
  if(!o?.recurring.length)return {scenarios:[],reason:'Не найдено достаточно повторяющихся потенциально сокращаемых категорий.'};
  if(e.issues.length)return {scenarios:[],reason:'Сначала нужно проверить неполные или неопределённые данные: общий эффект для бюджета пока не доказан.'};
  if(income===undefined||v.incomeBasis==='gross'&&!draft.netIncome)return {scenarios:[],reason:'Для влияния на бюджет нужен ежемесячный доход на руки.'};
@@ -43,6 +60,12 @@ export function expenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence):{scena
  for(const percent of [0,10,20] as const){
   // Floor each amount independently; alternatives never added together.
   const saving=o.recurring.reduce((s,c)=>s+BigInt(c.minimumMinor)*BigInt(percent)/100n,0n);
+  scenarios.push({percent,...optimizationAmounts(draft,baseline,saving,income)});
+ }
+ return {scenarios};
+}
+function optimizationAmounts(draft:GoalDraft,baseline:bigint,saving:bigint,income:string):OptimizationAmounts{
+ const v=draft.values;
   const living=baseline-saving,available=m(income)-living;
   let months:number|null=null,deadlineShortfallMinor:string|null=null;
   if(v.targetRubles!==undefined&&v.initialRubles!==undefined){
@@ -61,9 +84,44 @@ export function expenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence):{scena
     }
    }catch{/* An unreachable goal is not assigned a fictitious duration. */}
   }
-  scenarios.push({percent,savingMinor:saving.toString(),budgetMinor:living.toString(),availableMinor:available.toString(),months,deadlineShortfallMinor});
+  return {savingMinor:saving.toString(),budgetMinor:living.toString(),availableMinor:available.toString(),months,deadlineShortfallMinor};
+}
+export function categoryExpenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence):{categories:Array<CategoryReduction&{key:string;observedMinimumMinor:string;savingMinor:string}>;base:OptimizationAmounts;scenario:OptimizationAmounts}|{reason:string}{
+ const selection=draft.optimizationSelection,o=e.optimization,income=disposableIncome(draft),v=draft.values;
+ if(!selection?.length||!o?.allRecurring)return {reason:'Для выбранных категорий нужна новая проверка помесячных расходов.'};
+ if(draft.budgetSource?.optimizationPercent||draft.budgetSource?.optimizationCategories)return {reason:'Бюджет уже рассчитан с сокращением расходов; сначала задайте новый исходный бюджет, чтобы не вычитать экономию дважды.'};
+ if(e.issues.length)return {reason:'Неопределённые или неполные данные не позволяют принять общую экономию; сначала проверьте операции.'};
+ if(income===undefined||v.incomeBasis==='gross'&&!draft.netIncome||draft.ambiguousTerms)return {reason:'Для оценки общего бюджета нужен доход на руки и однозначные условия цели.'};
+ const categories:Array<CategoryReduction&{key:string;observedMinimumMinor:string;savingMinor:string}>=[];
+ let basis=0n,saving=0n;
+ for(const requested of selection){
+  const found=o.allRecurring.filter(c=>foldSource(c.label)===requested.label);
+  const allMatches=found.length+(o.allObserved??[]).filter(c=>foldSource(c.label)===requested.label).length;
+  if(found.length!==1||allMatches!==1||categories.some(c=>c.key===found[0]!.key))return {reason:'Категория «'+requested.label+'» не определена однозначно либо не имеет положительных расходов во всех трёх месяцах. Не буду считать отсутствующие наблюдения нулём или гарантированной экономией.'};
+  const item=found[0]!,minimum=BigInt(item.minimumMinor),reduction=minimum*BigInt(requested.percent)/100n;
+  basis+=minimum;saving+=reduction;
+  categories.push({label:item.label,percent:requested.percent,key:item.key,observedMinimumMinor:item.minimumMinor,savingMinor:reduction.toString()});
  }
- return {scenarios};
+ const baseline=v.monthlyLivingRubles===undefined?BigInt(e.maximumOutflowMinor):m(v.monthlyLivingRubles);
+ const principal=e.months.reduce((n,month)=>BigInt(month.principalMinor)>n?BigInt(month.principalMinor):n,0n);
+ if(baseline<=0n||basis>baseline||saving<=0n||baseline-saving<principal)return {reason:'Выбранная экономия не согласуется с исходным бюджетом или уменьшает его ниже наблюдавшихся платежей по телу кредита. Уточните бюджет и сумму сокращения.'};
+ return {categories,base:optimizationAmounts(draft,baseline,0n,income),scenario:optimizationAmounts(draft,baseline,saving,income)};
+}
+export function categoryExpenseOptimizationText(draft:GoalDraft,e:GoalBudgetEvidence){
+ const result=categoryExpenseOptimization(draft,e);
+ if('reason' in result)return 'Сценарий по выбранным категориям не рассчитан. '+result.reason+' Исходный бюджет не изменён.';
+ const amount=(s:OptimizationAmounts)=>{const a=BigInt(s.availableMinor);return 'бюджет '+fmt(BigInt(s.budgetMinor))+'/мес., '+(a<0n?'дефицит '+fmt(-a)+'/мес.':'остаток '+fmt(a)+'/мес.')+(s.months===null?'':', срок накопления '+s.months+' мес.')+(s.deadlineShortfallMinor===null?'':', недостаёт для срока '+fmt(BigInt(s.deadlineShortfallMinor))+'/мес.')+'.';};
+ return ['Сценарий сокращения выбранных вами категорий.',...result.categories.map(c=>c.label+': осторожная база '+fmt(BigInt(c.observedMinimumMinor))+'/мес., снижение на '+c.percent+'%, условная экономия '+fmt(BigInt(c.savingMinor))+'/мес.'),'Без изменений: '+amount(result.base),'С выбранными сокращениями: экономия '+fmt(BigInt(result.scenario.savingMinor))+'/мес., '+amount(result.scenario),'Это условный план, не гарантированная экономия: подтвердите, что категории входят в ваш бюджет и сокращение выполнимо без нарушения обязательств. Тело кредита не сокращается этим сценарием. Ни операции, ни исходный бюджет не изменены. Чтобы применить только к плану накоплений, напишите «примени выбранный сценарий экономии».'].join('\n\n');
+}
+export function adoptCategoryOptimization(draft:GoalDraft,env:Environment){
+ const candidate=draft.budgetCandidate;
+ if(!candidate||!goalBudgetFresh(candidate,env)||draft.optimizationBasis!==optimizationBasis(draft))throw new TypeError('TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED');
+ const result=categoryExpenseOptimization(draft,candidate);
+ if('reason' in result||BigInt(result.scenario.savingMinor)<=0n)throw new TypeError('TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED');
+ const amount=rub(BigInt(result.scenario.budgetMinor));
+ draft.values.monthlyLivingRubles=amount;draft.evidence.monthlyLivingRubles=env.question;
+ draft.budgetSource={from:candidate.from,through:candidate.through,dataRevision:candidate.dataRevision,amountRubles:amount,optimizationCategories:result.categories.map(({label,percent})=>({label,percent}))};
+ delete draft.budgetCandidate;delete draft.optimizationBasis;delete draft.optimizationSelection;
 }
 export function expenseOptimizationText(draft:GoalDraft,e:GoalBudgetEvidence){
  const o=e.optimization;if(!o)return '';
