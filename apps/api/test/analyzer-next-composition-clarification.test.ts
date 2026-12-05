@@ -220,3 +220,23 @@ test('missing loan fields may be answered in successive turns and both payment v
  const over=compileTask(emptyState(scope),response(24,'Расходы за октябрь 2025. Рассчитай кредит. Рассчитай кредит. Рассчитай кредит. Рассчитай кредит.'),fifth).preparation;
  assert.equal(over.status,'unsupported');
 });
+
+test('fully covered independent loan clause is local both before and after clarification',async()=>{
+ const e=response(30,'Расходы за октябрь 2025. 12000 рублей на 12 месяцев — посчитай кредит, ставку пока не знаю.');
+ const session=new PrototypeSession(scope);
+ const journal=():AssistantJournal=>({receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){assert.fail('local reservation');},async settle(){assert.fail('local settlement');}});
+ let reads=0;
+ const run=(e:Environment)=>executeNextTurn(session,e,()=>assert.fail('model'),journal(),async()=>{},async()=>assert.fail('separate read'),'allow',{
+  readReport:async queries=>{reads++;return queries.map(q=>({answer:{registryVersion,mode:'deterministic',text:'Учебный отчёт',query:q.query,result:readResult(q)},dependencyIds:rows.map(r=>r.id)}));}
+ });
+ const p=await run(e);
+ assert.equal(p.result.status,'waiting',JSON.stringify(p.result));assert.equal(p.result.understandingCalls,0);assert.equal(reads,0);
+ const completed=await run(response(31,'0%'));
+ assert.equal(completed.result.status,'completed',JSON.stringify(completed.result));assert.equal(completed.result.understandingCalls,0);assert.equal(reads,1);
+ const sections=completed.answer.report!.sections;
+ assert.equal(sections.length,3);assert.equal(sections[1]!.calculation?.kind,'loan');assert.equal(sections[2]!.calculation?.kind,'loan');
+ for(const section of sections.slice(1)){
+  if(section.calculation?.kind!=='loan')assert.fail('loan');
+  assert.equal(section.calculation.totalPaidMinor,'1200000');assert.equal(section.calculation.interestMinor,'0');
+ }
+});
