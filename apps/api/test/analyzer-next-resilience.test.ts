@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {catalog,id,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {emptyState,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
+import {asksToReviewSubscriptions} from '../../../packages/analyzer/src/next/source-intent.ts';
+import {localCalculatorClarification} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {executeNextTurn} from '../src/analyzer-next-turn.ts';
@@ -89,6 +91,9 @@ test('RES07/13 deadline blocks new slot, historical replay performs no paid disp
  assert.equal(j.receipt.calls.length,0);
  assert.equal(requiresIndependentStrongInterpretation('Нужны отдельные разделы по расходам и возвратам за сентябрь 2026 года.'),true);
  assert.equal(requiresIndependentStrongInterpretation('Нужны расходы за сентябрь и октябрь 2026 года.'),false);
+ assert.equal(requiresIndependentStrongInterpretation('Объясни, почему расходы по дате покупки и проводки различаются.'),false);
+ assert.equal(requiresIndependentStrongInterpretation('Объясни, почему расходы по дате покупки и проводки различаются. Сгруппируй отдельно.'),true);
+ assert.equal(requiresIndependentStrongInterpretation('Покажи отдельно доходы и расходы, но я не указал какие отчёты.'),false);
 });
 
 test('RES12 selectors replay prerequisites only and safe known provider syntax errors do not stop the suite',()=>{
@@ -143,4 +148,24 @@ test('RES08 version 2 semantic recovery preserves paid slot order and never rese
  assert.equal(result.status,'completed');
  assert.equal(result.understandingCalls,2);
  assert.deepEqual(statefulJournal.receipt,before);
+});
+
+
+test('R11-06 typed clarification consumes one owned field and retains independent requests and recurring intent',()=>{
+ const state=emptyState(scope);
+ const pending={handle:'c1',parent:null,draft:{kind:'calculation',calculator:'deposit',input:{principalRubles:'120000',annualRatePercent:'10'}}} as NonNullable<typeof state.pending>;
+ state.pending=pending;
+ for(const text of ['6 месяцев','на полгода','с капитализацией и сравни с кредитом'])
+  assert.equal(localCalculatorClarification(text,state),null);
+ const term=localCalculatorClarification('Срок: 6 месяцев.',state);
+ if(term?.action!=='calculate')assert.fail('explicit field');
+ assert.equal(term.binding.mode,'answer');
+ assert.deepEqual(term.parameters.edits,[{field:'months',op:'set',value:6,quote:'Срок: 6 месяцев.'}]);
+ pending.draft={kind:'calculation',calculator:'deposit',input:{principalRubles:'120000',annualRatePercent:'10',months:6}};
+ const capital=localCalculatorClarification('С ежемесячной капитализацией.',state);
+ if(capital?.action!=='calculate')assert.fail('missing capitalization');
+ assert.equal(capital.parameters.edits[0]?.op,'set');
+ for(const text of ['Покажи подписки для проверки.','Подскажи, какие из моих подписок можно пересмотреть?'])
+  assert.equal(asksToReviewSubscriptions(text),true);
+ assert.equal(asksToReviewSubscriptions('Покажи регулярные платежи и кредиты'),false);
 });

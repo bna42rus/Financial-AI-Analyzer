@@ -7,7 +7,7 @@ import styles from '../../web/src/ServerAccess.module.css';
 type DiagnosticRow = {bucket:string;status:string;route:string|null;cause:string|null;code:string|null;server_ms:number|null;
   calls:number;unknown:number;paid_atoms:string;held_atoms:string;models:string[]};
 type Journal = {version:string;generatedAt:string;sampleLimited:boolean;omitted:number;records:DiagnosticRow[];
-  summary:{requests:number;errors:number;completed:number;limited:number;calls:number;unknown:number;paid_atoms:string;held_atoms:string;
+  summary:{requests:number;pending?:number;dispatching?:number;errors:number;completed:number;limited:number;calls:number;unknown:number;paid_atoms:string;held_atoms:string;
    timing_samples:number;avg_server_ms:number|null}};
 const statuses:Record<string,string>={completed:"Выполнен",explanation:"Объяснение",waiting:"Нужны данные",failed:"Ошибка",ambiguous:"Уточнение",unrelated:"Вне финансов",unsupported:"Недоступная задача",pending:"В обработке",cancelled:"Отменён",discarded:"Результат отменён",unknown:"Статус неизвестен"};
 
@@ -42,6 +42,7 @@ export function ServerAnalyzerDiagnostics({refresh}:{refresh:number}){
   {journal&&<>
    <dl className={shell.detailList}>
     <div><dt>Запросы</dt><dd>{journal.summary.requests}</dd></div>
+    {journal.summary.pending!==undefined&&<div><dt>В обработке</dt><dd>{journal.summary.pending}, отправлено модели: {journal.summary.dispatching??0}</dd></div>}
     <div><dt>Выполнено</dt><dd>{journal.summary.completed}</dd></div>
    <div><dt>Уточнения и ограничения</dt><dd>{journal.summary.limited}</dd></div>
    <div><dt>Ошибки</dt><dd>{journal.summary.errors}</dd></div>

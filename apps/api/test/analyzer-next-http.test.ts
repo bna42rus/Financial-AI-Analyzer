@@ -1976,6 +1976,10 @@ test('R11-08 repeat read caches only an authorized snapshot and refreshes after 
  assert.deepEqual(cold.answer.result,warm.answer.result);
  assert.notEqual(cold.answer.widget.id,warm.answer.widget.id);
  assert.equal(warm.timings.calls.length,0);
+ const monotonic=performance.now.bind(performance);
+ const shifted=t.mock.method(performance,'now',()=>monotonic()+31_000);
+ try{assert.equal((await sample(randomUUID())).timings.readCache,'miss');}
+ finally{shifted.mock.restore();}
  await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
  assert.equal((await sample(randomUUID())).timings.readCache,'miss');
  t.diagnostic('R11_CACHE '+JSON.stringify({coldMs:cold.timings.readMs,warmMs:warm.timings.readMs,coldWallMs:cold.timings.serverWallBeforeCommitMs,warmWallMs:warm.timings.serverWallBeforeCommitMs}));

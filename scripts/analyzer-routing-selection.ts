@@ -60,8 +60,8 @@ export function routingLedgerSafe(receipt:any,allowStrong:boolean,weakPrice:Toke
 export function knownRoutingResponseFailure(receipt:any){
  const last=receipt.billing?.at(-1);
  return last?.state==='settled'&&receipt.transport?.some((entry:any)=>entry.slot===last.slot&&entry.state==='failed'&&
-  entry.code==='BENCH_RESPONSE_INVALID'&&(['JSON','CONTENT','SCHEMA'].includes(entry.responsePhase)||
-  entry.responsePhase==='FINISH'&&entry.finishReason==='length'))===true;
+  entry.code==='BENCH_RESPONSE_INVALID'&&(['CHOICES','ROLE','REFUSAL','TOOL_CALLS','FUNCTION_CALL','CONTENT','JSON'].includes(entry.responsePhase)||
+  entry.responsePhase==='FINISH'&&['length','content_filter','tool_calls','function_call','other','missing'].includes(entry.finishReason)))===true;
 }
 
 export function stopsRoutingRun(code:string|undefined,knownResponseFailure=false){

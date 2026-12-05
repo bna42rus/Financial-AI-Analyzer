@@ -23,7 +23,7 @@ export function asksForRecentRecurringPayments(question:string){
 }
 export function asksToReviewSubscriptions(question:string){
  const text=foldSource(question).replace(/[.!?]+$/u,'');
- return /^(?:(?:подскажи,? )?какие(?: из моих)? подписки (?:стоит|можно|нужно) (?:пересмотреть|проверить(?: на необходимость)?|отменить)|(?:покажи|найди) подписки (?:для проверки|которые стоит пересмотреть))$/u.test(text);
+ return /^(?:(?:подскажи,? )?какие (?:подписки|из моих подписок) (?:стоит|можно|нужно) (?:пересмотреть|проверить(?: на необходимость)?|отменить)|(?:покажи|найди) подписки (?:для проверки|которые стоит пересмотреть))$/u.test(text);
 }
 
 export function asksForRegularSubscriptions(question:string){

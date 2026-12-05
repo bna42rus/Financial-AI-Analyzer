@@ -56,17 +56,18 @@ export function confirmedTruncation(call:CallReceipt|undefined){
 }
 
 export function requiresIndependentStrongInterpretation(question:string){
- const text=foldSource(question);
- // A known need for multiple financial sections can justify one
- // independent interpretation. Prioritize a complete local plan first.
+ const text=foldSource(question).replace(/«[^»]*»|"[^"]*"|“[^”]*”/gu,' ');
+ if(/не (?:указал|помню)|какие именно/u.test(text))return false;
+ // Separate requested sections are a compositional read. A date-basis
+ // explanation is complex only when a second, grouped output is requested.
  const ledgerGoals=[/расход|потрат|трат/u,/доход|поступлен/u,/возврат/u,/перевод/u,/остаток|баланс/u]
   .filter(signal=>signal.test(text)).length;
  const separate=/раздельно|по отдельности|отдельн\p{L}* (?:раздел|таблиц|итог)/u.test(text);
- if(separate&&ledgerGoals>=2&&/(?:и|а также|затем) /u.test(text)&&!/не указал|не помню|какие именно/u.test(text))return true;
- if(/не (?:указал|помню)|какие именно/u.test(text))return false;
- const signals=[/почему|объясни причин/u, /по дате (?:покупки|операции).+проводк|проводк.+по дате (?:покупки|операции)/u,
-  /задай отдельно|сгруппируй отдельно|по отдельности|раздельно/u, /если.+то|либо.+иначе/u];
- return signals.filter(signal=>signal.test(text)).length>=3;
+ if(separate&&ledgerGoals>=2&&/(?<!\p{L})(?:и|а также|затем) /u.test(text))return true;
+ const basis=/по дат(?:е|ам) (?:покупки|операции).+проводк|проводк.+по дат(?:е|ам) (?:покупки|операции)/u.test(text);
+ const explanation=/почему|объясни причин/u.test(text);
+ const groupedOutput=/сгруппируй отдельно|выведи отдельн\p{L}* (?:раздел|таблиц|итог)/u.test(text);
+ return basis&&explanation&&groupedOutput;
 }
 
 export function strongUnderstandingIndex(receipt:RunReceipt){

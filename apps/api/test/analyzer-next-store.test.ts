@@ -143,6 +143,9 @@ test('unknown delivery survives a completed error response and blocks any new mo
  assert.equal(hold.state,'unknown');assert.ok(BigInt(hold.reserved_atoms)>0n);assert.equal(hold.settled_atoms,null);
  await run(b,async()=>{throw Error('No duplicate execution');});assert.equal(posts,1);
  const another=await body();unknown=false;const blocked=await run(another);assert.equal('code'in blocked.result&&blocked.result.code,'AI_COST_RECONCILIATION_REQUIRED');assert.equal(posts,1);assert.equal(await count('commerce.ai_cost_reservation'),1);
+ const otherAccount=await run(await body('second'),engine(),'second');
+ assert.equal('code' in otherAccount.result&&otherAccount.result.code,'AI_COST_RECONCILIATION_REQUIRED');
+ assert.equal(posts,1);
 });
 
 test('R11-01 distinct users share a bounded project queue without holding the finance pool during transport',async t=>{
@@ -179,4 +182,68 @@ test('R11-01 pending model transport frees the only client and fences two reques
   await assert.rejects(run({...b,id:randomUUID()}),(e:any)=>e.code==='AI_REQUEST_IN_PROGRESS');
  }finally{afterDispatch=undefined;release();await request;pg.finance.options.max=old;}
  assert.equal(posts,2);
+});
+
+test('R11-02 lease takeover never repeats a sent slot and the former owner can settle real usage',async()=>{
+ const b=await body();
+ let release!:()=>void,entered!:()=>void;
+ const paused=new Promise<void>(r=>release=r),ready=new Promise<void>(r=>entered=r);
+ afterDispatch=async()=>{entered();await paused;};
+ const first=run(b,engine(initial(),true));
+ const result=first.then(value=>({value}),error=>({error}));
+ try{
+  await ready;
+  const {projection}=(await pg.control.query('SELECT control.analyzer_diagnostics(1,false) AS projection')).rows[0];
+  assert.equal(projection.summary.pending,1);assert.equal(projection.summary.dispatching,1);
+  assert.equal(projection.records[0].route,'primary');
+  assert.equal(JSON.stringify(projection).includes(b.id),false);
+  assert.equal(JSON.stringify(projection).includes(b.text),false);
+  await pg.owner.query("UPDATE finance.analyzer_task_request SET execution_until=clock_timestamp()-interval '1 second' WHERE id=$1",[b.id]);
+  const resumed=await run(b,engine(initial(),true));
+  assert.equal('code' in resumed.result&&resumed.result.code,'ASSISTANT_DELIVERY_UNKNOWN');
+  assert.equal(posts,1);
+ }finally{afterDispatch=undefined;release();}
+ await result;
+ assert.equal(posts,1);
+ assert.deepEqual((await pg.owner.query("SELECT state,reported_input_tokens FROM commerce.ai_cost_reservation WHERE request_id=$1",[b.id])).rows,
+  [{state:'settled',reported_input_tokens:100}]);
+ const replayed=await run(b,async()=>assert.fail('the retransmission would double charge'));
+ assert.equal(replayed.result.replayed,true);
+ assert.equal(await count('commerce.analyzer_usage'),0);
+});
+
+test('R11-10 diagnostic schema rolls back and reapplies on PostgreSQL without touching paid rows',async()=>{
+ const b=await body();await run(b);
+ const {readFile}=await import('node:fs/promises');
+ const migration=async(name:string)=>readFile(new URL('../../../packages/database/migrations/'+name+'.sql',import.meta.url),'utf8');
+ const legacy=await migration('0060_analyzer_diagnostics'),latest=await migration('0062_analyzer_diagnostic_dispatch_state');
+ const db=await pg.owner.connect();
+ try{
+  await db.query('BEGIN');
+  const monetary=async()=>(await db.query('SELECT step,state,settled_atoms FROM commerce.ai_cost_reservation ORDER BY step')).rows;
+  const before=await monetary();
+  await db.query('DROP FUNCTION control.analyzer_diagnostic_dispatch_version()');
+  await db.query(legacy.slice(legacy.indexOf('CREATE FUNCTION'),legacy.indexOf('REVOKE ALL ON FUNCTION')).replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION'));
+  assert.equal((await db.query("SELECT control.analyzer_diagnostics(1,false)->'summary' ? 'dispatching' AS has")).rows[0].has,false);
+  await db.query(`DROP FUNCTION control.analyzer_diagnostics(integer,boolean);
+   DROP INDEX finance.analyzer_task_diagnostics_created;
+   DROP POLICY diagnostics_owner_read ON finance.assistant_run;
+   DROP POLICY diagnostics_owner_read ON finance.analyzer_task_request;
+   DROP FUNCTION commerce.analyzer_project_admission(text,timestamptz,timestamptz);
+   DROP INDEX commerce.ai_cost_project_dispatch;
+   DROP INDEX commerce.ai_cost_unsettled_dispatch;
+   DROP POLICY dispatch_projection_owner ON commerce.ai_cost_reservation;
+   DROP POLICY dispatch_projection_owner ON commerce.ai_project_budget;
+   DROP TRIGGER fixed_dispatch_until ON commerce.ai_cost_reservation;
+   DROP FUNCTION commerce.fixed_dispatch_until();
+   ALTER TABLE commerce.ai_cost_reservation DROP COLUMN dispatch_until;
+   ALTER TABLE finance.classification_dispatch DROP COLUMN execution_token, DROP COLUMN execution_until;
+   ALTER TABLE finance.analyzer_task_request DROP COLUMN execution_token, DROP COLUMN execution_until;`);
+  assert.deepEqual(await monetary(),before);
+  await db.query(legacy);
+  await db.query(await migration('0061_analyzer_dispatch_ownership'));
+  await db.query(latest);
+  assert.equal((await db.query("SELECT control.analyzer_diagnostics(1,false)->'summary' ? 'dispatching' AS has")).rows[0].has,true);
+  assert.deepEqual(await monetary(),before);
+ }finally{await db.query('ROLLBACK');db.release();}
 });

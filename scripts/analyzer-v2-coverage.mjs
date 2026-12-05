@@ -42,8 +42,43 @@ export async function validateCoverage(matrix,source) {
   if(prior.cases.length!==337) fail('existing 337-question catalog lost');
   return {tasks:matrix.tasks.length,dialogs:matrix.dialogs.length,candidates:Object.values(matrix.tools).filter(t=>t.inspection==='candidate').length,missing:Object.values(matrix.tools).filter(t=>t.inspection==='missing').length};
 }
+/** Export developer-visible obligations from the approved sources. Fixture
+ * authors still supply frozen executable oracles and authored utterances. */
+export async function r11AcceptanceManifest(matrix){
+ const architecture=new URL('docs/architecture/analyzer-v2/',root);
+ const execution=await readFile(new URL('task-execution-and-open-scope-20261203.md',architecture),'utf8');
+ const standard=await readFile(new URL('standard-baseline-acceptance-20261203.md',architecture),'utf8');
+ const rows=(text,id)=>[...text.matchAll(/^\| (\S+) \| (.+) \|$/gm)]
+  .filter(row=>id.test(row[1])).map(([,id,content])=>({id,cells:content.split(' | ')}));
+ const inventory=new Map(matrix.groups.map(g=>[g.id,g.priority]));
+ const tasks=[...rows(execution,/^A\d{2}-\d{2}$/u).map(row=>({...row,priority:inventory.get(row.id.slice(0,3))})),
+  ...rows(execution,/^N\d{2}$/u).map(row=>({...row,priority:row.cells[1]}))];
+ const linked=new Map();
+ for(const entry of matrix.localHttpEvidence.cases)for(const id of entry.tasks)linked.set(id,[...(linked.get(id)??[]),entry.test]);
+ const active=tasks.filter(t=>t.priority==='P0'||t.priority==='P1');
+ const headings=[...execution.matchAll(/^### (D\d{2}) — .+$/gm)];
+ const dialogueBodies=new Map(headings.map((heading,i)=>[heading[1],execution.slice(heading.index,(headings[i+1]?.index??execution.indexOf('\n## ',heading.index+1)))]));
+ const dialogs=[...matrix.dialogs.map(d=>({id:d.id,title:d.title,steps:d.steps,criteria:d.criteria})),
+  ...headings.map(([header,id])=>({id,title:header.slice(header.indexOf(' — ')+3),excerpt:dialogueBodies.get(id).trim()}))];
+ const standardQuestions=rows(standard.split(/^## 3\. /m)[1]?.split(/^## 4\. /m)[0]??'',/^S\d{2}$/u);
+ const standardDialogs=rows(standard,/^SD\d{2}$/u);
+ if(active.length!==279||dialogs.length!==30||standardQuestions.length!==60||standardDialogs.length!==8||
+  new Set(tasks.map(t=>t.id)).size!==299||new Set(dialogs.map(t=>t.id)).size!==30)fail('R11 source inventory does not reconcile');
+ const status='NOT_RUN';
+ return {version:'cashneuro-analyzer-r11-acceptance/1',paidCalls:0,
+  minimumVariants:{task:4,dialogue:2,independentOpen:120},status,
+  active:active.map(({id,cells,priority})=>({id,priority,question:cells[0],sourceEvidence:cells.slice(1),
+   localEvidence:linked.get(id)??[],executableOracle:'NOT_MAPPED',authoredVariants:0,live:status})),
+  deferred:tasks.filter(row=>row.priority==='P2').map(t=>t.id),
+  dialogs:dialogs.map(d=>({...d,executableOracle:'NOT_MAPPED',authoredVariants:0,live:status})),
+  standardQuestions:standardQuestions.map(q=>({...q,live:status})),standardDialogs:standardDialogs.map(d=>({...d,live:status}))};
+}
+
 if(process.argv[1]===fileURLToPath(import.meta.url)) {
-  if(process.argv.length!==2) throw new Error('ANALYZER_COVERAGE_OFFLINE_ONLY');
-  const result=await validateCoverage(JSON.parse(await readFile(coverageUrl,'utf8')),await readFile(sourceUrl,'utf8'));
-  console.log(`Analyzer V2 inventory: ${result.tasks} tasks, ${result.dialogs} dialogs; ${result.candidates} source candidates, ${result.missing} explicit gaps; no model calls, no acceptance claim`);
+  const r11=process.argv.length===3&&process.argv[2]==='--r11-manifest';
+  if(process.argv.length!==2&&!r11) throw new Error('ANALYZER_COVERAGE_OFFLINE_ONLY');
+  const matrix=JSON.parse(await readFile(coverageUrl,'utf8'));
+  const result=await validateCoverage(matrix,await readFile(sourceUrl,'utf8'));
+  if(r11)console.log(JSON.stringify(await r11AcceptanceManifest(matrix)));
+  else console.log(`Analyzer V2 inventory: ${result.tasks} tasks, ${result.dialogs} dialogs; ${result.candidates} source candidates, ${result.missing} explicit gaps; no model calls, no acceptance claim`);
 }

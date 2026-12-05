@@ -573,6 +573,7 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         ("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='finance' AND table_name='category_binding' AND column_name='automatic')", '0059_category_continuity.sql'),
         ("SELECT to_regprocedure('control.analyzer_diagnostics(integer,boolean)') IS NOT NULL", '0060_analyzer_diagnostics.sql'),
         ("SELECT to_regprocedure('commerce.analyzer_project_admission(text,timestamp with time zone,timestamp with time zone)') IS NOT NULL", '0061_analyzer_dispatch_ownership.sql'),
+        ("SELECT to_regprocedure('control.analyzer_diagnostic_dispatch_version()') IS NOT NULL", '0062_analyzer_diagnostic_dispatch_state.sql'),
     ):
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')
