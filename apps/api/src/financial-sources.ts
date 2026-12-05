@@ -6,7 +6,7 @@ function error(code='FINANCIAL_SOURCE_UNAVAILABLE'):never{throw new FinancialSou
 const day=(s:string)=>{dateFact({precision:'day',date:s});return s;};
 const iso=(s:string)=>{const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(s);return m?day(`${m[3]}-${m[2]}-${m[1]}`):day(s.slice(0,10));};
 const decoded=(s:string)=>s.replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&quot;','"').replaceAll('&amp;','&');
-const clean=(s:string)=>decoded(s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>/giu,' ').replace(/<[^>]*>/gu,' ')).replace(/\s+/gu,' ').trim();
+const clean=(s:string)=>decoded(s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>/giu,' ').replace(/<[^>]*>/gu,' ')).replace(/&nbsp;|&#160;|&#xA0;|&#8239;/giu,' ').replace(/&#37;|&#x25;/giu,'%').replace(/\s+/gu,' ').trim();
 const publicCache=new Map<string,{expires:number;promise:Promise<VerifiedSource>}>();
 const guidance={tax_deposits:{title:'ФНС: налогообложение доходов физических лиц',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/'},tax_deductions:{title:'ФНС: налоговые вычеты',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/nalog_vichet/'},deposit_insurance:{title:'АСВ: страхование вкладов',url:'https://www.asv.org.ru/insurance/'},credit_insurance:{title:'Банк России: страхование',url:'https://www.cbr.ru/insurance/'},investment_risks:{title:'Банк России: защита инвесторов',url:'https://www.cbr.ru/protection_rights/'}} as const;
 async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml'){
@@ -31,7 +31,7 @@ async function marketReference(request:Extract<FinancialSourceRequest,{kind:'mar
  if(!dateMatch)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
  const publishedDate=iso(dateMatch[1]!);
  if(publishedDate<latest.end||publishedDate>date)error('FINANCIAL_SOURCE_DATE_CHANGED');
- if(!text.toLocaleLowerCase('ru-RU').includes(monthsRu[latest.month-1]+' '+latest.year+' года')||! /операци[яй]\s+в\s+рублях/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+ if(!text.toLocaleLowerCase('ru-RU').includes(monthsRu[latest.month-1]+' '+latest.year+' года')||! /операци(?:ям|ях|й|и|я)\s+в\s+рублях/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
  const facts:VerifiedSource['facts']=[{label:'Период наблюдения',value:latest.end.slice(0,7),unit:'text'}];
  const rate=(value:string)=>{const match=/^(\d{1,3}(?:[.,]\d{1,2})?)\s*%$/u.exec(value);if(!match||Number(match[1]!.replace(',','.'))>100)error('FINANCIAL_SOURCE_FORMAT_CHANGED');return match[1]!.replace(',','.');};
  let title:string,notice:string;

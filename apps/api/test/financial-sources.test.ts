@@ -50,3 +50,11 @@ test('market reference fails closed on malformed, stale, future or substituted r
  await assert.rejects(readFinancialSources(request,'2027-03-01',async()=>new Response('<a href="/statistics/bank_sector/int_rat/0926/">Сентябрь</a>'),now),/STALE/);
  await assert.rejects(readFinancialSources({kind:'market_reference',product:'mortgage_market'},'2026-11-17',withPage(marketHtml().replace('по рыночным рублевым','по льготным рублевым')),now),/FORMAT_CHANGED/);
 });
+
+test('market reference accepts nonbreaking HTML spaces and still rejects different currency',async()=>{
+ const request={kind:'market_reference',product:'deposit'};
+ const run=(page:string)=>readFinancialSources(request,'2026-11-17',async(u)=>new Response(String(u).endsWith('/0926/')?page:index),now);
+ const a=await run(marketHtml().replaceAll(' ','&nbsp;'));
+ assert.equal(a.sources[0]!.facts[1]!.value,'12.8% годовых');
+ resetFinancialSourceCacheForTests();await assert.rejects(run(marketHtml().replace('операциям в рублях','операциям в долларах')),/FORMAT_CHANGED/);
+});
