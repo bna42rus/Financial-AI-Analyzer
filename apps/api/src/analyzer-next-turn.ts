@@ -166,7 +166,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    await journal.persist();
   };
   const previousState=asksToCheckPreviousTotal(env.question)?state??session.snapshot():null;
-  let prepared:Prepared|undefined,read:ReadExecution|undefined,report:ReadExecution[]|undefined,budgets:BudgetReadExecution|undefined,proposalDependencies:string[]|undefined;
+  let prepared:Prepared|undefined,read:ReadExecution|undefined,report:ReadExecution[]|undefined,budgets:BudgetReadExecution|undefined,proposalDependencies:string[]|undefined,openExplanation:string|undefined;
   const result=await session.run(env,{async understand(input){
    if(local)return {relevance:'financial',intent:local};
    const strong=additional?.strong;
@@ -257,7 +257,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     additional?.reviewDecision?.('model_review');
     let accepted=false;
     try{
-     accepted=await reviewNextUnderstanding(input,reply,snapshot,env,weakModel(),journal,dispatch,compiled,index,deadline);
+     accepted=await reviewNextUnderstanding(input,reply,snapshot,env,weakModel(),journal,dispatch,compiled,index,deadline,'ordinary',text=>{openExplanation=text;});
     }catch(error){
      const failed=journal.receipt.calls[index],initial=journal.receipt.calls[0];
      const malformedVerdict=error instanceof TypeError&&error.message==='NEXT_REVIEW_EVIDENCE_INVALID'&&
@@ -317,7 +317,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:{registryVersion,mode:local?'deterministic' as const:'ai' as const,text:inspected.text},dependencyIds:inspected.dependencyIds};
    }
   }
-  const answer=presentNextResult(result,prepared,read?.answer,report?.map(entry=>entry.answer),env.question);
+  const answer:Answer=openExplanation&&result.status==='explanation'?{registryVersion,mode:'ai',text:openExplanation}:presentNextResult(result,prepared,read?.answer,report?.map(entry=>entry.answer),env.question);
   if(previousState&&prepared?.kind==='read'&&result.status==='completed'&&result.outcome.kind==='read'){
    const previous=previousMerchantReport(prepared,previousState),metric=prepared.node.query.metric;
    const before=previous?.result.totals[metric],after=result.outcome.result.totals[metric];

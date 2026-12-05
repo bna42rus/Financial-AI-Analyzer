@@ -32,7 +32,7 @@ import {inspectRoutingWorkspace,verifyRoutingSession} from '../../../scripts/ana
 let pg: Awaited<ReturnType<typeof postgresFixture>>, server: Awaited<ReturnType<typeof createServer>>, config: Config;
 let cookie: string, generation: string, account: string, operationIds: string[], calls = 0, outputs: unknown[], outgoing: any[], behavior = 'normal';
 let wireBytes:number[]=[];
-let activePlan:any;let reviewAccepted=true;
+let activePlan:any;let reviewAccepted=true;let conceptAnswer:string|undefined;
 let onDispatch: (() => Promise<void>) | undefined;
 const password = 'Synthetic Assistant password 123!';
 const set = (field: string, value: unknown) => ({ field, op: 'set', value });
@@ -49,7 +49,7 @@ const fetcher: typeof fetch = async (_url, options) => {
   await onDispatch?.();
   if (behavior === 'timeout') throw Error('synthetic-timeout');
   let value: any;
-  if(input.version===nextReviewVersion){value={version:nextReviewVersion,decision:reviewAccepted?'accept':'reject',conditions:[{quote:input.question,covered:reviewAccepted}]};}
+  if(input.version===nextReviewVersion){value={version:nextReviewVersion,decision:reviewAccepted?'accept':'reject',conditions:[{quote:input.question,covered:reviewAccepted}],...(input.mode==='cashneuro-open-concept/1'?{explanation:conceptAnswer??''}:{})};}
   else if (input.candidate) {
     const next: any = outputs[0];
     if (next?.plan) value = outputs.shift();
@@ -75,7 +75,7 @@ async function within<T>(action: (db: PoolClient) => Promise<T>, user = 'first')
 }
 const request = (path: string, payload: unknown = {}, target = server) => target.fastify.inject({ method: 'POST', url: path, payload: payload as Record<string, unknown>, headers: { origin: config.origin, cookie, 'content-type': 'application/json' } });
 beforeEach(async () => {
-  reviewAccepted=true;calls = 0; outputs = []; outgoing = []; wireBytes=[]; behavior = 'normal'; onDispatch = undefined; activePlan = undefined;
+  reviewAccepted=true;conceptAnswer=undefined;calls = 0; outputs = []; outgoing = []; wireBytes=[]; behavior = 'normal'; onDispatch = undefined; activePlan = undefined;
   await pg.owner.query('TRUNCATE identity.auth_user,identity.rate_limit,finance.workspace,commerce.access_cycle,commerce.ai_project_budget CASCADE');
   for (const user of ['first', 'second']) {
     await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic user',$2,true,now(),now())", [user, user + '@example.test']);
@@ -2367,6 +2367,28 @@ test('R11 loan group retains both amounts and both payment variants across short
   assert.equal(reply.json().result.understandingCalls,0);assert.equal((await run(req)).json().result.replayed,true);
  }
  assert.equal(calls,0);assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
+});
+
+test('R11 open financial concepts receive a bounded qualitative answer in the review slot without changing pending context',async()=>{
+ const b={...await body(),text:'Кредит на 15 лет'};
+ assert.equal((await run(b)).json().result.status,'waiting');
+ const pending=(await saved(b)).pending;
+ const text='Что такое дюрация облигации?';
+ outputs=[intent('explain',{subject:{kind:'concept',question:text}})];
+ conceptAnswer='Дюрация характеризует чувствительность цены облигации к изменению доходности и распределение денежных выплат во времени. Чем больше дюрация, тем заметнее при прочих равных меняется цена при изменении доходности.';
+ const req={...b,id:randomUUID(),text},reply=await run(req);
+ assert.equal(reply.statusCode,200,reply.body);assert.equal(reply.json().result.status,'explanation',reply.body);
+ assert.equal(reply.json().answer.text,conceptAnswer);assert.equal(calls,2);
+ assert.deepEqual((await saved(b)).pending,pending);
+ assert.deepEqual(Object.keys(outgoing[1]).sort(),['mode','question','subject','version']);
+ assert.equal(outgoing[1].mode,'cashneuro-open-concept/1');
+ const replay=await run(req);assert.equal(replay.json().answer.text,conceptAnswer);assert.equal(replay.json().result.replayed,true);assert.equal(calls,2);
+ outputs=[intent('explain',{subject:{kind:'concept',question:text}})];
+ conceptAnswer='Гарантированно заработаете 100000 рублей.';
+ const unsafe=await run({...b,id:randomUUID(),text});assert.equal(unsafe.statusCode,200,unsafe.body);
+ assert.equal(unsafe.json().result.status,'failed',unsafe.body);assert.ok(!unsafe.json().answer.text.includes('100000'));
+ assert.deepEqual((await saved(b)).pending,pending);
+ assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
 });
 
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */

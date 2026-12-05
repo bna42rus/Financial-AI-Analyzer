@@ -10,6 +10,7 @@ import type {ProviderInput,Understanding} from '../../../packages/analyzer/src/n
 import {workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {AssistantModel,AssistantJournal,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import {nextModelCall,nextCallFingerprint} from './analyzer-next-model-call.ts';
+import {openConceptReviewCall,isOpenConceptCall,checkedOpenConcept} from './analyzer-next-open-concept.ts';
 import {foldSource,sourceNameIndex,sourceOccurrences} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
 
@@ -226,12 +227,20 @@ export function strongRecoveryReviewCall(input:ProviderInput,reply:Understanding
  return {...call,protocol:strongReviewProtocol,prompt:call.prompt+
   '\nСамостоятельно проверь исходный вопрос и фактический effect по всем существенным условиям. Это независимая проверка чужого плана, а не повтор его интерпретации и не подтверждение вывода другого проверяющего. При пропуске, неподтверждённом условии или неоднозначности отклони. Не предлагай исправленный план. Верни только закрытый вердикт с дословными цитатами.'};
 }
-export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null,index:1|2=1,deadline?:number,role:'ordinary'|'strong_recovery'='ordinary'):Promise<boolean>{
- const call=role==='strong_recovery'?strongRecoveryReviewCall(input,reply,state,env,compiled??null):
+export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null,index:1|2=1,deadline?:number,role:'ordinary'|'strong_recovery'='ordinary',onExplanation?:(text:string)=>void):Promise<boolean>{
+ const ordinary=role==='strong_recovery'?strongRecoveryReviewCall(input,reply,state,env,compiled??null):
   nextReviewCall(input,reply,state,env,journal.receipt.calls[index],compiled);
+ const call=role==='ordinary'?openConceptReviewCall(ordinary,input,reply,compiled,journal.receipt.calls[index]):ordinary;
  const checked=await nextModelCall(model,journal,call,index,dispatch,false,deadline);
  let verdict;
- try{verdict=checkedVerdict(checked.value,input.question);}
+ try{
+  if(isOpenConceptCall(call)){
+   const result=checkedOpenConcept(checked.value,input.question);
+   if(result.accepted&&result.text)onExplanation?.(result.text);
+   return result.accepted;
+  }
+  verdict=checkedVerdict(checked.value,input.question);
+ }
  catch(error){if(error instanceof TypeError)throw new TypeError('NEXT_REVIEW_EVIDENCE_INVALID');throw error;}
  return verdict.decision==='accept'&&verdict.conditions.every(c=>c.covered);
 }
