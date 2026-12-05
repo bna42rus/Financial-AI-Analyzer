@@ -75,7 +75,7 @@ function equal(field:GoalField,a:unknown,b:unknown){
  if(typeof a==='string'&&typeof b==='string'&&field!=='incomeBasis'){try{return calculatorRublesMinor(a)===calculatorRublesMinor(b);}catch{return false;}}
  return a===b;
 }
-export function goalProjection(draft:GoalDraft){return {purpose:draft.purpose,values:structuredClone(draft.values),...(draft.budgetSource?{budgetSource:structuredClone(draft.budgetSource)}:{}),...(draft.netIncome?{netIncome:structuredClone(draft.netIncome)}:{}),...(draft.ambiguousTerms?{ambiguousTerms:structuredClone(draft.ambiguousTerms)}:{}),...(draft.mortgageTerms?{mortgageTerms:structuredClone(draft.mortgageTerms)}:{})};}
+export function goalProjection(draft:GoalDraft){return {purpose:draft.purpose,values:structuredClone(draft.values),...(draft.budgetSource?{budgetSource:{from:draft.budgetSource.from,through:draft.budgetSource.through,amountRubles:draft.budgetSource.amountRubles}}:{}),...(draft.netIncome?{netIncome:structuredClone(draft.netIncome)}:{}),...(draft.ambiguousTerms?{ambiguousTerms:structuredClone(draft.ambiguousTerms)}:{}),...(draft.mortgageTerms?{mortgageTerms:structuredClone(draft.mortgageTerms)}:{})};}
 export const disposableIncome=(draft:GoalDraft)=>draft.netIncome?.amountRubles??draft.values.monthlyIncomeRubles;
 export function goalMissing(draft:GoalDraft):string[]{
  const v=draft.values;

@@ -1,7 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {goalBudgetQueries,buildGoalBudget,goalBudgetText,asksGoalBudget,goalBudgetFresh} from '../src/next/goal-budget.ts';
+import {emptyState,prepareTask,executeTask,finishTask} from '../src/next/tasks.ts';
 import type {Environment} from '../src/next/tasks.ts';
+import {intentVersion} from '../src/next/intent.ts';
+import {id,scope,catalog} from './fixtures/next-finances.ts';
 import type {WidgetResult} from '../../finance-core/src/overview.ts';
 const env={date:'2026-12-05',global:{revision:1,filter:{},touched:{}},dataRevision:'d1',accessRevision:'a1',timezone:'Europe/Moscow'} as Environment;
 test('historical budget uses three full months, net expenses plus principal, and no inferred coverage',()=>{
@@ -15,4 +18,32 @@ test('historical budget uses three full months, net expenses plus principal, and
  values.unresolved=['0','0','0'];values.operation_count=['0','12','9'];assert.equal(buildGoalBudget(queries,make(),env).eligible,false);
  assert.equal(goalBudgetQueries({...env,global:{...env.global,filter:{search:'test'}}}),null);
  assert.ok(asksGoalBudget('Проанализируй мои расходы'));assert.ok(!asksGoalBudget('Проанализируй мои расходы и удали операции'));
+});
+
+test('confirmed historical budget applies only to the same current goal and revision',async()=>{
+ const base:Environment={...env,scope,catalog,requestId:id(201),question:'Хочу накопить 3500000 рублей, зарплата 200к, сколько откладывать? Накоплено 50000 рублей'};
+ const goal=(binding:unknown,edits:unknown[]=[])=>({version:intentVersion,action:'goal',binding,presentation:{format:'auto',detail:'normal'},parameters:{purpose:null,edits}});
+ const opened=prepareTask(emptyState(scope),base,goal({mode:'new'}));
+ assert.equal(opened.status,'waiting');
+ const answer=(s:typeof opened.state)=>({mode:'answer',clarification:s.pending!.handle,option:null});
+ const reading={...base,requestId:id(202),question:'Проанализируй мои расходы'};
+ const p=prepareTask(opened.state,reading,goal(answer(opened.state)));
+ if(p.status!=='ready'||p.task.kind!=='read_report')assert.fail('read');
+ const values:Record<string,string[]>={income:['20000000','20000000','20000000'],expenses:['7000000','9000000','8000000'],loan_principal:['1000000','1000000','1000000'],unresolved:['0','0','0'],other_transfers_out:['0','0','0'],cash_out:['0','0','0'],operation_count:['10','12','9']};
+ const results=p.task.queries.map(({query},i)=>{const v=values[query.metric]!,totals={[query.metric]:v.reduce((a,b)=>a+BigInt(b),0n).toString()};return {filter:query.filter,comparisonFilter:null,granularity:'month',totals,points:i===7?[{key:'a',label:'Продукты',values:{expenses:'10000000'}}]:v.map((n,j)=>({key:['2026-09-01','2026-10-01','2026-11-01'][j],values:{[query.metric]:n}}))} as unknown as WidgetResult;});
+ const done=finishTask(p.state,reading,p.task,{kind:'read_report',results}).state;
+ assert.equal(done.history.at(-1)?.requestId,reading.requestId);
+ if(done.pending?.draft.kind!=='goal')assert.fail('retained goal');
+ assert.equal(done.pending.draft.values.monthlyLivingRubles,undefined);
+ assert.ok(done.pending.draft.budgetCandidate?.eligible);
+ const confirm={...base,requestId:id(203),question:'Используй рассчитанный бюджет'};
+ assert.throws(()=>prepareTask(done,{...confirm,dataRevision:'d2'},goal(answer(done))),/TASK_GOAL_BUDGET_CONFIRMATION_REQUIRED/);
+ assert.throws(()=>prepareTask(done,{...confirm,accessRevision:'a2'},goal(answer(done))),/TASK_GOAL_BUDGET_CONFIRMATION_REQUIRED/);
+ const confirmed=prepareTask(done,confirm,goal(answer(done)));
+ if(confirmed.status!=='ready'||confirmed.task.kind!=='calculation')assert.fail('accepted calculation');
+ assert.equal(confirmed.task.goal?.draft.budgetSource?.amountRubles,'100000.00');
+ assert.equal(confirmed.task.goal?.draft.values.targetRubles,'3500000.00');
+ const result=await executeTask(confirmed.task,{guard:async()=>{},read:async()=>assert.fail('no second read')});
+ if(result.kind!=='calculation'||!('metrics' in result.result))assert.fail('calculation');
+ assert.equal(result.result.metrics[1]!.value,'10000000');assert.equal(result.result.metrics[2]!.value,'35');
 });
