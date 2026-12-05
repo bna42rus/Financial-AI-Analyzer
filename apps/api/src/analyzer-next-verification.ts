@@ -47,7 +47,20 @@ export function proveLocalComposition(state:State,env:Environment){
   const intent=parseIntent({version:intentVersion,action:'report',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},
    parameters:{steps:parts.map((part,index)=>({key:'s'+(index+1),after:[],bindings:[],intent:part!.intent}))}});
   const compiled=compileTask(state,env,intent);
-  return compiled.preparation.status==='ready'&&compiled.preparation.task.kind==='composed_report'?{intent,compiled}:null;
+  const preparation=compiled.preparation;
+  if(preparation.status!=='ready'||preparation.task.kind!=='composed_report')return null;
+  // A local proof must survive the outer report's normalisation unchanged.
+  const expected=parts.map((part,index)=>{
+   const p=part!.compiled.preparation;
+   if(p.status!=='ready')return null;
+   const task=p.task,key='s'+(index+1),presentation=task.presentation;
+   if(task.kind==='read')return {key,kind:'read',query:task.node.query,presentation};
+   if(task.kind==='calculation')return {key,kind:'calculation',input:task.input,presentation};
+   if(task.kind==='loan')return {key,kind:'loan',inputs:task.inputs,presentation};
+   return null;
+  });
+  if(expected.some(section=>section===null)||!isDeepStrictEqual(expected,preparation.task.sections))return null;
+  return {intent:compiled.intent,compiled};
  }catch(error){
   if(error instanceof PreparationError||error instanceof TypeError)return null;
   throw error;

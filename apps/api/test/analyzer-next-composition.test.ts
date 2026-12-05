@@ -5,6 +5,7 @@ import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {compileTask,emptyState,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Environment,ReportRead} from '../../../packages/analyzer/src/next/tasks.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
+import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {account,catalog,id,rows,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
@@ -48,7 +49,7 @@ test('one reviewed composition compiles complete source-scoped read and calculat
  assert.equal(sections[0].query.filter.through,'2025-10-31');
  assert.equal(sections[1].input.kind,'percentage');
  assert.deepEqual(state,emptyState(scope));
- const input={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(state)};
+ const input:ProviderInput={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(state)};
  const safe=nextReviewInput(input,{relevance:'financial',intent:compiled.intent},state,env);
  assert.match(JSON.stringify(safe),/"kind":"composed_report"/u);
  assert.ok(!JSON.stringify(safe).includes(account));
@@ -61,7 +62,7 @@ test('no execution for foreign clause evidence, missing inputs, dependent steps 
  assert.throws(()=>compileTask(state,env,wrong),/TASK_EVIDENCE_MISSING|TASK_[A-Z_]+|INTENT_PROTOTYPE_INVALID/u);
  const missing=structuredClone(candidate) as any;
  missing.parameters.steps[1].intent.parameters.edits.pop();
- const incomplete=compileTask(state,env,missing).preparation;
+ const incomplete=compileTask(state,{...env,question:'Расходы за октябрь 2025. Посчитай 12,5% от суммы.'},missing).preparation;
  assert.equal(incomplete.status,'unsupported');
  if(incomplete.status==='unsupported')assert.equal(incomplete.code,'TASK_COMPOSITION_INPUT_REQUIRED');
  const dependent=structuredClone(candidate) as any;dependent.parameters.steps[1].after=['s1'];
@@ -103,7 +104,7 @@ test('unproven composition is rejected by the ordinary semantic gate before read
 });
 
 test('expanded wire exposes independent calculate steps and retains exact earlier fingerprint',()=>{
- const input={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(emptyState(scope))};
+ const input:ProviderInput={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(emptyState(scope))};
  const call=nextUnderstandingCall(input);
  assert.match(call.prompt,/read и calculate/u);
  const schema=call.schema as any;

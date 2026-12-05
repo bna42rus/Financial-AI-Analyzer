@@ -224,7 +224,10 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      current.question===env.question&&isDeepStrictEqual(intent,selectedPreparation?.intent)?selectedPreparation?.compiled:undefined,
    observe:additional?.observe,
    review:async(input,reply,compiled)=>{
-    if(local){additional?.reviewDecision?.('local_grammar');return true;}
+    if(local){
+     if(composed&&!isDeepStrictEqual(compiled,composed.compiled))return false;
+     additional?.reviewDecision?.('local_grammar');return true;
+    }
     const verifyStarted=performance.now();
     const snapshot=session.snapshot();
     if(journal.receipt.route?.reason==='invalid_interpretation'){
