@@ -23,9 +23,9 @@ test('typed saving roles preserve the objective and refuse conflicting evidence'
  assert.deepEqual(resolved.values,next.values);assert.equal(resolved.ambiguousTerms,undefined);assert.equal(resolved.mortgageTerms?.months,240);assert.equal(resolved.mortgageTerms?.annualRatePercent,'10');
  const unresolvedAmount=mergeGoal(goalLocalEdits('75к, 10%, 20 лет',next)!,'75к, 10%, 20 лет',next);
  const selected=mergeGoal(goalLocalEdits(choice,unresolvedAmount)!,choice,unresolvedAmount);
- assert.equal(selected.ambiguousTerms?.role,'mortgage');
+ assert.equal(selected.ambiguousTerms?.role,'mortgage');assert.equal(selected.mortgageTerms,undefined);
  const skipped=mergeGoal(goalLocalEdits('Пока не учитывай эти условия',selected)!,'Пока не учитывай эти условия',selected);
- assert.equal(skipped.ambiguousTerms,undefined);assert.equal(skipped.values.initialRubles,'50000.00');
+ assert.equal(skipped.ambiguousTerms,undefined);assert.equal(skipped.mortgageTerms,undefined);assert.equal(skipped.values.initialRubles,'50000.00');
  assert.equal(goalLocalEdits('На жизнь 100000 рублей в месяц и покажи расходы',next),null);
 });
 test('existing calculators give a conditional affordable baseline or a budget conflict, never a false success',()=>{
@@ -53,4 +53,17 @@ test('gross income and actual disposable income remain separate confirmed facts'
  assert.equal(plan.execution.incomeConditional,false);
  assert.equal(plan.execution.monthlyAvailableMinor,'10000000');
  assert.throws(()=>mergeGoal({purpose:null,edits:[]},'На руки 160000 рублей',net),/TASK_GOAL_FIELD_CONFLICT/);
+});
+
+test('same roles and calculator apply to different savings purposes without purpose-specific execution',()=>{
+ for(const purpose of ['обучение','отпуск','финансовую подушку','переезд']){
+  const q='Хочу накопить на '+purpose+', цель 300000 рублей, зарплата 100к, на жизнь 70000 рублей, уже накоплено 30000 рублей';
+  assert.ok(goalRequestSignal(q));const d=mergeGoal({purpose,edits:[]},q);
+  const p=goalPlan(d);if(!('execution' in p))assert.fail(p.message);
+  const r=calculateFinancial(p.execution.input);if(!('metrics' in r))assert.fail('result');
+  assert.equal(r.metrics[1]!.value,'3000000');assert.equal(r.metrics[2]!.value,'9');
+ }
+ const d=mergeGoal({purpose:'квартиру',edits:[]},question);
+ assert.throws(()=>mergeGoal({purpose:null,edits:[]},'не цель 50000 рублей',d),/TASK_GOAL_ROLE_EVIDENCE/);
+ assert.throws(()=>mergeGoal({purpose:null,edits:[]},'накоплено 50000 или 60000 рублей',d),/TASK_GOAL_ROLE_EVIDENCE/);
 });

@@ -30,7 +30,7 @@ export function scalarValue(field:string,literal:string,explicit:boolean):Scalar
   return rate===null?null:sign?'-'+rate:rate;
  }
  if(field==='months'||field.endsWith('Months')){
-  const m=/^(\d{1,3})\s*(месяц(?:а|ев)?|мес\.?|год(?:а)?|лет)$/u.exec(literal);
+  const m=/^(\d{1,3})\s*(месяц(?:а|ев)?|мес\.?|год(?:а)?|лет)$/u.exec(explicit?literal.replace(/^на\s+/u,''):literal);
   if(!m)return null;const n=Number(m[1])*(m[2]!.startsWith('мес')?1:12);return n>=1&&n<=600?n:null;
  }
  if(field==='capitalization'){

@@ -413,9 +413,11 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  * Use the shared exact lexicon, not fuzzy matches or an inferred period. */
 export function localComposedReadClarification(question:string,state:State):SimpleIntent|null{
  const pending=state.pending;
- if(!pending||pending.draft.kind!=='composed_report'||state.running||state.failure)return null;
- const target=compositionPendingTarget(pending.draft);
- if(target?.section.kind!=='pending_read')return null;
+ if(!pending||state.running||state.failure)return null;
+ if(pending.draft.kind==='composed_report'){
+  const target=compositionPendingTarget(pending.draft);
+  if(target?.section.kind!=='pending_read')return null;
+ }else if(pending.draft.kind!=='read'||pending.draft.metric!==null)return null;
  const phrase=foldSource(question).replace(/[.!?]+$/u,'').trim();
  const match=resolveLexeme('metric',phrase,false);
  const metric=match.status==='known'?queryMetrics.find(value=>value===match.key):undefined;

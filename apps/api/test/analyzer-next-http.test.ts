@@ -2471,7 +2471,7 @@ test('R11 typed clarification resolves multiple missing scalar roles and explici
  assert.equal(calls,0);
  const c={...await body(),text:'Кредит на 12 месяцев'};
  assert.equal((await run(c)).json().result.status,'waiting');
- const changed=await run({...c,id:randomUUID(),text:'Исправь срок 24 месяца, сумма кредита 120к, ставка 0%'});
+ const changed=await run({...c,id:randomUUID(),text:'Исправь срок на 24 месяца, сумма кредита 120к, ставка 0%'});
  assert.equal(changed.statusCode,200,changed.body);assert.equal(changed.json().result.status,'completed',changed.body);
  for(const section of changed.json().answer.report.sections){assert.equal(section.calculation.principalMinor,'12000000');assert.equal(section.calculation.months,24);}
  assert.equal(calls,0);
@@ -2492,6 +2492,20 @@ test('R11 loan interest treatment cannot be silently replaced by ordinary amorti
  for(const s of done.json().answer.report.sections){assert.equal(s.calculation.kind,'loan');assert.equal(s.calculation.principalMinor,'12000000');assert.equal(s.calculation.months,12);}
  assert.equal(calls,0);
  assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
+});
+
+test('R11 ordinary read clarification retains the original metric scope and resolves the answer locally',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b={...await body(),text:'Покажи итог за октябрь 2026 по категориям, пока не решил какой показатель'};
+ outputs=[intent('read',{metric:null,grouping:'category',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2026'}],options:{}})];
+ const first=await run(b);assert.equal(first.statusCode,200,first.body);assert.equal(first.json().result.status,'waiting',first.body);
+ const before=await saved(b);assert.equal(before.pending?.draft.kind,'read');const used=calls;
+ const follow={...b,id:randomUUID(),text:'Расходы'},done=await run(follow);
+ assert.equal(done.statusCode,200,done.body);assert.equal(done.json().result.status,'completed',done.body);
+ assert.equal(done.json().answer.query.metric,'expenses');assert.equal(done.json().answer.query.grouping,'category');
+ assert.equal(done.json().answer.query.filter.from,'2026-10-01');assert.equal(done.json().answer.query.filter.through,'2026-10-31');
+ assert.equal(done.json().answer.result.totals.expenses,'610000');assert.equal(calls,used);
+ assert.equal((await run(follow)).json().result.replayed,true);assert.equal(calls,used);
 });
 
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */

@@ -108,6 +108,9 @@ function netIncomeAnswer(question:string):{amountRubles:string;quote:string}|nul
 function resolveTermsChoice(draft:GoalDraft,choice:'mortgage'|'saving'|'skip'){
  const candidate=draft.ambiguousTerms!;
  if(choice==='skip'){delete draft.ambiguousTerms;return;}
+ if(!candidate.amountConfirmed&&!(draft.values.initialRubles!==undefined&&equal('initialRubles',draft.values.initialRubles,candidate.amountRubles))){
+  draft.ambiguousTerms={...candidate,role:choice};return;
+ }
  const {annualRatePercent,months,quote}=candidate;
  if(choice==='saving'){
   for(const [field,value]of [['annualRatePercent',annualRatePercent],['months',months]] as const){
@@ -119,13 +122,15 @@ function resolveTermsChoice(draft:GoalDraft,choice:'mortgage'|'saving'|'skip'){
   if(old&&(!equal('annualRatePercent',old.annualRatePercent,annualRatePercent)||old.months!==months))throw new TypeError('TASK_GOAL_FIELD_CONFLICT');
   draft.mortgageTerms={annualRatePercent,months,quote};
  }
- if(candidate.amountConfirmed||draft.values.initialRubles!==undefined&&equal('initialRubles',draft.values.initialRubles,candidate.amountRubles))delete draft.ambiguousTerms;
- else draft.ambiguousTerms={...candidate,role:choice};
+ delete draft.ambiguousTerms;
 }
 
 function uniqueEvidence(question:string){
- const facts=new Map<GoalField,Evidence>();
+ const facts=new Map<GoalField,Evidence>(),source=foldSource(question);
  for(const fact of goalEvidence(question)){
+  // Do not turn a negated value or a proposed alternative into a fact.
+  if(/(?:^|[\s,;])(?:не|неверно|не именно)\s*$/u.test(source.slice(0,fact.start))||
+     /^\s*(?:или|либо)\s+\d/u.test(source.slice(fact.end)))throw new TypeError('TASK_GOAL_ROLE_EVIDENCE');
   const old=facts.get(fact.field);if(old&&!equal(fact.field,old.value,fact.value))throw new TypeError('TASK_GOAL_FIELD_CONFLICT');
   if(!old)facts.set(fact.field,fact);
  }
@@ -174,7 +179,7 @@ export function mergeGoal(params:GoalParameters,question:string,previous?:GoalDr
  if(draft.ambiguousTerms){
   const candidate=draft.ambiguousTerms;
   if([...facts.values()].some(f=>moneyFields.includes(f.field as MoneyField)&&equal(f.field,f.value,candidate.amountRubles))){
-   if(candidate.role)delete draft.ambiguousTerms;else candidate.amountConfirmed=true;
+   candidate.amountConfirmed=true;if(candidate.role)resolveTermsChoice(draft,candidate.role);
   }
  }
  return draft;
@@ -188,7 +193,7 @@ export function goalPlan(draft:GoalDraft):GoalPlan{
  const prefix=summary?summary+'. ':'';
  if(draft.ambiguousTerms){
   const c=draft.ambiguousTerms;
-  return {missing,code:'TASK_GOAL_TERMS_ROLE_REQUIRED',message:prefix+(c.role?'Ставка и срок сохранены для выбранного инструмента. Уточните, что означает сумма '+fmt(BigInt(calculatorRublesMinor(c.amountRubles)))+'.':'Уточните, к чему относятся ставка '+c.annualRatePercent.replace('.',',')+'% и срок '+c.months+' мес.: к накоплениям или будущей ипотеке?')+' Ранее подтверждённые условия не изменены. Можно сказать «пока не учитывай эти условия».'};
+  return {missing,code:'TASK_GOAL_TERMS_ROLE_REQUIRED',message:prefix+(c.role?'Назначение ставки и срока уточнено. Прежде чем применить эти условия, уточните, что означает сумма '+fmt(BigInt(calculatorRublesMinor(c.amountRubles)))+'.':'Уточните, к чему относятся ставка '+c.annualRatePercent.replace('.',',')+'% и срок '+c.months+' мес.: к накоплениям или будущей ипотеке?')+' Ранее подтверждённые условия не изменены. Можно сказать «пока не учитывай эти условия».'};
  }
  if(missing.length){
   const labels:Record<string,string>={targetRubles:'сколько всего нужно накопить',initialRubles:'сколько уже накоплено',monthlyIncomeRubles:'доход в месяц',monthlyLivingRubles:'сколько нужно оставлять на жизнь в месяц с учётом обязательных расходов',goal_net_income:'доход после налогов (на руки)'};
