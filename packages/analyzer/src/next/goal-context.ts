@@ -14,7 +14,7 @@ export type GoalValues=Partial<Record<MoneyField,string>>&{months?:number;annual
 type GoalField=keyof GoalValues;
 export type GoalEdit={[K in GoalField]-?:{field:K;value:NonNullable<GoalValues[K]>;quote:string}}[GoalField];
 export type GoalParameters={purpose:string|null;edits:GoalEdit[]};
-export type GoalDraft={kind:'goal';version:'cashneuro-goal-context/1';purpose:string;opening:string;values:GoalValues;evidence:Partial<Record<GoalField,string>>;questionFields?:string[];related?:RelatedStage;budgetCandidate?:GoalBudgetEvidence;budgetSource?:{from:string;through:string;dataRevision:string;amountRubles:string};netIncome?:{amountRubles:string;quote:string};ambiguousTerms?:GoalTermsCandidate;mortgageTerms?:{annualRatePercent:string;months:number;quote:string}};
+export type GoalDraft={kind:'goal';version:'cashneuro-goal-context/1';purpose:string;opening:string;values:GoalValues;evidence:Partial<Record<GoalField,string>>;questionFields?:string[];related?:RelatedStage;relatedScenarios?:Partial<Record<RelatedStage['kind'],RelatedStage>>;budgetCandidate?:GoalBudgetEvidence;budgetSource?:{from:string;through:string;dataRevision:string;amountRubles:string};netIncome?:{amountRubles:string;quote:string};ambiguousTerms?:GoalTermsCandidate;mortgageTerms?:{annualRatePercent:string;months:number;quote:string}};
 type GoalTermsCandidate={amountRubles:string;annualRatePercent:string;months:number;quote:string;role?:'mortgage'|'saving';amountConfirmed?:true};
 const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
 const en=(values:readonly string[])=>({type:'string',enum:values});

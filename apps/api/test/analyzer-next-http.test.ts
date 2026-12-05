@@ -2602,6 +2602,9 @@ test('R11 related goals compare deposit alternatives and continue into a future 
  assert.match(loan.json().answer.text,/будущий/);assert.match(loan.json().answer.text,/содержание жилья и страховку не указаны/);
  const revised=await send('Расходы на содержание жилья 10000 рублей в месяц');assert.equal(revised.json().result.status,'completed',revised.body);assert.match(revised.json().answer.text,/10[\s\u00a0]000 ₽/u);
  const back=await send('Вернись к накоплениям');assert.equal(back.json().result.status,'completed',back.body);assert.equal(back.json().answer.calculation.input.targetRubles,'3500000.00');assert.equal(back.json().answer.calculation.input.annualRatePercent,'0');assert.equal(back.json().answer.calculation.metrics[2].value,'35');
+ const again=await send('Рассчитай ипотеку');assert.equal(again.json().result.status,'completed',again.body);assert.match(again.json().answer.text,/Дополнительные ежемесячные расходы на жильё учтены/);
+ const diagnostic=await send('На чем можно сэкономить?');assert.equal(diagnostic.statusCode,200,diagnostic.body);assert.equal(diagnostic.json().result.status,'completed',diagnostic.body);assert.match(diagnostic.json().answer.text,/Варианты оптимизации расходов/);
+ const resumed=await saved(b);if(resumed.pending?.draft.kind!=='goal')assert.fail('goal');assert.equal(resumed.pending.draft.values.targetRubles,'3500000.00');assert.equal(resumed.pending.draft.related?.housingCostsRubles,'10000');
  assert.equal(calls,used);assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
 });
 

@@ -39,10 +39,10 @@ import {compositionReference,dependentCompositionSignal,explicitNewCompositionTa
 import {resolveBoundCompositionInput,resolveBoundLoanInput,supportsCompositionBinding,supportsLoanCompositionBinding} from './composition-bindings.ts';
 import {localLoanGroupPlan} from './loan-group.ts';
 import {preservesClarification} from './clarification-guard.ts';
-import {goalRequestSignal,goalMissing,goalPlan,goalProjection,mergeGoal,disposableIncome} from './goal-context.ts';
+import {goalRequestSignal,goalMissing,goalPlan,goalProjection,mergeGoal,disposableIncome,goalLocalEdits} from './goal-context.ts';
 import {asksGoalBudget,acceptsGoalBudget,goalBudgetQueries,buildGoalBudget,goalBudgetFresh,goalBudgetRubles,genericBudgetDelegation,asksGoalOptimization} from './goal-budget.ts';
 import type {GoalDraft,GoalExecution} from './goal-context.ts';
-import {relatedRequest,updateRelated,relatedPlan} from './goal-related.ts';
+import {relatedRequest,updateRelated,relatedPlan,rememberRelated} from './goal-related.ts';
 import type {GoalRelated} from './goal-related.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
@@ -399,14 +399,6 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   let draft:GoalDraft;
   try{draft=related?clone(prior!):mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
   const parent=prior&&active&&'goal' in active?active.handle:state.pending?.parent??null;
-  if(related){try{updateRelated(env.question,draft,related);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}}
-  if(draft.related){
-   // Only explicit related edits or recognized ordinary goal edits are accepted.
-   const plan=relatedPlan(draft);
-   if('missing' in plan){draft.questionFields=[...plan.missing];const p=wait(state,env,draft,parent,'TASK_GOAL_RELATED_INPUT_REQUIRED',plan.missing);if(p.status!=='waiting')fail('TASK_GOAL_PLAN_INVALID');return {...p,goalMessage:plan.message};}
-   delete draft.questionFields;
-   return start(state,env,{...plan,goalRelated:{kind:draft.related.kind,draft}},intent.presentation,parent);
-  }
   if(prior&&(asksGoalBudget(env.question)||asksGoalOptimization(env.question))&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
    if(genericBudgetDelegation(env.question)&&!(prior.questionFields??goalMissing(prior)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))fail('TASK_GOAL_CLARIFICATION_REQUIRED');
    const queries=goalBudgetQueries(env,asksGoalOptimization(env.question));if(!queries)fail('TASK_GOAL_BUDGET_SCOPE_REQUIRED');
@@ -416,6 +408,18 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    const candidate=draft.budgetCandidate,income=disposableIncome(draft);
    if(!candidate||!candidate.eligible||!goalBudgetFresh(candidate,env)||income===undefined||draft.values.incomeBasis==='gross'&&!draft.netIncome||BigInt(calculatorRublesMinor(income))<=BigInt(candidate.maximumOutflowMinor)||draft.values.monthlyLivingRubles!==undefined)fail('TASK_GOAL_BUDGET_CONFIRMATION_REQUIRED');
    const amount=goalBudgetRubles(candidate);draft.values.monthlyLivingRubles=amount;draft.evidence.monthlyLivingRubles=env.question;draft.budgetSource={from:candidate.from,through:candidate.through,dataRevision:candidate.dataRevision,amountRubles:amount};delete draft.budgetCandidate;
+  }
+  if(related){try{updateRelated(env.question,draft,related);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}}
+  // An explicitly named saving rate/term is a base goal edit, not a
+  // mortgage adjustment. A repeat of the original goal restores the base.
+  if(!related&&draft.related?.completed&&(intent.parameters.edits.some(e=>e.field==='annualRatePercent'||e.field==='months')||env.question===draft.opening))delete draft.related;
+  if(draft.related){
+   if(!related&&!intent.parameters.edits.length&&prior&&!goalLocalEdits(env.question,prior))fail('TASK_GOAL_ROLE_EVIDENCE');
+   let plan:ReturnType<typeof relatedPlan>;
+   try{plan=relatedPlan(draft);}catch(error){if(error instanceof TypeError&&/^CALCULATOR_/u.test(error.message))fail('TASK_GOAL_ROLE_EVIDENCE');throw error;}
+   if('missing' in plan){draft.questionFields=[...plan.missing];const p=wait(state,env,draft,parent,'TASK_GOAL_RELATED_INPUT_REQUIRED',plan.missing);if(p.status!=='waiting')fail('TASK_GOAL_PLAN_INVALID');return {...p,goalMessage:plan.message};}
+   delete draft.questionFields;
+   return start(state,env,{...plan,goalRelated:{kind:draft.related.kind,draft}},intent.presentation,parent);
   }
   const plan=goalPlan(draft);
   if('missing' in plan){
@@ -839,6 +843,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
   }
   stored={...common,kind:'loan',input,results:clone(outcome.results),unresolvedFields,comparison:clone(outcome)};
  }else return fail('TASK_RESULT_KIND_MISMATCH');
+ if((stored.kind==='loan'||stored.kind==='calculation_comparison')&&stored.goal)rememberRelated(stored.goal);
  next.history.push(stored);next.active=stored.handle;next.failure=null;return {applied:true,state:next};
 }
 export function taskProjection(state:State){

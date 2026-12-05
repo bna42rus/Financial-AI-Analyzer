@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mergeGoal} from '../src/next/goal-context.ts';
-import {relatedRequest,updateRelated,relatedPlan,relatedText} from '../src/next/goal-related.ts';
+import {relatedRequest,updateRelated,relatedPlan,relatedText,rememberRelated} from '../src/next/goal-related.ts';
 import {calculateFinancial} from '../src/calculators.ts';
 const draft=()=>mergeGoal({purpose:null,edits:[]},'Хочу купить квартиру, нужно накопить на первоначальный взнос 3,5 млн, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, цена квартиры 10 млн, сколько откладывать?');
 test('related savings alternatives have the same capital contribution and horizon, without overwriting the original rate',()=>{
@@ -29,4 +29,27 @@ test('future mortgage uses explicitly grounded down payment, not accumulated cap
  assert.deepEqual(d.values,before);updateRelated('Вернись к накоплениям',d,'cancel');assert.equal(d.related,undefined);
  const other=mergeGoal({purpose:null,edits:[]},'Хочу накопить 3500000 рублей, зарплата 200к, цена квартиры 10 млн');
  updateRelated('Рассчитай ипотеку',other,'mortgage');assert.equal(other.related?.downPaymentRubles,undefined);
+});
+
+test('completed scenario conditions survive switching tools and zero-capital savings do not earn first-month interest',()=>{
+ const d=draft();
+ updateRelated('Рассчитай ипотеку',d,'mortgage');
+ updateRelated('Ставка ипотеки 10%, срок ипотеки 20 лет',d,'mortgage');
+ updateRelated('Расходы на содержание жилья 10000 рублей в месяц',d,'mortgage');
+ assert.ok('kind' in relatedPlan(d));rememberRelated(d);
+ updateRelated('Вернись к накоплениям',d,'cancel');
+ updateRelated('Рассчитай ипотеку',d,'mortgage');
+ assert.equal(d.related?.housingCostsRubles,'10000');
+ assert.equal(d.related?.months,240);
+ assert.equal(relatedRequest('Что выгоднее?',d),'mortgage');
+ const z=draft();z.values.initialRubles='0';
+ updateRelated('Сравни способы накопления',z,'savings');updateRelated('Ставка вклада 10%',z,'savings');
+ const p=relatedPlan(z);if(!('kind' in p)||p.kind!=='calculation_comparison')assert.fail('comparison');
+ const results=p.inputs.map(calculateFinancial);
+ const [base]=results;if(base?.kind!=='deposit')assert.fail('deposit');
+ assert.equal(base.contributedMinor,'350000000');assert.equal(base.input.months,34);
+ assert.match(relatedText({kind:'savings',draft:z},results),/без начисления процентов за этот месяц/);
+ rememberRelated(z);z.values.monthlyLivingRubles='50000';
+ const changed=relatedPlan(z);if(!('kind' in changed)||changed.kind!=='calculation_comparison')assert.fail('comparison');
+ assert.equal(z.related?.months,24);
 });
