@@ -1,9 +1,8 @@
-/** Two explicit slots: understanding and semantic review. Reuses the existing
- * durable journal/reserve/settle adapter; never retries unknown delivery.
- * The caller must hold the existing per-request journal lock throughout. */
+/** Bounded understanding and review slots. A committed sent marker prevents
+ * retries even if the worker loses ownership before recording the result. */
 import {createHash} from 'node:crypto';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
-import type {AssistantJournal,AssistantModel,CompletionInput} from './assistant-workflow.ts';
+import type {AssistantJournal,AssistantModel,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {Usage} from '../../../packages/analyzer/src/cost.ts';
 import {transportDiagnostic} from './benchmark-transport.ts';
 import {nextReceiptPhases,validNextReceiptRoute} from './analyzer-next-routing.ts';
@@ -29,24 +28,39 @@ export async function nextModelCall(model:AssistantModel,journal:AssistantJourna
  if(dispatch==='replay_only')throw new AssistantError('PILOT_REPLAY_MISSING');
  if(deadline!==undefined&&performance.now()>=deadline)throw new AssistantError('ASSISTANT_TURN_DEADLINE');
  let attempted=false,sent=false,usage:Usage|undefined;
+ async function recordSettlement(call:CallReceipt){
+  if(journal.recordSettlement)await journal.recordSettlement(index,call);
+  else{
+   await journal.settle(index,call.usage);
+   journal.receipt.calls[index]=call;
+   await journal.persist();
+  }
+ }
  try{
   const result=await model.complete(input,async()=>{
    if(deadline!==undefined&&performance.now()>=deadline)throw new AssistantError('ASSISTANT_TURN_DEADLINE');
    if(attempted)throw new AssistantError('ASSISTANT_DUPLICATE_DISPATCH');attempted=true;
-   await journal.reserve(index,model.bound);journal.receipt.calls.push({fingerprint,phase:input.phase,state:'sent'});await journal.persist();sent=true;
+   const call:CallReceipt={fingerprint,phase:input.phase,state:'sent'};
+   if(journal.recordDispatch){
+    await journal.recordDispatch(index,model.bound,call,deadline);
+   }else{
+    await journal.reserve(index,model.bound);journal.receipt.calls.push(call);await journal.persist();
+   }
+   sent=true;
   },undefined,deadline);
   if(!sent)throw new AssistantError('ASSISTANT_DISPATCH_NOT_RECORDED');
-  usage=structuredClone(result.usage);const value=structuredClone(result.value);await journal.settle(index,structuredClone(usage));
+  usage=structuredClone(result.usage);const value=structuredClone(result.value);
   const changed=usage.modelVersion!==model.bound.modelVersion||usage.inputTokens>model.bound.inputTokens||usage.outputTokens>model.bound.outputTokens;
-  Object.assign(journal.receipt.calls[index]!,{state:changed?'failed':'received',value,usage:structuredClone(usage),...(changed?{code:'ASSISTANT_PROVIDER_CHANGED'}:{})});await journal.persist();
+  await recordSettlement({...journal.receipt.calls[index]!,state:changed?'failed':'received',
+   value,usage:structuredClone(usage),...(changed?{code:'ASSISTANT_PROVIDER_CHANGED'}:{})});
   if(changed)throw new AssistantError('ASSISTANT_PROVIDER_CHANGED');
   return {value:structuredClone(value),usage:structuredClone(usage),replayed:false};
  }catch(error){
   if(sent&&journal.receipt.calls[index]!.state==='sent'){
-   usage??=(error as {usage?:Usage})?.usage;await journal.settle(index,usage);
+   usage??=(error as {usage?:Usage})?.usage;
    const transport=transportDiagnostic(error);
-   Object.assign(journal.receipt.calls[index]!,{state:usage?'failed':'unknown',...(usage?{usage:structuredClone(usage)}:{}),
-    ...(transport?{transport}:{}),code:usage?'ASSISTANT_RESPONSE_INVALID':'ASSISTANT_DELIVERY_UNKNOWN'});await journal.persist();
+   await recordSettlement({...journal.receipt.calls[index]!,state:usage?'failed':'unknown',...(usage?{usage:structuredClone(usage)}:{}),
+    ...(transport?{transport}:{}),code:usage?'ASSISTANT_RESPONSE_INVALID':'ASSISTANT_DELIVERY_UNKNOWN'});
   }
   throw new AssistantError(sent&&journal.receipt.calls[index]?.state==='unknown'?'ASSISTANT_DELIVERY_UNKNOWN':error instanceof AssistantError?error.code:error instanceof Error&&/^(?:AI_|ASSISTANT_|PILOT_)[A-Z0-9_]{1,70}$/.test(error.message)?error.message:'ASSISTANT_MODEL_ERROR');
  }

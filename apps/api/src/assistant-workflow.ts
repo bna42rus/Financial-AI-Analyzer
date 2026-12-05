@@ -70,6 +70,8 @@ export type AssistantJournal = {
   receipt: RunReceipt; persist(): Promise<void>;
   reserve(index: number, bound: DispatchBound): Promise<void>;
   settle(index: number, usage?: Usage): Promise<void>;
+  recordDispatch?(index:number,bound:DispatchBound,call:CallReceipt,deadline?:number):Promise<void>;
+  recordSettlement?(index:number,call:CallReceipt):Promise<void>;
 };
 export type AssistantRequest = { requestId: string; scope: TaskScope; conversation: Conversation; global: GlobalSnapshot; dataRevision: string; question: string; now: Date; timezone: string };
 export type ExpectedAssistantState = { scope: TaskScope; head: string | null; turns: number; globalRevision: number; dataRevision: string; timezone: string };

@@ -1,3 +1,5 @@
+import {awaitDispatchAdmission,dispatchLimits} from './analyzer-dispatch-admission.ts';
+import {assertUserDispatchCapacity} from './assistant-db-accounting.ts';
 import {refreshMerchantDictionary} from './merchant-dictionary.ts';
 import {tokenCost,rubAmount} from '../../../packages/analyzer/src/cost.ts';
 import {classificationWork,ensureClassificationPass,finishClassificationPass,knownMerchantChanges,latestPass} from './classification-pass.ts';
@@ -92,15 +94,30 @@ async function applyCached(db:PoolClient,userId:string,plan:ClassificationPlan){
 }
 
 /** One bounded model call, no transaction across HTTP and no automatic POST retry.
- * A session lock excludes another worker/API process for this tenant. */
+ * A durable lease excludes conflicting workers without a held connection. */
 export async function runClassificationStage(pool:Pool,provider:AssistantProvider){
  if(!isAssistantProvider(provider)||provider.pool!==pool)throw Error('CLASSIFICATION_PROVIDER_DENIED');
- const pending=(await pool.query("SELECT user_id FROM finance.classification_dispatch WHERE state='queued' ORDER BY updated_at,user_id LIMIT 1")).rows[0];
- if(!pending)return false;await refreshMerchantDictionary();const userId=String(pending.user_id),lock=await pool.connect(),lockName='classification:'+userId;
- const locked=(await lock.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked',[lockName])).rows[0].locked;
- if(!locked){lock.release();return false;}
+ const pending=(await pool.query("SELECT user_id FROM finance.classification_dispatch WHERE state='queued' AND (execution_until IS NULL OR execution_until<=clock_timestamp()) ORDER BY updated_at,user_id LIMIT 1")).rows[0];
+ if(!pending)return false;
+ await refreshMerchantDictionary();
+ const userId=String(pending.user_id),token=randomUUID(),lockName='classification:'+userId;
+ const acquired=await transaction(pool,userId,async db=>{
+  const locked=(await db.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS locked',[lockName])).rows[0].locked;
+  if(!locked)return false;
+  return !!(await db.query(`UPDATE finance.classification_dispatch SET execution_token=$2,execution_until=clock_timestamp()+make_interval(secs=>$3)
+   WHERE user_id=$1 AND state='queued' AND (execution_until IS NULL OR execution_until<=clock_timestamp())`,
+   [userId,token,dispatchLimits.holdSeconds])).rowCount;
+ });
+ if(!acquired)return false;
+ const owned=<T>(fn:(db:PoolClient)=>Promise<T>)=>transaction(pool,userId,async db=>{
+  await prepareFinance(db,userId);
+  const active=(await db.query(`SELECT 1 FROM finance.classification_dispatch WHERE user_id=$1 AND execution_token=$2
+   AND execution_until>clock_timestamp() FOR UPDATE`,[userId,token])).rowCount;
+  if(!active)throw Error('CLASSIFICATION_LEASE_LOST');
+  return fn(db);
+ });
  try{
-  const planned=await transaction(pool,userId,async db=>{
+  const planned=await owned(async db=>{
    const workspace=await scope(db,userId,provider),loaded=await loadFinance(db,userId);
    if((await db.query("SELECT 1 FROM finance.classification_run WHERE user_id=$1 AND state IN ('sent','unknown') LIMIT 1",[userId])).rowCount){await db.query("UPDATE finance.classification_dispatch SET state='blocked' WHERE user_id=$1",[userId]);return null;}
    const pass=await ensureClassificationPass(db,userId,loaded.graph,loaded.rules,workspace.generation);if(!pass){const last=await latestPass(db,userId,workspace.generation);await db.query('UPDATE finance.classification_dispatch SET state=$2 WHERE user_id=$1',[userId,last?.state==='failed'?'blocked':'completed']);return null;}
@@ -123,43 +140,45 @@ export async function runClassificationStage(pool:Pool,provider:AssistantProvide
   try{
    const completed=await model.complete({phase:'understand',protocol:classificationVersion,prompt:classificationPrompt,input,schema:classificationRequestSchema(planned.plan,planned.groups)},async()=>{
     if(sent)throw Error('CLASSIFICATION_DUPLICATE_DISPATCH');
-    await transaction(pool,userId,async db=>{
+    await awaitDispatchAdmission(provider.policy.projectId,()=>owned(async db=>{
      const workspace=await scope(db,userId,provider);
      if(workspace.generation!==planned.generation||workspace.key_version!==planned.keyVersion||workspace.revision!==planned.revision)throw Error('CLASSIFICATION_CONTEXT_CHANGED');
-     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['cloud-task-dispatch:'+userId]);
-     if((await db.query("SELECT 1 FROM commerce.analyzer_request r WHERE r.user_id=$1 AND (r.state='sent' OR r.usage_state='unknown') AND NOT (r.state='failed' AND EXISTS (SELECT 1 FROM commerce.ai_cost_reservation c WHERE c.user_id=r.user_id AND c.request_id=r.request_id AND c.step=r.step AND c.state='released' AND c.settled_atoms=0 AND c.reported_input_tokens IS NULL AND c.reported_output_tokens IS NULL)) LIMIT 1",[userId])).rowCount)throw Error('AI_COST_RECONCILIATION_REQUIRED');
+     await assertUserDispatchCapacity(db,userId,true);
      const policy=provider.policy;
-     await provider.prepareDispatch?.(db,policy);
+     await provider.prepareDispatch?.(db,policy,true);
      await db.query(`INSERT INTO finance.classification_run(user_id,id,generation,engine,catalog_hash,state) VALUES($1,$2,$3,$4,$5,'sent')`,[userId,id,planned.generation,classificationVersion,planned.plan.catalogHash]);
      for(const group of planned.groups)await db.query('INSERT INTO finance.classification_cache(user_id,signature,run_id) VALUES($1,$2,$3)',[userId,group.signature,id]);
      await db.query(`INSERT INTO commerce.analyzer_request(user_id,request_id,step,fingerprint,state,provider,model,period_start,anchor_at,usage_state)
      VALUES($1,$2,'classification',$3,'sent','cashneuro-categories/1',$4,$5,$5,'not_sent')`,[userId,id,digest(input),model.bound.modelVersion,policy.projectPeriodStart]);
-     await reserveCost(db,{userId,requestId:id,step:'classification',anchorAt:policy.projectPeriodStart,periodStart:policy.projectPeriodStart},policy,model.bound);
-     await provider.authorizeDispatch(db,policy);
-    });sent=true;
+     await reserveCost(db,{userId,requestId:id,step:'classification',anchorAt:policy.projectPeriodStart,periodStart:policy.projectPeriodStart},policy,model.bound,true);
+     await provider.authorizeDispatch(db,policy,true);
+    }));sent=true;
    });
    if(!sent)throw Error('CLASSIFICATION_DISPATCH_NOT_RECORDED');knownUsage=completed.usage;
    if(await settle(knownUsage))throw Error('CLASSIFICATION_PROVIDER_CHANGED');
    const decisions=parseClassification(completed.value,planned.plan,planned.groups);
    // Persist only validated finite decisions; never persist arbitrary model text.
-   await transaction(pool,userId,async db=>{
+   await owned(async db=>{
     for(const [i,group]of planned.groups.entries())await db.query('UPDATE finance.classification_cache SET decision=$3 WHERE user_id=$1 AND signature=$2',[userId,group.signature,JSON.stringify(decisions[i])]);
     await db.query("UPDATE finance.classification_run SET state='received',decisions=$3 WHERE user_id=$1 AND id=$2",[userId,id,JSON.stringify(decisions)]);
    });
-   await transaction(pool,userId,async db=>{
+   await owned(async db=>{
     const workspace=await scope(db,userId,provider),loaded=await loadFinance(db,userId),plan=classificationPlan(loaded.graph,loaded.rules,planned.pass.decisions.reconsider);
     if(workspace.generation!==planned.generation||workspace.key_version!==planned.keyVersion||plan.catalogHash!==planned.plan.catalogHash){await db.query("UPDATE finance.classification_run SET state='discarded' WHERE user_id=$1 AND id=$2",[userId,id]);return;}
     await applyCached(db,userId,plan);
     await db.query("UPDATE finance.classification_run SET state='completed' WHERE user_id=$1 AND id=$2",[userId,id]);
    });
   }catch(error){
+   if(!sent&&error instanceof Error&&error.message==='ASSISTANT_DISPATCH_BUSY')return false;
    const usage=knownUsage??(error&&typeof error==='object'&&'usage'in error?(error as {usage?:Usage}).usage:undefined);
-   if(sent){await settle(usage);await transaction(pool,userId,async db=>{await db.query('UPDATE finance.classification_run SET state=$3 WHERE user_id=$1 AND id=$2',[userId,id,usage?'failed':'unknown']);});}
-   await transaction(pool,userId,async db=>{await scope(db,userId,provider);const loaded=await loadFinance(db,userId);await finishClassificationPass(db,userId,planned.pass,loaded.graph,'failed');}).catch(()=>{});
-   await transaction(pool,userId,async db=>{await db.query("UPDATE finance.classification_dispatch SET state='blocked',updated_at=clock_timestamp() WHERE user_id=$1",[userId]);});
+   if(sent){await settle(usage);await owned(async db=>{await db.query('UPDATE finance.classification_run SET state=$3 WHERE user_id=$1 AND id=$2',[userId,id,usage?'failed':'unknown']);});}
+   await owned(async db=>{await scope(db,userId,provider);const loaded=await loadFinance(db,userId);await finishClassificationPass(db,userId,planned.pass,loaded.graph,'failed');}).catch(()=>{});
+   await owned(async db=>{await db.query("UPDATE finance.classification_dispatch SET state='blocked',updated_at=clock_timestamp() WHERE user_id=$1",[userId]);});
   }
   return true;
  }catch{
-  await transaction(pool,userId,async db=>{await db.query("UPDATE finance.classification_dispatch SET state='blocked',updated_at=clock_timestamp() WHERE user_id=$1",[userId]);});return true;
- }finally{await lock.query('SELECT pg_advisory_unlock(hashtextextended($1,0))',[lockName]);lock.release();}
+  await owned(async db=>{await db.query("UPDATE finance.classification_dispatch SET state='blocked',updated_at=clock_timestamp() WHERE user_id=$1",[userId]);}).catch(()=>{});return true;
+ }finally{
+  await transaction(pool,userId,db=>db.query('UPDATE finance.classification_dispatch SET execution_token=NULL,execution_until=NULL WHERE user_id=$1 AND execution_token=$2',[userId,token])).catch(()=>{});
+ }
 }

@@ -1,3 +1,4 @@
+import {dispatchLimits} from './analyzer-dispatch-admission.ts';
 /** Shared SQL accounting for both assistant workflows. Caller holds its short
  * authorized transaction. Settlement deliberately survives access revocation. */
 import type {PoolClient} from 'pg';
@@ -12,25 +13,33 @@ export function assistantCallStep(index:number):'assistant_0'|'assistant_1'|'ass
  if(!Number.isInteger(index)||index<0||index>2)throw new AssistantError('ASSISTANT_CALL_LIMIT');
  return `assistant_${index}` as ReturnType<typeof assistantCallStep>;
 }
-export async function reserveAssistantCall(db:PoolClient,userId:string,id:string,index:number,fingerprint:string,bound:DispatchBound,cycle:{anchorExact:string;periodExact:string},provider:AssistantProvider,tag:'cashneuro-assistant/1'|'cashneuro-analyzer-next/1'='cashneuro-assistant/1',policy:CostPolicy=provider.policy){
- const step=assistantCallStep(index);
+export async function assertUserDispatchCapacity(db:PoolClient,userId:string,parallel:boolean,id?:string,step?:string){
  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['cloud-task-dispatch:'+userId]);
- if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step=$3',[userId,id,step])).rowCount)throw new HttpError(409,'AI_DELIVERY_UNKNOWN');
+ if(id&&step&&(await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 AND step=$3',[userId,id,step])).rowCount)throw new HttpError(409,'AI_DELIVERY_UNKNOWN');
  const outstanding=(await db.query(`SELECT count(*)::int AS n,
-  bool_or(c.state IS DISTINCT FROM 'reserved') AS needs_reconciliation
+  bool_or(c.state IS DISTINCT FROM 'reserved' OR $2 AND (c.dispatch_until IS NULL OR c.dispatch_until<=clock_timestamp())) AS needs_reconciliation
   FROM commerce.analyzer_request r
   LEFT JOIN commerce.ai_cost_reservation c USING(user_id,request_id,step)
   WHERE r.user_id=$1 AND (r.state='sent' OR r.usage_state='unknown')
   AND NOT (r.state='failed' AND c.state IS NOT DISTINCT FROM 'released' AND c.settled_atoms IS NOT DISTINCT FROM 0
-   AND c.reported_input_tokens IS NULL AND c.reported_output_tokens IS NULL)`,[userId])).rows[0];
- if(outstanding?.n)throw new HttpError(409,outstanding.needs_reconciliation?'AI_COST_RECONCILIATION_REQUIRED':'AI_COST_RESERVED');
+   AND c.reported_input_tokens IS NULL AND c.reported_output_tokens IS NULL)`,[userId,parallel])).rows[0];
+ if(outstanding?.n){
+  if(outstanding.needs_reconciliation)throw new HttpError(409,'AI_COST_RECONCILIATION_REQUIRED');
+  if(!parallel)throw new HttpError(409,'AI_COST_RESERVED');
+  if(outstanding.n>=dispatchLimits.activeUser)throw new HttpError(409,'AI_DISPATCH_CAPACITY');
+ }
+}
+
+export async function reserveAssistantCall(db:PoolClient,userId:string,id:string,index:number,fingerprint:string,bound:DispatchBound,cycle:{anchorExact:string;periodExact:string},provider:AssistantProvider,tag:'cashneuro-assistant/1'|'cashneuro-analyzer-next/1'='cashneuro-assistant/1',policy:CostPolicy=provider.policy,parallel=false){
+ const step=assistantCallStep(index);
+ await assertUserDispatchCapacity(db,userId,parallel,id,step);
  await db.query(`INSERT INTO commerce.analyzer_request(user_id,request_id,step,fingerprint,state,provider,model,period_start,anchor_at,usage_state)
   VALUES($1,$2,$3,$4,'sent',$5,$6,$7,$8,'not_sent')`,[userId,id,step,fingerprint,tag,bound.modelVersion,cycle.periodExact,cycle.anchorExact]);
- await provider.prepareDispatch?.(db,policy);
+ await provider.prepareDispatch?.(db,policy,parallel);
  const anchorAt=provider.costPeriod==='project'?policy.projectPeriodStart:cycle.anchorExact;
  const periodStart=provider.costPeriod==='project'?policy.projectPeriodStart:cycle.periodExact;
- await reserveCost(db,{userId,requestId:id,step,anchorAt,periodStart},policy,bound);
- await provider.authorizeDispatch(db,policy);
+ await reserveCost(db,{userId,requestId:id,step,anchorAt,periodStart},policy,bound,parallel);
+ await provider.authorizeDispatch(db,policy,parallel);
 }
 export async function settleAssistantCall(db:PoolClient,userId:string,id:string,index:number,usage?:Usage){
  const step=assistantCallStep(index),changed=await settleCost(db,userId,id,step,usage);

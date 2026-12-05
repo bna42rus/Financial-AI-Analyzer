@@ -1,3 +1,4 @@
+import {dispatchLimits,dispatchProjectState,lockDispatchProject} from './analyzer-dispatch-admission.ts';
 import {assertCustomerAiBudget,unitsPerMonth} from './customer-ai-budget.ts';
 import type { PoolClient } from 'pg';
 import { object } from '../../../packages/finance-core/src/model.ts';
@@ -19,9 +20,15 @@ export function costPolicy(value: unknown): CostPolicy {
 
 /** Called inside a short metadata transaction, committed before dispatch.
  * Lock ordering is always project then user; no financial workspace locks. */
-export async function reserveCost(db: PoolClient, identity: CostIdentity, policy: CostPolicy, bound: DispatchBound): Promise<void> {
+export async function reserveCost(db: PoolClient, identity: CostIdentity, policy: CostPolicy, bound: DispatchBound,parallel=false): Promise<void> {
   const p = costPolicy(policy), amount = tokenCost(p.price, bound.inputTokens, bound.outputTokens);
   if (amount <= 0n || !/^[A-Za-z0-9._/-]{1,160}$/.test(bound.modelVersion)) throw new CostError('AI_USAGE_INVALID');
+  if(parallel){
+   await lockDispatchProject(db,p.projectId);
+   const capacity=await dispatchProjectState(db,p);
+   if(capacity.reconcile)throw new CostError('AI_COST_RECONCILIATION_REQUIRED');
+   if(Number(capacity.active)>=dispatchLimits.activeProject)throw new CostError('AI_DISPATCH_CAPACITY');
+  }
   await db.query(`INSERT INTO commerce.ai_project_budget(project_id,period_start,period_end,limit_atoms) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [p.projectId, p.projectPeriodStart, p.projectPeriodEnd, rubAmount(p.projectLimitRub).toString()]);
   const project = (await db.query(`SELECT *,period_start<=clock_timestamp() AND period_end>clock_timestamp() AS active,period_end=$3::timestamptz AS matches_end FROM commerce.ai_project_budget WHERE project_id=$1 AND period_start=$2 FOR UPDATE`, [p.projectId, p.projectPeriodStart, p.projectPeriodEnd])).rows[0];
   if (!project.active || !project.matches_end || BigInt(project.limit_atoms) !== rubAmount(p.projectLimitRub)) throw new CostError('AI_PROJECT_BUDGET_CHANGED');
@@ -54,8 +61,8 @@ export async function reserveCost(db: PoolClient, identity: CostIdentity, policy
    await assertCustomerAiBudget(db,identity.userId,amount);
   }
   if (BigInt(project.spent_atoms) + BigInt(project.reserved_atoms) + amount > BigInt(project.limit_atoms)) throw new CostError('AI_PROJECT_COST_EXHAUSTED');
-  await db.query(`INSERT INTO commerce.ai_cost_reservation(user_id,request_id,step,project_id,project_period_start,anchor_at,period_start,price,quoted_input_tokens,quoted_output_tokens,quoted_model_version,reserved_atoms)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, [identity.userId, identity.requestId, identity.step, p.projectId, p.projectPeriodStart, identity.anchorAt, budgetPeriod, JSON.stringify(p.price), bound.inputTokens, bound.outputTokens, bound.modelVersion, amount.toString()]);
+  await db.query(`INSERT INTO commerce.ai_cost_reservation(user_id,request_id,step,project_id,project_period_start,anchor_at,period_start,price,quoted_input_tokens,quoted_output_tokens,quoted_model_version,reserved_atoms,dispatch_until)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,CASE WHEN $13 THEN clock_timestamp()+make_interval(secs=>$14) END)`, [identity.userId, identity.requestId, identity.step, p.projectId, p.projectPeriodStart, identity.anchorAt, budgetPeriod, JSON.stringify(p.price), bound.inputTokens, bound.outputTokens, bound.modelVersion, amount.toString(),parallel,dispatchLimits.holdSeconds]);
   await db.query(`UPDATE commerce.ai_project_budget SET reserved_atoms=reserved_atoms+$3 WHERE project_id=$1 AND period_start=$2`, [p.projectId, p.projectPeriodStart, amount.toString()]);
   if (!systemFunded) await db.query(`UPDATE commerce.ai_user_budget SET reserved_atoms=reserved_atoms+$4 WHERE user_id=$1 AND anchor_at=$2 AND period_start=$3`, [identity.userId, identity.anchorAt, budgetPeriod, amount.toString()]);
   await db.query(`UPDATE commerce.analyzer_request SET dispatched_at=clock_timestamp(),usage_state='unknown' WHERE user_id=$1 AND request_id=$2 AND step=$3`, [identity.userId, identity.requestId, identity.step]);
@@ -67,6 +74,7 @@ export async function settleCost(db: PoolClient, userId: string, requestId: stri
   // otherwise a settlement silently updates zero user-budget rows.
   const found = (await db.query(`SELECT *,anchor_at::text AS anchor_at,period_start::text AS period_start,project_period_start::text AS project_period_start FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2 AND step=$3`, [userId, requestId, step])).rows[0];
   if (!found) return false;
+  await lockDispatchProject(db,found.project_id);
   await db.query(`SELECT 1 FROM commerce.ai_project_budget WHERE project_id=$1 AND period_start=$2 FOR UPDATE`, [found.project_id, found.project_period_start]);
   await db.query(`SELECT 1 FROM commerce.ai_user_budget WHERE user_id=$1 AND anchor_at=$2 AND period_start=$3 FOR UPDATE`, [userId, found.anchor_at, found.period_start]);
   const r = (await db.query(`SELECT *,anchor_at::text AS anchor_at,period_start::text AS period_start,project_period_start::text AS project_period_start FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2 AND step=$3 FOR UPDATE`, [userId, requestId, step])).rows[0];

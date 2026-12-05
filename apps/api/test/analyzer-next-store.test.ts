@@ -29,26 +29,27 @@ async function within<T>(action:(db:PoolClient)=>Promise<T>,user='first'){
 beforeEach(async()=>{
  posts=0;engines=0;reads=0;accept=true;unknown=false;afterDispatch=undefined;
  await pg.owner.query('TRUNCATE identity.auth_user,finance.workspace,commerce.access_cycle,commerce.ai_project_budget CASCADE');
- for(const user of ['first','second']){
+ for(const user of ['first','second'])await seedUser(user);
+});
+async function seedUser(user:string){
   await pg.owner.query("INSERT INTO identity.auth_user(id,name,email,email_verified,created_at,updated_at) VALUES($1,'Synthetic',$2,true,now(),now())",[user,user+'@example.test']);
   await pg.owner.query('INSERT INTO identity.security_state(user_id,indefinite) VALUES($1,true)',[user]);
   await within(async db=>{await db.query("INSERT INTO finance.assistant_profile(user_id,timezone) VALUES($1,'Europe/Moscow')",[user]);},user);
   await pg.owner.query("INSERT INTO commerce.access_cycle(user_id,anchor_at,timezone,calendar_months,extra_days,indefinite,quota_policy) VALUES($1,clock_timestamp()-interval '1 day','Europe/Moscow',0,0,true,'{\"source\":\"override\",\"limit\":10000}')",[user]);
   await pg.owner.query("INSERT INTO commerce.access_paid_window(user_id,starts_at,ends_at,kind,quota,allowance_anchor) SELECT user_id,anchor_at,anchor_at+interval '1 month','calendar_months',10000,anchor_at FROM commerce.access_cycle WHERE user_id=$1",[user]);
- }
-});
-async function body(){return within(async db=>{
- const chat=await analyzerChat(db,'first',{id:randomUUID(),create:true}),workspace=(await db.query("SELECT generation FROM finance.workspace WHERE user_id='first'")).rows[0];
+}
+async function body(user='first'){return within(async db=>{
+ const chat=await analyzerChat(db,user,{id:randomUUID(),create:true}),workspace=(await db.query('SELECT generation FROM finance.workspace WHERE user_id=$1',[user])).rows[0];
  return {id:randomUUID(),chatId:chat.id,chatEpoch:chat.chatEpoch!,generation:workspace.generation as string,globalRevision:0,text:'Кредит 100000 рублей под 10% на 24 месяца'};
-});}
+},user);}
 const loan=(edits:unknown[],binding:unknown={mode:'new'})=>({version:intentVersion,action:'calculate',binding,parameters:{calculator:'loan',edits},presentation:{format:'auto',detail:'normal'}});
 const initial=()=>loan([{field:'principalRubles',op:'set',value:'100000',quote:'100000 рублей'},{field:'annualRatePercent',op:'set',value:'10',quote:'10%'},{field:'months',op:'set',value:24,quote:'24 месяца'}]);
-function engine(raw:unknown=initial()){
+function engine(raw:unknown=initial(),concurrent=false){
  return async(context:NextStoreContext):Promise<NextExecution>=>{
   engines++;const {session,environment,journal}=context;
   const model:AssistantModel={bound:provider.model.bound,async complete(input,before){
    await before();posts++;
-   assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),1,'reserve must commit before transport');
+   if(!concurrent)assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),1,'reserve must commit before transport');
    await afterDispatch?.();if(unknown)throw Error('private transport detail');
    const value=input.phase==='understand'?{relevance:'financial',intent:raw}:{version:nextReviewVersion,decision:accept?'accept':'reject',conditions:[{quote:environment.question,covered:accept}]};
    return {value,usage:{modelVersion:provider.model.bound.modelVersion,inputTokens:100,outputTokens:50}};
@@ -142,4 +143,40 @@ test('unknown delivery survives a completed error response and blocks any new mo
  assert.equal(hold.state,'unknown');assert.ok(BigInt(hold.reserved_atoms)>0n);assert.equal(hold.settled_atoms,null);
  await run(b,async()=>{throw Error('No duplicate execution');});assert.equal(posts,1);
  const another=await body();unknown=false;const blocked=await run(another);assert.equal('code'in blocked.result&&blocked.result.code,'AI_COST_RECONCILIATION_REQUIRED');assert.equal(posts,1);assert.equal(await count('commerce.ai_cost_reservation'),1);
+});
+
+test('R11-01 distinct users share a bounded project queue without holding the finance pool during transport',async t=>{
+ const users=['first','second',...Array.from({length:18},(_,i)=>'load-'+i)];
+ for(const user of users.slice(2))await seedUser(user);
+ const delay=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
+ for(const size of [1,5,10,20]){
+  const requests=await Promise.all(users.slice(0,size).map(user=>body(user)));
+  let active=0,peak=0,peakPool=0,held=0;
+  afterDispatch=async()=>{
+   active++;peak=Math.max(peak,active);
+   peakPool=Math.max(peakPool,pg.finance.waitingCount);
+   held=Math.max(held,pg.finance.totalCount-pg.finance.idleCount);
+   try{await delay(80);}finally{active--;}
+  };
+  const measure=performance.now(),before=posts;
+  const replies=await Promise.all(requests.map((request,i)=>run(request,engine(initial(),true),users[i])));
+  assert.ok(replies.every(reply=>reply.result.status==='completed'),JSON.stringify(replies.map(r=>r.result)));
+  assert.equal(posts-before,2*size);
+  assert.ok(peak<=4);if(size>1)assert.ok(peak>1);
+  assert.equal(await pg.owner.query("SELECT 1 FROM commerce.ai_cost_reservation WHERE state IN ('unknown','reserved')").then(r=>r.rowCount),0);
+  t.diagnostic('R11_MULTI_USER '+JSON.stringify({users:size,posts:posts-before,peak,peakPool,financeBusyAtSend:held,totalMs:Math.round(performance.now()-measure)}));
+ }
+});
+
+test('R11-01 pending model transport frees the only client and fences two request IDs for one chat',async()=>{
+ const b=await body(),old=pg.finance.options.max;pg.finance.options.max=1;
+ let release!:()=>void,entered!:()=>void;
+ const paused=new Promise<void>(r=>release=r),ready=new Promise<void>(r=>entered=r);
+ afterDispatch=async()=>{entered();await paused;};const request=run(b,engine(initial(),true));
+ try{
+  await ready;
+  await within(async db=>{assert.equal((await db.query('SELECT 1')).rowCount,1);},'second');
+  await assert.rejects(run({...b,id:randomUUID()}),(e:any)=>e.code==='AI_REQUEST_IN_PROGRESS');
+ }finally{afterDispatch=undefined;release();await request;pg.finance.options.max=old;}
+ assert.equal(posts,2);
 });

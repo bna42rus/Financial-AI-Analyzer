@@ -1919,12 +1919,12 @@ test('RES13 slow synthetic transport measures waiting at unchanged pool capacity
     const replies=await Promise.all(pending);
     const settled=replies.map(reply=>reply.json().result);
     assert.ok(replies.every(r=>r.statusCode===200));
-    assert.ok(settled.every(r=>r.status==='completed'||r.code==='AI_COST_RESERVED'),JSON.stringify(settled.map(r=>r.code??r.status)));
+    assert.ok(settled.every(r=>r.status==='completed'),JSON.stringify(settled.map(r=>r.code??r.status)));
     const ledger=(await pg.owner.query(`SELECT count(*)::int AS n,count(*) FILTER(WHERE state IN ('unknown','reserved'))::int AS unsettled
      FROM commerce.ai_cost_reservation WHERE request_id=ANY($1::uuid[])`,[tasks.map(task=>task.id)])).rows[0];
     assert.equal(ledger.unsettled,0);assert.equal(sent-before,ledger.n);
     const completed=settled.filter(r=>r.status==='completed').length;
-    assert.ok(completed>=1);
+    assert.equal(completed,size);assert.equal(ledger.n,2*size);assert.ok(peak<=2);
     t.diagnostic('SYNTHETIC_LOAD '+JSON.stringify({concurrent:size,calls:ledger.n,completed,reserve_denied:size-completed,
      peakProviderConcurrency:peak,peakPoolQueue:peakQueue,localMs}));
    }finally{clearInterval(monitor);await Promise.allSettled(pending);}

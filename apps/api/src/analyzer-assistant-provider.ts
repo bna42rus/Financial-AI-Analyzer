@@ -16,7 +16,7 @@ import type { MonthlyBudgetState } from './assistant-monthly.ts';
 
 export type StrongNextProvider={model:()=>AssistantModel;policy:CostPolicy};
 export type ModelReadiness='disabled'|'ready'|'unavailable'|'config_denied'|'catalog_mismatch';
-export type AssistantProvider = { readonly pool: Pool; readonly environment: 'test' | 'staging'; readonly costPeriod?: 'project'; allowed(email: string): boolean; budgetState?(db: PoolClient): Promise<MonthlyBudgetState | undefined>; prepareDispatch?(db: PoolClient, policy: CostPolicy): Promise<void>; authorizeDispatch(db: PoolClient, policy?: CostPolicy): Promise<void>; readonly model: AssistantModel; forRequest(purpose?: 'assistant'|'classification'): AssistantModel; forNextRequest():AssistantModel; readonly policy: CostPolicy; readonly binding: unknown;
+export type AssistantProvider = { readonly pool: Pool; readonly environment: 'test' | 'staging'; readonly costPeriod?: 'project'; allowed(email: string): boolean; budgetState?(db: PoolClient): Promise<MonthlyBudgetState | undefined>; prepareDispatch?(db: PoolClient, policy: CostPolicy,parallel?:boolean): Promise<void>; authorizeDispatch(db: PoolClient, policy?: CostPolicy,parallel?:boolean): Promise<void>; readonly model: AssistantModel; forRequest(purpose?: 'assistant'|'classification'): AssistantModel; forNextRequest():AssistantModel; readonly policy: CostPolicy; readonly binding: unknown;
  readonly readiness?:Readonly<{weak:ModelReadiness;strong:ModelReadiness}>;
  strongForNextRequest?(email:string|undefined):StrongNextProvider|undefined; };
 const providers = new WeakSet<object>();
@@ -117,11 +117,11 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
       return {model:()=>strong.model,policy:costPolicy({...provider.policy,price:strong.profile.price})};
     },
     forNextRequest:()=>admitted(createCloudAssistantModel(credentials,fetcher,'assistant','cashneuro-intent-prototype/1')),
-    async prepareDispatch(db: PoolClient, policy: CostPolicy) { if (settings.monthly) await prepareMonthlyDispatch(db, policy); },
-    async authorizeDispatch(db: PoolClient, policy = provider.policy) {
+    async prepareDispatch(db: PoolClient, policy: CostPolicy,parallel=false) { if (settings.monthly) await prepareMonthlyDispatch(db, policy,parallel); },
+    async authorizeDispatch(db: PoolClient, policy = provider.policy,parallel=false) {
       checkAssistantStagingSettings(settings,now());
       if (!isDeepStrictEqual(settings,snapshot)) throw new AssistantError('ASSISTANT_STAGING_CONFIGURATION_DENIED');
-      if (settings.monthly) { await authorizeMonthlyDispatch(db, policy, now()); return; }
+      if (settings.monthly) { await authorizeMonthlyDispatch(db, policy, now(),parallel); return; }
       // reserveCost holds the project row lock through this check; concurrent
       // users cannot race the total-call ceiling. A trigger counts all tenants
       // without exposing their RLS-protected receipts, including the new reserve.

@@ -1,3 +1,4 @@
+import {dispatchProjectState,lockDispatchProject} from './analyzer-dispatch-admission.ts';
 import type { PoolClient } from 'pg';
 import type { CostPolicy } from './analyzer-cost.ts';
 import { AssistantError } from '../../../packages/analyzer/src/assistant-plan.ts';
@@ -38,8 +39,9 @@ export function monthlyTariffGuard(checkedAt: string, verify: () => Promise<{ ch
 }
 /** Acquire before reserveCost, and retain through its committed reservation.
  * This serializes the same project's dispatches even across a month boundary. */
-export async function prepareMonthlyDispatch(db: PoolClient, policy: CostPolicy) {
-  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['assistant-monthly:' + policy.projectId]);
+export async function prepareMonthlyDispatch(db: PoolClient, policy: CostPolicy,parallel=false) {
+  await lockDispatchProject(db,policy.projectId);
+  if(parallel)return;
   const project=(await db.query(`SELECT bool_or(blocked) AS blocked,
    bool_or(reserved_atoms>0) AS reserved FROM commerce.ai_project_budget WHERE project_id=$1`,[policy.projectId])).rows[0];
   const unknown=(await db.query(`SELECT 1 FROM commerce.ai_cost_reservation WHERE project_id=$1 AND state='unknown' LIMIT 1`,[policy.projectId])).rowCount;
@@ -50,8 +52,14 @@ export async function prepareMonthlyDispatch(db: PoolClient, policy: CostPolicy)
   const unsettled=(await db.query(`SELECT 1 FROM commerce.ai_cost_reservation WHERE project_id=$1 AND state='reserved' LIMIT 1`,[policy.projectId])).rowCount;
   if(unsettled)throw new AssistantError('ASSISTANT_RECONCILIATION_REQUIRED');
 }
-export async function authorizeMonthlyDispatch(db: PoolClient, policy: CostPolicy, now: Date) {
+export async function authorizeMonthlyDispatch(db: PoolClient, policy: CostPolicy, now: Date,parallel=false) {
   if (Date.parse(policy.projectPeriodStart) > now.getTime() || Date.parse(policy.projectPeriodEnd) <= now.getTime()) throw new AssistantError('ASSISTANT_MONTHLY_PERIOD_CHANGED');
+  if(parallel){
+   const state=await dispatchProjectState(db,policy);
+   if(state.reconcile)throw new AssistantError('ASSISTANT_RECONCILIATION_REQUIRED');
+   if(BigInt(state.spent)+BigInt(state.held)>rubAmount(policy.projectLimitRub))throw new AssistantError('ASSISTANT_BUDGET_EXHAUSTED');
+   return;
+  }
   // Charge by dispatch month, including earlier short-lived pilot buckets.
   // Only the authorized account is visible through RLS. No ledger is rewritten.
   const result = (await db.query(`SELECT COALESCE(sum(CASE WHEN state IN ('settled','released') THEN settled_atoms ELSE reserved_atoms END),0)::text AS total,

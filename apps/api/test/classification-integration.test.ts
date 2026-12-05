@@ -119,7 +119,7 @@ test('private cache is inaccessible to other tenants and Control; scheduler expo
  const foreign=await within(db=>db.query("SELECT * FROM finance.classification_cache WHERE user_id='first'"),'second');assert.equal(foreign.rowCount,0);
  await assert.rejects(pg.control.query('SELECT * FROM finance.classification_cache'),/permission denied/);
  const columns=(await pg.owner.query("SELECT column_name FROM information_schema.columns WHERE table_schema='finance' AND table_name='classification_dispatch' ORDER BY ordinal_position")).rows.map(r=>r.column_name);
- assert.deepEqual(columns,['user_id','generation','state','updated_at']);
+ assert.deepEqual(columns,['user_id','generation','state','updated_at','execution_token','execution_until']);
 });
 test('standalone continuation reads global settled cost and dispatch counts across tenants and periods without exposing customer receipts',async()=>{
  await queue();await runClassificationStage(pg.finance,provider());
