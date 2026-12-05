@@ -43,7 +43,7 @@ function effect(preparation:Preparation):unknown{
   if(task.kind==='source')return {status:'ready',kind:'source',request:task.request,presentation:task.presentation};
   if(task.kind==='composed_report')return {status:'ready',kind:task.kind,sections:publicFields(task.sections.map(section=>section.kind==='calculation'&&section.input.kind==='deposit'?
    {...section,input:{...section.input,monthlyAdditionRubles:section.input.monthlyAdditionRubles??defaultDepositMonthlyAdditionRubles}}:section)),presentation:task.presentation};
-  if(task.kind==='read_report')return {status:'ready',kind:task.kind,sections:publicFields(task.queries),presentation:task.presentation};
+  if(task.kind==='read_report')return {status:'ready',kind:task.kind,sections:publicFields(task.queries),presentation:task.presentation,...(task.goalBudget?{goalBudget:publicFields(task.goalBudget)}:{})};
   return task.kind==='read'?{status:'ready',kind:'read',query:publicFields(task.node.query),presentation:task.presentation}:
    {status:'ready',kind:task.kind,inputs:publicFields(task.inputs),...('criterion'in task?{criterion:task.criterion,objective:task.objective}:{}),presentation:task.presentation};
  }

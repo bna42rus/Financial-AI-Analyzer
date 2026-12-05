@@ -1,0 +1,88 @@
+/** Historical budget diagnostic over the existing reconciled ledger.
+ * No assumed coverage, no external data, no model arithmetic or writes. */
+import type {WidgetResult} from '../../../finance-core/src/overview.ts';
+import type {Query} from '../registry.ts';
+import type {Environment,ReportRead} from './tasks.ts';
+import {foldSource} from './source-literals.ts';
+import {calculatorRublesMinor} from '../calculators.ts';
+
+const metrics=['income','expenses','loan_principal','unresolved','other_transfers_out','cash_out','operation_count'] as const;
+type Metric=typeof metrics[number];
+export type BudgetMonth={month:string;incomeMinor:string;expensesMinor:string;principalMinor:string;outflowMinor:string;remainingMinor:string;operationCount:string;unresolvedMinor:string;otherTransfersMinor:string;cashOutMinor:string};
+export type GoalBudgetEvidence={from:string;through:string;months:BudgetMonth[];categories:{label:string;amountMinor:string}[];averageIncomeMinor:string;averageOutflowMinor:string;averageRemainingMinor:string;minimumRemainingMinor:string;maximumOutflowMinor:string;eligible:boolean;issues:string[];dataRevision:string;accessRevision:string;globalRevision:number;date:string;timezone:string|null};
+export function asksGoalBudget(question:string){
+ const q=foldSource(question).replace(/[.!?]+$/u,'');
+ return /^(?:(?:пожалуйста|да)[, ]+)?(?:(?:сам|самостоятельно) (?:рассчитай|рассчитайте|определи|определите|посчитай|посчитайте)(?: (?:мой )?бюджет|,? сколько (?:я )?могу откладывать|,? сколько (?:мне )?нужно оставлять на жизнь)?|(?:проанализируй|проанализируйте|посмотри|посмотрите|учти|учтите|используй|используйте) (?:мои |мои фактические |фактические )?(?:расходы|операции|доходы и расходы)(?: (?:и (?:рассчитай|определи|посчитай) (?:мой )?бюджет|для (?:расчета|плана) накоплений))?|(?:рассчитай|определи|посчитай) (?:мой )?бюджет (?:по (?:моим )?(?:операциям|расходам)|самостоятельно)|(?:по моим|по фактическим|по сохраненным) (?:расходам|операциям))$/u.test(q);
+}
+export function acceptsGoalBudget(question:string){
+ return /^(?:используй|используйте|возьми|возьмите|прими|примите) (?:этот|рассчитанный|предложенный) бюджет(?: на жизнь)?[.!?]*$/u.test(foldSource(question));
+}
+function iso(d:Date){return d.toISOString().slice(0,10);}
+export function goalBudgetQueries(env:Environment):ReportRead[]|null{
+ // A selected account/category is not a whole household budget. Never
+ // silently widen a restricted scope. Date range alone may be replaced
+ // by the explicitly offered recent complete-month window.
+ if(Object.keys(env.global.filter).some(key=>!['from','through'].includes(key)))return null;
+ const [year,month]=env.date.split('-').map(Number);
+ const from=iso(new Date(Date.UTC(year!,month!-4,1))),through=iso(new Date(Date.UTC(year!,month!-1,0)));
+ const filter={from,through};
+ const presentation={format:'auto',detail:'normal'} as const;
+ return [...metrics.map(metric=>({query:{name:'query_finances',metric,grouping:'time',comparison:'none',filter,options:{granularity:'month'}} as Query,presentation})),
+  {query:{name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter,options:{topN:10}} as Query,presentation}];
+}
+const sum=(values:bigint[])=>values.reduce((a,b)=>a+b,0n);
+const min=(values:bigint[])=>values.reduce((a,b)=>a<b?a:b);
+const max=(values:bigint[])=>values.reduce((a,b)=>a>b?a:b);
+const integer=(n:unknown):bigint=>{if(typeof n!=='string'||! /^-?(?:0|[1-9]\d*)$/u.test(n))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');return BigInt(n);};
+const fmt=(n:string|bigint)=>{const a=BigInt(n),v=a<0n?-a:a;return (a<0n?'−':'')+(v/100n).toLocaleString('ru-RU')+(v%100n?','+(v%100n).toString().padStart(2,'0'):'')+' ₽';};
+export function buildGoalBudget(queries:ReportRead[],results:WidgetResult[],env:Pick<Environment,'date'|'dataRevision'|'accessRevision'|'global'|'timezone'>):GoalBudgetEvidence{
+ if(queries.length!==metrics.length+1||results.length!==queries.length)throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
+ const from=queries[0]!.query.filter.from!,through=queries[0]!.query.filter.through!;
+ const [year,month]=from.split('-').map(Number);
+ const starts=Array.from({length:3},(_,i)=>iso(new Date(Date.UTC(year!,month!-1+i,1))));
+ const series=new Map<Metric,Map<string,bigint>>();
+ for(const [index,metric]of metrics.entries()){
+  const query=queries[index]!.query,r=results[index]!;
+  if(query.metric!==metric||r.filter.from!==from||r.filter.through!==through||r.comparisonFilter!==null||r.granularity!=='month'&&r.points.length)throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
+  const points=new Map<string,bigint>();
+  for(const p of r.points){
+   if(!starts.includes(p.key)||points.has(p.key))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
+   points.set(p.key,integer(p.values[metric]));
+  }
+  if(sum([...points.values()])!==integer(r.totals[metric]))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
+  series.set(metric,points);
+ }
+ const months=starts.map(month=>{
+  const get=(metric:Metric)=>series.get(metric)!.get(month)??0n;
+  const income=get('income'),expenses=get('expenses'),principal=get('loan_principal'),outflow=expenses+principal;
+  return {month,incomeMinor:income.toString(),expensesMinor:expenses.toString(),principalMinor:principal.toString(),outflowMinor:outflow.toString(),remainingMinor:(income-outflow).toString(),operationCount:get('operation_count').toString(),unresolvedMinor:get('unresolved').toString(),otherTransfersMinor:get('other_transfers_out').toString(),cashOutMinor:get('cash_out').toString()};
+ });
+ const cat=results[metrics.length]!;
+ if(cat.filter.from!==from||cat.filter.through!==through||cat.comparisonFilter!==null||integer(cat.totals.expenses)!==sum(months.map(m=>BigInt(m.expensesMinor))))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
+ const categories=cat.points.filter(p=>integer(p.values.expenses)>0n).slice(0,5).map(p=>({label:p.label,amountMinor:integer(p.values.expenses).toString()}));
+ const issues:string[]=[];
+ if(months.some(m=>BigInt(m.operationCount)<=0n))issues.push('В одном или нескольких месяцах нет операций; это не подтверждает нулевые расходы.');
+ if(months.some(m=>BigInt(m.incomeMinor)<=0n))issues.push('Не во всех месяцах есть учтённый положительный доход.');
+ if(months.some(m=>BigInt(m.outflowMinor)<0n))issues.push('Возвраты превышают учтённые расходы хотя бы в одном месяце.');
+ if(months.some(m=>BigInt(m.unresolvedMinor)>0n))issues.push('Есть операции с неопределённым финансовым смыслом.');
+ if(months.some(m=>BigInt(m.otherTransfersMinor)>0n||BigInt(m.cashOutMinor)>0n))issues.push('Есть внешние исходящие переводы или снятия наличных; их назначение и фактические расходы нужно проверить.');
+ const incomes=months.map(m=>BigInt(m.incomeMinor)),outflows=months.map(m=>BigInt(m.outflowMinor)),remaining=months.map(m=>BigInt(m.remainingMinor));
+ const evidence={from,through,months,categories,averageIncomeMinor:(sum(incomes)/3n).toString(),averageOutflowMinor:(sum(outflows)/3n).toString(),averageRemainingMinor:(sum(remaining)/3n).toString(),minimumRemainingMinor:min(remaining).toString(),maximumOutflowMinor:max(outflows).toString(),eligible:issues.length===0&&min(remaining)>0n&&max(outflows)>0n,issues,dataRevision:env.dataRevision,accessRevision:env.accessRevision,globalRevision:env.global.revision,date:env.date,timezone:env.timezone??null};
+ return evidence;
+}
+export function goalBudgetFresh(e:GoalBudgetEvidence,env:Environment){return e.dataRevision===env.dataRevision&&e.accessRevision===env.accessRevision&&e.globalRevision===env.global.revision&&e.date===env.date&&e.timezone===(env.timezone??null);}
+export function goalBudgetRubles(e:GoalBudgetEvidence){const n=BigInt(e.maximumOutflowMinor);return (n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');}
+export function goalBudgetText(e:GoalBudgetEvidence,knownIncome?:string,knownLiving?:string){
+ const monthly=e.months.map(m=>m.month.slice(0,7)+': доход '+fmt(m.incomeMinor)+', расходы и тело кредита '+fmt(m.outflowMinor)+', остаток '+fmt(m.remainingMinor)+'.').join('\n');
+ const deficit=e.months.filter(m=>BigInt(m.remainingMinor)<0n);
+ const parts=['Диагностика по сохранённым операциям за '+e.from+' — '+e.through+'.',monthly,
+  'Среднемесячный учтённый доход: '+fmt(e.averageIncomeMinor)+'. Среднемесячные расходы с погашением тела кредита: '+fmt(e.averageOutflowMinor)+'. Средний остаток: '+fmt(e.averageRemainingMinor)+', минимальный: '+fmt(e.minimumRemainingMinor)+'.',
+  deficit.length?'В '+deficit.length+' из 3 месяцев расходы превышали учтённый доход. Сначала проверьте причины дефицита.':'Исторический остаток меняется от месяца к месяцу; он не гарантирует будущую доступную сумму.',
+  e.categories.length?'Крупнейшие учтённые категории за период: '+e.categories.map(c=>c.label+' — '+fmt(c.amountMinor)).join('; ')+'. Проверьте, какие из них можно сократить; обязательные расходы не считаю автоматически сокращаемыми.':'',
+  ...e.issues,'Внутренние переводы не прибавлены к доходам и расходам. Проценты по кредитам входят в расходы, тело кредита учтено отдельно. Неучтённые счета, наличные, будущие обязательства и полнота импорта не подтверждаются этим отчётом.'];
+ if(knownLiving!==undefined)parts.push('Ваш ранее заданный бюджет на жизнь сохранён; расчёт его не меняет.');
+ else if(e.eligible&&knownIncome!==undefined&&BigInt(calculatorRublesMinor(knownIncome))>BigInt(e.maximumOutflowMinor))parts.push('Осторожный сценарий: оставить на жизнь '+fmt(e.maximumOutflowMinor)+' в месяц (максимум учтённых расходов за три месяца). При указанном доходе остаток составит '+fmt(BigInt(calculatorRublesMinor(knownIncome))-BigInt(e.maximumOutflowMinor))+'. Если этот бюджет покрывает все обязательства и резерв, напишите «используй рассчитанный бюджет».');
+ else parts.push('Укажите подтверждённую сумму на жизнь и обязательства в месяц. Не буду автоматически считать исторический остаток свободными деньгами.');
+ parts.push('Исходная цель накопления сохранена.');
+ return parts.filter(Boolean).join('\n\n');
+}

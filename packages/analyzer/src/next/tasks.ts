@@ -39,7 +39,8 @@ import {compositionReference,dependentCompositionSignal,explicitNewCompositionTa
 import {resolveBoundCompositionInput,resolveBoundLoanInput,supportsCompositionBinding,supportsLoanCompositionBinding} from './composition-bindings.ts';
 import {localLoanGroupPlan} from './loan-group.ts';
 import {preservesClarification} from './clarification-guard.ts';
-import {goalRequestSignal,goalMissing,goalPlan,goalProjection,mergeGoal} from './goal-context.ts';
+import {goalRequestSignal,goalMissing,goalPlan,goalProjection,mergeGoal,disposableIncome} from './goal-context.ts';
+import {asksGoalBudget,acceptsGoalBudget,goalBudgetQueries,buildGoalBudget,goalBudgetFresh,goalBudgetRubles} from './goal-budget.ts';
 import type {GoalDraft,GoalExecution} from './goal-context.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
@@ -67,7 +68,7 @@ export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;re
 export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string};
 type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null;recovery?:{pending:State['pending'];active:string|null;globalRevision:number;date:string;timezone:string|null}};
 type Work=
-  {kind:'proposal';change:NextChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[]}|
+  {kind:'proposal';change:NextChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[];goalBudget?:GoalDraft}|
   {kind:'source';request:FinancialSourceRequest}|
   {kind:'budgets';request:BudgetTaskRequest}|{kind:'composed_report';sections:CompositionSection[]}|
   {kind:'loan';input:LoanDraft;inputs:LoanInput[]}|{kind:'calculation';input:GeneralCalculatorInput;goal?:{draft:GoalDraft;execution:GoalExecution}}|
@@ -394,7 +395,17 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(!prior&&(intent.binding.mode!=='new'||!goalRequestSignal(env.question)))fail('TASK_GOAL_SCOPE_UNRESOLVED');
   let draft:GoalDraft;
   try{draft=mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
-  const plan=goalPlan(draft),parent=prior&&active?.kind==='calculation'?active.handle:state.pending?.parent??null;
+  const parent=prior&&active?.kind==='calculation'?active.handle:state.pending?.parent??null;
+  if(prior&&asksGoalBudget(env.question)&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
+   const queries=goalBudgetQueries(env);if(!queries)fail('TASK_GOAL_BUDGET_SCOPE_REQUIRED');
+   return start(state,env,{kind:'read_report',queries,goalBudget:draft},intent.presentation,parent);
+  }
+  if(prior&&acceptsGoalBudget(env.question)&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
+   const candidate=draft.budgetCandidate,income=disposableIncome(draft);
+   if(!candidate||!candidate.eligible||!goalBudgetFresh(candidate,env)||income===undefined||draft.values.incomeBasis==='gross'&&!draft.netIncome||BigInt(calculatorRublesMinor(income))<=BigInt(candidate.maximumOutflowMinor)||draft.values.monthlyLivingRubles!==undefined)fail('TASK_GOAL_BUDGET_CONFIRMATION_REQUIRED');
+   const amount=goalBudgetRubles(candidate);draft.values.monthlyLivingRubles=amount;draft.evidence.monthlyLivingRubles=env.question;draft.budgetSource={from:candidate.from,through:candidate.through,dataRevision:candidate.dataRevision,amountRubles:amount};delete draft.budgetCandidate;
+  }
+  const plan=goalPlan(draft);
   if('missing' in plan){
    draft.questionFields=[...plan.missing];
    const p=wait(state,env,draft,parent,plan.code,plan.missing);
@@ -778,6 +789,11 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
  }
  if(task.kind!==outcome.kind)fail('TASK_RESULT_KIND_MISMATCH');
  if(task.kind==='source'){next.failure=null;next.lastSource={requestId:task.requestId,request:clone(task.request)};return {applied:true,state:next};}
+ if(task.kind==='read_report'&&task.goalBudget&&outcome.kind==='read_report'){
+  let candidate;try{candidate=buildGoalBudget(task.queries,outcome.results,env);}catch{fail('TASK_GOAL_BUDGET_RESULT_INVALID');}
+  const draft={...clone(task.goalBudget),budgetCandidate:candidate};
+  next.pending={handle:'q'+next.revision,draft,parent:task.parent};next.active=task.parent;next.failure=null;return {applied:true,state:next};
+ }
  if(next.history.length>=100)fail('TASK_HISTORY_LIMIT');
  const common={handle:'t'+(next.history.length+1),requestId:task.requestId,dataRevision:task.dataRevision};
  let stored:StoredTask;

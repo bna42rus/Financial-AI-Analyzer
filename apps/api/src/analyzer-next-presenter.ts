@@ -12,7 +12,8 @@ import {asksForLoanOverpaymentDifference} from '../../../packages/analyzer/src/n
 import {calculatorText,uniformPrepaymentStrategy} from '../../../packages/analyzer/src/calculators.ts';
 import {nextInformationText,reviewedLiquidityExplanation} from '../../../packages/analyzer/src/next/information.ts';
 import {analyzerLexicon} from '../../../packages/analyzer/src/next/lexicon.ts';
-import {goalResultText} from '../../../packages/analyzer/src/next/goal-context.ts';
+import {goalResultText,disposableIncome} from '../../../packages/analyzer/src/next/goal-context.ts';
+import {buildGoalBudget,goalBudgetText} from '../../../packages/analyzer/src/next/goal-budget.ts';
 import {interestTreatmentMessage} from '../../../packages/analyzer/src/next/loan-interest-treatment.ts';
 
 const unavailable=(text:string,code:string,clarify=false):Answer=>({registryVersion,mode:clarify?'clarification':'unavailable',text,notice:{kind:clarify?'clarification':'error',code}});
@@ -45,6 +46,12 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if(out.kind==='read_report'){
    if(!reportAnswers||reportAnswers.length!==out.results.length||reportAnswers.some((part,i)=>!part.query||!isDeepStrictEqual(part.result,out.results[i])))
     throw new TypeError('NEXT_RESULT_INVALID');
+   if(prepared?.kind==='read_report'&&prepared.goalBudget){
+    const env={date:prepared.recovery?.date??sourceQuestion??'',dataRevision:prepared.dataRevision,accessRevision:prepared.accessRevision,global:{revision:prepared.recovery?.globalRevision??0},timezone:prepared.recovery?.timezone??undefined};
+    const evidence=buildGoalBudget(prepared.queries,out.results,env);
+    const draft=prepared.goalBudget;
+    return {registryVersion,mode:'ai',text:goalBudgetText(evidence,draft.values.incomeBasis==='gross'&&!draft.netIncome?undefined:disposableIncome(draft),draft.values.monthlyLivingRubles)};
+   }
    const sections=reportAnswers.map((answer,i)=>readReportSection(answer,i+1));
    const operation=sourceQuestion&&ledgerReportDerivation(sourceQuestion),facts=sections.flatMap(sectionFacts);
    function commonScope(key:'categoryIds'|'accountIds'){
@@ -233,6 +240,8 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   return unavailable('Составной расчёт ожидает недостающие параметры указанного ранее раздела. Укажите их с единицами измерения. Для другой задачи начните с «Новый вопрос:». Сохранённые условия не изменены.',code,true);
  if(code==='TASK_GOAL_FIELD_CONFLICT'||code==='TASK_GOAL_ROLE_EVIDENCE'||code==='TASK_GOAL_CLARIFICATION_REQUIRED'||code==='TASK_GOAL_SCOPE_UNRESOLVED')return unavailable('Не удалось однозначно связать число с вашей целью или условиями. Назовите параметр явно, например «уже накоплено …», «на жизнь … в месяц». Уже подтверждённые условия не изменены.',code,true);
  if(code==='TASK_LOAN_INTEREST_TREATMENT_REQUIRED')return unavailable(interestTreatmentMessage,code,true);
+ if(code==='TASK_GOAL_BUDGET_SCOPE_REQUIRED')return unavailable('Для оценки всего бюджета снимите дополнительные фильтры по счетам, категориям и другим условиям. Исходная цель сохранена.',code,true);
+ if(code==='TASK_GOAL_BUDGET_CONFIRMATION_REQUIRED')return unavailable('Рассчитанный бюджет нельзя применить без актуальных и достаточных данных либо он противоречит уже заданному бюджету. Укажите сумму на жизнь или заново попросите проанализировать расходы.',code,true);
  if(code==='TASK_CLARIFICATION_FIELD_CONFLICT')return unavailable('Ответ меняет уже заданное условие. Уточните только запрошенный параметр с единицей измерения. Прежние условия сохранены. Для отдельного расчёта начните с «Новый расчёт:».',code,true);
  if(code==='TASK_COMPOSITION_INPUT_REQUIRED')return unavailable('Для одной или нескольких частей задачи не хватает исходных данных. Уточните условия каждой части отдельно. Ничего из этого отчёта не выполнено.',code,true);
  if(code==='TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'||code==='TASK_COMPOSITION_LIMIT')return unavailable('В таком составном отчёте запрошенный формат или количество разделов пока не поддерживается. Разделите задачу на несколько запросов.',code);
