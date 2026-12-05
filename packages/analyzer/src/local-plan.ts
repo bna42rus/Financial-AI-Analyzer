@@ -5,6 +5,7 @@ import type {AssistantPlan,Calendar} from './assistant-plan.ts';
 import type {Conversation} from './assistant-conversation.ts';
 import {calculatorRublesMinor} from './calculators.ts';
 import type {LoanInput} from './calculators.ts';
+import {rateLiteral} from './loan-rate-literal.ts';
 const month='(?:январ[ьяе]|феврал[ьяе]|март[ае]?|апрел[ьяе]|ма[йяе]|июн[ьяе]|июл[ьяе]|август[ае]?|сентябр[ьяе]|октябр[ьяе]|ноябр[ьяе]|декабр[ьяе])';
 const period='(?:'+month+'(?: (?:20\\d{2})(?: года)?)?|сегодня|вчера|(?:прошлый|предыдущий|текущий|этот) месяц|(?:прошлую|предыдущую|текущую|эту) неделю|(?:прошлый|предыдущий|текущий|этот) год|последние \\d{1,3} (?:дня|дней|месяца|месяцев)|выбранный период|этот период)';
 const dateOnly=new RegExp('^(?:а |и )?(?:за|в) ('+period+')$','u');
@@ -86,7 +87,7 @@ export function restoreReportDependencies(raw:unknown,state:Conversation):unknow
 }
 const termCounts:Record<string,number>={один:1,два:2,три:3,четыре:4,пять:5,шесть:6,семь:7,восемь:8,девять:9,десять:10};
 const termLiteral=/(\d{1,3}|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять) (лет|года?|месяц(?:а|ев)?)/u;
-const rateLiteral=/([0-9]+(?:[.,][0-9]{1,2})?)\s*(?:%| процент(?:а|ов)?)(?: годовых)?/u;
+
 const termMonths=(count:string,unit:string)=>(termCounts[count]??Number(count))*(unit.startsWith('месяц')?1:12);
 type LoanTerms=Pick<LoanInput,'principalRubles'|'annualRatePercent'|'months'>&{payment?:LoanInput['payment']};
 /** All three loan conditions must be present. An absent payment type stays absent. */
@@ -117,12 +118,7 @@ export function localLoanPlan(question:string):AssistantPlan|null{
   return loanPlan(terms.payment?[input]:[input,{...input,payment:'differentiated'}]);
  }catch{return null;}
 }
-export function localLoanRate(phrase:string):string|null{
- const match=new RegExp('^'+rateLiteral.source+'$','u').exec(phrase);
- if(!match||match[1]!.length>40)return null;
- const value=match[1]!.replace(',','.');
- try{return BigInt(calculatorRublesMinor(value))<=100000n?value:null;}catch{return null;}
-}
+export {localLoanRate} from './loan-rate-literal.ts';
 export function localLoanMonths(phrase:string):number|null{
  const match=new RegExp('^'+termLiteral.source+'$','u').exec(phrase);
  return match?termMonths(match[1]!,match[2]!):null;

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {openConceptQuestion,checkedOpenConcept} from '../src/analyzer-next-open-concept.ts';
 test('open concept is educational only; private data, fresh facts and actions cannot enter',()=>{
- for(const q of ['Что такое дюрация облигации?','Чем отличается номинальная доходность от реальной?','Почему растет цена облигации?','Как работает денежный мультипликатор?'])assert.ok(openConceptQuestion(q),q);
+ for(const q of ['Что такое дюрация облигации?','Чем отличается номинальная доходность от реальной?','Почему растет цена облигации?','Почему меняется цена облигации?','Объясни мне дюрацию','Как работает денежный мультипликатор?'])assert.ok(openConceptQuestion(q),q);
  for(const q of ['Что такое ключевая ставка сейчас?','Объясни мои расходы','Объясни 15% по кредиту','Что такое облигация и рассчитай доход','Что купить?','Что такое аннуитет?'])assert.ok(!openConceptQuestion(q),q);
 });
 test('qualitative output is grounded to original question and rejects unverified numeric claims',()=>{

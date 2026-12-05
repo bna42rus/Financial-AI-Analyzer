@@ -3,7 +3,7 @@
  * number or accept an extra action. Replacement of a stated old rate
  * must agree with the saved scenario. */
 import {calculatorRublesMinor} from '../calculators.ts';
-import {localLoanRate} from '../local-plan.ts';
+import {localLoanRate} from '../loan-rate-literal.ts';
 import {foldSource} from './source-literals.ts';
 const rateLiteral=String.raw`\d+(?:[.,]\d{1,2})?\s*(?:%|процент(?:а|ов)?)(?: годовых)?`;
 const prefix=String.raw`(?:(?:а|и|тогда|теперь|если|пересчитай)[, ]+)*(?:(?:то же самое|те же условия|остальные условия те же)[, ]+(?:но |только )?)?(?:(?:со ставкой|ставка|ставку на|под)[, :]+)?`;

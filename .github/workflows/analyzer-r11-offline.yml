@@ -36,7 +36,7 @@ jobs:
       - name: Independent composition and contract regressions
         if: ${{ !cancelled() }}
         run: |
-          pnpm --filter @finance/api exec node --import tsx --test test/analyzer-next-composition.test.ts test/analyzer-next-dependencies.test.ts test/analyzer-next-composition-clarification.test.ts test/analyzer-next-composition-contract.test.ts test/analyzer-next-contract.test.ts test/analyzer-next-resilience.test.ts test/analyzer-next-review.test.ts test/analyzer-next-foundation.test.ts test/analyzer-next-review-retry.test.ts test/analyzer-next-review-recovery.test.ts test/analyzer-next-strong-pilot.test.ts test/analyzer-dispatch-admission.test.ts
+          pnpm --filter @finance/api exec node --import tsx --test test/analyzer-next-composition.test.ts test/analyzer-next-dependencies.test.ts test/analyzer-next-composition-clarification.test.ts test/analyzer-next-composition-contract.test.ts test/analyzer-next-contract.test.ts test/analyzer-next-resilience.test.ts test/analyzer-next-review.test.ts test/analyzer-next-foundation.test.ts test/analyzer-next-review-retry.test.ts test/analyzer-next-review-recovery.test.ts test/analyzer-next-strong-pilot.test.ts test/analyzer-next-open-concept.test.ts test/analyzer-dispatch-admission.test.ts
       - name: Analyzer core regression
         if: ${{ !cancelled() }}
         run: node --experimental-transform-types --test packages/analyzer/test/next-*.test.ts
@@ -59,7 +59,7 @@ jobs:
       - name: Verify recovered review billing, authorization and HTTP result
         env:
           SECURITY_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/postgres
-        run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 --test-name-pattern='R11 invalid weak review|ordinary HTTP recovers a known invalid interpretation|R11 dependent calculation|R11 composed clarification' test/analyzer-next-http.test.ts
+        run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 --test-name-pattern='R11 invalid weak review|ordinary HTTP recovers a known invalid interpretation|R11 dependent calculation|R11 composed clarification|R11 loan group|R11 open financial concepts|R11 contextual rate-only|R11 financial concepts' test/analyzer-next-http.test.ts
   realistic-load:
     runs-on: ubuntu-latest
     timeout-minutes: 12

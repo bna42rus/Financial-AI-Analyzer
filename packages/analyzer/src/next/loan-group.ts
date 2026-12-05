@@ -4,7 +4,7 @@
 import type {LoanInput} from '../calculators.ts';
 import {calculatorRublesMinor} from '../calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
-import {localLoanRate} from '../local-plan.ts';
+import {localLoanRate} from '../loan-rate-literal.ts';
 import {intentVersion} from './intent.ts';
 import type {Intent,SimpleIntent,Binding,CalculationParameters} from './intent.ts';
 import type {State} from './tasks.ts';
