@@ -74,3 +74,18 @@ test('rate sensitivity and terminal investment shocks reuse the existing calcula
  assert.equal(relatedRequest('падение стоимости портфеля 120%',d),null);
  assert.deepEqual(d.values,before);
 });
+
+test('income stress uses only a separate reserve and a bounded period, not the saving capital',()=>{
+ const d=draft(),before=structuredClone(d.values);
+ updateRelated('Проверь снижение дохода',d,'income_stress');
+ const missing=relatedPlan(d);assert.ok('missing' in missing);if('missing' in missing)assert.ok(missing.missing.includes('income_reserve'));
+ updateRelated('Снижение дохода 60%, период 6 месяцев, отдельный резерв 100000 рублей',d,'income_stress');
+ const p=relatedPlan(d);if(!('kind' in p)||p.kind!=='calculation_comparison')assert.fail('comparison');
+ const results=p.inputs.map(calculateFinancial),stress=results[1]!;
+ if(stress.kind!=='income_stress'||!('metrics' in stress))assert.fail('stress');
+ assert.equal(stress.metrics[0]!.value,'8000000');assert.equal(stress.metrics[1]!.value,'-2000000');assert.equal(stress.metrics[2]!.value,'-2000000');assert.equal(stress.metrics[3]!.value,'6');
+ assert.match(relatedText({kind:'income_stress',draft:d},results),/резерва не хватит/);
+ assert.equal(relatedRequest('Снижение дохода 110%',d),null);
+ assert.equal(relatedRequest('Снижение дохода 20% и удали операции',d),null);
+ assert.deepEqual(d.values,before);
+});

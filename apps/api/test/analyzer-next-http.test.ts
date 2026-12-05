@@ -2631,6 +2631,20 @@ test('R11 investment stress compares explicit alternative rates and portfolio ga
  const back=await send('Вернись к накоплениям');assert.equal(back.json().result.status,'completed',back.body);assert.equal(back.json().answer.calculation.input.annualRatePercent,'0');assert.equal(calls,used);
 });
 
+test('R11 income stress checks a separate reserve and keeps the original savings plan',async()=>{
+ const b={...await body(),text:'Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?'};
+ outputs=[intent('goal',{purpose:null,edits:[]})];
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const used=calls,send=(text:string)=>run({...b,id:randomUUID(),text});
+ const opened=await send('Проверь снижение дохода');assert.equal(opened.json().result.status,'waiting',opened.body);
+ const done=await send('Снижение дохода 60%, период 6 месяцев, отдельный резерв 100000 рублей');
+ assert.equal(done.statusCode,200,done.body);assert.equal(done.json().result.status,'completed',done.body);
+ const stress=done.json().answer.report.sections[1].calculation;
+ assert.equal(stress.input.initialRubles,'100000');assert.equal(stress.metrics[1].value,'-2000000');assert.equal(stress.metrics[2].value,'-2000000');assert.equal(stress.metrics[3].value,'6');
+ assert.match(done.json().answer.text,/резерва не хватит/);
+ const restored=await send('Вернись к накоплениям');assert.equal(restored.json().result.status,'completed',restored.body);assert.equal(restored.json().answer.calculation.input.initialRubles,'50000.00');assert.equal(restored.json().answer.calculation.metrics[2].value,'35');assert.equal(calls,used);
+});
+
 /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;
