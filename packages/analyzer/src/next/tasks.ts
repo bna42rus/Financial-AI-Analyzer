@@ -832,7 +832,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
     draft.questionFields=[...plan.missing];next.pending={handle:'q'+next.revision,draft,parent:task.parent};next.active=task.parent;
    }else{
     if(next.history.length>=100)fail('TASK_HISTORY_LIMIT');
-    if(plan.kind!==outcome.application.kind||outcome.application.kind==='missing'||outcome.application.results.length!==plan.inputs.length||outcome.application.results.some((r,i)=>canonical(r.input)!==canonical(plan.inputs[i])))fail('TASK_RESULT_KIND_MISMATCH');
+    if(outcome.application.kind==='missing'||plan.kind!==outcome.application.kind||outcome.application.results.length!==plan.inputs.length||outcome.application.results.some((r,i)=>canonical(r.input)!==canonical(plan.inputs[i])))fail('TASK_RESULT_KIND_MISMATCH');
     delete draft.questionFields;rememberRelated(draft);
     const common={handle:'t'+(next.history.length+1),requestId:task.requestId,dataRevision:task.dataRevision,goal:draft};
     if(plan.kind==='loan'&&outcome.application.kind==='loan')next.history.push({...common,kind:'loan',input:plan.input,results:clone(outcome.application.results)});
