@@ -2529,7 +2529,21 @@ test('R11 goal budget diagnosis reads historical facts without replacing the ope
  assert.equal(Number((await pg.owner.query("SELECT count(*) AS n FROM commerce.ai_cost_reservation WHERE state='reserved'")).rows[0].n),0);
 });
 
-/** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
+test('R11 goal optimization compares historical category scenarios without changing the user budget',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b={...await body(),text:'Хочу накопить 3500000 рублей, зарплата 200к, сколько откладывать?'};
+ outputs=[intent('goal',{purpose:'накопить',edits:[{field:'targetRubles',value:'3500000',quote:'накопить 3500000 рублей'},{field:'monthlyIncomeRubles',value:'200000',quote:'зарплата 200к'}]})];
+ const first=await run(b);assert.equal(first.json().result.status,'waiting',first.body);
+ const before=await saved(b);const used=calls;
+ const req={...b,id:randomUUID(),text:'На чем можно сэкономить?'};
+ const reply=await run(req);assert.equal(reply.statusCode,200,reply.body);assert.equal(reply.json().result.status,'completed',reply.body);
+ assert.match(reply.json().answer.text,/Варианты оптимизации расходов/);assert.match(reply.json().answer.text,/исходный бюджет не изменены/);
+ const after=await saved(b);if(after.pending?.draft.kind!=='goal'||before.pending?.draft.kind!=='goal')assert.fail('goal');
+ assert.deepEqual(after.pending.draft.values,before.pending.draft.values);assert.ok(after.pending.draft.budgetCandidate?.optimization);
+ assert.equal(calls,used);assert.equal((await run(req)).json().result.replayed,true);assert.equal(calls,used);
+});
+
+ /** Real HTTP + disposable PostgreSQL; only the model transport is mocked. */
 test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout:600_000},async t=>{
  const delay=Number(process.env.R11_LOAD_DELAY_MS),mode=process.env.R11_LOAD_MODE;
  assert.ok([2000,5000,10000].includes(delay));assert.ok(mode==='distinct'||mode==='same-mixed');

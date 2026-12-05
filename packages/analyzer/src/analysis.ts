@@ -50,6 +50,9 @@ function nextRecurringDate(dates:string[],monthly:boolean,interval:number,asOf:s
 export const countMetric=(m:Metric)=>m==='attention'||m==='operation_count';
 /** Exactly the same effective parts and metric predicates as Overview. Never
  * read parent amounts in addition to allocated components. No raw text to AI. */
+/** Review candidates, not a declaration that all purchases are optional. */
+const reviewableExpenseCategories=new Set(['еда вне дома','кафе и рестораны','рестораны и кафе','развлечения и хобби','развлечения']);
+export function reviewableExpenseCategory(label:string){return reviewableExpenseCategories.has(label.normalize('NFKC').trim().toLocaleLowerCase('ru-RU'));}
 export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string):AnalysisResult{
  const options=query.options??{},metric=query.metric,filter=result.filter,statistic=options.statistic??'sum';
  const selected=queryOperations(rows,catalog,{filter,sort:'date',direction:'asc',group:'none'}).operations;
@@ -74,13 +77,12 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
  if(options.purpose==='savings'){
   if(metric!=='expenses'||query.grouping!=='category'||statistic!=='sum')throw new TypeError('SAVINGS_CATEGORY_EXPENSES_REQUIRED');
   const percent=options.reductionPercent??10;
-  const candidates=new Set(['еда вне дома','кафе и рестораны','рестораны и кафе','развлечения и хобби','развлечения']);
   const points=result.tablePoints??result.points;
   // Default suggestions use categories that can be reviewed, not assumptions
   // about a specific purchase. An explicitly chosen category may be simulated.
   const explicit=options.reductionPercent!==undefined&&!!(filter.categoryIds?.length||filter.subcategoryIds?.length);
   answer.savings=points.filter(p=>BigInt(p.values.expenses??'0')>0n&&
-   (explicit||candidates.has(p.label.normalize('NFKC').trim().toLocaleLowerCase('ru-RU'))))
+   (explicit||reviewableExpenseCategory(p.label)))
    .sort((a,b)=>BigInt(a.values.expenses!)===BigInt(b.values.expenses!)?a.key.localeCompare(b.key):BigInt(a.values.expenses!)>BigInt(b.values.expenses!)?-1:1)
    .slice(0,5).map(p=>{
     const baseMinor=p.values.expenses!,amount=BigInt(baseMinor);

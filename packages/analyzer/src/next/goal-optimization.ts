@@ -1,0 +1,66 @@
+/** Scenario calculations, not a budget mutation or promised savings. */
+import {calculateFinancial,calculatorRublesMinor} from '../calculators.ts';
+import {disposableIncome} from './goal-context.ts';
+import type {GoalDraft} from './goal-context.ts';
+import type {GoalBudgetEvidence} from './goal-budget.ts';
+const m=(s:string)=>BigInt(calculatorRublesMinor(s));
+const rub=(n:bigint)=>(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');
+const fmt=(n:bigint)=>{const a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+(a%100n?','+(a%100n).toString().padStart(2,'0'):'')+' ₽';};
+export type OptimizationScenario={percent:0|10|20;savingMinor:string;budgetMinor:string;availableMinor:string;months:number|null;deadlineShortfallMinor:string|null};
+export function expenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence):{scenarios:OptimizationScenario[];reason?:string}{
+ const o=e.optimization,income=disposableIncome(draft),v=draft.values;
+ if(!o?.recurring.length)return {scenarios:[],reason:'Не найдено достаточно повторяющихся потенциально сокращаемых категорий.'};
+ if(e.issues.length)return {scenarios:[],reason:'Сначала нужно проверить неполные или неопределённые данные: общий эффект для бюджета пока не доказан.'};
+ if(income===undefined||v.incomeBasis==='gross'&&!draft.netIncome)return {scenarios:[],reason:'Для влияния на бюджет нужен ежемесячный доход на руки.'};
+ if(draft.ambiguousTerms)return {scenarios:[],reason:'Сначала нужно уточнить принадлежность ставки и срока.'};
+ const baseline=v.monthlyLivingRubles===undefined?BigInt(e.maximumOutflowMinor):m(v.monthlyLivingRubles);
+ const base=o.recurring.reduce((s,c)=>s+BigInt(c.minimumMinor),0n);
+ if(baseline<=0n||base>baseline)return {scenarios:[],reason:'Исторические категории не согласуются с указанным бюджетом на жизнь. Уточните его состав.'};
+ const scenarios:OptimizationScenario[]=[];
+ for(const percent of [0,10,20] as const){
+  // Floor each amount independently; alternatives never added together.
+  const saving=o.recurring.reduce((s,c)=>s+BigInt(c.minimumMinor)*BigInt(percent)/100n,0n);
+  const living=baseline-saving,available=m(income)-living;
+  let months:number|null=null,deadlineShortfallMinor:string|null=null;
+  if(v.targetRubles!==undefined&&v.initialRubles!==undefined){
+   try{
+    if(v.months!==undefined){
+     const result=calculateFinancial({kind:'savings_goal',targetRubles:v.targetRubles,initialRubles:v.initialRubles,annualRatePercent:v.annualRatePercent??'0',months:v.months});
+     if('metrics' in result&&result.kind==='savings_goal'){
+      const gap=BigInt(result.metrics[1]!.value)-available;
+      deadlineShortfallMinor=(gap>0n?gap:0n).toString();
+     }
+    }
+    if(m(v.initialRubles)>=m(v.targetRubles))months=0;
+    else if(available>0n){
+     const result=calculateFinancial({kind:'goal_term',targetRubles:v.targetRubles,initialRubles:v.initialRubles,annualRatePercent:v.annualRatePercent??'0',monthlyAdditionRubles:rub(available)});
+     if('metrics' in result&&result.kind==='goal_term'&&BigInt(result.metrics[3]!.value)>=m(v.targetRubles))months=Number(result.metrics[2]!.value);
+    }
+   }catch{/* An unreachable goal is not assigned a fictitious duration. */}
+  }
+  scenarios.push({percent,savingMinor:saving.toString(),budgetMinor:living.toString(),availableMinor:available.toString(),months,deadlineShortfallMinor});
+ }
+ return {scenarios};
+}
+export function expenseOptimizationText(draft:GoalDraft,e:GoalBudgetEvidence){
+ const o=e.optimization;if(!o)return '';
+ const parts=['Варианты оптимизации расходов'];
+ for(const c of o.recurring){
+  const n=BigInt(c.minimumMinor);
+  parts.push(c.label+': положительные расходы во всех трёх месяцах ('+c.monthlyMinor.map(x=>fmt(BigInt(x))).join(' / ')+'). Осторожная база — '+fmt(n)+' в месяц. Сценарий −10%: '+fmt(n/10n)+'; −20%: '+fmt(n/5n)+'.');
+ }
+ if(o.observedOnly.length)parts.push('Непостоянные или недостаточно наблюдаемые категории: '+o.observedOnly.map(c=>c.label+' ('+c.observedMonths+' из 3 месяцев)').join('; ')+'. Не включены в регулярную экономию.');
+ if(o.truncated)parts.push('Показана ограниченная выборка категорий; не все расходы проверены.');
+ const plan=expenseOptimization(draft,e);
+ if(plan.reason)parts.push(plan.reason);
+ if(plan.scenarios.length){
+  parts.push('Условное сравнение: '+(draft.values.monthlyLivingRubles!==undefined?'если эти категории входят в ваш указанный бюджет на жизнь':'при бюджете на жизнь, равном максимальным учтённым расходам за три месяца')+'. '+(!draft.netIncome&&draft.values.incomeBasis!=='net'?'Предполагается, что указанный доход — на руки. ':'')+'Ставка накоплений '+(draft.values.annualRatePercent??'0')+'% годовых — условие сценария.');
+  for(const s of plan.scenarios){
+   const a=BigInt(s.availableMinor);
+   parts.push((s.percent===0?'Без сокращения':'Сокращение выбранных категорий на '+s.percent+'%')+': экономия '+fmt(BigInt(s.savingMinor))+'/мес., бюджет на жизнь '+fmt(BigInt(s.budgetMinor))+'/мес., '+(a<0n?'дефицит '+fmt(-a)+'/мес.':'остаток '+fmt(a)+'/мес.')+(s.months===null?'':', срок накопления '+s.months+' мес.')+(s.deadlineShortfallMinor===null?'':', недостаёт для заданного срока '+fmt(BigInt(s.deadlineShortfallMinor))+'/мес.')+'.');
+  }
+  parts.push('10% и 20% — альтернативные сценарии, а не суммируемые меры. Для применения выбранного варианта укажите подтверждённую сумму на жизнь.');
+ }
+ parts.push('Повторяемость категории не доказывает обязательность или необязательность отдельных платежей. Проверьте покупки, подписки и обязательства. Ни операции, ни исходный бюджет не изменены.');
+ return parts.join('\n\n');
+}
