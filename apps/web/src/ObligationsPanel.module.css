@@ -1,4 +1,11 @@
-.panel{padding:16px;display:grid;gap:12px;max-height:70vh;overflow:auto;min-width:0;border-bottom:1px solid var(--border,#d6dbe2)}
+.panel{padding:16px;display:flex;flex-direction:column;flex:0 1 auto;gap:12px;min-height:min(320px,45dvh);max-height:70dvh;overflow:auto;min-width:0;overscroll-behavior:contain;border-bottom:1px solid var(--color-border,#d6dbe2)}
+.panel>*{flex-shrink:0;min-width:0;max-width:100%}
+.panel [role="region"]{min-width:0;max-width:100%;overflow-x:auto}
+.panel [role="region"] input[type="checkbox"]{position:static;width:20px;height:20px;display:inline-block;opacity:1;pointer-events:auto}
+.form{grid-template-columns:minmax(0,1fr)}
+.panel table th:first-child,.panel table td:first-child{min-width:0}
+.panel table td:last-child{white-space:normal}
+
 .header,.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .header{justify-content:space-between}
 .form{display:grid;gap:10px;padding:12px;border:1px solid var(--border,#d6dbe2);border-radius:8px;min-width:0}
