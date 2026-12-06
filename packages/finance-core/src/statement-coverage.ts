@@ -1,13 +1,15 @@
 /** Union of internally reconciled declared intervals, not bank attestation. */
 import {dateFact} from './model.ts';
+export type CalendarBasis='operation'|'posted';
 export type DayRange={from:string;through:string};
 export type StatementInterval=DayRange&{accountId:string;fileId:string;reconciled:boolean};
 export type CoverageAccount={accountId:string;label:string;declaredFiles:number;reconciledFiles:number;coveredDays:number;overlapDays:number;uncovered:DayRange[]};
-export type StatementCoverage=DayRange&{version:'statement-coverage/1';days:number;accounts:CoverageAccount[];limited:boolean};
+export type StatementCoverage=DayRange&{version:'statement-coverage/1';basis?:CalendarBasis;days:number;accounts:CoverageAccount[];limited:boolean};
 const dayMs=86400000;
 function index(value:string){dateFact({precision:'day',date:value});return Date.parse(value+'T00:00:00Z')/dayMs;}
 const iso=(n:number)=>new Date(n*dayMs).toISOString().slice(0,10);
-export function statementCoverage(range:DayRange,accounts:readonly {id:string;name:string}[],intervals:readonly StatementInterval[],limited=false):StatementCoverage{
+export function statementCoverage(range:DayRange,accounts:readonly {id:string;name:string}[],intervals:readonly StatementInterval[],limited=false,basis:CalendarBasis='operation'):StatementCoverage{
+ if(basis!=='operation'&&basis!=='posted')throw new TypeError('INVALID_COVERAGE_SCOPE');
  const a=index(range.from),b=index(range.through),days=b-a+1;
  if(!Number.isInteger(days)||days<1||days>366||new Set(accounts.map(x=>x.id)).size!==accounts.length)throw new TypeError('INVALID_COVERAGE_SCOPE');
  // Bounded presentation and work. A truncated set must never prove full coverage.
@@ -20,7 +22,7 @@ export function statementCoverage(range:DayRange,accounts:readonly {id:string;na
   if(index(v.from)>index(v.through))throw new TypeError('INVALID_COVERAGE_INTERVAL');
   const list=grouped.get(v.accountId)??[];list.push(v);grouped.set(v.accountId,list);
  }
- return {...range,version:'statement-coverage/1',days,limited,accounts:selected.map(account=>{
+ return {...range,version:'statement-coverage/1',...(basis==='posted'?{basis}:{}),days,limited,accounts:selected.map(account=>{
   const counts=Array<number>(days).fill(0);
   let declaredFiles=0,reconciledFiles=0;
   for(const v of grouped.get(account.id)??[]){
@@ -40,7 +42,7 @@ export function statementCoverageText(c:StatementCoverage){
  if(c.limited)return 'Покрытие выписками: объём проверки превышает допустимую выборку; полнота неизвестна.';
  if(!c.accounts.length)return 'Покрытие выписками: нет известных счетов для проверки.';
  const full=c.accounts.filter(a=>a.coveredDays===c.days).length;
- return ['Покрытие по периодам выписок: '+full+' из '+c.accounts.length+' известных счетов имеют непрерывный заявленный период со сверенными строками.',
+ return ['Покрытие по периодам выписок'+(c.basis==='posted'?' (по дате проводки)':'')+': '+full+' из '+c.accounts.length+' известных счетов имеют непрерывный заявленный период со сверенными строками.',
  ...c.accounts.slice(0,12).map(a=>a.label+': '+(a.coveredDays===0?'покрытие не подтверждено'+(a.declaredFiles?' (есть заявленные периоды без достаточной сверки)':''):a.coveredDays+' из '+c.days+' дней'+(a.overlapDays?', пересечение '+a.overlapDays+' дн.':'')+(a.uncovered.length?'; непроверенные интервалы: '+a.uncovered.slice(0,3).map(r=>r.from+' — '+r.through).join('; ')+(a.uncovered.length>3?'; ещё '+(a.uncovered.length-3):''):''))+'.'),
  c.accounts.length>12?'Показаны первые 12 счетов.':'',
  'Сверка подтверждает только заявленные даты и сохранённые строки файла, а не подлинность выписки, отсутствие других счетов или всех расходов. Пропуски не означают нулевые расходы.'].filter(Boolean).join('\n');
@@ -50,15 +52,17 @@ export function statementCoverageText(c:StatementCoverage){
  * not of bank authenticity or household completeness. Keep this distinction
  * even if every known account covers the requested dates. */
 export type StatementCoverageStatus='unverified'|'partial'|'reconciled';
-export type StatementCoverageAssessment=DayRange&{status:StatementCoverageStatus;knownAccounts:number;reconciledAccounts:number;coveredAccountDays:number;requiredAccountDays:number};
+export type StatementCoverageAssessment=DayRange&{basis?:CalendarBasis;status:StatementCoverageStatus;knownAccounts:number;reconciledAccounts:number;coveredAccountDays:number;requiredAccountDays:number};
 const invalid=():never=>{throw new TypeError('INVALID_COVERAGE_EVIDENCE');};
-export function assessStatementCoverage(c:StatementCoverage|undefined,range:DayRange):StatementCoverageAssessment{
+export function assessStatementCoverage(c:StatementCoverage|undefined,range:DayRange,basis:CalendarBasis='operation'):StatementCoverageAssessment{
  const from=index(range.from),through=index(range.through),days=through-from+1;
  if(days<1||days>366)return invalid();
- const unknown={...range,status:'unverified' as const,knownAccounts:0,reconciledAccounts:0,coveredAccountDays:0,requiredAccountDays:0};
+ if(basis!=='operation'&&basis!=='posted')return invalid();
+ const marker=basis==='posted'?{basis}:{};
+ const unknown={...range,...marker,status:'unverified' as const,knownAccounts:0,reconciledAccounts:0,coveredAccountDays:0,requiredAccountDays:0};
  if(!c)return unknown;
  const start=index(c.from),end=index(c.through);
- if(c.version!=='statement-coverage/1'||c.days!==end-start+1||c.days<1||c.days>366||from<start||through>end||typeof c.limited!=='boolean'||!Array.isArray(c.accounts)||c.accounts.length>100)return invalid();
+ if(c.version!=='statement-coverage/1'||(c.basis??'operation')!==basis||c.days!==end-start+1||c.days<1||c.days>366||from<start||through>end||typeof c.limited!=='boolean'||!Array.isArray(c.accounts)||c.accounts.length>100)return invalid();
  const ids=new Set<string>();
  let coveredAccountDays=0,reconciledAccounts=0;
  const count=(n:number,max:number)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
@@ -79,7 +83,7 @@ export function assessStatementCoverage(c:StatementCoverage|undefined,range:DayR
  }
  const knownAccounts=c.accounts.length,requiredAccountDays=knownAccounts*days;
  const status:StatementCoverageStatus=c.limited||!knownAccounts||!coveredAccountDays?'unverified':coveredAccountDays===requiredAccountDays?'reconciled':'partial';
- return {...range,status,knownAccounts,reconciledAccounts,coveredAccountDays,requiredAccountDays};
+ return {...range,...marker,status,knownAccounts,reconciledAccounts,coveredAccountDays,requiredAccountDays};
 }
 export function statementCoverageAssessmentText(a:StatementCoverageAssessment){
  if(a.status==='reconciled')return 'Заявленные интервалы сверены по всем '+a.knownAccounts+' известным счетам; это не подтверждает полноту личных финансов.';

@@ -41,3 +41,13 @@ test('inconsistent aggregate coverage and forged complete intervals fail closed'
  reject({...e,accounts:[{...e.accounts[1]!,uncovered:[{from:'2026-09-01',through:'2026-09-15'},{from:'2026-09-15',through:'2026-09-30'}]}]});
  assert.throws(()=>assessStatementCoverage(e,{from:'2026-08-31',through:'2026-09-30'}),/INVALID_COVERAGE_EVIDENCE/);
 });
+
+test('posting coverage cannot be used as operation-date coverage',()=>{
+ const posted=statementCoverage(range,[accounts[0]!],[{...range,accountId:'a',fileId:'1',reconciled:true}],false,'posted');
+ assert.equal(posted.basis,'posted');
+ assert.equal(assessStatementCoverage(posted,range,'posted').status,'reconciled');
+ assert.equal(assessStatementCoverage(posted,range,'posted').basis,'posted');
+ assert.throws(()=>assessStatementCoverage(posted,range),/INVALID_COVERAGE_EVIDENCE/);
+ assert.throws(()=>assessStatementCoverage(statementCoverage(range,accounts,[]),range,'posted'),/INVALID_COVERAGE_EVIDENCE/);
+ assert.match(statementCoverageText(posted),/по дате проводки/);
+});

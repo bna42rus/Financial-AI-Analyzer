@@ -685,7 +685,7 @@ test('R11 v2 empty statement links existing tenant account, rechecks contradicto
  const local=await createLocalPreparation(await context());
  let posted:PreparedBatch;
  try{posted=await local.prepare(randomUUID(),[{fileId:randomUUID(),bank:'tbank',bytes:new TextEncoder().encode('Synthetic posting'),rows:[row({operationDate:{precision:'day',date:'2026-08-31'},postedDate:{precision:'day',date:'2026-09-01'},bankReference:'Posting-cross-month'})],statementPeriod:{version:'statement-period/2',from:range.from,through:range.through,basis:'posted',declaredRows:1}}]);}finally{local.dispose();}
- await accept(posted);await drain(posted.batchId);assert.equal((await cover('posted')).accounts[0]!.coveredDays,30);
+ await accept(posted);await drain(posted.batchId);assert.equal((await cover('posted')).accounts[0]!.coveredDays,30);assert.equal((await cover('posted')).basis,'posted');
  assert.equal((await cover()).accounts[0]!.coveredDays,30);
  const activity=await batch([row({operationDate:{precision:'day',date:'2026-09-15'},bankReference:'Contradicts-empty'})],'Activity');
  await accept(activity);await drain(activity.batchId);assert.equal((await cover()).accounts[0]!.coveredDays,0);
