@@ -3027,7 +3027,7 @@ test('R11 semantic registry selector: free wording, exact scope, verified fact, 
  const dueDate='2026-09-10',candidates=await request('/finance/obligations',{kind:'reconcile',generation,selection:[{id,revision:'0'}],asOf:'2026-09-01',through:'2026-09-30',dueDate});
  const candidate=candidates.json().candidates[0];assert.ok(candidate);
  const linked=await request('/finance/obligations-change',{kind:'match',generation,id,revision:'0',dueDate,operationId:candidate.id,fingerprint:candidate.fingerprint});assert.equal(linked.statusCode,200,linked.body);
- const q='Хочу узнать, хватит ли 1000 рублей на начало сентября 2026 на мои обязательства, кроме «Другое», если резерв 100 рублей и учитывать уже оплаченные суммы.';
+ const q='Хочу узнать, хватит ли начального остатка 1000 рублей на весь сентябрь 2026 на мои обязательства, кроме «Другое», если резерв 100 рублей и учитывать уже оплаченные суммы.';
  const edit=(field:string,value:unknown,quote=q)=>({field,op:'set',value,quote});
  const calc=(edits:unknown[])=>intent('calculate',{calculator:'cashflow_calendar',edits});
  outputs.push(calc([edit('registrySelection',{scope:'exclude',names:['Другое'],settlementMode:'actual'}),edit('asOf','2026-09-01'),edit('through','2026-09-30'),edit('initialRubles','1000'),edit('reserveRubles','100')]));
@@ -3049,4 +3049,9 @@ test('R11 semantic registry selector: free wording, exact scope, verified fact, 
  const graphReq={...await body(),text:graphQ},graph=await run(graphReq);assert.equal(graph.statusCode,200,graph.body);assert.equal(graph.json().result.status,'completed',graph.body);
  const outcome=graph.json().result.outcome;assert.equal(outcome.kind,'composed_report');assert.equal(outcome.sections[1].result.calendar.rows.find((r:any)=>r.date==='2026-10-10').mandatoryMinor,'120000');
  const graphState=await saved(graphReq),last=graphState.history.at(-1);assert.ok(last?.kind==='composed_report'&&last.calendar?.obligationSource?.selectedCount===1);
+ const first=part1.slice(0,-1),second=part2[0]!.toLowerCase()+part2.slice(1,-1),single=first+', а затем '+second+'.';
+ const steps=[{key:'credit',sourceQuote:first,after:[],bindings:[],intent:loan(loanEdits.map(e=>({...e,quote:first}))).intent},{key:'calendar',sourceQuote:second,after:['credit'],bindings:[{field:'entries',step:'credit',fact:'payment_schedule'}],intent:calc(calendarEdits.map(e=>({...e,quote:second}))).intent}];
+ outputs.push(intent('report',{steps}));
+ const singleReq={...await body(),text:single},singleResult=await run(singleReq);assert.equal(singleResult.statusCode,200,singleResult.body);assert.equal(singleResult.json().result.status,'completed',singleResult.body);
+ assert.equal(singleResult.json().result.outcome.sections[1].result.calendar.rows.find((r:any)=>r.date==='2026-10-10').mandatoryMinor,'120000');
 });

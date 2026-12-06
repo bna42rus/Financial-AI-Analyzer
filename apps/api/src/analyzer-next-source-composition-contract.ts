@@ -1,6 +1,6 @@
 import type {CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
-import {sourceCompositionSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {needsSourceComposition} from '../../../packages/analyzer/src/next/education-composition.ts';
 import {intentSchema,independentReadReportSchema,standaloneInvestmentRuntimeIntentSchema,cashflowCalendarIntentSchema,registryCalendarIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import {groupedCalculationSchema} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 import {compositionBindingFields,compositionLoanBindingFields,compositionReadBindingFields,compositionExtraBindingFields,compositionFactKeys,compositionExtraFactKeys} from '../../../packages/analyzer/src/next/composition-bindings.ts';
@@ -9,7 +9,7 @@ import {calendarScheduleFacts} from '../../../packages/analyzer/src/cashflow-cal
 import {registryReferenceSignal} from '../../../packages/analyzer/src/obligations.ts';
 
 export function sourceCompositionContract(call:CompletionInput,input:ProviderInput):CompletionInput{
- if(input.context.pending||!sourceCompositionSignal(input.question))return call;
+ if(input.context.pending||!needsSourceComposition(input.question))return call;
  const schema=structuredClone(call.schema) as any;
  const actions=schema.anyOf?.[0]?.properties?.intent?.anyOf;
  if(!Array.isArray(actions))return call;
@@ -33,6 +33,6 @@ export function sourceCompositionContract(call:CompletionInput,input:ProviderInp
   field:{type:'string',enum:[...new Set([...compositionBindingFields,...compositionLoanBindingFields,...compositionReadBindingFields,...compositionExtraBindingFields,'entries'])]},
   step:properties.key,fact:{type:'string',enum:[...new Set([...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys,...calendarScheduleFacts])]}}}};
  graph.properties.presentation.properties.format.enum=['auto'];graph.properties.presentation.properties.detail.enum=['normal'];
- schema.anyOf[0].properties.intent.anyOf=[graph];
- return {...call,schema,prompt:call.prompt+'\nСоставная реплика в одном предложении: используй report. Для каждого шага sourceQuote — точный непрерывный фрагмент исходного question в исходном порядке, без исправлений, сокращений и повторов. Вне цитат допустимы только разделители и нейтральные союзы (и, затем, а также, потом, после этого). Нельзя пропускать условия, отрицания, числа, даты, ограничения или смешивать общий параметр с другим шагом. Используй read, calculate, explain с binding=new. Все edits.quote и условия должны происходить из соответствующего sourceQuote. Для результата предыдущего шага передай явную типизированную связь after/bindings, не придумывай сумму. Для объяснения результата непосредственно предыдущего шага используй explain result и after без bindings. Для графика платежей используй entries/payment_schedule; для вкладов и накоплений — entries/contribution_schedule, deposit_maturity, и буквальные scheduleAnchors. Если нельзя без потери смысла разделить запрос либо выполнить хотя бы одно действие — ambiguous. Не исполняй только удобную часть.'};
+ schema.anyOf[0].properties.intent.anyOf=[...actions.filter((a:any)=>action(a)!=='report'),graph];
+ return {...call,schema,prompt:call.prompt+'\nЕсли реплика содержит самостоятельные финансовые задачи, используй report. Просьба показать график или таблицу того же расчёта не является самостоятельной задачей: сохраняй её в presentation единственного действия. Для каждого шага sourceQuote — точный непрерывный фрагмент исходного question в исходном порядке, без исправлений, сокращений и повторов. Вне цитат допустимы только разделители и нейтральные союзы (и, затем, а также, потом, после этого). Нельзя пропускать условия, отрицания, числа, даты, ограничения или смешивать общий параметр с другим шагом. Используй read, calculate, explain с binding=new. Все edits.quote и условия должны происходить из соответствующего sourceQuote. Для результата предыдущего шага передай явную типизированную связь after/bindings, не придумывай сумму. Для объяснения результата непосредственно предыдущего шага используй explain result и after без bindings. Для графика платежей используй entries/payment_schedule; для вкладов и накоплений — entries/contribution_schedule, deposit_maturity, и буквальные scheduleAnchors. Если нельзя без потери смысла разделить запрос либо выполнить хотя бы одно действие — ambiguous. Не исполняй только удобную часть.'};
 }

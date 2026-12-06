@@ -103,12 +103,13 @@ export function sourceCompositionSignal(question:string):boolean{
  const boundaries=topLevelBoundaries(question);
  if(!boundaries)return false;
  const text=question.toLocaleLowerCase('ru-RU').replace(/ё/g,'е');
- const pattern=/(?:,\s*|\s+)(?:и\s+затем|а\s+затем|а\s+также|затем|потом|после\s+этого|и)\s+(?:(?:отдельно|еще)\s+)?(?:рассчитай|посчитай|покажи|выведи|построй|составь|найди|определи|оцени|сверь|используя)\b/gu;
- // JS word boundaries are ASCII; use an explicit Unicode boundary below.
- const candidate= new RegExp(pattern.source.replace(/\\b$/u,'(?=$|[^\\p{L}\\p{N}])'),'gu');
- for(const m of text.matchAll(candidate)){
-  const start=m.index!;
-  if(start>0&&boundaries.has(start)&&boundaries.has(start+m[0].length)&&/\p{L}/u.test(text.slice(0,start)))return true;
+ const pattern=/(?:,\s*|\s+)(?:и\s+затем|а\s+затем|а\s+также|затем|потом|после\s+этого|и)\s+(?:(?:отдельно|еще)\s+)?(рассчитай|посчитай|покажи|выведи|построй|составь|найди|определи|оцени|сверь|используя)(?=$|[^\p{L}\p{N}])/gu;
+ for(const m of text.matchAll(pattern)){
+  const start=m.index!,end=start+m[0].length;
+  if(start===0||!boundaries.has(start)||!boundaries.has(end)||!/\p{L}/u.test(text.slice(0,start)))continue;
+  // A rendering request for the same result is not a second financial task.
+  if(['покажи','выведи','построй'].includes(m[1]!)&&/^\s+(?:(?:его|ее|этот|оба|общий|подробный)\s+)?(?:график|диаграмм|таблиц|результат|итог|расчет|сводк|разбивк|формул)/u.test(text.slice(end)))continue;
+  return true;
  }
  return false;
 }

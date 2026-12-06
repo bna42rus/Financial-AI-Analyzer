@@ -7,7 +7,7 @@ import {localReportIntent} from '../../../packages/analyzer/src/next/local-repor
 import {defaultDepositMonthlyAdditionRubles} from '../../../packages/analyzer/src/calculators.ts';
 import {actionableClause} from './analyzer-next-clause.ts';
 import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
-import {dependentCompositionSignal,independentReportClauses,sourceCompositionSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {dependentCompositionSignal,independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {parseUnderstanding} from '../../../packages/analyzer/src/next/workflow.ts';
 import {educationCompositionClauses} from '../../../packages/analyzer/src/next/education-composition.ts';
 import type {ReportStep} from '../../../packages/analyzer/src/next/intent.ts';
@@ -66,7 +66,7 @@ function proveEducationComposition(state:State,env:Environment){
  }catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
 }
 export function proveLocalComposition(state:State,env:Environment){
- if(state.running||state.pending||state.failure||dependentCompositionSignal(env.question)||sourceCompositionSignal(env.question))return null;
+ if(state.running||state.pending||state.failure||dependentCompositionSignal(env.question))return null;
  const education=educationCompositionClauses(env.question);
  if(education)return proveEducationComposition(state,env);
  const clauses=independentReportClauses(env.question);

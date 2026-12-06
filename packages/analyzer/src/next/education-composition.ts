@@ -2,7 +2,7 @@
  * the immediately preceding section. No model-generated numbers, prose,
  * cross-chat handles, private rows, or additional provider calls. */
 import {conceptDialogue} from './concept-dialogue.ts';
-import {independentReportClauses} from './independent-composition.ts';
+import {independentReportClauses,sourceCompositionSignal} from './independent-composition.ts';
 import {foldSource} from './source-literals.ts';
 import {calculatorText} from '../calculators.ts';
 import type {CalculatorResult} from '../calculators.ts';
@@ -122,3 +122,6 @@ export function resolveEducationSection(section:EducationSection,previous:readon
  if(result.kind==='calculation'||result.kind==='bound_calculation'||result.kind==='bound_loan')return calculationExplanation(result.result,section.presentation.detail);
  throw new TypeError('TASK_RESULT_KIND_MISMATCH');
 }
+
+/** Preserve the complete deterministic education proof before offering a new wire. */
+export function needsSourceComposition(question:string):boolean{return sourceCompositionSignal(question)&&!educationCompositionClauses(question);}
