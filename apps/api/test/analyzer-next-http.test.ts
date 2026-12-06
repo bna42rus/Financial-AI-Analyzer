@@ -2966,3 +2966,14 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
   }
  }finally{await target.close();}
 });
+
+test('R11 standalone bond calendar and portfolio calculator run through HTTP and keep exact cashflows',async()=>{
+ const b=await body(),used=calls;
+ const send=(text:string)=>run({...b,id:randomUUID(),text});
+ const bond=await send('Облигации: количество 10 бумаг; номинал 1000 рублей; дата покупки 2025-01-01; дата выхода 2026-01-01; чистая цена покупки 95%; НКД при покупке 20 рублей; выход продажа; чистая цена выхода 90%; НКД при выходе 15 рублей; комиссия покупки 30 рублей; комиссия выхода 40 рублей; купоны на бумагу 2025-07-01 50 рублей / 2026-01-01 40 рублей; амортизация на бумагу 2025-07-01 200 рублей; условный налог с купонов 10%; условный налог с результата 10%; сравниваемый вклад 10% / 0 рублей / 10%');
+ assert.equal(bond.statusCode,200,bond.body);assert.equal(bond.json().result.status,'completed',bond.body);
+ assert.equal(bond.json().answer.calculation.metrics[10].value,'39000');assert.equal(bond.json().answer.calculation.days.length,3);
+ const portfolio=await send('Инвестиционная траектория: начальная сумма 50000 рублей; годовая доходность 0%; комиссия при выходе 100 рублей; срок 2 месяца; ежемесячное пополнение 10000 рублей; годовая комиссия 0%; условия выплат портфель | налог: 10% | инфляция: 12% | купоны: 1: 1000 рублей / 2: 2000 рублей | режим купонов: отдельно | база доходности: без купонов | изменения цены: 2: -10%');
+ assert.equal(portfolio.statusCode,200,portfolio.body);assert.equal(portfolio.json().result.status,'completed',portfolio.body);assert.equal(portfolio.json().answer.calculation.metrics[4].value,'6690000');
+ assert.equal(calls,used);
+});

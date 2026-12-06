@@ -121,7 +121,7 @@ function bondEvents(value:string){
 const omittedTax=Symbol('explicitly omitted tax');
 const nullableTax=(value:string)=>value==='не учитывать'||value==='не задан'?omittedTax:localLoanRate(value);
 const parsedField=(value:unknown)=>value===omittedTax?null:value;
-function depositComparison(value:string){
+function bondDepositComparison(value:string){
  const parts=value.split(/\s*\/\s*/u);
  if(parts.length!==3)return null;
  const annualRatePercent=localLoanRate(parts[0]!),feesRubles=money(parts[1]!),tax=nullableTax(parts[2]!);
@@ -132,7 +132,7 @@ function portfolioTerms(value:string){
  // coupon handling / exact coupon and price-change schedules use the same
  // finite, typed subfields rather than a free text instruction.
  const parts=value.split(/\s*\|\s*/u);
- if(parts.length<1||parts.length>6)return null;
+ if(parts.length<1||parts.length>7)return null;
  const instrument=({деньги:'cash',вклад:'deposit',портфель:'portfolio'} as Record<string,string>)[parts[0]!];
  if(!instrument)return null;
  const out:Record<string,unknown>={instrument};
@@ -224,7 +224,7 @@ const calculators:readonly Calculator[]=[
   ['entryFeesRubles','комиссия покупки',money],['exitFeesRubles','комиссия выхода',money],
   ['coupons','купоны на бумагу',bondEvents],['redemptions','амортизация на бумагу',bondEvents],
   ['couponTaxPercent','условный налог с купонов',nullableTax],['capitalTaxPercent','условный налог с результата',nullableTax],
-  ['depositComparison','сравниваемый вклад',depositComparison]
+  ['depositComparison','сравниваемый вклад',bondDepositComparison]
  ]},
  {kind:'deposit_bond',names:['вклад и облигации','сравни вклад и облигации'],fields:[principal,term,
   ['depositPayoutRubles','выплаты по вкладу',money],['depositCostsRubles','расходы по вкладу',money],

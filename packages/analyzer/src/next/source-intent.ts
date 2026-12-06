@@ -212,7 +212,7 @@ function readRequestedStructure(intent:Intent,state:State,env:Environment):Inten
   if(payment&&intent.parameters.edits.some(edit=>edit.field==='prepayments'&&edit.op==='set'&&edit.value.length===1)){
    const month=['первого','второго','третьего','четвертого','пятого','шестого'].indexOf(foldSource(payment[2]!))+1;
    return {...intent,parameters:{...intent.parameters,edits:intent.parameters.edits.map(edit=>edit.field==='prepayments'&&edit.op==='set'
-    ?{...edit,quote:payment[1]!,value:[{month,amountRubles:payment[3]!,strategy:'reduce_term'}]}:edit)}};
+    ?{...edit,quote:payment[1]!,value:[{month,amountRubles:payment[3]!,strategy:'reduce_term' as const}]}:edit)}};
   }
  }
  if(intent.action==='calculate'&&intent.parameters.calculator==='goal_term'&&intent.binding.mode==='new'&&

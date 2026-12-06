@@ -46,7 +46,7 @@ const conditionEditSchema = {anyOf:[
   closed({field:en(Object.keys(conditionFields)), op:en(['clear','use_current'])}),
 ]};
 type Edits<T> = {[K in keyof Omit<T,'kind'>]-?:
-  {field:K; op:'set'; value:NonNullable<T[K]>; quote:string} | {field:K; op:'clear'}
+  {field:K; op:'set'; value:Exclude<T[K],undefined>; quote:string} | {field:K; op:'clear'}
 }[keyof Omit<T,'kind'>];
 export type CalculationParameters = {[K in CalculatorInput['kind']]:
   {calculator:K; edits:Edits<Extract<CalculatorInput,{kind:K}>>[]}

@@ -79,11 +79,11 @@ export function calculateStandaloneInvestment(raw:unknown,money:(v:string)=>stri
   return {...r,kind:input.kind,input};
  }
  const t=bondTerms(input,money),{quantity:q,events}=t;
- let netCoupons=0n,grossCoupons=0n,couponTax=0n,amortized=0n,cash=-t.initialCost;
+ let grossCoupons=0n,couponTax=0n,amortized=0n,cash=-t.initialCost;
  const days:NonNullable<ScenarioResult['days']>=[{date:input.purchaseDate,amountMinor:cash.toString(),closingMinor:cash.toString()}];
  for(const [date,e] of [...events.entries()].sort(([a],[b])=>a.localeCompare(b))){
   const coupon=e.coupon*q,principal=e.principal*q,tax=t.couponTax===null?0n:rounded(coupon*t.couponTax,10000n);
-  grossCoupons+=coupon;couponTax+=tax;netCoupons+=coupon-tax;amortized+=principal;
+  grossCoupons+=coupon;couponTax+=tax;amortized+=principal;
   const flow=coupon-tax+principal;cash+=flow;
   days.push({date,amountMinor:flow.toString(),closingMinor:cash.toString()});
  }
@@ -124,7 +124,8 @@ export function calculateStandaloneInvestment(raw:unknown,money:(v:string)=>stri
   const total=t.initialCost+interest-fee-tax;
   metric('Проценты сравниваемого вклада',interest);metric('Чистый итог сравниваемого вклада',total);metric('Разница итога в пользу облигаций',finalCash-total);
   assumptions.push('Сравниваемый вклад: те же первоначальные затраты, точный календарный срок '+t.days+' дней, простые проценты ACT/365, без капитализации. Комиссия и заданный условный налог с положительных процентов за вычетом комиссии в конце. '+(d.taxPercent===null?'Налог вклада не учтён.':'Налог вклада '+d.taxPercent+'%.')+' Не сравнивает доступность денег до конца срока, гарантии или риск потерь.');
-  if((d.taxPercent===null)!==(input.couponTaxPercent===null&&input.capitalTaxPercent===null)||input.couponTaxPercent===null!== (input.capitalTaxPercent===null))assumptions.push('Налоги учтены несимметрично: разница не является полным сравнением чистой доходности.');
+  const omitted=[d.taxPercent,input.couponTaxPercent,input.capitalTaxPercent].filter(rate=>rate===null).length;
+  if(omitted!==0&&omitted!==3)assumptions.push('Налоги учтены несимметрично: разница не является полным сравнением чистой доходности.');
  }
  return {version:'cashneuro-scenario/1',kind:input.kind,input,title:'Денежные потоки облигаций по заданным условиям',metrics,rows:[],days,assumptions};
 }

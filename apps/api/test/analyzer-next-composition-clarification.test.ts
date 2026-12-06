@@ -467,3 +467,15 @@ test('a failed source blocks its own explanation but preserves independent educa
  const wrong=structuredClone(raw) as any;wrong.parameters.steps[1].intent.parameters.subject.handle='share';wrong.parameters.steps[1].after=['share'];
  assert.equal(compileTask(emptyState(scope),e,wrong).preparation.status,'unsupported');
 });
+
+test('standalone investment contracts offer both role-specific calculator schemas without changing legacy model fingerprints',()=>{
+ for(const question of ['Сколько получится при покупке облигаций по номиналу с купонами?','Рассчитай инвестиционную траекторию с ежемесячными взносами и инфляцией.']){
+  const input:ProviderInput={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(emptyState(scope))};
+  const kind=question.includes('облигаций')?'bond_cashflow':'portfolio_cashflow';
+  for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+   const call=build(input),schema=call.schema as any;
+   const branch=schema.anyOf[0].properties.intent.anyOf.find((a:any)=>a.properties.action.enum[0]==='calculate');
+   assert.ok(branch.properties.parameters.anyOf.some((b:any)=>b.properties.calculator.enum[0]===kind),kind+' '+build.name);
+  }
+ }
+});
