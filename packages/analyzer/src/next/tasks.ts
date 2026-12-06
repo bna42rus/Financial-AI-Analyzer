@@ -35,7 +35,7 @@ import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
 import {asksForSourceDate,resolveFinancialSource} from './local-source.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import {reportFollowUp} from './report-followup.ts';
-import {compositionReference,dependentCompositionSignal,dependentAmountFilterSignal,explicitNewCompositionTask,independentReportClauses} from './independent-composition.ts';
+import {compositionReference,dependentCompositionSignal,dependentAmountFilterRoles,explicitNewCompositionTask,independentReportClauses} from './independent-composition.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,supportsCompositionBinding,supportsLoanCompositionBinding,supportsReadCompositionBinding} from './composition-bindings.ts';
 import {compositionDomainError,compositionErrorCodes} from './composition-errors.ts';
 import type {CompositionBinding} from './composition-bindings.ts';
@@ -560,9 +560,10 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
          supportsLoanCompositionBinding(source,binding,env.date):supportsCompositionBinding(source,binding,env.date));
        }))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
      if(step.intent.action==='read'){
+      const roles=dependentAmountFilterRoles(question);
       const p=prepareTask(state,{...env,question},step.intent);
       if(p.status!=='ready'||p.task.kind!=='read'||p.task.parent!==null||p.task.node.query.filter.amountBasis==='signed_operation'||
-       !dependentAmountFilterSignal(env.question))
+       roles.length!==step.bindings.length||step.bindings.some(binding=>!roles.includes(binding.field)))
        return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
       // Independently compiled literal/global bounds remain in the base filter.
       sections.push({key:step.key,kind:'read',query:p.task.node.query,bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});

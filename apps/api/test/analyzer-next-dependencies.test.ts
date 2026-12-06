@@ -4,14 +4,14 @@ import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/ov
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {compileTask,emptyState,taskProjection,executeTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Environment,ReportRead,CompositionSection,CompositionResult} from '../../../packages/analyzer/src/next/tasks.ts';
-import {supportsCompositionBinding,resolveBoundCompositionInput} from '../../../packages/analyzer/src/next/composition-bindings.ts';
+import {supportsCompositionBinding,resolveBoundCompositionInput,resolveBoundRead} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 import {calculateFinancial} from '../../../packages/analyzer/src/calculators.ts';
 import type {GeneralCalculatorInput} from '../../../packages/analyzer/src/next/calculation.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {account,catalog,id,rows,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
-import {dependentCompositionSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {dependentCompositionSignal,dependentAmountFilterRoles} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {executeNextTurn} from '../src/analyzer-next-turn.ts';
 import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import {nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
@@ -104,6 +104,7 @@ async function run(options:{empty?:boolean;accept?:boolean;chained?:boolean;noAI
  const session=new PrototypeSession(scope);
  const reply=await executeNextTurn(session,actual,()=>model,journal,async()=>{},async()=>assert.fail('separate read forbidden'),'allow',{
   readReport:async queries=>{batches++;return queries.map(q=>({answer:{registryVersion,mode:'ai',text:'Учебный отчёт',query:q.query,result:readResult(q,options.empty)},dependencyIds:rows.map(r=>r.id)}));},
+  readGraph:async (execute,_version,onRead)=>{batches++;return execute(async q=>{const result=readResult(q,options.empty);onRead({answer:{registryVersion,mode:'ai',text:'Учебный отчёт',query:q.query,result},dependencyIds:rows.map(r=>r.id)});return result;});},
  });
  return {reply,sends,batches,session};
 }
@@ -247,4 +248,47 @@ test('authorization, snapshot and unknown executor failures remain atomic rather
    readReport:async()=>{throw new TypeError(code);}}),{message:code});
  }
  await assert.rejects(()=>executeTask(prepared,{guard:async()=>{},read:async()=>assert.fail('separate read'),readReport:async()=>[]}),{message:'TASK_RESULT_KIND_MISMATCH'});
+});
+
+test('dependent reads use exact inclusive and strict amount comparisons, then expose a verified result to the next calculation',async()=>{
+ for(const [phrase,field,expected,from,through] of [
+  ['больше','amountAbove','15000','10001',undefined],
+  ['не менее','amountAtLeast','25000','10000',undefined],
+  ['меньше','amountBelow','3800',undefined,'9999'],
+  ['не более','amountAtMost','13800',undefined,'10000'],
+ ] as const){
+  const first='Посчитай 25% от 400 рублей.';
+  const second='Посчитай расходы по операциям '+phrase+' полученной суммы с 1 сентября по 31 октября 2025 года.';
+  const e={...env,question:first+' '+second+' Посчитай 10% от полученной суммы расходов.'};
+  const raw=envelope('report',{steps:[
+   {key:'threshold',after:[],bindings:[],intent:envelope('calculate',{calculator:'percentage',edits:[edit('baseRubles','400','400 рублей'),edit('percent','25','25%')]})},
+   {key:'filtered',after:['threshold'],bindings:[{field,step:'threshold',fact:'share'}],intent:read},
+   {key:'portion',after:['filtered'],bindings:[{field:'baseRubles',step:'filtered',fact:'total'}],intent:envelope('calculate',{calculator:'percentage',edits:[edit('percent','10','10%')]})},
+  ]});
+  assert.deepEqual(dependentAmountFilterRoles(second),[field]);
+  assert.equal(compileTask(emptyState(scope),e,raw).preparation.status,'ready');
+  const {reply,sends,batches}=await run({scenario:{env:e,raw}});
+  assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));assert.equal(sends,2);assert.equal(batches,1);
+  const answer=reply.answer.report!.sections[1]!.answer!;
+  assert.equal(answer.query?.filter.amountBasis,'absolute_operation');
+  assert.equal(answer.query?.filter.amountFrom,from);assert.equal(answer.query?.filter.amountThrough,through);
+  assert.deepEqual(answer.query?.filter.accountIds,[account]);
+  assert.equal(answer.result?.totals.expenses,expected);
+  assert.equal(reply.answer.report!.sections[2]!.calculation?.kind,'percentage');
+  assert.ok(reply.answer.report!.facts.some(f=>f.ref==='s3.metric2'&&f.value===(BigInt(expected)/10n).toString()));
+  const wrong=structuredClone(raw) as any;wrong.parameters.steps[1].bindings[0].field=field==='amountAbove'?'amountAtMost':'amountAbove';
+  assert.equal(compileTask(emptyState(scope),e,wrong).preparation.status,'unsupported');
+ }
+});
+test('read threshold intersects preserved literal bounds and rejects an impossible range',()=>{
+ const source:CompositionSection={key:'threshold',kind:'calculation',presentation:presentation as any,input:{kind:'percentage',baseRubles:'400',percent:'25'}};
+ const calculated=calculateFinancial(source.input);if(calculated.kind==='loan')assert.fail('percentage');
+ const result:CompositionResult={kind:'calculation',key:'threshold',result:calculated};
+ const query={name:'query_finances' as const,metric:'expenses' as const,grouping:'none' as const,comparison:'none' as const,filter:{accountIds:[account],amountFrom:'12000',amountThrough:'18000',amountBasis:'absolute_operation' as const}};
+ const section:Extract<CompositionSection,{kind:'read'}>={kind:'read',key:'filtered',presentation:presentation as any,query,asOf:env.date,bindings:[{field:'amountAbove',step:'threshold',fact:'share'}]};
+ assert.equal(resolveBoundRead(section,[source],[result]).query.filter.amountFrom,'12000');
+ assert.equal(resolveBoundRead(section,[source],[result]).query.filter.amountThrough,'18000');
+ assert.equal(section.query.filter.amountFrom,'12000');
+ assert.throws(()=>resolveBoundRead({...section,bindings:[{field:'amountBelow',step:'threshold',fact:'share'}]},[source],[result]),/TASK_COMPOSITION_VALUE_INVALID/);
+ assert.throws(()=>resolveBoundRead({...section,query:{...query,filter:{...query.filter,amountBasis:'signed_operation'}}},[source],[result]),/TASK_COMPOSITION_VALUE_INVALID/);
 });
