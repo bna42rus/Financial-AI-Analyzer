@@ -51,3 +51,21 @@ test('posting coverage cannot be used as operation-date coverage',()=>{
  assert.throws(()=>assessStatementCoverage(statementCoverage(range,accounts,[]),range,'posted'),/INVALID_COVERAGE_EVIDENCE/);
  assert.match(statementCoverageText(posted),/по дате проводки/);
 });
+
+test('conflicting balances invalidate overlapping evidence but never unrelated accounts or months',async()=>{
+ const {conflictingStatementBalances,applyBalanceConflicts}=await import('../src/statement-balance-continuity.ts');
+ const a={accountId:'a',fileId:'a1',from:'2026-09-01',through:'2026-09-15',openingMinor:'10000',closingMinor:'12000',flows:[{date:'2026-09-10',amountMinor:'2000'}]};
+ const b={accountId:'a',fileId:'a2',from:'2026-09-15',through:'2026-09-30',openingMinor:'12000',closingMinor:'11000',flows:[{date:'2026-09-20',amountMinor:'-1000'}]};
+ const c={...b,fileId:'a3',openingMinor:'13000',closingMinor:'12000'};
+ assert.equal(conflictingStatementBalances(range,[a,b]).size,0);
+ assert.deepEqual([...conflictingStatementBalances(range,[a,b,c])].sort(),['a1','a2','a3']);
+ const adjacent={...b,from:'2026-09-16'};
+ assert.equal(conflictingStatementBalances(range,[a,adjacent]).size,0);
+ assert.equal(conflictingStatementBalances(range,[a,{...adjacent,openingMinor:'0',closingMinor:'-1000'}]).size,2);
+ const intervals=[{...a,reconciled:true},{...b,reconciled:true},{...c,reconciled:true},{...range,accountId:'a',fileId:'legacy',reconciled:true},{...range,accountId:'b',fileId:'independent',reconciled:true}];
+ const r=statementCoverage(range,accounts,applyBalanceConflicts(intervals,conflictingStatementBalances(range,[a,b,c])));
+ assert.equal(r.accounts[0]!.coveredDays,0);assert.equal(r.accounts[0]!.balanceConflictFiles,4);
+ assert.equal(r.accounts[1]!.coveredDays,30);
+ assert.match(statementCoverageText(r),/противоречивые остатки/);
+ assert.equal(assessStatementCoverage(r,range).status,'partial');
+});

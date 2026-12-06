@@ -719,3 +719,20 @@ test('R11 statement totals reconcile separate turnover, create balanced empty ac
  const cancelled=(await pg.owner.query('SELECT statement_totals_status,statement_opening_minor,statement_closing_minor,statement_credit_minor,statement_debit_minor FROM finance.ingestion_file WHERE user_id=$1 AND id=$2',['first',right.files[0]!.fileId])).rows[0];assert.ok(Object.values(cancelled).every(v=>v===null));
  assert.equal((await within('second',async db=>readStatementCoverage(db,'second',await operationsDataset(db,'second'),range))).accounts.length,0);
 });
+
+test('R11 contradictory empty balances invalidate only the affected account and recover after cancellation',async()=>{
+ const make=async(identifier:string,openingMinor:string)=>{
+  const local=await createLocalPreparation(await context());
+  try{return await local.prepare(randomUUID(),[{fileId:randomUUID(),bank:'tbank',bytes:new TextEncoder().encode('Synthetic balance '+identifier+openingMinor),rows:[],statementAccount:{kind:'bank_account',value:identifier},statementPeriod:{version:'statement-period/2',from:'2026-09-01',through:'2026-09-30',basis:'operation',declaredRows:0},statementTotals:{version:'statement-totals/1',status:'declared',openingMinor,closingMinor:openingMinor,creditMinor:'0',debitMinor:'0'}}]);}finally{local.dispose();}
+ };
+ const range={from:'2026-09-01',through:'2026-09-30'},cover=()=>within('first',async db=>readStatementCoverage(db,'first',await operationsDataset(db,'first'),range));
+ const first=await make(account,'10000'),other=await make('00000000000000000002','40000');
+ const firstResult=await accept(first);await drain(first.batchId);const otherResult=await accept(other);await drain(other.batchId);
+ assert.ok((await cover()).accounts.every(a=>a.coveredDays===30));
+ const conflict=await make(account,'20000');await accept(conflict);await drain(conflict.batchId);
+ const r=await cover();
+ const affected=r.accounts.find(a=>a.accountId===firstResult.newAccountIds[0])!,unaffected=r.accounts.find(a=>a.accountId===otherResult.newAccountIds[0])!;
+ assert.equal(affected.coveredDays,0);assert.equal(affected.balanceConflictFiles,2);assert.equal(unaffected.coveredDays,30);
+ await command({kind:'cancel_import',batchId:conflict.batchId});
+ assert.ok((await cover()).accounts.every(a=>a.coveredDays===30));
+});

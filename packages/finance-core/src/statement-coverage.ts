@@ -2,8 +2,8 @@
 import {dateFact} from './model.ts';
 export type CalendarBasis='operation'|'posted';
 export type DayRange={from:string;through:string};
-export type StatementInterval=DayRange&{accountId:string;fileId:string;reconciled:boolean};
-export type CoverageAccount={accountId:string;label:string;declaredFiles:number;reconciledFiles:number;coveredDays:number;overlapDays:number;uncovered:DayRange[]};
+export type StatementInterval=DayRange&{accountId:string;fileId:string;reconciled:boolean;balanceConflict?:true};
+export type CoverageAccount={accountId:string;label:string;declaredFiles:number;reconciledFiles:number;coveredDays:number;overlapDays:number;uncovered:DayRange[];balanceConflictFiles?:number};
 export type StatementCoverage=DayRange&{version:'statement-coverage/1';basis?:CalendarBasis;days:number;accounts:CoverageAccount[];limited:boolean};
 const dayMs=86400000;
 function index(value:string){dateFact({precision:'day',date:value});return Date.parse(value+'T00:00:00Z')/dayMs;}
@@ -24,10 +24,10 @@ export function statementCoverage(range:DayRange,accounts:readonly {id:string;na
  }
  return {...range,version:'statement-coverage/1',...(basis==='posted'?{basis}:{}),days,limited,accounts:selected.map(account=>{
   const counts=Array<number>(days).fill(0);
-  let declaredFiles=0,reconciledFiles=0;
+  let declaredFiles=0,reconciledFiles=0,balanceConflictFiles=0;
   for(const v of grouped.get(account.id)??[]){
    const left=Math.max(a,index(v.from)),right=Math.min(b,index(v.through));if(left>right)continue;
-   declaredFiles++;if(!v.reconciled)continue;reconciledFiles++;
+   declaredFiles++;if(v.balanceConflict){balanceConflictFiles++;continue;}if(!v.reconciled)continue;reconciledFiles++;
    for(let i=left;i<=right;i++)counts[i-a]!++;
   }
   const uncovered:DayRange[]=[];
@@ -35,7 +35,7 @@ export function statementCoverage(range:DayRange,accounts:readonly {id:string;na
    const start=i;while(i+1<days&&counts[i+1]===0)i++;
    uncovered.push({from:iso(a+start),through:iso(a+i)});
   }
-  return {accountId:account.id,label:account.name,declaredFiles,reconciledFiles,coveredDays:counts.filter(n=>n>0).length,overlapDays:counts.filter(n=>n>1).length,uncovered};
+  return {accountId:account.id,label:account.name,declaredFiles,reconciledFiles,coveredDays:counts.filter(n=>n>0).length,overlapDays:counts.filter(n=>n>1).length,uncovered,...(balanceConflictFiles?{balanceConflictFiles}:{})};
  })};
 }
 export function statementCoverageText(c:StatementCoverage){
@@ -44,6 +44,7 @@ export function statementCoverageText(c:StatementCoverage){
  const full=c.accounts.filter(a=>a.coveredDays===c.days).length;
  return ['Покрытие по периодам выписок'+(c.basis==='posted'?' (по дате проводки)':'')+': '+full+' из '+c.accounts.length+' известных счетов имеют непрерывный заявленный период со сверенными строками.',
  ...c.accounts.slice(0,12).map(a=>a.label+': '+(a.coveredDays===0?'покрытие не подтверждено'+(a.declaredFiles?' (есть заявленные периоды без достаточной сверки)':''):a.coveredDays+' из '+c.days+' дней'+(a.overlapDays?', пересечение '+a.overlapDays+' дн.':'')+(a.uncovered.length?'; непроверенные интервалы: '+a.uncovered.slice(0,3).map(r=>r.from+' — '+r.through).join('; ')+(a.uncovered.length>3?'; ещё '+(a.uncovered.length-3):''):''))+'.'),
+ ...c.accounts.filter(a=>a.balanceConflictFiles).slice(0,12).map(a=>a.label+': противоречивые остатки между выписками; '+a.balanceConflictFiles+' файлов не подтверждают покрытие.'),
  c.accounts.length>12?'Показаны первые 12 счетов.':'',
  'Сверка подтверждает только заявленные даты и сохранённые строки файла, а не подлинность выписки, отсутствие других счетов или всех расходов. Пропуски не означают нулевые расходы.'].filter(Boolean).join('\n');
 }
@@ -67,7 +68,7 @@ export function assessStatementCoverage(c:StatementCoverage|undefined,range:DayR
  let coveredAccountDays=0,reconciledAccounts=0;
  const count=(n:number,max:number)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
  for(const a of c.accounts){
-  if(typeof a.accountId!=='string'||!a.accountId||ids.has(a.accountId)||typeof a.label!=='string'||!count(a.declaredFiles,1000)||!count(a.reconciledFiles,a.declaredFiles)||!count(a.coveredDays,c.days)||!count(a.overlapDays,a.coveredDays)||!Array.isArray(a.uncovered)||a.uncovered.length>c.days||a.coveredDays>0&&a.reconciledFiles===0||a.overlapDays>0&&a.reconciledFiles<2)return invalid();
+  if(typeof a.accountId!=='string'||!a.accountId||ids.has(a.accountId)||typeof a.label!=='string'||!count(a.declaredFiles,1000)||!count(a.reconciledFiles,a.declaredFiles)||!count(a.coveredDays,c.days)||!count(a.overlapDays,a.coveredDays)||a.balanceConflictFiles!==undefined&&!count(a.balanceConflictFiles,a.declaredFiles-a.reconciledFiles)||!Array.isArray(a.uncovered)||a.uncovered.length>c.days||a.coveredDays>0&&a.reconciledFiles===0||a.overlapDays>0&&a.reconciledFiles<2)return invalid();
   ids.add(a.accountId);
   let missing=0,missingInWindow=0,previous=start-2;
   for(const gap of a.uncovered){

@@ -4,6 +4,8 @@ import {statementPeriodStorageAvailable,statementPeriodV2StorageAvailable,statem
 import {statementCoverage} from '../../../packages/finance-core/src/statement-coverage.ts';
 import type {DayRange,StatementInterval} from '../../../packages/finance-core/src/statement-coverage.ts';
 import {operationDay} from '../../../packages/finance-core/src/model.ts';
+import {conflictingStatementBalances,applyBalanceConflicts} from '../../../packages/finance-core/src/statement-balance-continuity.ts';
+import type {BalanceInterval} from '../../../packages/finance-core/src/statement-balance-continuity.ts';
 import {reconcilesStatementTotals,statementTotalsVersion} from '../../../packages/imports/src/statement-totals.ts';
 type FileRow={id:string;from:string;through:string;rows_found:number;rows_reconciled:boolean;row_count:number;imported_count:number;account_count:number;account_id:string|null;statement_account_id:string|null;totals_status:string|null;opening_minor:string|null;closing_minor:string|null;credit_minor:string|null;debit_minor:string|null};
 /** Same tenant and guarded financial snapshot as the budget report.
@@ -21,29 +23,37 @@ export async function readStatementCoverage(db:PoolClient,userId:string,dataset:
  for(const operation of dataset.operations)for(const id of new Set((operation.imports??[]).map(i=>i.fileId)))if(ids.has(id)){
   const list=mapped.get(id)??[];list.push(operation);mapped.set(id,list);
  }
- const intervals:StatementInterval[]=[];
+ const intervals:StatementInterval[]=[],balances:BalanceInterval[]=[];
+ const dateFor=(o:typeof dataset.operations[number])=>basis==='posted'?o.postedDate:o.date;
+ const knownDay=(o:typeof dataset.operations[number])=>{const d=dateFor(o);return d&&(d.precision==='day'||typeof d.sourceOffsetMinutes==='number')?operationDay(d):null;};
+ // Preindex account calendars once instead of rescanning all operations
+ // for every statement. The count excludes neither analytics categories
+ // nor neutral/hidden movements: bank reconciliation is about all rows.
+ const calendars=new Map<string,{days:string[];unknown:number}>();
+ for(const o of dataset.operations){
+  const c=calendars.get(o.accountId)??{days:[],unknown:0},day=knownDay(o);
+  if(day===null)c.unknown++;else c.days.push(day);
+  calendars.set(o.accountId,c);
+ }
+ for(const c of calendars.values())c.days.sort();
+ function bound(days:readonly string[],value:string,inclusive:boolean){let lo=0,hi=days.length;while(lo<hi){const mid=(lo+hi)>>1;if(days[mid]!<value||inclusive&&days[mid]===value)lo=mid+1;else hi=mid;}return lo;}
+ function countInRange(accountId:string,from:string,through:string){const c=calendars.get(accountId);return c?{known:bound(c.days,through,true)-bound(c.days,from,false),unknown:c.unknown}:{known:0,unknown:0};}
  const active=new Set(accounts.map(a=>a.id));
  for(const r of rows){
   const accountId=r.rows_found===0?r.statement_account_id:r.account_id;
   if(!accountId||!active.has(accountId)||r.rows_found>0&&r.account_count!==1)continue;
   const ops=mapped.get(r.id)??[];
-  const dateFor=(o:typeof dataset.operations[number])=>basis==='posted'?o.postedDate:o.date;
-  const knownDay=(o:typeof dataset.operations[number])=>{const d=dateFor(o);return d&&(d.precision==='day'||typeof d.sourceOffsetMinutes==='number')?operationDay(d):null;};
   const consistent=ops.every(o=>{const day=knownDay(o);return o.accountId===accountId&&day!==null&&day>=r.from&&day<=r.through;});
   // A contradictory known operation, or an unknown date on this account,
   // cannot support a zero-row claim. Recheck on every guarded snapshot.
-  const contradictsEmpty=r.rows_found===0&&dataset.operations.some(o=>{
-   if(o.accountId!==accountId)return false;
-   const day=knownDay(o);return day===null||day>=r.from&&day<=r.through;
-  });
-  const matchingIds=new Set(ops.map(o=>o.id));
-  const additionalActivity=r.totals_status!==null&&dataset.operations.some(o=>{
-   if(o.accountId!==accountId||matchingIds.has(o.id))return false;
-   const day=knownDay(o);return day===null||day>=r.from&&day<=r.through;
-  });
+  const accountCounts=countInRange(accountId,r.from,r.through);
+  const contradictsEmpty=r.rows_found===0&&(accountCounts.unknown>0||accountCounts.known!==0);
+  const additionalActivity=r.totals_status!==null&&(accountCounts.unknown>0||accountCounts.known!==ops.length);
   const balanced=r.totals_status===null||r.totals_status==='reconciled'&&r.opening_minor!==null&&r.closing_minor!==null&&r.credit_minor!==null&&r.debit_minor!==null&&reconcilesStatementTotals({version:statementTotalsVersion,status:'declared',openingMinor:r.opening_minor,closingMinor:r.closing_minor,creditMinor:r.credit_minor,debitMinor:r.debit_minor},ops)&&!additionalActivity;
   const reconciled=r.rows_reconciled&&r.rows_found===r.row_count&&r.rows_found===r.imported_count&&ops.length===r.rows_found&&consistent&&!contradictsEmpty&&balanced;
   intervals.push({fileId:r.id,accountId,from:r.from,through:r.through,reconciled});
+  if(reconciled&&r.totals_status==='reconciled'&&r.opening_minor!==null&&r.closing_minor!==null)balances.push({fileId:r.id,accountId,from:r.from,through:r.through,openingMinor:r.opening_minor,closingMinor:r.closing_minor,flows:ops.map(o=>({date:knownDay(o)!,amountMinor:o.amountMinor}))});
  }
- return statementCoverage(range,accounts,intervals,false,basis);
+ const conflicts=conflictingStatementBalances(range,balances);
+ return statementCoverage(range,accounts,applyBalanceConflicts(intervals,conflicts),false,basis);
 }
