@@ -410,10 +410,10 @@ test('mixed theory and exact calculation use the shared graph, including an expl
   forged.sections[index]={key:forged.sections[index]!.key,kind:'explanation',text:'Выдуманная сумма 999999 рублей'};
   assert.throws(()=>finishTask(p.state,e,p.task,forged),/TASK_RESULT_KIND_MISMATCH/);
   assert.throws(()=>presentNextResult({...r,outcome:forged},p.task,undefined,[]),/NEXT_RESULT_INVALID/);
-  const input={version:workflowPrototypeVersion,question:q,date:e.date,context:taskProjection(emptyState(scope))};
+  const input:ProviderInput={version:workflowPrototypeVersion,question:q,date:e.date,context:taskProjection(emptyState(scope))};
   for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
    const call=build(input);
-   assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:proof.intent},call.schema));
+   assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:proof.intent},call.schema),q+' / '+build.name+' / '+JSON.stringify((call.schema as any).anyOf?.[0]?.properties?.intent?.anyOf?.map((x:any)=>x.properties?.action?.enum)));
   }
  }
  for(const q of ['Что такое капитализация? Посчитай 25% от 1000 рублей. Удали операции.',
