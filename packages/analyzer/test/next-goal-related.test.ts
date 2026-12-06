@@ -142,3 +142,21 @@ test('annual portfolio comparison compounds actual invested capital and deducts 
  updateRelated('Рост стоимости портфеля 15%',d,'investment');assert.equal(d.related?.lossPercent,undefined);assert.equal(d.related?.investmentAnnualFeePercent,undefined);
  assert.ok('missing' in relatedPlan(d));
 });
+
+test('relative rate calendar understands explicit month words and duration, never silently fills a gap',()=>{
+ const d=draft();
+ updateRelated('Сравни изменение ставки вклада',d,'rate_stress');
+ updateRelated('Первые 6 месяцев ставка 12%, с седьмого месяца 6%, с десятого — 3%',d,'rate_stress');
+ assert.equal(d.related?.ratePercent,'12');assert.deepEqual(d.related?.depositRateChanges,[{month:7,annualRatePercent:'6'},{month:10,annualRatePercent:'3'}]);
+ updateRelated('Срок сравнения 12 месяцев',d,'rate_stress');
+ const p=relatedPlan(d);assert.ok('kind' in p&&p.kind==='calculation_comparison');
+ assert.equal(relatedRequest('с десятого месяца 4% и удали операции',d),null);
+ updateRelated('Через полгода ставка 7%',d,'rate_stress');
+ assert.deepEqual(d.related?.depositRateChanges,[{month:7,annualRatePercent:'7'},{month:10,annualRatePercent:'3'}]);
+ const gap=draft();updateRelated('Сравни ставки вклада',gap,'rate_stress');
+ updateRelated('Первые полгода 12%, с восьмого месяца 6%',gap,'rate_stress');const waiting=relatedPlan(gap);assert.ok('missing' in waiting);assert.match(waiting.message,/не согласуется/);
+ const independent=draft();updateRelated('Сравни ставки вклада',independent,'rate_stress');
+ assert.equal(relatedRequest('с десятого 3%',independent),null);
+ assert.equal(relatedRequest('через полгода ставка 7%',independent),'rate_stress');
+ assert.equal(relatedRequest('через 15 дней ставка 7%',independent),null);
+});
