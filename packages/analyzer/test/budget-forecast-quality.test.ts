@@ -1,0 +1,32 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {budgetForecastQuality,budgetHistoricalWindows,evaluateBudgetRead} from '../src/budget-evaluation.ts';
+import {statementCoverage} from '../../finance-core/src/statement-coverage.ts';
+import type {DayRange} from '../../finance-core/src/statement-coverage.ts';
+import type {Budget} from '../../finance-core/src/budgets.ts';
+import {catalog,rows,account,food,id} from './fixtures/next-finances.ts';
+const budget:Budget={id:id(70),name:'Synthetic budget',enabled:true,definition:{filter:{categoryIds:[food]},period:{kind:'month'},timezone:'Europe/Moscow',basis:'net'},limits:[{from:'2025-06-01',limitMinor:'12000'}],dependencyStatus:'ready',revision:'0'};
+const data={state:{...catalog,generation:id(1),revision:'1'},operations:[...rows]};
+const period={from:'2025-12-01',through:'2025-12-31'},asOf='2025-12-10';
+const verified=(range:DayRange)=>statementCoverage(range,[{id:account,name:'Account'}],[{...range,accountId:account,fileId:range.from,reconciled:true}]);
+test('budget forecast separates pace from verified historical stress; zero only when interval reconciles',()=>{
+ const windows=budgetHistoricalWindows(budget,period.from);
+ assert.deepEqual(windows,[{from:'2025-09-01',through:'2025-09-30'},{from:'2025-10-01',through:'2025-10-31'},{from:'2025-11-01',through:'2025-11-30'}]);
+ const result=budgetForecastQuality(budget,data,period,asOf,'forecast',verified,'12000');
+ assert.equal(result.quality.status,'reconciled');assert.deepEqual(result.quality.historical?.periods.map(p=>p.usedMinor),['10000','15000','0']);assert.equal(result.quality.historical?.stressMinor,'15000');assert.equal(result.quality.historical?.overMinor,'3000');assert.deepEqual(result.dependencies.sort(),[id(10),id(12)].sort());
+ const missing=budgetForecastQuality(budget,data,period,asOf,'forecast',w=>w.from==='2025-11-01'?undefined:verified(w),'12000');
+ assert.equal(missing.quality.status,'reconciled');assert.equal(missing.quality.historical,undefined);assert.equal(missing.dependencies.length,0);
+ const unknown=budgetForecastQuality(budget,data,period,asOf,'weekly',()=>undefined,'12000');
+ assert.equal(unknown.quality.status,'unverified');assert.match(unknown.quality.notice,/не подтверждено/);
+ const fixed={...budget,definition:{...budget.definition,period:{kind:'fixed' as const,...period}}};
+ assert.deepEqual(budgetHistoricalWindows(fixed,period.from),[]);
+ assert.equal(budgetForecastQuality(fixed,data,period,asOf,'forecast',verified,'12000').quality.historical,undefined);
+});
+test('historical comparison is independent of budget limits in earlier periods and respects category filter',()=>{
+ const current={...rows[0]!,id:id(100),date:{precision:'day' as const,date:'2025-12-01'},amountMinor:'-20000',parts:[{...rows[0]!.parts[0]!,amountMinor:'-20000'}]};
+ const b={...budget,limits:[{from:'2025-12-01',limitMinor:'12000'}]};
+ const r=budgetForecastQuality(b,{...data,operations:[...data.operations,current]},period,asOf,'forecast',verified,'12000');
+ assert.equal(r.quality.historical?.stressMinor,'20000');assert.equal(r.quality.historical?.overMinor,'8000');
+ const original=evaluateBudgetRead({...data,operations:[...data.operations,current]},[b],{date:asOf},new Date('2025-12-11T12:00:00Z'),'forecast');
+ assert.equal(original.value.items[0]!.projection?.projectedMinor,'62000');
+});

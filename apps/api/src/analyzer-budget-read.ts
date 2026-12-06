@@ -25,10 +25,11 @@ export async function readAnalyzerBudgets(db:PoolClient,userId:string,request:Bu
   for(const item of result.value.items){
    if(!item.enabled||!item.indicator)continue;
    const budget=all.find(b=>b.id===item.id);if(!budget)continue;
-   const date=request.date??calendarDay(now,budget.definition.timezone),basis=budget.definition.filter.calendarBasis??'operation';
+   const date=request.date??calendarDay(now,budget.definition.timezone),basis='operation' as const;
    if(date<item.period.from||date>item.period.through)continue;
    await ensure({from:item.period.from,through:date},basis);
-   if(view==='forecast')for(const w of budgetHistoricalWindows(budget,item.period.from))await ensure(w,basis);
+   const current=cache.get(key({from:item.period.from,through:date},basis));
+   if(view==='forecast'&&current&&current.accounts.length>0&&!current.limited&&current.accounts.every(a=>a.coveredDays===current.days))for(const w of budgetHistoricalWindows(budget,item.period.from))await ensure(w,basis);
    const evidence=budgetForecastQuality(budget,data,item.period,date,view,(r,b)=>cache.get(key(r,b)),item.indicator.limitMinor);
    item.scenarioQuality=evidence.quality;
    result.dependencyIds.push(...evidence.dependencies);

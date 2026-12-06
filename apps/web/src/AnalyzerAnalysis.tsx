@@ -15,8 +15,20 @@ export function AnalyzerAnalysis({value,onOpen}:{value:AnalysisResult;onOpen:(fi
      <tbody>{value.savings.map(s=><tr key={JSON.stringify(s.filter)}><td><button className={base.linkButton} onClick={()=>onOpen(s.filter,s.label)}>{s.label}</button>{s.operationCount!==undefined&&<small> · {s.operationCount} оп.</small>}</td><td>{formatMoney(s.baseMinor)}</td><td>{formatMoney(s.savingMinor)}</td>{strictSavings&&<td>{s.strictSavingMinor===undefined?'—':formatMoney(s.strictSavingMinor)}</td>}</tr>)}</tbody>
     </table>
    </div>}</>}
-  {value.recurringEstimate&&<p>Оценка регулярных платежей: <strong>{formatMoney(value.recurringEstimate.monthlyMinor)} в месяц</strong> и <strong>{formatMoney(value.recurringEstimate.yearlyMinor)} в год</strong>.</p>}
-  {value.recurring&&<><h3>Повторные платежи для проверки</h3>{!value.recurring.length?<p>В выбранных данных повторных платежей одному магазину не найдено.</p>:
+  {value.recurringFlows&&<><h3>Повторяющиеся финансовые потоки</h3>
+   {!value.recurringFlows.flows.length?<p>Недостаточно повторяющихся наблюдений.</p>:<div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Повторяющиеся финансовые потоки">
+    <table><thead><tr><th>Получатель и категория</th><th>Наблюдений</th><th>Интервал</th><th>Суммы</th><th>Месячный ориентир</th><th>Следующая дата (условно)</th></tr></thead><tbody>
+     {value.recurringFlows.flows.map((r,i)=><tr key={i}><td>{r.label}<small> · {r.categoryLabel} · {({salary_candidate:'кандидат в зарплатный поток',income_candidate:'поступления',subscription_candidate:'кандидат в подписку',utility_candidate:'коммунальные платежи',debt_candidate:'кредитные/страховые списания',expense_candidate:'прочие списания'})[r.kind]}</small></td>
+      <td>{r.count}</td><td>{({weekly:'Еженедельно',fixed_days:'Фиксированный интервал',monthly:'Ежемесячно',twice_monthly:'Дважды в месяц',quarterly:'Ежеквартально',annual:'Ежегодно',annual_candidate:'Две годовые отметки',irregular:'Не подтверждён'})[r.cadence]}{r.status==='overdue_or_stale'&&<small> · ожидаемый интервал истёк</small>}{r.sameAmountCloseDates&&<small> · близкие одинаковые суммы, проверьте</small>}</td>
+      <td>{formatMoney(r.minimumMinor)} — {formatMoney(r.maximumMinor)}{r.increase&&<small> · рост {formatMoney(r.increase.previousMinor)} → {formatMoney(r.increase.lastMinor)}</small>}</td>
+      <td>{r.monthlyEstimateMinor!==undefined?formatMoney(r.monthlyEstimateMinor):r.observedMonthlyMinimumMinor!==undefined&&r.observedMonthlyMaximumMinor!==undefined?formatMoney(r.observedMonthlyMinimumMinor)+' — '+formatMoney(r.observedMonthlyMaximumMinor)+' (наблюдения)':'—'}</td>
+      <td>{r.nextDate?<time dateTime={r.nextDate}>{r.nextDate.split('-').reverse().join('.')}</time>:'—'}</td></tr>)}
+    </tbody></table>
+   </div>}
+   {value.recurringFlows.limited&&<p className={styles.analysisNote}>Выборка ограничена; полный список не подтверждён.</p>}
+   <p className={styles.analysisNote}>Не распознаны получатели: {value.recurringFlows.unidentifiedCount}; неоднозначные операции: {value.recurringFlows.ambiguousCount}; даты не определены: {value.recurringFlows.unusableDateCount}. Повторяемость не подтверждает будущий доход или обязательство.</p></>}
+  {!value.recurringFlows&&value.recurringEstimate&&<p>Оценка регулярных платежей: <strong>{formatMoney(value.recurringEstimate.monthlyMinor)} в месяц</strong> и <strong>{formatMoney(value.recurringEstimate.yearlyMinor)} в год</strong>.</p>}
+  {!value.recurringFlows&&value.recurring&&<><h3>Повторные платежи для проверки</h3>{!value.recurring.length?<p>В выбранных данных повторных платежей одному магазину не найдено.</p>:
    <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Повторные платежи">
     <table><thead><tr><th>Получатель</th><th>Платежей</th><th>Медианная сумма</th><th>Наблюдение</th><th>Рост списания</th><th>Следующий платёж (оценка)</th></tr></thead>
      <tbody>{value.recurring.map(r=><tr key={r.merchant}>

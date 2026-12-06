@@ -871,6 +871,8 @@ test('saved budgets use their own scope, forecast exact cents and replay without
  assert.equal(result.json().result.status,'completed',result.body);
  assert.deepEqual(result.json().answer.report.sections[0].budgets.items[0].projection,
   {asOf:'2026-09-15',observedMinor:'24690',elapsedDays:15,periodDays:30,projectedMinor:'49380',overMinor:'9380'});
+ assert.equal(result.json().answer.report.sections[0].budgets.items[0].scenarioQuality.status,'unverified');
+ assert.equal(result.json().answer.report.sections[0].budgets.items[0].scenarioQuality.historical,undefined);
  assert.equal(calls,2);
  assert.equal((await saved(forecast)).history.at(-1)?.kind,'budgets');
  assert.equal((await run(forecast)).json().result.replayed,true);
@@ -881,6 +883,7 @@ test('saved budgets use their own scope, forecast exact cents and replay without
  const weekly=await run(followUp);
  assert.equal(weekly.statusCode,200,weekly.body);
  assert.equal(weekly.json().answer.report.sections[0].budgets.items[0].weeklyMinor,'7144');
+ assert.equal(weekly.json().answer.report.sections[0].budgets.items[0].scenarioQuality.status,'unverified');
  assert.equal(weekly.json().result.understandingCalls,0);
  assert.equal(calls,2);
  const localWeekly=await run({...b,id:randomUUID(),text:'Покажи недельный ориентир по всем бюджетам'});
@@ -2594,7 +2597,7 @@ test('R11 goal optimization uses three observed months and recurring payments to
  const text=reply.json().answer.text.replace(/\s+/gu,' ');
  assert.match(text,/Сокращение выбранных категорий на 10%: экономия 2 000 ₽\/мес\., бюджет на жизнь 98 000 ₽\/мес\., остаток 102 000 ₽\/мес\., срок накопления 34 мес\./);
  assert.match(text,/Сокращение выбранных категорий на 20%: экономия 4 000 ₽\/мес\., бюджет на жизнь 96 000 ₽\/мес\., остаток 104 000 ₽\/мес\., срок накопления 34 мес\./);
- assert.match(text,/Учебный работодатель/iu);assert.match(text,/Учебный повторный платеж/iu);
+ assert.match(text,/Учебный работодатель/iu);assert.match(text,/Учебный повторный платеж/iu);assert.match(text,/кандидат в зарплатный поток/iu);assert.match(text,/Условные варианты резерва/);
  const after=await saved(b);if(after.pending?.draft.kind!=='goal')assert.fail('goal');
  assert.equal(after.pending.draft.values.monthlyLivingRubles,'100000.00');assert.equal(after.pending.draft.values.targetRubles,'3500000.00');
  assert.equal(after.active,before.active);assert.equal(calls,used);

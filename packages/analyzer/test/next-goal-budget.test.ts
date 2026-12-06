@@ -14,6 +14,8 @@ test('historical budget uses three full months, net expenses plus principal, and
  const values:Record<string,string[]>={income:['20000000','20000000','20000000'],expenses:['7000000','9000000','8000000'],loan_principal:['1000000','1000000','1000000'],unresolved:['0','0','0'],other_transfers_out:['0','0','0'],cash_out:['0','0','0'],operation_count:['10','12','9'],gross_expenses:['7500000','9200000','8300000']};
  const make=()=>queries.map(({query},i)=>{const v=values[query.metric]!,totals={[query.metric]:v.reduce((a,b)=>a+BigInt(b),0n).toString()};return {filter:query.filter,comparisonFilter:null,granularity:'month',totals,points:i===7?[{key:'a',label:'Продукты',values:{expenses:'10000000'}}]:v.map((n,j)=>({key:['2026-09-01','2026-10-01','2026-11-01'][j],values:{[query.metric]:n}}))} as unknown as WidgetResult;});
  const evidence=buildGoalBudget(queries,make(),env);assert.equal(evidence.averageOutflowMinor,'9000000');assert.equal(evidence.maximumOutflowMinor,'10000000');assert.equal(evidence.minimumRemainingMinor,'10000000');assert.equal(evidence.eligible,true);
+ assert.deepEqual(evidence.stress,{minimumIncomeMinor:'20000000',maximumOutflowMinor:'10000000',conservativeRemainingMinor:'10000000',medianOutflowMinor:'9000000',peakAboveMedianMinor:'1000000',reserveScenarios:[{months:1,targetMinor:'10000000'},{months:3,targetMinor:'30000000'},{months:6,targetMinor:'60000000'}]});
+ assert.match(goalBudgetText(evidence,'200000'),/Условные варианты резерва/);
  assert.equal(evidence.coverageAssessment?.status,'unverified');
  assert.ok(evidence.monthlyCoverage?.every(a=>a.status==='unverified'));
  const range={from:'2026-09-01',through:'2026-11-30'};

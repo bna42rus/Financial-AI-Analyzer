@@ -77,7 +77,7 @@ export function budgetHistoricalWindows(budget:Budget,from:string):DayRange[]{
 }
 export function budgetForecastQuality(budget:Budget,data:Dataset,period:DayRange,asOf:string,view:BudgetView,readCoverage:(range:DayRange,basis:CalendarBasis)=>StatementCoverage|undefined,limitMinor:string):{quality:BudgetForecastQuality;dependencies:string[]}{
  const through=asOf<period.through?asOf:period.through,range={from:period.from,through};
- const basis=budget.definition.filter.calendarBasis??'operation';
+ const basis='operation' as const;
  const assess=(w:DayRange)=>{
   if(day(w.through)-day(w.from)+1>366)return {status:'unverified' as const,knownAccounts:0,reconciledAccounts:0};
   return assessStatementCoverage(readCoverage(w,basis),w,basis);
