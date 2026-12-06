@@ -147,7 +147,9 @@ export function parseIntent(raw:unknown):Intent {
   const steps = intent.parameters.steps, byKey = new Map(steps.map(s=>[s.key,s]));
   unique(steps.map(s=>s.key));
   for(const step of steps) {
-    checkSimple(step.intent); unique(step.after); unique(step.bindings.map(b=>b.field));
+    checkSimple(step.intent); unique(step.after);
+    const calendar=step.intent.action==='calculate'&&step.intent.parameters.calculator==='cashflow_calendar';
+    unique(step.bindings.map(b=>calendar&&b.field==='entries'?'entries:'+b.step+':'+b.fact:b.field));
     if(step.after.some(key=>key===step.key||!byKey.has(key))) invalid();
     // Facts can only originate in an explicitly declared prerequisite.
     if(step.bindings.some(b=>!step.after.includes(b.step))) invalid();

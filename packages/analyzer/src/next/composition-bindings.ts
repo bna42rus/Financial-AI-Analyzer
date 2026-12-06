@@ -6,6 +6,8 @@ import type {Fact,ReportSection} from '../report.ts';
 import {readCapability,registryVersion,parseTool} from '../registry.ts';
 import type {Query} from '../registry.ts';
 import {parseCalculatorInput} from '../calculators.ts';
+import {calendarScheduleFacts} from '../cashflow-calendar.ts';
+import {supportsCalendarSchedule,resolveCalendarSchedules} from './calendar-schedule-bindings.ts';
 import type {LoanInput} from '../calculators.ts';
 import type {GeneralCalculatorInput,GeneralCalculatorKind} from './calculation.ts';
 import type {CompositionSection,CompositionDraftSection,CompositionResult} from './tasks.ts';
@@ -68,7 +70,7 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
  return result&&compositionFactAccepts(result,field)?result:null;
 }
 export function supportsCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
- return descriptor(section,binding,asOf)!==null;
+ return binding.field==='entries'?(calendarScheduleFacts as readonly string[]).includes(binding.fact)&&supportsCalendarSchedule(section,binding.fact):descriptor(section,binding,asOf)!==null;
 }
 /** Explicitly selected monetary amount, not evidence of affordability,
  * availability of funds or bank approval. No generic unit coercion. */
@@ -132,13 +134,23 @@ function boundValues(section:BoundCalculationSection|BoundLoanSection,previous:r
  return {bindings,facts};
 }
 export function resolveBoundCompositionInput(section:BoundCalculationSection,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
- const {bindings,facts}=boundValues(section,previous,results);
+ const schedules=section.bindings.filter(binding=>binding.field==='entries');
+ const scalar=section.bindings.filter(binding=>binding.field!=='entries');
+ const {bindings,facts}=boundValues({...section,bindings:scalar},previous,results);
  try{
-  const input=parseCalculatorInput(bindReportValues({kind:section.calculator,...section.input},bindings,facts));
+  let raw:Record<string,unknown>=bindReportValues({kind:section.calculator,...section.input},bindings,facts);
+  let orderedFacts=facts;
+  if(schedules.length){
+   if(section.calculator!=='cashflow_calendar')return unavailable();
+   const resolved=resolveCalendarSchedules(raw,schedules,previous,results);
+   raw=resolved.raw;
+   let s=0,f=0;orderedFacts=section.bindings.map(binding=>binding.field==='entries'?resolved.facts[s++]!:facts[f++]!);
+  }
+  const input=parseCalculatorInput(raw);
   if(input.kind==='loan'||input.kind!==section.calculator)throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
-  return {input:input as GeneralCalculatorInput,facts};
+  return {input:input as GeneralCalculatorInput,facts:orderedFacts};
  }catch(error){
-  if(error instanceof TypeError)throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
+  if(error instanceof TypeError){if(error.message==='TASK_COMPOSITION_FACT_UNAVAILABLE')throw error;throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');}
   throw error;
  }
 }

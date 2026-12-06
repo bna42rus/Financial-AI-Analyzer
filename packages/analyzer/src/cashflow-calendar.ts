@@ -9,14 +9,21 @@ const date={type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'};
 const kinds=['income','mandatory','discretionary','savings'] as const;
 const certainties=['confirmed','conditional'] as const;
 const amendmentSchema=closed({op:en(['cancel','change','add']),label:{type:'string',minLength:1,maxLength:80},kind:en(kinds),from:date,through:date,date,amountRubles:amount,remainingPercent:amount,certainty:en(certainties)},['op','label','kind']);
+export const calendarScheduleFacts=['payment_schedule','contribution_schedule','deposit_maturity'] as const;
+export type CalendarScheduleFact=typeof calendarScheduleFacts[number];
+const calendarEntriesSchema={type:'array',maxItems:120,items:closed({label:{type:'string',minLength:1,maxLength:80},kind:en(['income','mandatory','discretionary','savings']),certainty:en(['confirmed','conditional']),amountRubles:amount,firstDate:date,repeat:en(['once','days','months']),interval:{type:'integer',minimum:1,maximum:366},endDate:date,dayRule:en(['anchor','end_of_month'])},['label','kind','certainty','amountRubles','firstDate','repeat'])};
+const scheduleAnchorSchema=closed({step:{type:'string',pattern:'^[a-z][a-z0-9_]{0,31}$'},fact:en(calendarScheduleFacts),label:{type:'string',minLength:1,maxLength:80},firstDate:date,dayRule:en(['anchor','end_of_month'])},['step','fact','label','firstDate','dayRule']);
+export type CalendarScheduleAnchor={step:string;fact:CalendarScheduleFact;label:string;firstDate:string;dayRule:'anchor'|'end_of_month'};
 export const cashflowCalendarSchema=closed({
  kind:en(['cashflow_calendar']),initialRubles:amount,asOf:date,through:date,reserveRubles:amount,planCoverage:en(['declared_complete','partial']),
- entries:{type:'array',maxItems:120,items:closed({label:{type:'string',minLength:1,maxLength:80},kind:en(['income','mandatory','discretionary','savings']),certainty:en(['confirmed','conditional']),amountRubles:amount,firstDate:date,repeat:en(['once','days','months']),interval:{type:'integer',minimum:1,maximum:366},endDate:date,dayRule:en(['anchor','end_of_month'])},['label','kind','certainty','amountRubles','firstDate','repeat'])},
+ entries:calendarEntriesSchema,
+ // Draft-only source mapping; resolved by the graph before calculator execution.
+ manualEntries:calendarEntriesSchema,scheduleAnchors:{type:'array',minItems:1,maxItems:12,items:scheduleAnchorSchema},
  amendments:{type:'array',minItems:1,maxItems:120,items:amendmentSchema}
 },['kind','initialRubles','asOf','through','reserveRubles','planCoverage','entries']);
 export type CalendarEntry={label:string;kind:'income'|'mandatory'|'discretionary'|'savings';certainty:'confirmed'|'conditional';amountRubles:string;firstDate:string;repeat:'once'|'days'|'months';interval?:number;endDate?:string;dayRule?:'anchor'|'end_of_month'};
 export type CalendarAmendment={op:'cancel'|'change'|'add';label:string;kind:CalendarEntry['kind'];from?:string;through?:string;date?:string;amountRubles?:string;remainingPercent?:string;certainty?:CalendarEntry['certainty']};
-export type CashflowCalendarInput={kind:'cashflow_calendar';initialRubles:string;asOf:string;through:string;reserveRubles:string;planCoverage:'declared_complete'|'partial';entries:CalendarEntry[];amendments?:CalendarAmendment[]};
+export type CashflowCalendarInput={kind:'cashflow_calendar';initialRubles:string;asOf:string;through:string;reserveRubles:string;planCoverage:'declared_complete'|'partial';entries:CalendarEntry[];amendments?:CalendarAmendment[];manualEntries?:CalendarEntry[];scheduleAnchors?:CalendarScheduleAnchor[]};
 export type CashflowCalendarRow={date:string;confirmedIncomeMinor:string;conditionalIncomeMinor:string;mandatoryMinor:string;discretionaryMinor:string;savingsMinor:string;closingMinor:string;conservativeClosingMinor:string;minimumIntradayMinor:string;conservativeMinimumIntradayMinor:string};
 export type CashflowCalendarDetails={version:'cashflow-calendar/1';rows:CashflowCalendarRow[];firstShortageDate:string|null;firstReserveBreachDate:string|null;conservativeFirstShortageDate:string|null;conservativeFirstReserveBreachDate:string|null;conditionalFreeMinor:string|null;expandedEntries:number;amendments?:{affectedEvents:number;addedEvents:number;cancelledEvents:number;baselineClosingMinor:string;baselineStressClosingMinor:string;baselineRequiredOpeningMinor:string;requiredOpeningMinor:string;closingDeltaMinor:string;stressClosingDeltaMinor:string;requiredOpeningDeltaMinor:string}};
 const fail=():never=>{throw new TypeError('CALCULATOR_INPUT_INVALID');};
@@ -26,7 +33,7 @@ const iso=(n:number)=>new Date(n*dayMs).toISOString().slice(0,10);
 const min=(a:bigint,b:bigint)=>a<b?a:b;
 const max=(a:bigint,b:bigint)=>a>b?a:b;
 const folded=(s:string)=>s.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
-function recurringDay(first:string,offset:number,rule:'anchor'|'end_of_month'){
+export function recurringDay(first:string,offset:number,rule:'anchor'|'end_of_month'){
  const d=new Date(first+'T00:00:00Z'),anchor=d.getUTCDate();
  d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+offset+1,0);
  if(rule==='anchor')d.setUTCDate(Math.min(anchor,d.getUTCDate()));
@@ -115,6 +122,8 @@ function expand(input:CashflowCalendarInput,money:(v:string)=>string){
 export function parseCashflowCalendar(raw:unknown,money:(v:string)=>string):CashflowCalendarInput{
  try{assertClosedSchema(raw,cashflowCalendarSchema);}catch{return fail();}
  const input=structuredClone(raw) as CashflowCalendarInput;
+ // A model cannot pass a draft-only mapping directly into the executor.
+ if(input.scheduleAnchors!==undefined||input.manualEntries!==undefined)return fail();
  expand(input,money);
  return input;
 }

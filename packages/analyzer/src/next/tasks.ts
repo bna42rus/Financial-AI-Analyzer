@@ -150,7 +150,9 @@ function wait(state:State,_env:Environment,draft:Draft,parent:string|null,code:s
 /** Bound fields come from previous facts, never from clarification. */
 function compositionMissing(section:BoundCalculationSection):string[]{
  const bound=new Set(section.bindings.map(binding=>binding.field));
- return requiredCalculatorFields(section.calculator).filter(field=>section.input[field]===undefined&&!bound.has(field));
+ const missing=requiredCalculatorFields(section.calculator).filter(field=>section.input[field]===undefined&&!bound.has(field));
+ if(section.calculator==='cashflow_calendar'&&bound.has('entries')&&section.input.scheduleAnchors===undefined)missing.push('scheduleAnchors');
+ return missing;
 }
 export function compositionPendingTarget(draft:CompositionDraft){
  for(const [index,section]of draft.sections.entries()){
@@ -260,7 +262,7 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
  const next=clone(draft),changed={...target.section,input:resolved.draft.input};
  const remaining=compositionMissing(changed);
  const required=new Set(requiredCalculatorFields(target.section.calculator));
- const expectedMissing=[...remaining,...target.section.bindings.map(binding=>binding.field).filter(field=>required.has(field))].sort();
+ const expectedMissing=[...new Set([...remaining.filter(field=>required.has(field)),...target.section.bindings.map(binding=>binding.field).filter(field=>required.has(field))])].sort();
  if(remaining.length>(target.missing.length-(correction?0:1))||resolved.draft.unresolvedFields?.length||
     canonical([...resolved.missing].sort())!==canonical(expectedMissing))
   return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');

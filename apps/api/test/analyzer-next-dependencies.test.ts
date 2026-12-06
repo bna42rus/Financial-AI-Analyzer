@@ -515,3 +515,67 @@ test('typed facts cover calculated money, count, percent and monthly roles witho
   assert.equal(bound.facts[0]?.unit,item.unit);
  }
 });
+
+const scheduleQuestion='Рассчитай аннуитетный кредит 900 рублей под 0% на 3 месяца. Рассчитай вклад 1000 рублей под 0% на 3 месяца с капитализацией и пополнением 100 рублей каждый месяц. С учетом рассчитанного графика кредита и вклада составь календарь денежных потоков: с 2027-01-01 по 2027-03-31, начальные ликвидные средства 1000 рублей, резерв 100 рублей, план частичный, график «Кредит» с 2027-01-31 в конце месяца, пополнения «Вклад» с 2027-01-31 в конце месяца, выплата «Закрытие» 2027-03-31 в конце месяца, дополнительный обязательный платеж «Аренда» 200 рублей 2027-02-01 подтвержден.';
+const schedulePresentation={format:'auto' as const,detail:'normal' as const};
+const scheduleInput={initialRubles:'1000',asOf:'2027-01-01',through:'2027-03-31',reserveRubles:'100',planCoverage:'partial',
+ scheduleAnchors:[{step:'loan',fact:'payment_schedule',label:'Кредит',firstDate:'2027-01-31',dayRule:'end_of_month'},{step:'deposit',fact:'contribution_schedule',label:'Вклад',firstDate:'2027-01-31',dayRule:'end_of_month'},{step:'deposit',fact:'deposit_maturity',label:'Закрытие',firstDate:'2027-03-31',dayRule:'end_of_month'}],
+ manualEntries:[{label:'Аренда',kind:'mandatory',certainty:'confirmed',amountRubles:'200',firstDate:'2027-02-01',repeat:'once'}]};
+const scheduleBindings=[{field:'entries',step:'loan',fact:'payment_schedule'},{field:'entries',step:'deposit',fact:'contribution_schedule'},{field:'entries',step:'deposit',fact:'deposit_maturity'}];
+const scheduleRaw=()=>envelope('report',{steps:[
+ {key:'loan',after:[],bindings:[],intent:envelope('calculate',{calculator:'loan',edits:[edit('principalRubles','900','900 рублей'),edit('annualRatePercent','0','0%'),edit('months',3,'3 месяца'),edit('payment','annuity','аннуитетный')]})},
+ {key:'deposit',after:[],bindings:[],intent:envelope('calculate',{calculator:'deposit',edits:[edit('principalRubles','1000','1000 рублей'),edit('annualRatePercent','0','0%'),edit('months',3,'3 месяца'),edit('capitalization',true,'с капитализацией'),edit('monthlyAdditionRubles','100','пополнением 100 рублей каждый месяц')]})},
+ {key:'calendar',after:['loan','deposit'],bindings:scheduleBindings,intent:envelope('calculate',{calculator:'cashflow_calendar',edits:[
+  edit('initialRubles','1000','начальные ликвидные средства 1000 рублей'),edit('asOf','2027-01-01','с 2027-01-01'),edit('through','2027-03-31','по 2027-03-31'),edit('reserveRubles','100','резерв 100 рублей'),edit('planCoverage','partial','план частичный'),
+  edit('scheduleAnchors',scheduleInput.scheduleAnchors,'график «Кредит» с 2027-01-31 в конце месяца, пополнения «Вклад» с 2027-01-31 в конце месяца, выплата «Закрытие» 2027-03-31 в конце месяца'),
+  edit('manualEntries',scheduleInput.manualEntries,'дополнительный обязательный платеж «Аренда» 200 рублей 2027-02-01 подтвержден')]})}
+]});
+test('calendar graph compiles multiple typed schedules, uses exact rows, keeps ordinary events and renders provenance',async()=>{
+ const e={...env,question:scheduleQuestion},raw=scheduleRaw(),p=compileTask(emptyState(scope),e,raw).preparation;
+ assert.equal(p.status,'ready',JSON.stringify(p));
+ if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('report');
+ const out=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('unexpected read')});
+ if(out.kind!=='composed_report'||out.sections[2]?.kind!=='bound_calculation')assert.fail(JSON.stringify(out));
+ const r=out.sections[2].result;
+ if(!('metrics'in r)||r.input.kind!=='cashflow_calendar'||!r.calendar)assert.fail('calendar');
+ assert.equal(r.input.entries.length,8);
+ assert.equal(r.calendar.rows.find(x=>x.date==='2027-02-28')?.mandatoryMinor,'30000');
+ assert.equal(r.calendar.rows.find(x=>x.date==='2027-02-28')?.savingsMinor,'10000');
+ assert.equal(r.calendar.rows.find(x=>x.date==='2027-03-31')?.conditionalIncomeMinor,'130000');
+ assert.equal(r.metrics[0]!.value,'90000');assert.equal(r.metrics[3]!.value,'-40000');
+ assert.equal(r.calendar.conservativeFirstShortageDate,'2027-03-31');
+ assert.equal(r.calendar.conditionalFreeMinor,null);
+ assert.deepEqual(out.sections[2].facts.map(f=>[f.ref,f.value]),[['s1.payment_schedule','3'],['s2.contribution_schedule','3'],['s2.deposit_maturity','1']]);
+ assert.equal(r.input.scheduleAnchors,undefined);assert.equal(r.input.manualEntries,undefined);
+ assert.ok(finishTask(p.state,e,p.task,out).applied);
+ const answer=presentNextResult({status:'completed',outcome:out,replayed:false,understandingCalls:0,asOfRevision:e.dataRevision,historical:false},p.task);
+ assert.equal(answer.report?.sections.length,3);assert.ok(answer.report?.narrative.some(n=>n.text.includes('Закрытие')));
+ const pendingRaw=structuredClone(raw) as any;pendingRaw.parameters.steps[2].intent.parameters.edits=pendingRaw.parameters.steps[2].intent.parameters.edits.filter((e:any)=>e.field!=='scheduleAnchors');
+ const pending=compileTask(emptyState(scope),e,pendingRaw).preparation;
+ assert.equal(pending.status,'waiting');if(pending.status==='waiting')assert.ok(pending.missing.includes('scheduleAnchors'));
+});
+test('schedule transfer takes variable loan payments, actual prepayment and irregular contributions without treating account balances as cash',()=>{
+ const loanInput={kind:'loan' as const,principalRubles:'900',annualRatePercent:'0',months:3,payment:'annuity' as const,prepayments:[{month:1,amountRubles:'300',strategy:'reduce_term' as const}]};
+ const savingInput={kind:'savings_schedule' as const,initialRubles:'1000',annualRatePercent:'0',months:3,additions:[{month:2,amountRubles:'75'}]};
+ const loan=calculateFinancial(loanInput),saving=calculateFinancial(savingInput);if(loan.kind!=='loan'||saving.kind==='loan')assert.fail('types');
+ const previous:CompositionSection[]=[{key:'loan',kind:'loan',inputs:[loanInput],presentation:schedulePresentation},{key:'saving',kind:'calculation',input:savingInput,presentation:schedulePresentation}];
+ const results:CompositionResult[]=[{key:'loan',kind:'loan',results:[loan]},{key:'saving',kind:'calculation',result:saving}];
+ const section={key:'calendar',kind:'bound_calculation' as const,calculator:'cashflow_calendar' as const,asOf:env.date,presentation:schedulePresentation,bindings:[{field:'entries',step:'loan',fact:'payment_schedule'},{field:'entries',step:'saving',fact:'contribution_schedule'}],input:{...scheduleInput,manualEntries:[],scheduleAnchors:[{step:'loan',fact:'payment_schedule',label:'Кредит',firstDate:'2027-01-31',dayRule:'anchor'},{step:'saving',fact:'contribution_schedule',label:'Накопления',firstDate:'2027-01-31',dayRule:'anchor'}]}};
+ const resolved=resolveBoundCompositionInput(section,previous,results);if(resolved.input.kind!=='cashflow_calendar')assert.fail('calendar');
+ assert.deepEqual(resolved.input.entries.map(e=>[e.firstDate,e.kind,e.amountRubles]),[['2027-01-31','mandatory','600.00'],['2027-02-28','mandatory','300.00'],['2027-02-28','savings','75.00']]);
+ const forged=structuredClone(results);if(forged[0]?.kind!=='loan')assert.fail('loan');forged[0].results[0]!.rows[0]!.extraMinor='99999';
+ assert.throws(()=>resolveBoundCompositionInput(section,previous,forged),/TASK_COMPOSITION_FACT_UNAVAILABLE/);
+ for(const patch of [{scheduleAnchors:[]},{scheduleAnchors:section.input.scheduleAnchors.map(a=>({...a,label:'same'}))},{scheduleAnchors:section.input.scheduleAnchors.map(a=>({...a,firstDate:'2027-04-01'}))},{manualEntries:[{label:'Кредит',kind:'mandatory',certainty:'confirmed',amountRubles:'10',firstDate:'2027-01-01',repeat:'once'}]}])
+  assert.throws(()=>resolveBoundCompositionInput({...section,input:{...section.input,...patch}},previous,results),/TASK_COMPOSITION_VALUE_INVALID/);
+ assert.equal(supportsCompositionBinding(previous[1]!,{field:'entries',step:'saving',fact:'payment_schedule'},env.date),false);
+ assert.equal(supportsCompositionBinding(previous[0]!,{field:'baseRubles',step:'loan',fact:'payment_schedule'},env.date),false);
+ assert.throws(()=>calculateFinancial({kind:'cashflow_calendar',...section.input,entries:[]}),/CALCULATOR_INPUT_INVALID/);
+});
+test('both calendar schedule binding schema and explicit dates are exposed in dependent understanding',()=>{
+ const input:ProviderInput={version:workflowPrototypeVersion,question:scheduleQuestion,date:env.date,context:taskProjection(emptyState(scope))};
+ const call=nextUnderstandingCall(input),props=(call.schema as any).anyOf[0].properties.intent.anyOf.find((a:any)=>a.properties.action.enum[0]==='report')?.properties.parameters.properties.steps.items.properties;
+ assert.ok(props?.bindings.items.properties.field.enum.includes('entries'));
+ assert.ok(props?.bindings.items.properties.fact.enum.includes('payment_schedule'));
+ assert.match(call.prompt,/scheduleAnchors/u);
+ assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
+});

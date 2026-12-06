@@ -49,6 +49,8 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(diagnostic))return diagnostic;
  const bank=bankOfferContract(diagnostic,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(bank))return bank;
+ const oldCashflow=cashflowCalendarContract(bank,input,true);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(oldCashflow))return oldCashflow;
  return cashflowCalendarContract(bank,input);
 }
 
