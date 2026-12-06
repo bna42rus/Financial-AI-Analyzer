@@ -58,3 +58,12 @@ export function compositionFactAccepts(d:D,field:string){
 }
 export const compositionExtraFactKeys=[...new Set([...Object.values(compositionCalculatorFacts).flatMap(f=>Object.keys(f)),...Object.keys(compositionLoanFacts)])].filter(key=>!['total','monthly_average','ending','interest','contributed','principal','payment','total_paid','target','shortfall','share'].includes(key));
 export const compositionExtraBindingFields=['monthlyPaymentRubles','monthlyAdditionRubles','months','reserveMonths','percent'] as const;
+
+/** Versioned extension: keep the original R11 inventory used in historical
+ * prompt fingerprints immutable. Same descriptor and role checks at runtime. */
+export const standaloneInvestmentFacts:Partial<Record<GeneralCalculatorKind,Record<string,D>>>={
+ bond_cashflow:{initial_cost:m(1,'Первоначальные затраты на облигации с НКД и комиссией'),coupons:m(4,'Купоны до налога'),payout:m(6,'Выплата при выходе с НКД'),cost:m(7,'Все комиссии'),ending:m(10,'Чистая сумма всех выплат'),net_result:m(11,'Финансовый результат облигаций')},
+ portfolio_cashflow:{contributed:m(1,'Всего внесено'),ending:m(5,'Чистый итог инвестиционного сценария'),net_result:m(6,'Финансовый результат'),cost:m(4,'Заданные издержки и налоги'),coupons:m(10,'Купонные выплаты'),tax:m(13,'Условный налог')},
+ ru_deposit_tax:{tax:m(7,'Оценочный прирост НДФЛ с процентного дохода'),net_result:m(8,'Учитываемые проценты после оценочного налога'),tax_base:m(4,'Расчётная налоговая база по процентам')},
+};
+export const standaloneInvestmentFactKeys=[...new Set(Object.values(standaloneInvestmentFacts).flatMap(f=>Object.keys(f)))];

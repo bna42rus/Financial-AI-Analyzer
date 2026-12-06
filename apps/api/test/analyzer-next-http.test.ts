@@ -2977,3 +2977,12 @@ test('R11 standalone bond calendar and portfolio calculator run through HTTP and
  assert.equal(portfolio.statusCode,200,portfolio.body);assert.equal(portfolio.json().result.status,'completed',portfolio.body);assert.equal(portfolio.json().answer.calculation.metrics[4].value,'6690000');
  assert.equal(calls,used);
 });
+
+test('R11 source-versioned deposit tax is computed and corrected without using a model or guessing another tax year',async()=>{
+ const b=await body(),used=calls,send=(text:string)=>run({...b,id:randomUUID(),text});
+ const params='Налог с процентов по вкладам: налоговый год 2025; статус резидент РФ; учитываемые проценты по всем банкам 300000 рублей; применимый остаток превышения 0 рублей; прочая налоговая база по пункту 6 статьи 210 2350000 рублей';
+ const first=await send(params);assert.equal(first.json().result.status,'completed',first.body);assert.equal(first.json().answer.calculation.metrics[6].value,'1250000');
+ const correction=await send('Теперь прочая налоговая база по пункту 6 статьи 210 0 рублей');assert.equal(correction.json().result.status,'completed',correction.body);assert.equal(correction.json().answer.calculation.metrics[6].value,'1170000');
+ const unknown=await send(params.replace('налоговый год 2025','налоговый год 2026'));assert.equal(unknown.json().result.status,'waiting',unknown.body);assert.match(unknown.json().answer.text,/2025/);
+ const restored=await send('Налоговый год: 2025');assert.equal(restored.json().result.status,'completed',restored.body);assert.equal(restored.json().answer.calculation.metrics[6].value,'1250000');assert.equal(calls,used);
+});

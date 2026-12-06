@@ -1,3 +1,6 @@
+import {standaloneInvestmentFacts,standaloneInvestmentFactKeys} from '../../../packages/analyzer/src/next/composition-fact-registry.ts';
+import {dependentCompositionSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {educationCompositionClauses} from '../../../packages/analyzer/src/next/education-composition.ts';
 import {standaloneInvestmentIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {CompletionInput} from './assistant-workflow.ts';
@@ -27,4 +30,27 @@ export function standaloneInvestmentContract(call:CompletionInput,input:Provider
  if(current?.properties?.parameters?.anyOf)current.properties.parameters.anyOf.push(...extension.properties.parameters.anyOf);
  else financial.anyOf.push(extension);
  return {...call,schema,prompt:call.prompt+'\nРасширенные инвестиционные расчёты: bond_cashflow — явно заданная покупка количества облигаций, номинал на бумагу, чистые цены покупки и выхода (% от номинала), НКД на бумагу, даты ISO, exitKind=sale/redemption, комиссии общей суммой, coupons/redemptions — явные даты и рубли на бумагу. При погашении НКД выхода 0, амортизация строго до выхода, не повторяй номинал в купонах. couponTaxPercent/capitalTaxPercent — только явно заданные условные ставки, null только если пользователь просит не учитывать. Пустые графики только при явном отсутствии выплат. depositComparison — только если явно задана ставка простого вклада ACT/365 на тот же срок, комиссия и условная ставка налога. portfolio_cashflow — начальная сумма, годовое изменение стоимости, срок, месячный взнос, годовая комиссия, комиссия выхода, cashflow с instrument=cash/deposit/portfolio, указанными налогом/инфляцией, купонами, ценовыми событиями. Купоны только если явно указана база price (без купонов) и способ cash/reinvest. Цитата вложенного графика включает все его события и единицы. ru_deposit_tax — расчёт по исторической версии НДФЛ РФ: taxYear (год из запроса, не дата уплаты), residency=resident/nonresident только при явном статусе, eligibleInterestRubles — полученные учитываемые проценты по всем банкам, eligibleCarryoverRubles — подтверждённый применимый остаток превышения прошлых лет по долгосрочным вкладам, otherAggregateBaseRubles — прочая уже определённая база п.6 ст.210, не зарплата и не выручка. Не угадывай нули. Сервер имеет подтверждённую историческую версию за 2025 год; другой год не подменяй 2025. Не выводи факты рынка или налоговые нормы из памяти. Не меняй цель, не выдавай один расчёт за смешанную задачу; при неизвестных условиях оставь поле незаполненным. При продолжении сохраняй исходные параметры.'};
+}
+
+/** Graph affordance for the same standalone registry. Retain the previous
+ * standalone call for stored fingerprints before this version is applied. */
+export function standaloneInvestmentGraphContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending)return call;
+ const schema=structuredClone(call.schema) as any,financial=schema.anyOf?.[0]?.properties?.intent;
+ if(!financial?.anyOf)return call;
+ const action=(a:any)=>a.properties?.action?.enum?.[0];
+ const calculate=financial.anyOf.find((a:any)=>action(a)==='calculate');
+ const branches=calculate?.properties?.parameters?.anyOf?.filter((b:any)=>Object.hasOwn(standaloneInvestmentFacts,b.properties.calculator.enum[0]));
+ if(!branches?.length)return call;
+ const graph=financial.anyOf.find((a:any)=>action(a)==='report'),step=graph?.properties?.parameters?.properties?.steps?.items?.properties;
+ const children=step?.intent?.anyOf;
+ if(!Array.isArray(children))return call;
+ const child=children.find((a:any)=>action(a)==='calculate');
+ if(!child?.properties?.parameters?.anyOf)return call;
+ child.properties.parameters.anyOf.push(...branches.filter((b:any)=>!child.properties.parameters.anyOf.some((c:any)=>c.properties.calculator.enum[0]===b.properties.calculator.enum[0])));
+ const fact=step?.bindings?.items?.properties?.fact;
+ if(Array.isArray(fact?.enum))fact.enum=[...new Set([...fact.enum,...standaloneInvestmentFactKeys])];
+ if(dependentCompositionSignal(input.question)||educationCompositionClauses(input.question))financial.anyOf=financial.anyOf.filter((a:any)=>action(a)==='report'||action(a)==='clarify');
+ const inventory=Object.entries(standaloneInvestmentFacts).map(([kind,descriptors])=>kind+': '+Object.keys(descriptors).join(', ')).join('; ');
+ return {...call,schema,prompt:call.prompt+'\nВ составном отчёте разрешены самостоятельные инвестиционные и налоговые калькуляторы как дочерние calculate/new. Допустимые ключи результатов: '+inventory+'. Не путай сумму выплаты при выходе с итогом всех выплат, налогооблагаемую базу с налогом, сценарный итог с фактическим доступным капиталом. Связь задаётся только при явном выборе результата; не выдумывай значение и не теряй остальные разделы.'};
 }

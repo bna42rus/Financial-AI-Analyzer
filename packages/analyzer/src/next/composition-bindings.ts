@@ -10,7 +10,7 @@ import type {LoanInput} from '../calculators.ts';
 import type {GeneralCalculatorInput,GeneralCalculatorKind} from './calculation.ts';
 import type {CompositionSection,CompositionDraftSection,CompositionResult} from './tasks.ts';
 import type {Presentation,ReportStep} from './intent.ts';
-import {compositionCalculatorFacts,compositionLoanFacts,compositionFactAccepts,compositionExtraFactKeys,compositionExtraBindingFields} from './composition-fact-registry.ts';
+import {compositionCalculatorFacts,compositionLoanFacts,compositionFactAccepts,compositionExtraFactKeys,compositionExtraBindingFields,standaloneInvestmentFacts,standaloneInvestmentFactKeys} from './composition-fact-registry.ts';
 import type {CompositionFactDescriptor as Descriptor} from './composition-fact-registry.ts';
 export {compositionExtraFactKeys,compositionExtraBindingFields} from './composition-fact-registry.ts';
 
@@ -39,7 +39,7 @@ function completedMonths(query:Query,asOf:string):number|null{
 function descriptor(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):Descriptor|null{
  const {field,fact}=binding;
  if(![...compositionBindingFields,...compositionLoanBindingFields,...compositionExtraBindingFields].includes(field as never)||
-    ![...compositionFactKeys,...compositionExtraFactKeys].includes(fact))return null;
+    ![...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys].includes(fact))return null;
  if(section.kind==='pending_read'||section.kind==='explanation')return null;
  if(section.kind==='read'){
   const q=section.query;
@@ -63,7 +63,7 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
   return d&&compositionFactAccepts(d,field)?d:null;
  }
  const kind=section.kind==='bound_calculation'?section.calculator:section.input.kind;
- const supported=compositionCalculatorFacts[kind];
+ const supported=compositionCalculatorFacts[kind]??standaloneInvestmentFacts[kind];
  const result=supported&&Object.hasOwn(supported,fact)?supported[fact]!:null;
  return result&&compositionFactAccepts(result,field)?result:null;
 }

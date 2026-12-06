@@ -479,3 +479,24 @@ test('standalone investment contracts offer both role-specific calculator schema
   }
  }
 });
+
+test('historical deposit tax fact can feed a distinct percentage calculation, never a monthly income or reserve',async()=>{
+ const source='Налог с процентов по вкладам: налоговый год 2025, статус резидент РФ, учитываемые проценты по всем банкам 300000 рублей, применимый остаток превышения 0 рублей, прочая налоговая база по пункту 6 статьи 210 0 рублей.';
+ const question=source+' Посчитай 10% от полученной суммы налога.';
+ const e=response(139,question);
+ const tax=envelope('calculate',{calculator:'ru_deposit_tax',edits:[
+  edit('taxYear',2025,'налоговый год 2025'),edit('residency','resident','статус резидент РФ'),edit('eligibleInterestRubles','300000','учитываемые проценты по всем банкам 300000 рублей'),edit('eligibleCarryoverRubles','0','применимый остаток превышения 0 рублей'),edit('otherAggregateBaseRubles','0','прочая налоговая база по пункту 6 статьи 210 0 рублей')
+ ]});
+ const report=envelope('report',{steps:[
+  {key:'tax',intent:tax,after:[],bindings:[]},
+  {key:'part',intent:envelope('calculate',{calculator:'percentage',edits:[edit('percent','10','10%')]}),after:['tax'],bindings:[{field:'baseRubles',step:'tax',fact:'tax'}]}
+ ]});
+ const compiled=compileTask(emptyState(scope),e,report),p=compiled.preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('report '+JSON.stringify(p));
+ const out=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('read')});
+ if(out.kind!=='composed_report'||out.sections[1]?.kind!=='bound_calculation')assert.fail('bound');
+ const result=out.sections[1].result;if(!('metrics'in result))assert.fail('metrics');assert.equal(result.metrics[1]!.value,'117000');
+ const forged=structuredClone(report);
+ (forged.parameters as any).steps[1].bindings[0].fact='monthly_income';
+ const unsupported=compileTask(emptyState(scope),e,forged).preparation;assert.equal(unsupported.status,'unsupported');
+});
