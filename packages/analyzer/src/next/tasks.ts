@@ -276,7 +276,7 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
  const next=clone(draft),changed={...target.section,input:resolved.draft.input};
  const remaining=compositionMissing(changed);
  const required=new Set(requiredCalculatorFields(target.section.calculator));
- const expectedMissing=[...new Set([...remaining.filter(field=>required.has(field)),...target.section.bindings.map(binding=>binding.field).filter(field=>required.has(field)&&calculationMissing(target.section.calculator,changed.input).includes(field))])].sort();
+ const expectedMissing=[...new Set([...remaining.filter(field=>required.has(field)),...target.section.bindings.map(binding=>binding.field).filter(field=>required.has(field)&&calculationMissing(changed.calculator,changed.input).includes(field))])].sort();
  if(remaining.length>(target.missing.length-(correction?0:1))||resolved.draft.unresolvedFields?.length||
     canonical([...resolved.missing].sort())!==canonical(expectedMissing))
   return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');

@@ -86,9 +86,11 @@ for(const mobile of [false,true])test('obligations panel: observed candidate, co
   await page.getByRole('link',{name:'Анализатор',exact:true}).click();await page.getByRole('button',{name:'Обязательства',exact:true}).click();
   await expect(panel.getByRole('row').filter({hasText:'Подписка'})).toBeVisible();
   await panel.getByRole('button',{name:'Приостановить',exact:true}).click();
+  await expect(panel.getByRole('button',{name:'Возобновить',exact:true})).toBeEnabled();
   await expect(panel.getByLabel('Выбрать Подписка',{exact:true})).toBeDisabled();assert.equal((await stored()).rows[0].enabled,false);
   await panel.getByRole('button',{name:'Возобновить',exact:true}).click();
-  await expect(panel.getByLabel('Выбрать Подписка',{exact:true})).toBeEnabled();
+  await expect(panel.getByRole('button',{name:'Приостановить',exact:true})).toBeEnabled();
+  await expect(panel.getByLabel('Выбрать Подписка',{exact:true})).toBeEnabled();assert.equal((await stored()).rows[0].enabled,true);
   await panel.getByRole('button',{name:'Удалить',exact:true}).click();
   assert.equal((await stored()).rowCount,1);
   await panel.getByRole('button',{name:'Удалить запись',exact:true}).click();
