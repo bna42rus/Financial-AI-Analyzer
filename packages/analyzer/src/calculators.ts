@@ -2,6 +2,7 @@ import {scenarioSchemas,parseScenarioInput,calculateScenario} from './scenario-c
 import type {ScenarioInput,ScenarioResult} from './scenario-calculators.ts';
 import {assertClosedSchema} from './closed-schema.ts';
 import {parseInvestmentTrajectory,calculateInvestmentTrajectory} from './planning-calculators.ts';
+import {standaloneInvestmentSchemas,standaloneInvestmentKinds,parseStandaloneInvestment,calculateStandaloneInvestment} from './standalone-investments.ts';
 
 export const calculatorVersion='cashneuro-calculator/1';
 const closed=(properties:Record<string,unknown>,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
@@ -20,13 +21,16 @@ const relatedDepositSchema={anyOf:[closed({kind:enumeration(['deposit']),princip
  rateChanges:{type:'array',minItems:1,maxItems:60,items:closed({month,annualRatePercent:decimal})}},['kind','principalRubles','annualRatePercent','months','capitalization','rateChanges'])]};
 // The same kind/field inventory serves the calculator validator and the
 // semantic edit schema. These entries describe executable formulas, not live coverage.
-export const calculatorCapabilities=calculatorSchema.anyOf.map(schema=>({
+const capabilitiesFor=(schemas:typeof calculatorSchema.anyOf)=>schemas.map(schema=>({
  kind:(schema.properties.kind as {enum:readonly string[]}).enum[0]!,
  version:calculatorVersion,
  effect:'pure_calculation' as const,
  schema,
  requiredFields:schema.required.filter(field=>field!=='kind'),
 }));
+export const legacyCalculatorCapabilities=capabilitiesFor(calculatorSchema.anyOf);
+export const standaloneInvestmentCapabilities=capabilitiesFor(standaloneInvestmentSchemas);
+export const calculatorCapabilities=[...legacyCalculatorCapabilities,...standaloneInvestmentCapabilities];
 export type LoanInput={kind:'loan';principalRubles:string;annualRatePercent:string;months:number;payment:'annuity'|'differentiated';prepayments?:{month:number;amountRubles:string;strategy:'reduce_term'|'reduce_payment'}[];rateChanges?:{month:number;annualRatePercent:string}[]};
 export type BasicCalculatorInput=LoanInput|{kind:'deposit';principalRubles:string;annualRatePercent:string;months:number;capitalization:boolean;monthlyAdditionRubles?:string;rateChanges?:{month:number;annualRatePercent:string}[]}|{kind:'real_return';netReturnPercent:string;inflationPercent:string};
 export const defaultDepositMonthlyAdditionRubles='0';
@@ -57,6 +61,7 @@ const signedPercent=(s:string)=>{const n=(s.startsWith('-')?-1n:1n)*hundredths(s
 export function parseCalculatorInput(raw:unknown):CalculatorInput{return parseCalculatorInputInternal(raw);}
 export function parseRelatedCalculatorInput(raw:unknown):CalculatorInput{return parseCalculatorInputInternal(raw,{relatedDepositSchedule:true});}
 function parseCalculatorInputInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorInput{
+ if(raw!==null&&typeof raw==='object'&&(standaloneInvestmentKinds as readonly string[]).includes(String((raw as {kind?:string}).kind)))return parseStandaloneInvestment(raw,calculatorRublesMinor);
  if(options?.relatedDepositSchedule===true&&raw!==null&&typeof raw==='object'&&(raw as {kind?:string}).kind==='investment_change'&&Object.hasOwn(raw,'trajectory'))return parseInvestmentTrajectory(raw,calculatorRublesMinor);
  const scheduled=options?.relatedDepositSchedule===true&&raw!==null&&typeof raw==='object'&&(raw as {kind?:string}).kind==='deposit'&&Object.hasOwn(raw,'rateChanges');
  try{assertClosedSchema(raw,scheduled?relatedDepositSchema:calculatorSchema);}catch{fail();}
@@ -115,6 +120,7 @@ export function calculateFinancial(raw:unknown):CalculatorResult{return calculat
 export function calculateRelatedFinancial(raw:unknown):CalculatorResult{return calculateFinancialInternal(raw,{relatedDepositSchedule:true});}
 function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorResult{
  const parsed=parseCalculatorInputInternal(raw,options);
+ if(parsed.kind==='bond_cashflow'||parsed.kind==='portfolio_cashflow')return calculateStandaloneInvestment(parsed,calculatorRublesMinor);
  if(parsed.kind==='investment_change'&&parsed.trajectory)return calculateInvestmentTrajectory(parsed,calculatorRublesMinor);
  if(!['loan','deposit','real_return'].includes(parsed.kind))return calculateScenario(parsed as ScenarioInput,{money:calculatorRublesMinor,payment:annuity,calculate:input=>calculateFinancial(input) as BasicCalculatorResult});
  const input=parsed as BasicCalculatorInput;

@@ -1,4 +1,5 @@
 import {planningSchemas,calculatePlanning} from './planning-calculators.ts';
+import type {StandaloneInvestmentInput} from './standalone-investments.ts';
 import type {PlanningInput} from './planning-calculators.ts';
 import {assertClosedSchema} from './closed-schema.ts';
 import type {BasicCalculatorInput,BasicCalculatorResult} from './calculators.ts';
@@ -26,7 +27,7 @@ export type BaseScenarioInput=
  |{kind:'affordability';priceRubles:string;availableRubles:string;monthlyIncomeRubles:string;monthlyExpensesRubles:string;reserveRubles:string;months:number}
  |{kind:'reserve';monthlyExpensesRubles:string;reserveMonths:number;availableRubles:string}
  |{kind:'percentage';baseRubles:string;percent:string};
-export type ScenarioInput=BaseScenarioInput|PlanningInput|ExtraScenarioInput;
+export type ScenarioInput=BaseScenarioInput|PlanningInput|ExtraScenarioInput|StandaloneInvestmentInput;
 type ScenarioRow={month:number;amountMinor:string;closingMinor:string};
 export type ScenarioResult={version:'cashneuro-scenario/1';kind:ScenarioInput['kind'];input:ScenarioInput;title:string;metrics:{label:string;value:string;unit:'money'|'count'|'percent'}[];rows:ScenarioRow[];assumptions:string[];scenarios?:BasicCalculatorResult[];
  debtSchedules?:{label:string;rows:ScenarioRow[]}[];days?:{date:string;amountMinor:string;closingMinor:string}[]};

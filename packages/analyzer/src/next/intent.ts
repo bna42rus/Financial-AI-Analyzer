@@ -4,7 +4,7 @@
 import {budgetViews,budgetReadSchema} from '../budget-read.ts';
 import type {BudgetTaskRequest} from '../budget-read.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
-import {calculatorCapabilities} from '../calculators.ts';
+import {legacyCalculatorCapabilities,standaloneInvestmentCapabilities} from '../calculators.ts';
 import type {CalculatorInput} from '../calculators.ts';
 import {assistantChangeSchema} from '../assistant-changes.ts';
 import {localChangeSchema} from './change.ts';
@@ -52,13 +52,15 @@ export type CalculationParameters = {[K in CalculatorInput['kind']]:
   {calculator:K; edits:Edits<Extract<CalculatorInput,{kind:K}>>[]}
 }[CalculatorInput['kind']];
 // Reuse existing per-calculator field schemas; do not duplicate monetary models.
-const calculationSchema = {anyOf:calculatorCapabilities.map(({kind,schema}) => {
+const calculatorEdits=(capabilities:typeof legacyCalculatorCapabilities)=>({anyOf:capabilities.map(({kind,schema}) => {
   const props = schema.properties as Record<string,unknown>;
   return closed({calculator:en([kind]), edits:list({anyOf:Object.entries(props).filter(([field])=>field!=='kind').flatMap(([field,value])=>[
     closed({field:en([field]), op:en(['set']), value, quote:text}),
     closed({field:en([field]), op:en(['clear'])}),
   ])},32)});
-})};
+})});
+const calculationSchema=calculatorEdits(legacyCalculatorCapabilities);
+const standaloneInvestmentCalculationSchema=calculatorEdits(standaloneInvestmentCapabilities);
 type Envelope<A extends string,P> = {version:typeof intentVersion; action:A; binding:Binding; parameters:P; presentation:Presentation};
 export type SimpleIntent =
   | Envelope<'goal',GoalParameters>
@@ -77,6 +79,7 @@ export type ReportStep = {key:string; after:string[]; intent:SimpleIntent; bindi
 export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[]}>;
 const envelope = (action:string, parameters:unknown) => closed({version:en([intentVersion]), action:en([action]), binding:bindingSchema, parameters, presentation:presentationSchema});
 export const goalIntentSchema=envelope('goal',goalParametersSchema);
+export const standaloneInvestmentIntentSchema=envelope('calculate',standaloneInvestmentCalculationSchema);
 export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,view:en(budgetViews)}});
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
 export const sourceIntentSchema=envelope('source',financialSourceSchema);
@@ -133,8 +136,8 @@ export function parseIntent(raw:unknown):Intent {
         if(step && typeof step==='object') (step as Record<string,unknown>).intent=null;
       assertClosedSchema(frame,reportSchema({type:'null'}));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
-        assertClosedSchema(step.intent,{anyOf:simpleSchemas});
-    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,goalIntentSchema,envelope('source',marketReferenceSchema)]});
+        assertClosedSchema(step.intent,{anyOf:[...simpleSchemas,standaloneInvestmentIntentSchema]});
+    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema)]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
   if(intent.action!=='report') {checkSimple(intent); return intent;}

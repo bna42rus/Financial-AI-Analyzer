@@ -110,6 +110,51 @@ function debts(value:string){
  },12);
  return parsed&&parsed.length>=2?parsed:null;
 }
+function bondEvents(value:string){
+ if(value==='нет'||value==='без выплат')return [];
+ return list(value,part=>{
+  const match=/^(\d{4}-\d{2}-\d{2})\s*[:=]?\s+(.+)$/u.exec(part);
+  if(!match)return null;const date=day(match[1]!),amountRubles=money(match[2]!);
+  return date&&amountRubles!==null&&amountRubles!=='0'?{date,amountRubles}:null;
+ },600);
+}
+const omittedTax=Symbol('explicitly omitted tax');
+const nullableTax=(value:string)=>value==='не учитывать'||value==='не задан'?omittedTax:localLoanRate(value);
+const parsedField=(value:unknown)=>value===omittedTax?null:value;
+function depositComparison(value:string){
+ const parts=value.split(/\s*\/\s*/u);
+ if(parts.length!==3)return null;
+ const annualRatePercent=localLoanRate(parts[0]!),feesRubles=money(parts[1]!),tax=nullableTax(parts[2]!);
+ return annualRatePercent!==null&&feesRubles!==null&&tax!==null?{annualRatePercent,feesRubles,taxPercent:parsedField(tax)}:null;
+}
+function portfolioTerms(value:string){
+ // Shared structured schedule grammar: instrument / tax / inflation /
+ // coupon handling / exact coupon and price-change schedules use the same
+ // finite, typed subfields rather than a free text instruction.
+ const parts=value.split(/\s*\|\s*/u);
+ if(parts.length<1||parts.length>6)return null;
+ const instrument=({деньги:'cash',вклад:'deposit',портфель:'portfolio'} as Record<string,string>)[parts[0]!];
+ if(!instrument)return null;
+ const out:Record<string,unknown>={instrument};
+ for(const part of parts.slice(1)){
+  const [label,...rest]=part.split(':');const literal=rest.join(':').trim();
+  if(label==='налог'||label==='инфляция'){
+   const key=label==='налог'?'taxRatePercent':'inflationPercent',rate=localLoanRate(literal);
+   if(rate===null||Object.hasOwn(out,key))return null;out[key]=rate;
+  }else if(label==='купоны'){
+   const coupons=contributions(literal);if(!coupons||Object.hasOwn(out,'coupons'))return null;out.coupons=coupons;
+  }else if(label==='режим купонов'){
+   if(Object.hasOwn(out,'couponTreatment')||!['отдельно','реинвестировать'].includes(literal))return null;
+   out.couponTreatment=literal==='отдельно'?'cash':'reinvest';
+  }else if(label==='база доходности'){
+   if(Object.hasOwn(out,'returnBasis')||literal!=='без купонов')return null;out.returnBasis='price';
+  }else if(label==='изменения цены'){
+   const shocks=list(literal,part=>{const match=/^(\d{1,3})\s*[:=]\s*(.+)$/u.exec(part);if(!match)return null;const changePercent=signedRate(match[2]!),month=Number(match[1]);return month>=1&&month<=600&&changePercent!==null?{month,changePercent}:null;},120);
+   if(!shocks||Object.hasOwn(out,'priceShocks'))return null;out.priceShocks=shocks;
+  }else return null;
+ }
+ return out;
+}
 function cashEvents(value:string){
  return list(value,part=>{
   const fields=/^(\d{4}-\d{2}-\d{2}) (доход|расход) (.+)$/u.exec(part);
@@ -170,6 +215,17 @@ const calculators:readonly Calculator[]=[
  {kind:'reserve',names:['финансовая подушка','финансовый резерв'],fields:[expense,['reserveMonths','запас',months],available]},
  {kind:'percentage',names:['процент от суммы'],fields:[['baseRubles','сумма',money],['percent','процент',localLoanRate]]},
  {kind:'investment_change',names:['сценарий вложения'],fields:[initial,['changePercent','изменение стоимости',signedRate],['feesRubles','комиссии',money]]},
+ {kind:'portfolio_cashflow',names:['инвестиционная траектория','инвестиционный денежный поток'],fields:[initial,['changePercent','годовая доходность',signedRate],['feesRubles','комиссия при выходе',money],term,addition,['annualFeePercent','годовая комиссия',localLoanRate],['cashflow','условия выплат',portfolioTerms]]},
+ {kind:'bond_cashflow',names:['облигации','расчет облигаций','денежные потоки облигаций'],fields:[
+  ['quantity','количество',v=>/^\d{1,8}(?: (?:шт\.?|бумаг|облигаций))?$/u.test(v)?Number(v.split(' ')[0]):null],
+  ['nominalRubles','номинал',money],['purchaseDate','дата покупки',day],['exitDate','дата выхода',day],
+  ['purchasePricePercent','чистая цена покупки',localLoanRate],['purchaseAccruedRubles','нкд при покупке',money],
+  ['exitKind','выход',v=>v==='продажа'?'sale':v==='погашение'?'redemption':null],['exitPricePercent','чистая цена выхода',localLoanRate],['exitAccruedRubles','нкд при выходе',money],
+  ['entryFeesRubles','комиссия покупки',money],['exitFeesRubles','комиссия выхода',money],
+  ['coupons','купоны на бумагу',bondEvents],['redemptions','амортизация на бумагу',bondEvents],
+  ['couponTaxPercent','условный налог с купонов',nullableTax],['capitalTaxPercent','условный налог с результата',nullableTax],
+  ['depositComparison','сравниваемый вклад',depositComparison]
+ ]},
  {kind:'deposit_bond',names:['вклад и облигации','сравни вклад и облигации'],fields:[principal,term,
   ['depositPayoutRubles','выплаты по вкладу',money],['depositCostsRubles','расходы по вкладу',money],
   ['bondPayoutRubles','выплаты по облигациям',money],['bondCostsRubles','расходы по облигациям',money]]},
@@ -198,7 +254,7 @@ function labelled(calculator:Calculator,body:string):Values|null{
   const literal=clause.slice(field[1].length).replace(/^\s*[:=]?\s*/u,'');
   const value=field[2](literal);
   if(value===null)return null;
-  values[field[0]]=value;
+  values[field[0]]=parsedField(value);
  }
  return claims.size||!Object.keys(values).length?null:values;
 }
@@ -336,7 +392,7 @@ export function localCalculatorClarification(question:string,state:State):Simple
    (key==='percent'||/Percent$/u.test(key))&&/^\d+(?:[.,]\d+)?\s*%(?: годовых)?$/u.test(literal)||
    (key==='months'||/Months$/u.test(key))&&/^\d+\s*(?:месяц(?:а|ев)?|год(?:а)?|лет)$/u.test(literal)))return null;
  const value=explicitCapitalization?literal.startsWith('с '):explicitZero?defaultDepositMonthlyAdditionRubles:parse(literal);
- return value===null||value===undefined?null:calculation(draft.calculator,{[key]:value},quote,{mode:'answer',clarification:pending.handle,option:null});
+ return value===null||value===undefined?null:calculation(draft.calculator,{[key]:parsedField(value)},quote,{mode:'answer',clarification:pending.handle,option:null});
 }
 
 export function localCalculatorIntent(question:string,state:State):SimpleIntent|null{
