@@ -1,24 +1,15 @@
 {
   "version": 1,
-  "enabled": true,
-  "sequence": 5,
-  "phase": "AUDIT_RUNNING",
+  "enabled": false,
+  "sequence": 6,
+  "phase": "BLOCKED",
   "taskId": "R11-BUDGET-RECURRING-AUDIT",
   "taskFile": "CURRENT_TASK.md",
   "codeBranch": "feature/analyzer-r11-independent-composition-20261205",
   "codeHead": "41fdd2efd0e4f3448a6d47d7f846d2b97765f814",
   "blockBase": "5abef90212062bda1b6a39257e8853fea8de2891",
   "attempt": 1,
-  "lease": {
-    "role": "AUDITOR",
-    "mode": "READ_ONLY",
-    "sliceId": "FULL",
-    "token": "R11-BUDGET-RECURRING-AUDIT-5-2026-12-06T17:19:17.883Z",
-    "executorTaskId": "6b15898aa9dc8191983a28ba8e94fbb4",
-    "baseCodeHead": "41fdd2efd0e4f3448a6d47d7f846d2b97765f814",
-    "acquiredAt": "2026-12-06T17:19:17.883Z",
-    "expiresAt": "2026-12-06T19:19:17.883Z"
-  },
+  "lease": null,
   "ci": {
     "sha": "41fdd2efd0e4f3448a6d47d7f846d2b97765f814",
     "full": {
@@ -32,7 +23,7 @@
   },
   "audit": null,
   "lastAccepted": null,
-  "blockedReason": null,
+  "blockedReason": "OWNER_STOP: автоматический цикл остановлен по просьбе владельца; дальнейшая работа вручную.",
   "coordinationMode": "DOT",
   "auditProgress": {
     "codeHead": "41fdd2efd0e4f3448a6d47d7f846d2b97765f814",
