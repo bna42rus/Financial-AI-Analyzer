@@ -589,7 +589,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
      // Bind a declared scalar input even when it is optional. For example,
      // a deposit without a literal addition is otherwise already executable.
      // No existing value or explicit zero may be replaced by a dependency.
-     const capability=calculatorCapabilities.find(entry=>entry.kind===step.intent.parameters.calculator);
+     const calculator=step.intent.parameters.calculator;
+     const capability=calculatorCapabilities.find(entry=>entry.kind===calculator);
      const fields=capability?.schema.properties??{};
      let draft:CalculationDraft|undefined;
      if(p.status==='waiting'&&p.code==='TASK_INPUT_REQUIRED'&&p.state.pending?.draft.kind==='calculation'&&
