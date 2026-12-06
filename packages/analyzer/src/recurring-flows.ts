@@ -33,7 +33,7 @@ function cadenceFor(dates:string[]){
  const buckets=new Map<number,string[]>();
  for(const date of dates){const m=month(date),v=buckets.get(m)??[];v.push(date);buckets.set(m,v);}
  const months=[...buckets.keys()],step=months[1]===undefined?0:months[1]-months[0]!;
- const sequential=months.length>=3&&months.slice(1).every((m,i)=>m-months[i]===step);
+ const sequential=months.length>=3&&months.slice(1).every((m,i)=>m-months[i]!==step);
  if(sequential&&step===1&&months.every(m=>buckets.get(m)!.length===2)){
   const a=months.map(m=>buckets.get(m)![0]!),b=months.map(m=>buckets.get(m)![1]!);
   const x=anchor(a),y=anchor(b);
