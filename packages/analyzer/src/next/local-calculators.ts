@@ -532,7 +532,7 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
  const active=state.history.find(task=>task.handle===state.active);
  const calendar=active?.kind==='composed_report'?active.calendar?.input:active?.kind==='calculation'&&active.result.input.kind==='cashflow_calendar'?active.result.input:undefined;
  if(calendar){
-  const cancel=/^отмени в плане поток «([^»]+)»$/u.exec(phrase);
+  const cancel=/^отмени в плане поток "([^"]+)"$/u.exec(phrase);
   if(cancel){
    const label=cancel[1]!,matching=calendar.entries.filter(e=>foldSource(e.label)===label),roles=new Set(matching.map(e=>e.kind));
    for(const a of calendar.amendments??[])if(a.op==='add'&&foldSource(a.label)===label)roles.add(a.kind);
