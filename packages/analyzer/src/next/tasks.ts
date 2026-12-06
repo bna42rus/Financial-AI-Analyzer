@@ -238,7 +238,9 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
    return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');
   const next=clone(draft);
   if(target.section.kind==='bound_loan'){
-   if(!input.payment||input.payment!==target.section.input.payment)return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');
+   // An independently proven explicit change of payment type remains a
+   // single variant. Bound fields and all other sections are protected.
+   if(!input.payment)return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');
    next.sections[target.step-1]={...target.section,input:{...input,payment:input.payment}};
   }else next.sections[target.step-1]={...target.section,input};
   if(!compositionBindingsValid(next))return unsupported('TASK_COMPOSITION_BINDING_UNSUPPORTED');
@@ -255,7 +257,8 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
  if(canonical(expectedInput)!==canonical(resolved.draft.input))return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');
  const next=clone(draft),changed={...target.section,input:resolved.draft.input};
  const remaining=compositionMissing(changed);
- const expectedMissing=[...remaining,...target.section.bindings.map(binding=>binding.field)].sort();
+ const required=new Set(requiredCalculatorFields(target.section.calculator));
+ const expectedMissing=[...remaining,...target.section.bindings.map(binding=>binding.field).filter(field=>required.has(field))].sort();
  if(remaining.length>(target.missing.length-(correction?0:1))||resolved.draft.unresolvedFields?.length||
     canonical([...resolved.missing].sort())!==canonical(expectedMissing))
   return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');
@@ -583,10 +586,20 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
       sections.push({key:step.key,kind:'bound_loan',calculator:'loan',input:{...d.input,payment:d.input.payment},bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});
       continue;
      }
-     if(p.status!=='waiting'||p.code!=='TASK_INPUT_REQUIRED'||p.state.pending?.draft.kind!=='calculation'||p.state.pending.parent!==null||
-       p.state.pending.draft.unresolvedFields?.length||boundFields.some(field=>!p.missing.includes(field)))
+     // Bind a declared scalar input even when it is optional. For example,
+     // a deposit without a literal addition is otherwise already executable.
+     // No existing value or explicit zero may be replaced by a dependency.
+     const capability=calculatorCapabilities.find(entry=>entry.kind===step.intent.parameters.calculator);
+     const fields=capability?.schema.properties??{};
+     let draft:CalculationDraft|undefined;
+     if(p.status==='waiting'&&p.code==='TASK_INPUT_REQUIRED'&&p.state.pending?.draft.kind==='calculation'&&
+       p.state.pending.parent===null&&!p.state.pending.draft.unresolvedFields?.length)draft=p.state.pending.draft;
+     else if(p.status==='ready'&&p.task.kind==='calculation'&&p.task.parent===null){
+      const {kind,...input}=p.task.input;draft={kind:'calculation',calculator:kind,input};
+     }
+     if(!draft||draft.calculator!==step.intent.parameters.calculator||
+       boundFields.some(field=>!Object.hasOwn(fields,field)||Object.hasOwn(draft!.input,field)))
       return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
-     const draft=p.state.pending.draft;
      sections.push({key:step.key,kind:'bound_calculation',calculator:draft.calculator,input:draft.input,bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});
      continue;
     }

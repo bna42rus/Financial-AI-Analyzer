@@ -2,6 +2,7 @@
  * have exactly one compatible missing role. Never infer a missing unit. */
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {localLoanRate} from '../loan-rate-literal.ts';
+import {calculatorRublesMinor} from '../calculators.ts';
 import {foldSource} from './source-literals.ts';
 import {spokenDurationMonths,spokenMoneyLiteral,spokenPercentLiteral} from './spoken-numbers.ts';
 export type ScalarEdit={field:string;op:'set';value:string|number|boolean;quote:string};
@@ -18,9 +19,22 @@ const aliases:Record<string,string[]>={
  reserveMonths:['срок резерва','запас'],capitalization:['капитализация'],
  payment:['тип платежа','схема платежей','схема'],currentRatePercent:['текущая ставка'],newRatePercent:['новая ставка'],
  currentMonths:['оставшийся срок'],newMonths:['новый срок'],baseRubles:['исходная сумма','сумма'],percent:['процент'],
+ feesRubles:['комиссия','комиссии','издержки'],taxRubles:['налог','сумма налога'],
+ netReturnPercent:['чистая доходность','номинальная доходность'],inflationPercent:['инфляция'],changePercent:['изменение стоимости'],
+ incomeDropPercent:['снижение дохода'],elapsedMonths:['прошедший срок','прошло'],earlyRatePercent:['ставка при закрытии'],
+ earlyCapitalization:['капитализация при закрытии'],cashRubles:['доступная сумма','доступно'],depositRatePercent:['ставка вклада'],
+ currentRentRubles:['прежняя аренда','текущая аренда'],newRentRubles:['новая аренда'],
+ upfrontFeesRubles:['разовые комиссии','разовые расходы'],monthlyInsuranceRubles:['ежемесячная страховка','страховка в месяц'],
+ statementRubles:['сумма выписки','по выписке'],alreadyPaidRubles:['уже внесено','уже оплачено'],
+ premiumRubles:['страховая премия','премия'],insuredLimitRubles:['страховой лимит','лимит'],deductibleRubles:['франшиза'],
+ lossRubles:['убыток','ущерб'],deductibleKind:['вид франшизы'],incomeRubles:['доход'],exemptionRubles:['необлагаемая сумма'],
+ depositPayoutRubles:['выплаты по вкладу'],depositCostsRubles:['расходы по вкладу'],bondPayoutRubles:['выплаты по облигациям'],
+ bondCostsRubles:['расходы по облигациям'],daysBefore:['до изменения'],daysAfter:['после изменения'],yearDays:['база','дней в году'],
+ asOf:['на дату','начиная с'],through:['по дату'],graceThrough:['оплатить до'],rounding:['округление'],
 };
 export function scalarValue(field:string,literal:string,explicit:boolean):ScalarEdit['value']|null{
  if(field.endsWith('Rubles')){
+  if(field==='monthlyAdditionRubles'&&(/^(?:без (?:ежемесячных |дополнительных )?пополнений|пополнений (?:нет|не будет))$/u.test(literal)||explicit&&/^(?:нет|не будет)$/u.test(literal)))return '0';
   const spoken=spokenMoneyLiteral(literal,explicit);
   if(spoken!==null)literal=spoken;
   if(!explicit&&!/^\d[\d ,.]*\s*(?:[кk]|тыс(?:яч[а-я]*)?\.?|млн\.?|миллион[а-я]*|руб(?:лей|ля|ль)?\.?|р\.?|₽)$/u.test(literal))return null;
@@ -38,7 +52,7 @@ export function scalarValue(field:string,literal:string,explicit:boolean):Scalar
   const n=m?Number(m[1])*(m[2]!.startsWith('мес')?1:12):spokenDurationMonths(term);
   return n!==null&&n>=1&&n<=600?n:null;
  }
- if(field==='capitalization'){
+ if(field==='capitalization'||field==='earlyCapitalization'){
   if(/^(?:с (?:ежемесячной )?капитализацией)$/u.test(literal)||explicit&&/^(?:да|ежемесячная|ежемесячно)$/u.test(literal))return true;
   if(literal==='без капитализации'||explicit&&literal==='нет')return false;
  }
@@ -46,41 +60,110 @@ export function scalarValue(field:string,literal:string,explicit:boolean):Scalar
   if(/^(?:аннуитетный|аннуитетная)(?: платеж)?$/u.test(literal))return 'annuity';
   if(/^(?:дифференцированный|дифференцированная)(?: платеж)?$/u.test(literal))return 'differentiated';
  }
+ if(['daysBefore','daysAfter','yearDays'].includes(field)){
+  const match=/^(\d{1,4})\s*(?:день|дня|дней)$/u.exec(literal),n=match?Number(match[1]):explicit&&field==='yearDays'&&/^(365|366)$/u.test(literal)?Number(literal):null;
+  return n!==null&&n>=0&&n<=3660&&(field!=='yearDays'||n===365||n===366)?n:null;
+ }
+ if(['asOf','through','graceThrough'].includes(field)&&/^\d{4}-\d{2}-\d{2}$/u.test(literal)){
+  const d=new Date(literal+'T00:00:00Z');
+  return !Number.isNaN(d.valueOf())&&d.toISOString().slice(0,10)===literal?literal:null;
+ }
+ if(field==='rounding')return literal==='до копеек'||literal==='до копейки'?'kopeck':literal==='до рубля'||literal==='до рублей'?'ruble':null;
+ if(field==='deductibleKind')return literal==='условная'?'conditional':literal==='безусловная'?'unconditional':null;
  return null;
 }
-export function scalarClarificationEdits(question:string,fields:readonly string[],missing:readonly string[]):ScalarEdit[]|null{
+
+/** Exact value identity also handles signed rates without float coercion. */
+export function sameScalar(field:string,a:unknown,b:unknown){
+ if(typeof a==='string'&&typeof b==='string'&&/(?:Rubles|Percent)$|^percent$/u.test(field)){
+  try{
+   const canonical=(s:string)=>{const negative=s.startsWith('-');const n=BigInt(calculatorRublesMinor(negative?s.slice(1):s));return negative?-n:n;};
+   return canonical(a)===canonical(b);
+  }catch{/* Non-scalar or invalid literal: exact identity only. */}
+ }
+ return JSON.stringify(a)===JSON.stringify(b);
+}
+const correction=/^(?:исправь(?:те)?|измени(?:те)?|поменяй(?:те)?|замени(?:те)?|поправка|на самом деле)[:, ]+/u;
+type Candidate={field:string;value:ScalarEdit['value']};
+/** Preserve a contrast pair as one clause instead of treating its negated
+ * value as an independent answer. All other clauses must be consumed. */
+function scalarClauses(body:string):string[]|null{
+ const parts:string[]=[];let start=0,join=false;
+ const append=(segment:string)=>{
+  const part=segment.trim();if(!part)return false;
+  if(join)parts[parts.length-1]+=', а '+part;else parts.push(part);
+  return true;
+ };
+ for(const match of body.matchAll(/;\s*|,\s+(?:[аи]\s+)?|\s+[аи]\s+/gu)){
+  if(!append(body.slice(start,match.index)))return null;
+  const last=parts.at(-1)!;
+  join=/(?:^|[\s,])а\s*$/u.test(match[0])&&/(?:^|\s)не\s+\S/u.test(last)&&!last.includes(', а ');
+  start=match.index!+match[0].length;
+ }
+ return append(body.slice(start))&&parts.length<=8?parts:null;
+}
+function scalarContrast(field:string,literal:string,explicit:boolean){
+ const m=/^не\s+(.+?),\s*а\s+(.+)$/u.exec(literal);
+ if(!m)return null;
+ const old=scalarValue(field,m[1]!,explicit),value=scalarValue(field,m[2]!,explicit);
+ return old===null||value===null||sameScalar(field,old,value)?null:{old,value};
+}
+/** A bounded unique matching of clauses to fields. Named fields can resolve
+ * otherwise ambiguous bare values regardless of word order. Never choose a
+ * positional interpretation when two complete assignments remain possible. */
+function uniqueAssignment(candidates:Candidate[][]):Candidate[]|null{
+ if(candidates.some(c=>!c.length))return null;
+ const order=candidates.map((_,i)=>i).sort((a,b)=>candidates[a]!.length-candidates[b]!.length);
+ const used=new Set<string>(),assignment:Candidate[]=[],solutions:Candidate[][]=[];let visits=0;
+ function visit(depth:number){
+  if(solutions.length>1||++visits>2048)return;
+  if(depth===order.length){solutions.push([...assignment]);return;}
+  const index=order[depth]!;
+  for(const candidate of candidates[index]!){
+   if(used.has(candidate.field))continue;
+   assignment[index]=candidate;used.add(candidate.field);visit(depth+1);used.delete(candidate.field);
+   if(solutions.length>1||visits>2048)return;
+  }
+ }
+ visit(0);
+ return visits<=2048&&solutions.length===1?solutions[0]!:null;
+}
+export function scalarClarificationEdits(question:string,fields:readonly string[],missing:readonly string[],known?:Readonly<Record<string,unknown>>):ScalarEdit[]|null{
  const q=foldSource(question).replace(/[.!?]+$/u,'').trim();
  if(!q||q.length>1000)return null;
- const correction=/^(?:исправь(?:те)?|измени(?:те)?|поменяй(?:те)?|замени(?:те)?|поправка|на самом деле)[:, ]+/u;
  const globalCorrection=correction.exec(q);
  let body=globalCorrection?q.slice(globalCorrection[0].length):q;
- // Explicit preservation is a suffix, not an instruction to infer changes.
  body=body.replace(/(?:[,;]\s*|\s+)(?:остальные условия (?:те же|оставь|сохрани)|остальное (?:оставь|не меняй))$/u,'');
- const clauses=body.split(/\s*(?:;|,\s+|\s+(?:и|а)\s+)\s*/u);
- if(!clauses.length||clauses.length>8||clauses.some(c=>!c))return null;
- const edits:ScalarEdit[]=[];
+ const clauses=scalarClauses(body);if(!clauses)return null;
+ const candidates:Candidate[][]=[];
  for(const raw of clauses){
   let clause=raw.replace(/^(?:а|и)\s+/u,'').trim();
   const localCorrection=correction.exec(clause);
   if(localCorrection)clause=clause.slice(localCorrection[0].length);
-  const labels=fields.flatMap(field=>(aliases[field]??[]).map(label=>({field,label}))).filter(({label})=>clause.startsWith(label+' ')||clause.startsWith(label+':')||clause.startsWith(label+'=')).sort((a,b)=>b.label.length-a.label.length);
+  const labels=[...new Set(fields)].flatMap(field=>(aliases[field]??[]).map(label=>({field,label}))).filter(({label})=>clause.startsWith(label+' ')||clause.startsWith(label+':')||clause.startsWith(label+'=')).sort((a,b)=>b.label.length-a.label.length);
   const names=labels.filter(l=>l.label.length===labels[0]?.label.length);
-  let candidates:{field:string;value:ScalarEdit['value']}[];
-  if(names.length)candidates=names.flatMap(({field,label})=>{
+  let options:Candidate[];
+  if(names.length)options=names.flatMap(({field,label})=>{
    let literal=clause.slice(label.length).replace(/^\s*[:=]?\s*/u,'');
    const inlineCorrection=correction.exec(literal);
    if(inlineCorrection)literal=literal.slice(inlineCorrection[0].length);
-   if(!missing.includes(field)&&!globalCorrection&&!localCorrection&&!inlineCorrection)return [];
    literal=literal.replace(/^(?:будет|составит|составляет|равен|равна)\s+/u,'').replace(/^на\s+/u,'');
-   const value=scalarValue(field,literal,true);
-   return value===null?[]:[{field,value}];
+   const contrast=scalarContrast(field,literal,true),value=contrast?.value??scalarValue(field,literal,true);
+   if(value===null)return [];
+   if(!missing.includes(field)&&!globalCorrection&&!localCorrection&&!inlineCorrection&&!contrast&&
+      (!known||known[field]!==undefined&&!sameScalar(field,known[field],value)))return [];
+   return [{field,value}];
   });
-  else candidates=missing.flatMap(field=>{
+  else options=[...new Set(fields)].flatMap(field=>{
+   const contrast=scalarContrast(field,clause,false);
+   if(contrast&&(missing.includes(field)||known&&known[field]!==undefined&&sameScalar(field,known[field],contrast.old)))return [{field,value:contrast.value}];
+   if(!missing.includes(field))return [];
    const value=scalarValue(field,clause,false);
    return value===null?[]:[{field,value}];
   });
-  if(candidates.length!==1||edits.some(e=>e.field===candidates[0]!.field))return null;
-  edits.push({...candidates[0]!,op:'set',quote:question.trim()});
+  // Duplicate alias spellings never produce artificial ambiguity.
+  candidates.push(options.filter((candidate,i)=>!options.slice(0,i).some(other=>other.field===candidate.field&&sameScalar(candidate.field,other.value,candidate.value))));
  }
- return edits;
+ const assignment=uniqueAssignment(candidates);
+ return assignment?.map(candidate=>({...candidate,op:'set' as const,quote:question.trim()}))??null;
 }

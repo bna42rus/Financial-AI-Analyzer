@@ -36,3 +36,32 @@ test('spoken integer amounts, terms and rates use explicit units and complete gr
  for(const q of ['пять','сто два три рублей','два миллиона три миллиона рублей','тысяча миллион рублей','миллион тысяч рублей','миллион тысяча рублей','тысяч рублей','пять или шесть тысяч рублей','сто тысяч рублей и удали операции','минус пять рублей'])assert.equal(scalarValue('principalRubles',q,false),null,q);
  assert.equal(scalarClarificationEdits('Пятьсот тысяч', ['principalRubles','targetRubles'],['principalRubles','targetRubles']),null);
 });
+
+test('scalar matching resolves named and bare amounts in either order, never by position',()=>{
+ const fields=['targetRubles','initialRubles','annualRatePercent'],missing=fields;
+ for(const q of ['Цель 100к, 50к и 12%','50к, 12% и цель 100к']){
+  const edits=scalarClarificationEdits(q,fields,missing);assert.ok(edits,q);
+  assert.deepEqual(Object.fromEntries(edits.map(e=>[e.field,e.value])),{targetRubles:'100000',initialRubles:'50000',annualRatePercent:'12'});
+ }
+ for(const q of ['50к, 100к и 12%','Цель 100к, цель 50к','Цель 100к, 50к, 60к','Цель 100к или 50к'])assert.equal(scalarClarificationEdits(q,fields,missing),null,q);
+});
+test('contrast correction preserves old and new values as distinct, with exact known-role matching',()=>{
+ const fields=['annualRatePercent','months','principalRubles'];
+ const q='Не 12%, а 15%; сумма кредита 120к';
+ const known={annualRatePercent:'12.00',months:24};
+ const edits=scalarClarificationEdits(q,fields,['principalRubles'],known);assert.ok(edits);
+ assert.deepEqual(edits.map(e=>[e.field,e.value]),[['annualRatePercent','15'],['principalRubles','120000']]);
+ assert.equal(preservesClarification(known,['principalRubles'],edits as any,q,fields),true);
+ assert.equal(preservesClarification(known,['principalRubles'],[{field:'principalRubles',op:'set',value:'120000',quote:q}] as any,q,fields),false);
+ assert.equal(scalarClarificationEdits('Не 12%, а 15%',['annualRatePercent','depositRatePercent'],['depositRatePercent'],known),null);
+ assert.equal(scalarClarificationEdits('Ставка не 12%, а 12%',['annualRatePercent'],['annualRatePercent']),null);
+ assert.deepEqual(scalarClarificationEdits('Ставка не 12%, а 15%',['annualRatePercent'],['annualRatePercent'])?.map(e=>[e.field,e.value]),[['annualRatePercent','15']]);
+});
+test('additional scalar roles reuse unit checks; explicitly named optional fields may be supplied',()=>{
+ const fields=['taxRubles','feesRubles','monthlyAdditionRubles','capitalization'];
+ const q='Налог 100 рублей, комиссии 50 рублей, пополнение нет';
+ assert.deepEqual(Object.fromEntries(scalarClarificationEdits(q,fields,['taxRubles','feesRubles'],{capitalization:true})!.map(e=>[e.field,e.value])),{taxRubles:'100',feesRubles:'50',monthlyAdditionRubles:'0'});
+ assert.equal(scalarValue('yearDays','365',true),365);assert.equal(scalarValue('yearDays','364',true),null);
+ assert.equal(scalarValue('through','2025-02-29',true),null);assert.equal(scalarValue('through','2024-02-29',true),'2024-02-29');
+ assert.equal(scalarValue('earlyCapitalization','нет',true),false);
+});

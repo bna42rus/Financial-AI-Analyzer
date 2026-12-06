@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
-import {compileTask,emptyState,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import {compileTask,emptyState,taskProjection,executeTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Environment,ReportRead} from '../../../packages/analyzer/src/next/tasks.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -337,4 +337,50 @@ test('explicit corrections in the current composed section preserve dependencies
  if(second.status!=='waiting')assert.fail('next clarification');assert.deepEqual(second.missing,['percent']);
  const bad=value('monthlyExpensesRubles','500','Исправь ежемесячные расходы на 500 рублей',handle,'reserve');
  assert.equal(compileTask(state,response(92,'Исправь ежемесячные расходы на 500 рублей'),bad).preparation.status,'unsupported');
+});
+
+test('optional computed contribution is a bound input, not a default zero or a missing user field',async()=>{
+ const q='Рассчитай ежемесячный взнос на цель 12000 рублей при начальной сумме 0 рублей, ставке 0% и сроке 12 месяцев. Используй полученный результат как ежемесячное пополнение вклада 24000 рублей под 0% на 12 месяцев.';
+ const e=response(101,q);
+ const raw=envelope('report',{steps:[
+  {key:'goal',after:[],bindings:[],intent:envelope('calculate',{calculator:'savings_goal',edits:[edit('targetRubles','12000','12000 рублей'),edit('initialRubles','0','0 рублей'),edit('annualRatePercent','0','0%'),edit('months',12,'12 месяцев')]})},
+  {key:'deposit',after:['goal'],bindings:[{field:'monthlyAdditionRubles',step:'goal',fact:'monthly_addition'}],intent:envelope('calculate',{calculator:'deposit',edits:[edit('principalRubles','24000','24000 рублей'),edit('annualRatePercent','0','0%'),edit('months',12,'12 месяцев')]})}
+ ]});
+ const p=compileTask(emptyState(scope),e,raw).preparation;
+ assert.equal(p.status,'waiting',JSON.stringify(p));if(p.status!=='waiting')assert.fail('waiting');
+ assert.deepEqual(p.missing,['capitalization']);
+ const local=localCalculatorClarification('Без капитализации',p.state);assert.ok(local);
+ const compiled=compileTask(p.state,response(102,'Без капитализации'),local).preparation;
+ assert.equal(compiled.status,'ready',JSON.stringify(compiled));if(compiled.status!=='ready'||compiled.task.kind!=='composed_report')assert.fail('report');
+ const out=await executeTask(compiled.task,{guard:async()=>{},read:async()=>assert.fail('unexpected read')});
+ if(out.kind!=='composed_report'||out.sections[1]?.kind!=='bound_calculation'||out.sections[1].result.kind!=='deposit')assert.fail('deposit');
+ assert.equal(out.sections[1].result.input.monthlyAdditionRubles,'1000.00');
+ assert.equal(out.sections[1].result.endingMinor,'3600000');
+ const explicit=structuredClone(raw) as any;explicit.parameters.steps[1].intent.parameters.edits.push(edit('capitalization',false,'без капитализации'));
+ const complete=compileTask(emptyState(scope),{...e,question:q.slice(0,-1)+' без капитализации.'},explicit).preparation;
+ assert.equal(complete.status,'ready',JSON.stringify(complete));
+ const conflict=structuredClone(raw) as any;conflict.parameters.steps[1].intent.parameters.edits.push(edit('monthlyAdditionRubles','0','без пополнений'));
+ assert.equal(compileTask(emptyState(scope),{...e,question:q.slice(0,-1)+' без пополнений.'},conflict).preparation.status,'unsupported');
+});
+test('explicit correction of payment type in a bound loan preserves the binding and completes missing rate',async()=>{
+ const q='Расходы с 1 сентября по 31 октября 2025 года. На основе этой суммы рассчитай аннуитетный кредит на 12 месяцев.';
+ const e=response(105,q);
+ const raw=envelope('report',{steps:[
+  {key:'ledger',after:[],bindings:[],intent:read},
+  {key:'loan',after:['ledger'],bindings:[{field:'principalRubles',step:'ledger',fact:'total'}],intent:envelope('calculate',{calculator:'loan',edits:[edit('months',12,'12 месяцев'),edit('payment','annuity','аннуитетный')]})},
+ ]});
+ const p=compileTask(emptyState(scope),e,raw).preparation;
+ if(p.status!=='waiting')assert.fail('expected pending loan: '+JSON.stringify(p));
+ assert.deepEqual(p.missing,['annualRatePercent']);
+ const answer='Не аннуитетный, а дифференцированный; ставка 0%';
+ const local=localCalculatorClarification(answer,p.state);assert.ok(local);
+ const result=compileTask(p.state,response(106,answer),local).preparation;
+ assert.equal(result.status,'ready',JSON.stringify(result));
+ if(result.status!=='ready'||result.task.kind!=='composed_report'||result.task.sections[1]?.kind!=='bound_loan')assert.fail('bound loan');
+ assert.equal(result.task.sections[1].input.payment,'differentiated');
+ assert.deepEqual(result.task.sections[1].bindings,[{field:'principalRubles',step:'ledger',fact:'total'}]);
+ const out=await executeTask(result.task,{guard:async()=>{},read:async()=>assert.fail('separate read'),readReport:async queries=>queries.map(q=>readResult(q))});
+ if(out.kind!=='composed_report'||out.sections[1]?.kind!=='bound_loan')assert.fail('loan result');
+ assert.equal(out.sections[1].result.input.payment,'differentiated');
+ assert.equal(out.sections[1].result.principalMinor,'28800');
 });

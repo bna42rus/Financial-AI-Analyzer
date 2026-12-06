@@ -309,7 +309,7 @@ export function localCalculatorClarification(question:string,state:State):Simple
  const loanDraft=pending.draft.kind==='loan'?pending.draft:composition?.section.kind==='pending_loan'||composition?.section.kind==='bound_loan'?{kind:'loan' as const,input:composition.section.input,unresolvedFields:[]}:null;
  if(loanDraft&&!loanDraft.unresolvedFields?.length){
   const missing=composition?composition.missing:['principalRubles','annualRatePercent','months'].filter(field=>(loanDraft.input as Record<string,unknown>)[field]===undefined);
-  const edits=scalarClarificationEdits(question,['principalRubles','annualRatePercent','months','payment'],missing);
+  const edits=scalarClarificationEdits(question,['principalRubles','annualRatePercent','months','payment'],missing,loanDraft.input as Record<string,unknown>);
   if(edits?.length&&(!composition||preservesCompositionClarification(loanDraft.input as Record<string,unknown>,missing,edits as CalculationParameters['edits'],question,['principalRubles','annualRatePercent','months','payment'],composition.section.kind==='bound_loan'?composition.section.bindings.map(b=>b.field):[])))return calculation('loan',Object.fromEntries(edits.map(edit=>[edit.field,edit.value])),question.trim(),{mode:'answer',clarification:pending.handle,option:null});
  }
  const draft=pending.draft.kind==='calculation'?pending.draft:composition?.section.kind==='bound_calculation'?
@@ -321,7 +321,7 @@ export function localCalculatorClarification(question:string,state:State):Simple
  const phrase=foldSource(quote).replace(/[.!?]+$/u,'');
  const targets=new Set(composition?composition.missing:[...requiredCalculatorFields(draft.calculator).filter(key=>draft.input[key]===undefined),...draft.unresolvedFields??[]]);
  if(!targets.size)return null;
- const scalar=scalarClarificationEdits(question,spec.fields.map(([field])=>field),[...targets]);
+ const scalar=scalarClarificationEdits(question,spec.fields.map(([field])=>field),[...targets],draft.input);
  if(scalar?.length&&(!composition||preservesCompositionClarification(draft.input,[...targets],scalar as CalculationParameters['edits'],question,spec.fields.map(([field])=>field),composition.section.kind==='bound_calculation'?composition.section.bindings.map(b=>b.field):[])))return calculation(draft.calculator,Object.fromEntries(scalar.map(edit=>[edit.field,edit.value])),quote,{mode:'answer',clarification:pending.handle,option:null});
  const named=/^([^:]+):\s*(.+)$/u.exec(phrase);
  const bareField=targets.size===1?[...targets][0]:undefined;
