@@ -16,7 +16,7 @@ import type {CouponPayment,PriceShock,InvestmentCashflow} from '../investment-ca
 import {familyProfileClause,familyRuleMissing,isMilitary,isSubsidizedSplit,combinedLoanInputs,loanScheduleTotals,nisEvidenceText} from './goal-mortgage.ts';
 import type {FamilyProfile,NISEvidence} from './goal-mortgage.ts';
 export type RelatedKind='savings'|'mortgage'|'rate_stress'|'investment'|'income_stress';
-export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;rateSource?:GoalMarketEvidence;refreshRateSelection?:Exclude<MarketRateSelection,'nis'>;familyProfile?:FamilyProfile;familyRuleRequested?:true;familyCapRubles?:string;combinedSubsidizedRubles?:string;combinedMarketRatePercent?:string;nisMonthlyRubles?:string;nisSource?:NISEvidence;nisRefreshRequired?:true;postSubsidyRatePercent?:string;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;depositRateChanges?:{month:number;annualRatePercent:string}[];firstRateThrough?:number;gainPercent?:string;lossPercent?:string;investmentMode?:'terminal'|'annual';investmentAnnualFeePercent?:string;investmentFeesRubles?:string;investmentTaxRatePercent?:string;depositTaxRatePercent?:string;depositFeesRubles?:string;inflationPercent?:string;couponPayments?:CouponPayment[];couponTreatment?:'cash'|'reinvest';investmentReturnBasis?:'price';priceShocks?:PriceShock[];incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;monthsFromGoal?:true;monthlyContributionRubles?:string|null;downPaymentFromGoal?:true;completed?:true};
+export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;rateSource?:GoalMarketEvidence;refreshRateSelection?:Exclude<MarketRateSelection,'nis'>;familyProfile?:FamilyProfile;familyRuleRequested?:true;familyCapRubles?:string;combinedSubsidizedRubles?:string;combinedMarketRatePercent?:string;nisMonthlyRubles?:string;nisSource?:NISEvidence;nisRefreshRequired?:true;postSubsidyRatePercent?:string;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;depositRateChanges?:{month:number;annualRatePercent:string}[];firstRateThrough?:number;gainPercent?:string;lossPercent?:string;investmentMode?:'terminal'|'annual';investmentAnnualFeePercent?:string;investmentFeesRubles?:string;investmentTaxRatePercent?:string;depositTaxRatePercent?:string;depositFeesRubles?:string;inflationPercent?:string;couponPayments?:CouponPayment[];couponSchedule?:{everyMonths:number;firstMonth:number;amountRubles:string}|null;couponTreatment?:'cash'|'reinvest';investmentReturnBasis?:'price';priceShocks?:PriceShock[];incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;monthsFromGoal?:true;monthlyContributionRubles?:string|null;downPaymentFromGoal?:true;completed?:true};
 export type GoalRelated={kind:RelatedKind;draft:GoalDraft};
 type Plan={missing:string[];message:string}|{kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]}|{kind:'loan';inputs:LoanInput[];input:Partial<Omit<LoanInput,'kind'|'payment'>>};
 const m=(s:string)=>BigInt(calculatorRublesMinor(s));
@@ -143,14 +143,23 @@ function relatedEdits(q:string,stage:RelatedStage):Partial<RelatedStage>|null{
    }
    const depositFee=/^(?:комиссия|издержки) (?:по )?вклад[ау]\s*[:=]?\s*(.+)$/u.exec(clause);
    if(depositFee){const val=scalarValue('principalRubles',depositFee[1]!,true);if(typeof val!=='string'||edits.depositFeesRubles!==undefined)return null;edits.depositFeesRubles=val;continue;}
+   const periodic=/^купон(?:ная выплата)? каждые (\d{1,3}) месяц(?:а|ев)?(?: с (\d{1,3})(?:-го)? месяца)?\s*(?:по )?[:=]?\s*(.+)$/u.exec(clause);
+   if(periodic){
+    const everyMonths=Number(periodic[1]),firstMonth=periodic[2]===undefined?everyMonths:Number(periodic[2]),amountRubles=scalarValue('principalRubles',periodic[3]!,true);
+    if(everyMonths<1||everyMonths>600||firstMonth<1||firstMonth>600||typeof amountRubles!=='string'||m(amountRubles)===0n||Object.hasOwn(edits,'couponSchedule')||edits.couponPayments?.length===0)return null;
+    edits.couponSchedule={everyMonths,firstMonth,amountRubles};continue;
+   }
+   if(clause==='без периодических купонов'){
+    if(Object.hasOwn(edits,'couponSchedule'))return null;edits.couponSchedule=null;continue;
+   }
    const coupon=/^купон(?:ная выплата)? в (\d{1,3})(?:-м)? месяц[е]?\s*[:=]?\s*(.+)$/u.exec(clause);
    if(coupon){
     const month=Number(coupon[1]),amountRubles=scalarValue('principalRubles',coupon[2]!,true);
-    if(month<1||month>600||typeof amountRubles!=='string'||m(amountRubles)===0n||edits.couponPayments?.some(e=>e.month===month))return null;
+    if(month<1||month>600||typeof amountRubles!=='string'||m(amountRubles)===0n||edits.couponPayments?.length===0||edits.couponPayments?.some(e=>e.month===month))return null;
     (edits.couponPayments??=[]).push({month,amountRubles});continue;
    }
    if(clause==='без купонных выплат'||clause==='без купонов'){
-    if(edits.couponPayments!==undefined)return null;edits.couponPayments=[];continue;
+    if(edits.couponPayments!==undefined||Object.hasOwn(edits,'couponSchedule'))return null;edits.couponPayments=[];edits.couponSchedule=null;continue;
    }
    if(/^(?:реинвестируй купоны|купоны реинвестируются|купоны с реинвестированием|купоны выплачиваются отдельно|купоны без реинвестирования|не реинвестируй купоны)$/u.test(clause)){
     if(edits.couponTreatment!==undefined)return null;
@@ -162,7 +171,7 @@ function relatedEdits(q:string,stage:RelatedStage):Partial<RelatedStage>|null{
    const price=/^изменение цены(?: портфеля)? в (\d{1,3})(?:-м)? месяц[е]?\s*[:=]?\s*([+-]?\d+(?:[.,]\d{1,2})?)\s*%$/u.exec(clause);
    if(price){
     const month=Number(price[1]),raw=price[2]!,val=scalarValue('annualRatePercent',raw.replace(/^[+-]/u,'')+'%',true);
-    if(month<1||month>600||typeof val!=='string'||m(val)>10000n||edits.priceShocks?.some(e=>e.month===month))return null;
+    if(month<1||month>600||typeof val!=='string'||m(val)>10000n||edits.priceShocks?.length===0||edits.priceShocks?.some(e=>e.month===month))return null;
     (edits.priceShocks??=[]).push({month,changePercent:raw.startsWith('-')&&m(val)!==0n?'-'+val:val});continue;
    }
    if(clause==='без изменений цены по месяцам'){if(edits.priceShocks!==undefined)return null;edits.priceShocks=[];continue;}
@@ -292,13 +301,28 @@ export function updateRelated(question:string,draft:GoalDraft,kind:RelatedKind|'
  if(edits.downPaymentRubles!==undefined)delete draft.related.downPaymentFromGoal;
 }
 function advancedInvestment(s:RelatedStage){
- return s.kind==='investment'&&(s.investmentTaxRatePercent!==undefined||s.depositTaxRatePercent!==undefined||s.depositFeesRubles!==undefined||s.inflationPercent!==undefined||!!s.couponPayments?.length||!!s.priceShocks?.length);
+ return s.kind==='investment'&&(s.investmentTaxRatePercent!==undefined||s.depositTaxRatePercent!==undefined||s.depositFeesRubles!==undefined||s.inflationPercent!==undefined||!!s.couponPayments?.length||!!s.couponSchedule||!!s.priceShocks?.length);
 }
-function investmentCashflow(s:RelatedStage,instrument:InvestmentCashflow['instrument']):InvestmentCashflow{
+/** Generate recurring payments against the *current* comparison horizon.
+ * Preserve explicit schedules on the stage, not a stale expanded list. */
+function expandedCoupons(s:RelatedStage,horizon:number):CouponPayment[]|null{
+ const events=new Map((s.couponPayments??[]).map(e=>[e.month,e]));
+ if(events.size!==(s.couponPayments??[]).length||[...events.keys()].some(month=>month<1||month>horizon))return null;
+ const periodic=s.couponSchedule;
+ if(periodic){
+  if(periodic.firstMonth>horizon||!Number.isInteger(periodic.everyMonths)||periodic.everyMonths<1||!Number.isInteger(periodic.firstMonth)||periodic.firstMonth<1)return null;
+  for(let month=periodic.firstMonth;month<=horizon;month+=periodic.everyMonths){
+   if(events.has(month)||events.size>=120)return null;
+   events.set(month,{month,amountRubles:periodic.amountRubles});
+  }
+ }
+ return events.size<=120?[...events.values()].sort((a,b)=>a.month-b.month):null;
+}
+function investmentCashflow(s:RelatedStage,instrument:InvestmentCashflow['instrument'],coupons:CouponPayment[]):InvestmentCashflow{
  return {instrument,...(s.inflationPercent!==undefined?{inflationPercent:s.inflationPercent}:{}),
   ...(instrument==='deposit'&&s.depositTaxRatePercent!==undefined?{taxRatePercent:s.depositTaxRatePercent}:{}),
   ...(instrument==='portfolio'?{...(s.investmentTaxRatePercent!==undefined?{taxRatePercent:s.investmentTaxRatePercent}:{}),
-   ...(s.couponPayments?.length?{coupons:structuredClone(s.couponPayments),couponTreatment:s.couponTreatment!,returnBasis:s.investmentReturnBasis!}:{}),
+   ...(coupons.length?{coupons:structuredClone(coupons),couponTreatment:s.couponTreatment!,returnBasis:s.investmentReturnBasis!}:{}),
    ...(s.priceShocks?.length?{priceShocks:structuredClone(s.priceShocks)}:{})}:{})};
 }
 export function relatedPlan(draft:GoalDraft,date?:string):Plan{
@@ -353,9 +377,11 @@ export function relatedPlan(draft:GoalDraft,date?:string):Plan{
   const initial=m(v.initialRubles!);
   if(advancedInvestment(s)){
    if(s.investmentMode!=='annual')return wait(['investment_annual_mode'],'Для помесячных выплат, комиссий, налога и инфляции задайте условные годовые доходности оптимистичного и негативного сценариев. Изменение стоимости за весь срок нельзя автоматически превратить в годовую ставку.');
-   if(s.couponPayments?.length&&s.investmentReturnBasis!=='price')return wait(['investment_return_basis'],'Уточните, что заданные ставки портфеля не включают купоны: «годовая доходность портфеля без купонов». Иначе купоны могут учитываться дважды.');
-   if(s.couponPayments?.length&&!s.couponTreatment)return wait(['investment_coupon_treatment'],'Уточните, реинвестировать купоны или сохранять их отдельно: «реинвестируй купоны» или «купоны выплачиваются отдельно».');
-   if([...(s.couponPayments??[]),...(s.priceShocks??[])].some(e=>e.month>horizon!))return wait(['comparison_months'],'В графике есть купон или изменение цены за пределами выбранного горизонта. Уточните срок или график.');
+   const coupons=expandedCoupons(s,horizon);
+   if(!coupons)return wait(['investment_coupon_schedule'],'Проверьте график купонов: выплаты должны попадать в выбранный горизонт, не дублировать один месяц и занимать не более 120 месяцев. Измените срок или задайте новый график.');
+   if(coupons.length&&s.investmentReturnBasis!=='price')return wait(['investment_return_basis'],'Уточните, что заданные ставки портфеля не включают купоны: «годовая доходность портфеля без купонов». Иначе купоны могут учитываться дважды.');
+   if(coupons.length&&!s.couponTreatment)return wait(['investment_coupon_treatment'],'Уточните, реинвестировать купоны или сохранять их отдельно: «реинвестируй купоны» или «купоны выплачиваются отдельно».');
+   if((s.priceShocks??[]).some(e=>e.month>horizon!))return wait(['comparison_months'],'В графике есть изменение цены за пределами выбранного горизонта. Уточните срок или график.');
    const entries:readonly [string,InvestmentCashflow['instrument'],string,string,string][]=[
     ['Без процентов','cash','0','0','0'],
     ['Вклад с капитализацией','deposit',s.ratePercent!,s.depositFeesRubles??'0','0'],
@@ -364,7 +390,7 @@ export function relatedPlan(draft:GoalDraft,date?:string):Plan{
    ];
    for(const [label,instrument,changePercent,feesRubles,annualFeePercent]of entries){
     const input={kind:'investment_change' as const,initialRubles:v.initialRubles!,changePercent,feesRubles,
-     trajectory:{months:horizon,monthlyAdditionRubles:rub(contribution),annualFeePercent,cashflow:investmentCashflow(s,instrument)}};
+     trajectory:{months:horizon,monthlyAdditionRubles:rub(contribution),annualFeePercent,cashflow:investmentCashflow(s,instrument,coupons)}};
     parseRelatedCalculatorInput(input);inputs.push(input);scenarios.push(label);
    }
    s.months=horizon;return {kind:'calculation_comparison',inputs,scenarios};
@@ -467,14 +493,16 @@ function relatedTextCore(related:GoalRelated,results:CalculatorResult[]){
    const end=BigInt(r.metrics[4]!.value),tax=BigInt(r.metrics[12]!.value),coupons=BigInt(r.metrics[9]!.value),cf=r.input.trajectory.cashflow;
    return labels[i]+': итог '+fmt(end)+', финансовый результат '+fmt(BigInt(r.metrics[5]!.value))+
     (cf.instrument==='cash'?'':', налог '+(cf.taxRatePercent===undefined?'не учтён':fmt(tax)))+
-    (cf.instrument==='portfolio'?', купоны '+fmt(coupons)+', комиссии '+fmt(BigInt(r.metrics[6]!.value)+BigInt(r.metrics[7]!.value)):'')+
+    (cf.instrument==='portfolio'?', купоны '+fmt(coupons)+', комиссии '+fmt(BigInt(r.metrics[6]!.value)+BigInt(r.metrics[7]!.value))+', максимальный дефицит относительно внесённых средств '+fmt(BigInt(r.metrics[8]!.value)):'')+
     (cf.inflationPercent!==undefined?', итог в ценах начала периода '+fmt(BigInt(r.metrics[13]!.value))+', реальный результат '+fmt(BigInt(r.metrics[15]!.value)):'')+
     (end>=target?', номинальная цель достигнута на конец срока':', до номинальной цели не хватает '+fmt(target-end))+'.';
   });
   const first=results[0];
   if(first?.kind!=='investment_change'||first.input.kind!=='investment_change'||!first.input.trajectory)throw new TypeError('TASK_RESULT_KIND_MISMATCH');
   return 'Сопоставимые сценарии на '+s.months+' мес.: одинаковый начальный капитал и ежемесячный взнос '+fmt(m(first.input.trajectory.monthlyAdditionRubles))+'.\n\n'+lines.join('\n\n')+
-   '\n\nКупоны заданы суммами по месяцам; '+(s.couponTreatment==='reinvest'?'реинвестируются':'сохраняются отдельно без процентов')+'. Изменения цены применяются в заданные месяцы в обоих сценариях портфеля. Налог, где задан, условно вычитается из положительного результата после комиссий в конце срока; это не налоговый расчёт по закону. '+
+   '\n\n'+(s.couponPayments?.length||s.couponSchedule?'Купоны заданы суммами по месяцам; '+(s.couponTreatment==='reinvest'?'реинвестируются':'сохраняются отдельно без процентов')+'. ':'Купонные выплаты не заданы. ')+
+   (s.priceShocks?.length?'Изменения цены применяются в заданные месяцы в обоих сценариях портфеля. ':'')+
+   'Налог, где задан, условно вычитается из положительного результата после комиссий в конце срока; это не налоговый расчёт по закону. '+
    (s.inflationPercent!==undefined?'Инфляция '+s.inflationPercent+'% годовых / 12: итог и каждый взнос приведены к ценам начала периода, реальный результат не является годовой доходностью. ':'Инфляция не задана и не учтена. ')+
    'Сценарии не предсказывают цены, вероятность убытка, ликвидность или выплаты конкретного эмитента. Цель сравнивается номинально; будущая цена покупки не прогнозируется. Исходная цель и бюджет сохранены.';
  }

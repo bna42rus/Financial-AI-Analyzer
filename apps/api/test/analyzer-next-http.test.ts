@@ -2682,6 +2682,24 @@ test('R11 monthly portfolio trajectory preserves contributions and goal context 
  const restored=await send('Вернись к накоплениям');assert.equal(restored.json().result.status,'completed',restored.body);assert.equal(restored.json().answer.calculation.input.initialRubles,'50000.00');assert.equal(calls,used);
 });
 
+test('R11 related investment cashflows retain typed evidence, clarification and common contribution through HTTP',async()=>{
+ const b={...await body(),text:'Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?'};
+ outputs=[intent('goal',{purpose:null,edits:[]})];
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const used=calls,send=(text:string)=>run({...b,id:randomUUID(),text});
+ assert.equal((await send('Сравни вклад и инвестиции')).json().result.status,'waiting');
+ const params=await send('Ставка вклада 12%; срок сравнения 2 месяца; оптимистичная годовая доходность портфеля 0%; негативная годовая доходность портфеля 0%; ежемесячный взнос 10000 рублей; годовая инфляция 12%; налог на положительный результат портфеля 10%; купон каждые 1 месяц по 1000 рублей');
+ assert.equal(params.json().result.status,'waiting',params.body);
+ const basis=await send('Годовая доходность портфеля без купонов');assert.equal(basis.json().result.status,'waiting',basis.body);
+ const answer=await send('Купоны выплачиваются отдельно');assert.equal(answer.statusCode,200,answer.body);assert.equal(answer.json().result.status,'completed',answer.body);
+ const sections=answer.json().answer.report.sections;assert.equal(sections.length,4);
+ assert.equal(sections[0].calculation.metrics[0].value,'7000000');assert.equal(sections[2].calculation.metrics[9].value,'200000');assert.equal(sections[2].calculation.metrics[12].value,'20000');assert.equal(sections[2].calculation.metrics[4].value,'7180000');
+ assert.match(answer.json().answer.text,/не налоговый расчёт по закону/);
+ const stored=await saved(b);const last=stored.history.at(-1);assert.ok(last?.kind==='calculation_comparison'&&last.goal);
+ assert.equal(last.goal.related?.couponSchedule?.everyMonths,1);assert.equal(last.goal.related?.couponTreatment,'cash');assert.equal(last.goal.values.targetRubles,'3500000.00');assert.equal(stored.pending,null);
+ const back=await send('Вернись к накоплениям');assert.equal(back.json().result.status,'completed',back.body);assert.equal(calls,used);
+});
+
 test('R11 income stress checks a separate reserve and keeps the original savings plan',async()=>{
  const b={...await body(),text:'Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?'};
  outputs=[intent('goal',{purpose:null,edits:[]})];
