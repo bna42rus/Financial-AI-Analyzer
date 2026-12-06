@@ -10,6 +10,9 @@ import type {LoanInput} from '../calculators.ts';
 import type {GeneralCalculatorInput,GeneralCalculatorKind} from './calculation.ts';
 import type {CompositionSection,CompositionDraftSection,CompositionResult} from './tasks.ts';
 import type {Presentation,ReportStep} from './intent.ts';
+import {compositionCalculatorFacts,compositionLoanFacts,compositionFactAccepts,compositionExtraFactKeys,compositionExtraBindingFields} from './composition-fact-registry.ts';
+import type {CompositionFactDescriptor as Descriptor} from './composition-fact-registry.ts';
+export {compositionExtraFactKeys,compositionExtraBindingFields} from './composition-fact-registry.ts';
 
 export const compositionBindingFields=['baseRubles','monthlyExpensesRubles','monthlyIncomeRubles','targetRubles','reserveRubles'] as const;
 export const compositionReadBindingFields=['amountAtLeast','amountAtMost','amountAbove','amountBelow'] as const;
@@ -31,49 +34,38 @@ function completedMonths(query:Query,asOf:string):number|null{
  const months=(year-Number(from.slice(0,4)))*12+month-Number(from.slice(5,7))+1;
  return Number.isSafeInteger(months)&&months>0&&months<=600?months:null;
 }
-type Descriptor={key:string;label:string;monthly?:true;targetFields?:readonly string[]};
-const financialFacts:Partial<Record<GeneralCalculatorKind,Record<string,Descriptor>>>={
- deposit:{ending:{key:'ending',label:'Итог вклада'},interest:{key:'interest',label:'Проценты по вкладу'},contributed:{key:'contributed',label:'Внесено во вклад'}},
- reserve:{target:{key:'metric1',label:'Целевой финансовый резерв',targetFields:['targetRubles','reserveRubles']},shortfall:{key:'metric3',label:'Недостающая сумма резерва',targetFields:['targetRubles']}},
- // Scenario metrics are existing stable outputs, not additional formulas.
- // Only goal-like quantities may populate a new target. None imply that
- // the user already holds the money or can actually borrow it.
- savings_goal:{target:{key:'metric1',label:'Цель накопления',targetFields:['targetRubles']},ending:{key:'metric4',label:'Расчётный итог накоплений'}},
- goal_term:{target:{key:'metric1',label:'Цель накопления',targetFields:['targetRubles']},ending:{key:'metric4',label:'Расчётный итог накоплений'}},
- loan_capacity:{principal:{key:'metric1',label:'Расчётная сумма кредита'},payment:{key:'metric2',label:'Расчётный обычный платёж'},interest:{key:'metric3',label:'Проценты по расчётному кредиту'}},
- loan_term:{interest:{key:'metric2',label:'Проценты по расчётному кредиту'},total_paid:{key:'metric3',label:'Всего выплат по расчётному кредиту'}},
- percentage:{share:{key:'metric2',label:'Доля от суммы'}},
-};
-const loanFacts:Record<string,Descriptor>={
- principal:{key:'principal',label:'Сумма кредита'},payment:{key:'payment',label:'Обычный платёж'},
- interest:{key:'interest',label:'Проценты по кредиту'},total_paid:{key:'total_paid',label:'Всего выплат по кредиту'},
-};
 /** Static fact/type/role check. Unknown output capabilities fail closed.
  * Generic money is not automatically an available balance or monthly flow. */
 function descriptor(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):Descriptor|null{
  const {field,fact}=binding;
- if(!(compositionBindingFields as readonly string[]).includes(field)||!(compositionFactKeys as readonly string[]).includes(fact))return null;
+ if(![...compositionBindingFields,...compositionLoanBindingFields,...compositionExtraBindingFields].includes(field as never)||
+    ![...compositionFactKeys,...compositionExtraFactKeys].includes(fact))return null;
  if(section.kind==='pending_read')return null;
  if(section.kind==='read'){
   const q=section.query;
   if(q.grouping!=='none'||q.comparison!=='none'||q.options?.statistic&&q.options.statistic!=='sum'||
    q.options?.purpose&&q.options.purpose!=='summary'||readCapability.factUnit(q.metric)!=='minor_rub')return null;
-  if(fact==='total'&&field==='baseRubles')return {key:'total',label:'Сумма по выбранным операциям'};
+  if(fact==='total'){
+   const d:Descriptor={key:'total',label:'Сумма по выбранным операциям',unit:'money',role:'money'};
+   return compositionFactAccepts(d,field)?d:null;
+  }
   if(fact!=='monthly_average'||!completedMonths(q,asOf))return null;
   const expense=q.metric==='expenses'||q.metric==='gross_expenses',income=q.metric==='income';
-  if(!expense&&!income||field!=='baseRubles'&&!(expense&&field==='monthlyExpensesRubles')&&!(income&&field==='monthlyIncomeRubles'))return null;
-  return {key:'monthly_average',label:expense?'Среднемесячные расходы':'Среднемесячные доходы',monthly:true};
+  if(!expense&&!income)return null;
+  const d:Descriptor={key:'monthly_average',label:expense?'Среднемесячные расходы':'Среднемесячные доходы',unit:'money',role:expense?'monthly_expenses':'monthly_income',monthly:true};
+  return compositionFactAccepts(d,field)?d:null;
  }
  if(section.kind==='loan'||section.kind==='pending_loan'||section.kind==='bound_loan'){
   // An incomplete source exposes only its declared output capability.
   // The actual value is resolved from the completed, guarded calculation.
-  if((section.kind==='loan'?section.inputs.length!==1:!section.input.payment)||field!=='baseRubles')return null;
-  return Object.hasOwn(loanFacts,fact)?loanFacts[fact]!:null;
+  if(section.kind==='loan'?section.inputs.length!==1:!section.input.payment)return null;
+  const d=Object.hasOwn(compositionLoanFacts,fact)?compositionLoanFacts[fact]!:null;
+  return d&&compositionFactAccepts(d,field)?d:null;
  }
  const kind=section.kind==='bound_calculation'?section.calculator:section.input.kind;
- const supported=financialFacts[kind];
+ const supported=compositionCalculatorFacts[kind];
  const result=supported&&Object.hasOwn(supported,fact)?supported[fact]!:null;
- return result&&(field==='baseRubles'||result.targetFields?.includes(field))?result:null;
+ return result&&compositionFactAccepts(result,field)?result:null;
 }
 export function supportsCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
  return descriptor(section,binding,asOf)!==null;
@@ -84,8 +76,7 @@ export function supportsReadCompositionBinding(section:CompositionDraftSection,b
  return (compositionReadBindingFields as readonly string[]).includes(binding.field)&&descriptor(section,{...binding,field:'baseRubles'},asOf)!==null;
 }
 export function supportsLoanCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
- return binding.field==='principalRubles'&&binding.fact!=='monthly_average'&&
-  descriptor(section,{...binding,field:'baseRubles'},asOf)!==null;
+ return ['principalRubles','months'].includes(binding.field)&&descriptor(section,binding,asOf)!==null;
 }
 const unavailable=():never=>{throw new TypeError('TASK_COMPOSITION_FACT_UNAVAILABLE');};
 function sourceFact(section:CompositionSection,result:CompositionResult,binding:CompositionBinding,index:number,asOf:string):Fact{
@@ -123,8 +114,8 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
   fact=deriveReportFact({kind:'derive',label:d.label,operation:'divide',left:total.ref,right:{ref:months.ref}},index,facts);
   if(fact.periodMonths!==1)return unavailable();
  }else fact=facts.find(f=>f.ref===prefix+d.key);
- if(!fact||fact.unit!=='money'||! /^-?(?:0|[1-9]\d*)$/u.test(fact.value))return unavailable();
- return {...fact,ref:prefix+binding.fact,label:d.label,display:factDisplay(fact.value,'money')};
+ if(!fact||fact.unit!==d.unit||! /^-?(?:0|[1-9]\d*)$/u.test(fact.value))return unavailable();
+ return {...fact,ref:prefix+binding.fact,label:d.label,display:factDisplay(fact.value,d.unit)};
 }
 /** Called on already completed preceding sections only. All facts remain
  * server-owned; the final calculator uses the original closed schema. */
@@ -135,7 +126,7 @@ function boundValues(section:BoundCalculationSection|BoundLoanSection,previous:r
   const source=previous[index],result=results[index];
   if(!source||!result||Object.hasOwn(section.input,binding.field))return unavailable();
   if(section.kind==='bound_loan'&&!supportsLoanCompositionBinding(source,binding,section.asOf))return unavailable();
-  const fact=sourceFact(source,result,section.kind==='bound_loan'?{...binding,field:'baseRubles'}:binding,index+1,section.asOf);
+  const fact=sourceFact(source,result,binding,index+1,section.asOf);
   facts.push(fact);bindings.push({field:binding.field,ref:fact.ref});
  }
  return {bindings,facts};

@@ -5,7 +5,7 @@
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {dependentCompositionSignal,explicitNewCompositionTask} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import type {CompletionInput} from './assistant-workflow.ts';
-import {compositionLoanBindingFields} from '../../../packages/analyzer/src/next/composition-bindings.ts';
+import {compositionLoanBindingFields,compositionExtraBindingFields,compositionExtraFactKeys} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 
 type Schema={type?:string;enum?:unknown[];properties?:Record<string,Schema>;required?:string[];additionalProperties?:boolean;
  anyOf?:Schema[];items?:Schema;minItems?:number;maxItems?:number;[key:string]:unknown};
@@ -119,4 +119,19 @@ export function boundLoanCompositionContract(call:CompletionInput,input:Provider
  if(!field?.enum||!step?.intent?.anyOf?.some(entry=>entry.properties?.action?.enum?.[0]==='calculate'))return call;
  field.enum=[...new Set([...field.enum,...compositionLoanBindingFields])];
  return {...call,schema,prompt:call.prompt+'\\nДля кредита допускается binding principalRubles только из явно выбранного денежного факта более раннего раздела (не monthly_average). Обязательно один явно указанный тип платежа. Остальные условия кредита — буквальные edits; если ставка или срок не заданы, оставь их для уточнения. Не подставляй оборот вместо остатка, не выводи одобрение или доступность кредита из расчётной суммы. principalRubles в bindings предназначен только для loan; остальные поля и контракты прежние.'};
+}
+
+/** Versioned extension of the old graph wire, never changes earlier receipt
+ * fingerprints. Unit/role checks remain in the deterministic compiler. */
+export function typedCompositionContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending||!dependentCompositionSignal(input.question))return call;
+ const schema=structuredClone(call.schema) as Schema;
+ const report=schema.anyOf?.[0]?.properties?.intent?.anyOf?.find(entry=>entry.properties?.action?.enum?.[0]==='report');
+ const step=report?.properties?.parameters?.properties?.steps?.items?.properties;
+ const fields=step?.bindings?.items?.properties?.field,facts=step?.bindings?.items?.properties?.fact;
+ if(!fields?.enum||!facts?.enum||!fields.enum.includes('principalRubles'))return call;
+ fields.enum=[...new Set([...fields.enum,...compositionExtraBindingFields])];
+ facts.enum=[...new Set([...facts.enum,...compositionExtraFactKeys])];
+ return {...call,schema,prompt:call.prompt+
+  '\nТипизированные связи: months из рассчитанного срока кредита, loan_term, savings_goal, goal_term или cash_runway можно использовать как months/reserveMonths, но не как число операций. return_percent из real_return допустим только как явно выбранный percent за тот же смысловой период, не как годовая ставка кредита или вклада. payment из кредита, loan_capacity, secured_loan или refinance — monthlyPaymentRubles; monthly_addition из savings_goal/goal_term — monthlyAdditionRubles; monthly_income из income_stress — monthlyIncomeRubles; monthly_expenses из cash_runway/rent_increase — monthlyExpensesRubles. Для baseRubles и явно выбранного сценарного principalRubles допустимы денежные факты, кроме monthly_average для principalRubles. Дополнительные денежные факты: interest_saved, net_result, tax, payout, cost, total_cost, change, cashflow; ending/interest/contributed/shortfall — только там, где калькулятор действительно выдаёт соответствующий показатель. shortfall допустим как новая цель только при явном выборе. Не используй результат сценария как доказательство фактического остатка, платёжеспособности или доходности. Не смешивай деньги, сроки и проценты. При неизвестной роли или неподдерживаемой связи уточняй.'};
 }

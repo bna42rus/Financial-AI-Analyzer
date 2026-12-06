@@ -472,3 +472,46 @@ test('partial read-report results exclude the failed adapter entry from the publ
  const stored=session.snapshot().history.at(-1);
  assert.ok(stored?.kind==='read_report'&&stored.partial);
 });
+
+test('typed graph passes actual duration and planned monthly payment into subsequent calculators',async()=>{
+ const q='Рассчитай срок кредита 12000 рублей под 0% с платежом 1000 рублей в месяц. Используй полученный результат как срок вклада 24000 рублей под 12% с капитализацией.';
+ const e={...env,question:q};
+ const raw=envelope('report',{steps:[
+  {key:'duration',after:[],bindings:[],intent:envelope('calculate',{calculator:'loan_term',edits:[edit('principalRubles','12000','12000 рублей'),edit('annualRatePercent','0','0%'),edit('monthlyPaymentRubles','1000','1000 рублей в месяц')]})},
+  {key:'deposit',after:['duration'],bindings:[{field:'months',step:'duration',fact:'months'}],intent:envelope('calculate',{calculator:'deposit',edits:[edit('principalRubles','24000','24000 рублей'),edit('annualRatePercent','12','12%'),edit('capitalization',true,'с капитализацией')]})},
+ ]});
+ const compiled=compileTask(emptyState(scope),e,raw).preparation;
+ assert.equal(compiled.status,'ready',JSON.stringify(compiled));
+ if(compiled.status!=='ready'||compiled.task.kind!=='composed_report')assert.fail('report');
+ const result=await executeTask(compiled.task,{guard:async()=>{},read:async()=>assert.fail('unexpected read')});
+ if(result.kind!=='composed_report'||result.sections[1]?.kind!=='bound_calculation'||result.sections[1].result.kind!=='deposit')assert.fail('deposit');
+ assert.equal(result.sections[1].result.input.months,12);
+ assert.deepEqual(result.sections[1].facts.map(f=>[f.ref,f.unit,f.value]),[['s1.months','count','12']]);
+ const wrong=structuredClone(raw) as any;wrong.parameters.steps[1].bindings[0].fact='interest';
+ assert.equal(compileTask(emptyState(scope),e,wrong).preparation.status,'unsupported');
+});
+test('typed facts cover calculated money, count, percent and monthly roles without balance or annual-rate coercion',()=>{
+ const scenarios:{input:GeneralCalculatorInput;fact:string;field:string;unit:string;value:string|number}[]=[
+  {input:{kind:'loan_term',principalRubles:'12000',monthlyPaymentRubles:'1000',annualRatePercent:'0'},fact:'months',field:'months',unit:'count',value:12},
+  {input:{kind:'savings_goal',targetRubles:'12000',initialRubles:'0',annualRatePercent:'0',months:12},fact:'monthly_addition',field:'monthlyAdditionRubles',unit:'money',value:'1000.00'},
+  {input:{kind:'loan_capacity',monthlyPaymentRubles:'1000',annualRatePercent:'0',months:12},fact:'payment',field:'monthlyPaymentRubles',unit:'money',value:'1000.00'},
+  {input:{kind:'real_return',netReturnPercent:'10',inflationPercent:'0'},fact:'return_percent',field:'percent',unit:'percent',value:'10.00'},
+ ];
+ for(const item of scenarios){
+  const source:CompositionSection={key:'source',kind:'calculation',presentation:presentation as any,input:item.input};
+  const calculation=calculateFinancial(item.input);if(calculation.kind==='loan')assert.fail('scenario');
+  const outcome:CompositionResult={key:'source',kind:'calculation',result:calculation};
+  const binding={field:item.field,step:'source',fact:item.fact};
+  assert.ok(supportsCompositionBinding(source,binding,env.date));
+  for(const field of ['availableRubles','initialRubles','annualRatePercent','newRatePercent'])assert.equal(supportsCompositionBinding(source,{...binding,field},env.date),false);
+  if(item.unit!=='money')assert.equal(supportsCompositionBinding(source,{...binding,field:'baseRubles'},env.date),false);
+  if(item.unit!=='count')assert.equal(supportsCompositionBinding(source,{...binding,field:'months'},env.date),false);
+  const target=item.field==='months'?{calculator:'deposit',input:{principalRubles:'1000',annualRatePercent:'0',capitalization:true}}:
+   item.field==='monthlyAdditionRubles'?{calculator:'goal_term',input:{targetRubles:'12000',initialRubles:'0',annualRatePercent:'0'}}:
+   item.field==='monthlyPaymentRubles'?{calculator:'loan_term',input:{principalRubles:'12000',annualRatePercent:'0'}}:
+   {calculator:'percentage',input:{baseRubles:'1000'}};
+  const bound=resolveBoundCompositionInput({key:'next',kind:'bound_calculation',presentation:presentation as any,asOf:env.date,bindings:[binding],...target} as any,[source],[outcome]);
+  assert.equal((bound.input as unknown as Record<string,unknown>)[item.field],item.value);
+  assert.equal(bound.facts[0]?.unit,item.unit);
+ }
+});
