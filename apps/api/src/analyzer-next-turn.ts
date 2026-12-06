@@ -93,7 +93,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const recordRoutingTime=()=>additional?.observe?.('route',performance.now()-routeStarted);
   const localOnly=localOnlyQuestion(env.question);
   const localText=localOnly??env.question;
-  const dependent=dependentCompositionSignal(localText)||needsSourceComposition(localText);
+  // A source-span affordance must not suppress a complete existing local grammar.
+  const dependent=dependentCompositionSignal(localText);
   const registryTask=registryReferenceSignal(localText);
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const obligationRequest=!hasRoute&&!needsSourceComposition(localText)&&additional?.obligations?obligationDialogRequest(localText):null;
@@ -170,7 +171,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const composed=state&&!pendingComposition&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
   const directLocal=goalLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
-  const local=savedObligations?.kind==='calculation'?savedObligations.intent:registryTask||needsSourceComposition(localText)?undefined:!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined;
+  const local=savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined;
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();
