@@ -18,6 +18,8 @@ import {localReportIntent,localComposedReadClarification} from '../../../package
 import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {localSourceIntent} from '../../../packages/analyzer/src/next/local-source.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {conceptDialogue} from '../../../packages/analyzer/src/next/concept-dialogue.ts';
+import {courtesyText} from '../../../packages/analyzer/src/next/courtesy.ts';
 import {dependentCompositionSignal,explicitNewCompositionTask} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
@@ -87,13 +89,17 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const answer:Answer={registryVersion,mode:'clarification',notice:{kind:'clarification',code},text:'Для точного расчёта нужны даты открытия и закрытия, даты пополнений и правила банка для ежедневного начисления, капитализации и округления. Укажите эти условия. По месячной модели можно дать только отдельную оценку.'};
    return {result,answer};
   }
-  const independent=hasRoute||dependent?null:nextInformationText(localText);
-  const state=independent||hasRoute?null:session.snapshot();
+  const snapshot=hasRoute?null:session.snapshot();
+  const educational=snapshot&&!dependent?conceptDialogue(localText,snapshot.education):null;
+  const independent=educational?.text??(hasRoute||dependent?null:nextInformationText(localText));
+  const state=independent||hasRoute?null:snapshot;
   const information=independent??(state&&!dependent?localContextInformation(localText,state):null);
   if(information){
    recordRoutingTime();
    await authorize();
    const result:TurnResult={status:'explanation',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false,preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
+   if(educational)session.rememberEducation(educational.context);
+   else if(!courtesyText(localText))session.rememberEducation();
    const answer:Answer={registryVersion,mode:'ai',text:information};return {result,answer};
   }
   if(state&&localOnly===null&&creativeOnly(localText)){

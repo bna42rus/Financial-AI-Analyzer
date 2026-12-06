@@ -2289,6 +2289,24 @@ test('R11 financial concepts use shared educational definitions without model di
  assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
 });
 
+test('R11 educational followups retain their own subject without replacing a pending calculation',async()=>{
+ const b={...await body(),text:'Кредит на 15 лет'};
+ const first=await run(b);assert.equal(first.json().result.status,'waiting',first.body);
+ const original=await saved(b),used=calls;
+ const send=(text:string)=>run({...b,id:randomUUID(),text});
+ for(const [text,pattern] of [
+  ['Что такое рефинансирование?',/нового кредита/],
+  ['А чем это отличается от реструктуризации?',/новый кредит погашает старый/],
+  ['Приведи пример',/действующий кредитор/],
+ ] as const){
+  const r=await send(text);assert.equal(r.json().result.status,'explanation',r.body);assert.match(r.json().answer.text,pattern);
+  const state=await saved(b);assert.deepEqual(state.pending,original.pending);assert.deepEqual(state.history,original.history);
+ }
+ assert.deepEqual((await saved(b)).education?.concepts,['рефинансирование','реструктуризация']);
+ const completed=await send('22 процента сумма 500к и 800к');assert.equal(completed.json().result.status,'completed',completed.body);
+ assert.equal((await saved(b)).education,undefined);assert.equal(calls,used);
+});
+
 test('R11 dependent calculation binds a confirmed ledger amount to loan principal and resumes missing rate locally',async()=>{
  await within(db=>seedAnalyzerStandardLedger(db,'first'));
  const text='Расходы за октябрь 2026. На основе этой суммы рассчитай аннуитетный кредит на 10 месяцев, ставку пока не знаю.';

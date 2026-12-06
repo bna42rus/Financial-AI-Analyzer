@@ -89,6 +89,11 @@ export class PrototypeSession {
   session.state=clone(state);return session;
  }
  snapshot():State{return clone(this.state);}
+ /** Called only by the authorized, serialized server turn. Does not touch calculation context. */
+ rememberEducation(context?:State['education']){
+  if(this.state.running!==null)fail('TASK_CHECKPOINT_BUSY');
+  if(context)this.state.education=clone(context);else delete this.state.education;
+ }
  private current(env:Environment,services:Services):Environment{
   const current=clone(services.current());
   if(!sameScope(this.state.scope,env.scope)||!sameScope(env.scope,current.scope))fail('TASK_SCOPE_MISMATCH');
@@ -159,6 +164,8 @@ export class PrototypeSession {
    if(reviewed.dataRevision!==current.dataRevision||reviewed.accessRevision!==current.accessRevision)fail('TASK_RESULT_STALE');
    const preparation=compiled!.preparation;
    this.state=preparation.state;
+   // A new task supersedes the last educational subject, not the calculation history.
+   delete this.state.education;
    if(preparation.status!=='ready'){
     // The mutable server state is never part of a client/provider result.
     const {state:_state,...terminal}=clone(preparation);return result({status:terminal.status,preparation:terminal});
