@@ -1,6 +1,7 @@
 import type {WidgetResult} from '../../../finance-core/src/overview.ts';
 import type {Query} from '../registry.ts';
 import type {CompositionSection,CompositionResult,ReportRead} from './tasks.ts';
+import {resolveEducationSection} from './education-composition.ts';
 
 /** Explicit, audited input/domain failures only. Database, transport,
  * access, stale revisions, invariant failures and unknown errors stay atomic. */
@@ -46,6 +47,9 @@ export function compositionReadError(query:Query,result:WidgetResult):typeof rea
  return result.comparisonFilter===null?readComparisonError:null;
 }
 export function compositionDependencyFailed(section:CompositionSection,previous:readonly CompositionResult[]):boolean{
+ if(section.kind==='explanation'&&section.subject.kind==='section'){
+  const step=section.subject.step;return previous.some(result=>result.key===step&&result.kind==='error');
+ }
  const bindings=section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'?section.bindings:undefined;
  return !!bindings?.some(binding=>previous.some(result=>result.key===binding.step&&result.kind==='error'));
 }
@@ -58,6 +62,10 @@ export function compositionResultsValid(sections:readonly CompositionSection[],r
   if(section.key!==result.key)return false;
   const blocked=compositionDependencyFailed(section,results.slice(0,index));
   if(blocked)return result.kind==='error'&&result.code===dependencyError;
+  if(section.kind==='explanation'){
+   if(result.kind!=='explanation')return false;
+   try{return result.text===resolveEducationSection(section,sections.slice(0,index),results.slice(0,index));}catch{return false;}
+  }
   if(result.kind!=='error')return section.kind===result.kind;
   if(result.code===dependencyError)return false;
   if(section.kind==='read')return result.code===readComparisonError?section.query.comparison!=='none':

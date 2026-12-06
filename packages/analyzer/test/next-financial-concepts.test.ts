@@ -32,3 +32,18 @@ test('educational context compares recognized concepts and supports bounded rela
  assert.equal(conceptDialogue('Приведи пример'),null);
  assert.equal(conceptDialogue('А чем это отличается от капитализации?',compared.context),null);
 });
+
+test('complete multistep education keeps every named concept and never consumes a separate action',()=>{
+ const first=conceptDialogue('Что такое инфляция, реальная доходность и финансовая подушка?')!;
+ assert.deepEqual(first.context.concepts,['инфляция','реальная доходность','финансовая подушка']);
+ assert.match(first.text,/рост общего уровня цен/);
+ assert.match(first.text,/покупательной способности/);
+ assert.match(first.text,/доступный запас/);
+ const examples=conceptDialogue('Приведи примеры',first.context)!;
+ assert.equal(examples.context.concepts.length,3);
+ assert.match(examples.text,/потере дохода/);
+ const chain=conceptDialogue('Что такое акция? Чем она отличается от облигации? Приведи пример.');
+ assert.ok(chain);assert.deepEqual(chain.context.concepts,['акция','облигация']);
+ assert.match(chain.text,/долговое требование/);
+ for(const q of ['Что такое инфляция и удали операции','Что такое инфляция. Покажи расходы','Что такое инфляция и неизвестный термин','Что такое инфляция. Приведи пример и купи акцию'])assert.equal(conceptDialogue(q),null,q);
+});

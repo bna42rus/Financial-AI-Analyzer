@@ -3,6 +3,7 @@
 import {financialConcepts} from '../financial-concepts.ts';
 import {foldSource} from './source-literals.ts';
 import {resolveLexeme} from './lexicon.ts';
+import {independentReportClauses} from './independent-composition.ts';
 type Concept=typeof financialConcepts[number];
 export type EducationContext={concepts:string[]};
 type Reply={text:string;context:EducationContext};
@@ -22,6 +23,8 @@ const pairs:Array<[string,string,string,string]>=[
  ['ликвидность','доходность','Ликвидность описывает доступность денег и возможные потери при выходе, доходность — финансовый результат относительно вложенной суммы за срок. Высокая доходность не означает, что деньги можно быстро забрать без потерь.','Два вклада могут иметь одинаковую условную доходность, но один позволяет снять средства раньше без потери процентов, а другой — нет. Их ликвидность отличается.'],
  ['денежный поток','прибыль','Денежный поток отражает поступления и списания денег. Прибыль учитывает доходы и расходы по выбранной методике. Получение кредита создаёт поступление денег и долг, но не прибыль от самого получения кредита.','При получении кредита на счёт поступают деньги, денежный поток увеличивается, одновременно возникает обязательство вернуть сумму.'],
  ['актив','пассив','Активы — экономические ресурсы, обязательства — долги и другие обязанности. Чистый капитал определяется разницей между стоимостью активов и обязательствами; бухгалтерское понятие пассивов также включает капитал.','Деньги на счёте — актив, задолженность по кредиту — обязательство. Остаток денег сам по себе не показывает чистый капитал.'],
+ ['аннуитетный платеж','дифференцированный платеж','При аннуитетном графике платёж при неизменных условиях обычно одинаковый, при дифференцированном — постепенно уменьшается за счёт снижения процентов на остаток. При одинаковых сумме, ставке и сроке дифференцированный график обычно требует большего первого платежа, но меньшей суммы процентов.','В начале графика аннуитетный платёж может быть меньше дифференцированного, а ближе к концу — больше. Для точных сумм нужен расчёт по одинаковым условиям.'],
+ ['доходность','реальная доходность','Номинальная доходность измеряет изменение денежных сумм, реальная — их покупательной способности после инфляции за тот же период. Для оценки чистого итога учитываются комиссии и налоги.','Если цены выросли быстрее чистой номинальной доходности, сумма денег может увеличиться, но купить на неё можно меньше.'],
  ['кредитный лимит','минимальный платеж','Лимит определяет доступный объём заёмных средств, минимальный платёж — сумму обязательного внесения к установленной дате. Лимит не является доходом, а минимальный платёж не гарантирует сохранение льготного периода.','Лимит может быть не исчерпан, но по уже использованной части банк потребует минимальный платёж. Для суммы и даты нужны условия договора.']
 ];
 const examples:Record<string,string>={
@@ -38,17 +41,31 @@ const examples:Record<string,string>={
  'доходность':pairs[5]![3],
  'денежный поток':pairs[6]![3],
  'прибыль':pairs[6]![3],
+ 'аннуитетный платеж':'При неизменных условиях ежемесячный платёж обычно одинаковый, но в начале большая часть уходит на проценты, а позднее — на основной долг.',
+ 'дифференцированный платеж':'Основной долг уменьшается равными частями; проценты начисляются на меньший остаток, поэтому следующий регулярный платёж обычно ниже.',
+ 'инфляция':'Если привычная корзина товаров дорожает, на прежний денежный остаток можно купить меньше товаров.',
+ 'реальная доходность':'Если чистый номинальный доход меньше роста цен за тот же период, покупательная способность сбережений снижается.',
+ 'финансовая подушка':'При временной потере дохода доступный резерв позволяет покрывать обязательные расходы, не продавая срочно долгосрочные активы.',
+ 'диверсификация':'Вложения в активы разных эмитентов уменьшают зависимость от проблем одного эмитента, но общее падение рынка всё ещё может затронуть портфель.',
+ 'основной долг':'Когда платёж включает проценты и возврат долга, остаток уменьшается только на ту часть, которая направлена на основной долг.',
+ 'бюджет':'Семья заранее распределяет ожидаемый доход между обязательными платежами, повседневными расходами и накоплениями, а затем сверяет план с фактом.',
  'кассовый разрыв':'Например, обязательный платёж наступает раньше зарплаты, а текущего остатка недостаточно. Даже если ожидаемый месячный доход покрывает все расходы, в этот день денег может не хватить.'
 };
 const pair=(a:string,b:string)=>pairs.find(p=>p[0]===a&&p[1]===b||p[0]===b&&p[1]===a);
 const reply=(text:string,ds:Concept[]):Reply=>({text,context:{concepts:ds.map(canonical)}});
-export function conceptDialogue(question:string,previous?:EducationContext):Reply|null{
+function singleConceptDialogue(question:string,previous?:EducationContext):Reply|null{
  const q=foldSource(question).replace(/[.!?]+$/u,'').trim();
  if(q.length>400||/\p{N}|[%₽]|https?:|[;:]/u.test(q))return null;
  const direct=/^(?:(?:а|и) )?(?:что (?:такое|значит|означает)|как работает|объясни(?: мне)?|расскажи(?: мне)? (?:о|про))\s+(.+)$/u.exec(q);
  if(direct){
   const d=subject(direct[1]!.replace(/^простыми словами\s+/u,'').replace(/[, ]+простыми словами$/u,''));
   if(d)return reply(d.text,[d]);
+  const raw=direct[1]!.replace(/^простыми словами[:, ]+/u,'').replace(/[, ]+простыми словами$/u,'');
+  const parts=raw.split(/,\s*|\s+и\s+/u);
+  if(parts.length>=2&&parts.length<=5){
+   const ds=parts.map(subject);
+   if(ds.every((item):item is Concept=>!!item)&&new Set(ds).size===ds.length)return reply(ds.map(item=>item.text).join('\n\n'),ds);
+  }
  }
  const comparison=/^(?:(?:а|и) )?(?:объясни,? )?(?:в чем разница между|чем отличаются|чем отличается|сравни понятия|сравни)\s+(.+)$/u.exec(q);
  if(comparison){
@@ -58,9 +75,16 @@ export function conceptDialogue(question:string,previous?:EducationContext):Repl
    if(a&&b&&a!==b){const p=pair(canonical(a),canonical(b));if(p)return reply(p[2],[a,b]);}
   }
  }
- if(!previous||previous.concepts.length<1||previous.concepts.length>2)return null;
+ if(!previous||previous.concepts.length<1||previous.concepts.length>5)return null;
  const ds=previous.concepts.map(c=>concepts.get(c));
  if(ds.some(d=>!d)||new Set(previous.concepts).size!==ds.length)return null;
+ if(ds.length>2){
+  if(/^(?:а )?(?:приведи(?:те)? пример(?:ы)?|можно пример(?:ы)?|покажи(?:те)? пример(?:ы)?|объясни на примере)$/u.test(q)){
+   const saved=ds as Concept[],texts=saved.map(item=>examples[canonical(item)]);
+   if(texts.every(Boolean))return reply(saved.map((item,i)=>canonical(item)+': '+texts[i]).join('\n\n'),saved);
+  }
+  return null;
+ }
  const a=ds[0]!,b=ds[1],p=b?pair(canonical(a),canonical(b)):undefined;
  const saved=b?[a,b]:[a];
  if(/^(?:а )?(?:приведи(?:те)? пример|можно пример|покажи(?:те)? пример|объясни на примере)$/u.test(q)){
@@ -71,4 +95,24 @@ export function conceptDialogue(question:string,previous?:EducationContext):Repl
  const relative=/^(?:а )?чем (?:это|он|она) отличается от (.+)$/u.exec(q);
  if(relative&&!b){const other=subject(relative[1]!);if(other&&other!==a){const match=pair(canonical(a),canonical(other));if(match)return reply(match[2],[a,other]);}}
  return null;
+}
+
+/** One complete educational dialogue may consist of several explicitly
+ * separated clauses. Every clause must resolve, including follow-up examples;
+ * a single unhandled action rejects the entire local route. */
+export function conceptDialogue(question:string,previous?:EducationContext):Reply|null{
+ const single=singleConceptDialogue(question,previous);
+ if(single)return single;
+ const clauses=independentReportClauses(question);
+ if(!clauses)return null;
+ let context=previous;
+ const texts:string[]=[],covered=new Set<string>();
+ for(const clause of clauses){
+  const next=singleConceptDialogue(clause,context);
+  if(!next)return null;
+  texts.push(next.text);context=next.context;
+  for(const name of context.concepts)covered.add(name);
+ }
+ if(covered.size>5)return null;
+ return {text:texts.join('\n\n'),context:{concepts:[...covered]}};
 }

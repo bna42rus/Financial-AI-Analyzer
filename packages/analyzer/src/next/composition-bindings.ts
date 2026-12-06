@@ -40,7 +40,7 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
  const {field,fact}=binding;
  if(![...compositionBindingFields,...compositionLoanBindingFields,...compositionExtraBindingFields].includes(field as never)||
     ![...compositionFactKeys,...compositionExtraFactKeys].includes(fact))return null;
- if(section.kind==='pending_read')return null;
+ if(section.kind==='pending_read'||section.kind==='explanation')return null;
  if(section.kind==='read'){
   const q=section.query;
   if(q.grouping!=='none'||q.comparison!=='none'||q.options?.statistic&&q.options.statistic!=='sum'||

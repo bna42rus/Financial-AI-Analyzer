@@ -54,6 +54,8 @@ import type {MarketRateSelection} from './goal-market.ts';
 import {familyRuleMissing} from './goal-mortgage.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
+import {educationCompositionClauses,compileEducationSection,resolveEducationSection} from './education-composition.ts';
+import type {EducationSection} from './education-composition.ts';
 
 type LoanResult=Extract<CalculatorResult,{kind:'loan'}>;
 type DepositResult=Extract<GeneralCalculatorResult,{kind:'deposit'}>;
@@ -89,7 +91,7 @@ export type Prepared=Header&Work;
 export type ReportRead={query:Query;presentation:Presentation};
 export type GraphReader=(read:ReportRead)=>Promise<WidgetResult>;
 export type GraphReadSnapshot=(run:(read:GraphReader)=>Promise<CompositionResult[]>)=>Promise<CompositionResult[]>;
-export type CompositionSection=BoundCalculationSection|BoundLoanSection|({key:string;presentation:Presentation}&(
+export type CompositionSection=BoundCalculationSection|BoundLoanSection|EducationSection|({key:string;presentation:Presentation}&(
  {kind:'read';query:Query;bindings?:CompositionBinding[];asOf?:string}|{kind:'calculation';input:GeneralCalculatorInput}|{kind:'loan';inputs:LoanInput[]}));
 /** Authenticated pending state; these sections are not executable Work. */
 export type PendingLoanSection={kind:'pending_loan';key:string;calculator:'loan';input:LoanDraft;presentation:Presentation};
@@ -99,7 +101,7 @@ export type CompositionDraft={kind:'composed_report';version:'cashneuro-composit
  presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string};
 export type CompositionQuestion={step:number;count:number}&({calculator:BoundCalculationSection['calculator']|'loan'}|{action:'read'});
 export type CompositionResult={key:string}&(
- {kind:'error';code:CompositionErrorCode}|
+ {kind:'error';code:CompositionErrorCode}|{kind:'explanation';text:string}|
  {kind:'read';result:WidgetResult;query?:Query;facts?:Fact[]}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]}|
  {kind:'bound_calculation';result:GeneralCalculatorResult;facts:Fact[]}|{kind:'bound_loan';result:LoanResult;facts:Fact[]});
 export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
@@ -497,6 +499,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   }
   return resumeComposition(state,env,intent,open);
  }
+ if(educationCompositionClauses(env.question)&&intent.action!=='report'&&intent.action!=='clarify')
+  return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
  if(dependentCompositionSignal(env.question)&&intent.action!=='report'&&intent.action!=='clarify')
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
  if(intent.action==='explain'){
@@ -531,15 +535,18 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    if(!queries.length)fail('TASK_REPORT_READ_INCOMPLETE');
    return start(state,env,{kind:'read_report',queries},intent.presentation,previous.handle);
   }
+  const education=educationCompositionClauses(env.question);
   const dependent=steps.some(step=>step.after.length||step.bindings.length);
+  const financialDependency=steps.some(step=>step.intent.action!=='explain'&&(step.after.length||step.bindings.length));
   if(intent.binding.mode!=='new'||steps.length<2||steps.length>5||
-     steps.some(step=>!['read','calculate'].includes(step.intent.action)||step.intent.binding.mode!=='new'))
+     steps.some(step=>!['read','calculate','explain'].includes(step.intent.action)||step.intent.binding.mode!=='new')||
+     steps.some(step=>step.intent.action==='explain')&&!education)
    return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
   if(dependentCompositionSignal(env.question)&&!dependent)
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
-  if(dependent&&(state.pending||state.running||state.failure||!dependentCompositionSignal(env.question)))
+  if(dependent&&(state.pending||state.running||state.failure||financialDependency&&!dependentCompositionSignal(env.question)||!financialDependency&&!education))
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
-  if(steps.some(step=>step.intent.action==='calculate')||dependent){
+  if(steps.some(step=>step.intent.action==='calculate'||step.intent.action==='explain')||dependent){
    // Every child uses the ordinary compiler. Ordered, typed edges can
    // supply missing required calculator fields, never overwrite literals
    // or expand a read filter at execution time.
@@ -551,7 +558,14 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    const sections:CompositionDraftSection[]=[];
    for(const [index,step] of steps.entries()){
     const question=clauses[index]!;
-    if(dependent&&compositionReference(question)!==!!step.bindings.length)
+    if(education?.roles[index]&&step.intent.action!=='explain')
+     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+    if(step.intent.action==='explain'){
+     const section=compileEducationSection(question,step,sections);
+     if(!section)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+     sections.push(section);continue;
+    }
+    if(financialDependency&&compositionReference(question)!==!!step.bindings.length)
      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
     if(step.after.length||step.bindings.length){
      const dependencies=[...new Set(step.bindings.map(binding=>binding.step))];
@@ -635,7 +649,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    }
    // For dependent reports each graph key has exactly one visible section.
    // Multi-variant loans require an explicit variant reference, not a guess.
-   if(dependent&&sections.some(section=>section.kind==='loan'&&section.inputs.length!==1||section.kind==='pending_loan'&&!section.input.payment))
+   if(financialDependency&&sections.some(section=>section.kind==='loan'&&section.inputs.length!==1||section.kind==='pending_loan'&&!section.input.payment))
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
    // The existing report renderer/fact namespace is bounded to five sections.
    if(sections.reduce((count,s)=>count+(s.kind==='loan'?s.inputs.length:s.kind==='pending_loan'&&!s.input.payment?2:1),0)>5)
@@ -815,6 +829,9 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
   for(const [index,section] of task.sections.entries()){
    if(compositionDependencyFailed(section,sections)){
     sections.push({key:section.key,kind:'error',code:'TASK_COMPOSITION_DEPENDENCY_FAILED'});continue;
+   }
+   if(section.kind==='explanation'){
+    sections.push({key:section.key,kind:'explanation',text:resolveEducationSection(section,task.sections.slice(0,index),sections)});continue;
    }
    if(section.kind==='read'){
     let bound:ReturnType<typeof resolveBoundRead>|undefined;

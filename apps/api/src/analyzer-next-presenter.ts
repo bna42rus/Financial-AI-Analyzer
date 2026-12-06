@@ -104,7 +104,10 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · не рассчитан',error:{code:result.code,text:compositionErrorText(result.code)}});continue;
     }
     if(result.kind!==expected.kind)throw new TypeError('NEXT_RESULT_INVALID');
-    if(result.kind==='read'){
+    if(result.kind==='explanation'){
+     sections.push({index:sections.length+1,label:'Пояснение '+(i+1)});
+     narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+'. '+result.text});
+    }else if(result.kind==='read'){
      const answer=reportAnswers?.[readIndex++];
      if(expected.kind!=='read'||!answer?.query||!isDeepStrictEqual(answer.result,result.result)||compositionReadError(answer.query,result.result))throw new TypeError('NEXT_RESULT_INVALID');
      const resolved=expected.bindings?.length?resolveBoundRead(expected,prepared.sections.slice(0,i),out.sections.slice(0,i)):undefined;
@@ -147,7 +150,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     narrative.push({kind:'limitation',text:'Среднемесячная сумма рассчитана по сохранённым операциям за полные месяцы; полнота импортированных данных не подтверждается этим расчётом.'});
    const failed=out.sections.filter(section=>section.kind==='error').length;
    if(failed===out.sections.length)throw new TypeError('NEXT_RESULT_INVALID');
-   return {registryVersion,mode:'ai',text:failed?'Выполнена часть задачи: '+(out.sections.length-failed)+' из '+out.sections.length+' разделов. Недоступные результаты не подставлены в зависимые расчёты; ниже указаны причины.':boundFacts.length?'Расчёты выполнены с использованием проверенных результатов предыдущих разделов.':'Независимые части задачи рассчитаны отдельно.',report:{version:'cashneuro-report/1',sections,facts,narrative}};
+   return {registryVersion,mode:'ai',text:failed?'Выполнена часть задачи: '+(out.sections.length-failed)+' из '+out.sections.length+' разделов. Недоступные результаты не подставлены в зависимые расчёты; ниже указаны причины.':boundFacts.length?'Расчёты выполнены с использованием проверенных результатов предыдущих разделов.':out.sections.some(section=>section.kind==='explanation')?'Расчёты и пояснения по запросу.':'Независимые части задачи рассчитаны отдельно.',report:{version:'cashneuro-report/1',sections,facts,narrative}};
   }
   if(out.kind==='source'){
    if(out.application){

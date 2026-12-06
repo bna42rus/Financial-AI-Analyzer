@@ -9,6 +9,8 @@ import {actionableClause} from './analyzer-next-clause.ts';
 import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import {dependentCompositionSignal,independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {parseUnderstanding} from '../../../packages/analyzer/src/next/workflow.ts';
+import {educationCompositionClauses} from '../../../packages/analyzer/src/next/education-composition.ts';
+import type {ReportStep} from '../../../packages/analyzer/src/next/intent.ts';
 
 function effective(task:Prepared){
  if(task.kind!=='calculation'||task.input.kind!=='deposit')return task;
@@ -38,8 +40,35 @@ export function proveLocalTask(state:State,env:Environment){
 /** Reuse the complete local grammar for every independent clause.
  * Prove either every executable section or the exact saved graph and first
  * missing-field question. A waiting proof authorizes no financial read. */
+function proveEducationComposition(state:State,env:Environment){
+ const plan=educationCompositionClauses(env.question);
+ if(!plan)return null;
+ const steps:ReportStep[]=[];
+ for(const [i,question] of plan.parts.entries()){
+  const key='s'+(i+1),role=plan.roles[i],presentation={format:'auto',detail:'normal'} as const;
+  if(role){
+   const before=steps.at(-1);
+   if(role==='section'&&!before)return null;
+   steps.push({key,after:role==='section'?[before!.key]:[],bindings:[],intent:{
+    version:intentVersion,action:'explain',binding:{mode:'new'},presentation,
+    parameters:{subject:role==='concept'?{kind:'concept',question}:{kind:'result',handle:before!.key}}
+   }});continue;
+  }
+  const clause=actionableClause(question),part=proveLocalTask(state,{...env,question});
+  const intent=part?.intent??localLoanIntent(clause,state);
+  if(!intent||intent.binding.mode!=='new'||intent.action!=='read'&&intent.action!=='calculate')return null;
+  steps.push({key,after:[],bindings:[],intent});
+ }
+ try{
+  const intent=parseIntent({version:intentVersion,action:'report',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},parameters:{steps}});
+  const compiled=compileTask(state,env,intent),p=compiled.preparation;
+  return p.status==='ready'&&p.task.kind==='composed_report'||p.status==='waiting'&&p.code==='TASK_COMPOSITION_INPUT_REQUIRED'?{intent:compiled.intent,compiled}:null;
+ }catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
+}
 export function proveLocalComposition(state:State,env:Environment){
  if(state.running||state.pending||state.failure||dependentCompositionSignal(env.question))return null;
+ const education=educationCompositionClauses(env.question);
+ if(education)return proveEducationComposition(state,env);
  const clauses=independentReportClauses(env.question);
  if(!clauses)return null;
  const parts=clauses.map(question=>{
