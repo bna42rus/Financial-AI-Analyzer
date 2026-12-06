@@ -14,3 +14,11 @@ test('typed scalar clarification only resolves unique roles, including explicit 
  assert.ok(!preservesClarification({months:12},missing,[{field:'months',op:'set',value:24,quote:'24 месяца'}],'24 месяца',fields));
  assert.ok(!preservesClarification({months:12},missing,[{field:'principalRubles',op:'set',value:'10',quote:q},{field:'annualRatePercent',op:'set',value:'10',quote:q}],q,fields));
 });
+
+test('natural compound replies resolve named fields without positional guessing',()=>{
+ const fields=['principalRubles','annualRatePercent','months'],missing=['annualRatePercent'];
+ const q='Ставка будет 12%, а срок исправь на 24 месяца, остальное не меняй';
+ assert.deepEqual(scalarClarificationEdits(q,fields,missing)?.map(({field,value})=>({field,value})),[{field:'annualRatePercent',value:'12'},{field:'months',value:24}]);
+ for(const q of ['Ставка 12%, срок 24 месяца','Ставка до 12%','Ставка 12% или 15%','Ставка 12% и удали операции','Ставка 12%, исправь срок на 24 месяца, срок 36 месяцев'])assert.equal(scalarClarificationEdits(q,fields,missing),null,q);
+ assert.equal(preservesClarification({months:12},missing,[{field:'annualRatePercent',op:'set',value:'12',quote:q}],q,fields),false);
+});

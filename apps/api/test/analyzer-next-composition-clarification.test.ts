@@ -319,3 +319,22 @@ test('metric-only composed clarification preserves the read scope and other calc
  const share=sections[1]!.calculation;if(share?.kind!=='percentage')assert.fail('share');
  assert.equal(share.metrics[1]!.value,'25000');
 });
+
+test('explicit corrections in the current composed section preserve dependencies and other sections',()=>{
+ const p=waiting(),state=p.state,handle=state.pending!.handle;
+ const draft=state.pending!.draft;if(draft.kind!=='composed_report')assert.fail('draft');
+ const q='Исправь срок резерва на 9 месяцев',e=response(90,q);
+ const local=localCalculatorClarification(q,state);assert.ok(local);
+ const corrected=compileTask(state,e,local).preparation;if(corrected.status!=='waiting')assert.fail('still missing available');
+ assert.deepEqual(corrected.missing,['availableRubles']);
+ const next=corrected.state.pending!.draft;if(next.kind!=='composed_report')assert.fail('draft');
+ assert.deepEqual(next.sections[0],draft.sections[0]);assert.deepEqual(next.sections[2],draft.sections[2]);
+ const section=next.sections[1];if(section?.kind!=='bound_calculation')assert.fail('reserve');
+ assert.equal(section.input.reserveMonths,9);
+ assert.deepEqual(section.bindings,(draft.sections[1] as typeof section).bindings);
+ const q2='Доступно 50 рублей, а срок резерва исправь на 8 месяцев',local2=localCalculatorClarification(q2,corrected.state);assert.ok(local2);
+ const second=compileTask(corrected.state,response(91,q2),local2).preparation;
+ if(second.status!=='waiting')assert.fail('next clarification');assert.deepEqual(second.missing,['percent']);
+ const bad=value('monthlyExpensesRubles','500','Исправь ежемесячные расходы на 500 рублей',handle,'reserve');
+ assert.equal(compileTask(state,response(92,'Исправь ежемесячные расходы на 500 рублей'),bad).preparation.status,'unsupported');
+});
