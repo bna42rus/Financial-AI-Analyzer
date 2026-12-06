@@ -37,7 +37,7 @@ import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-s
 import {reportFollowUp} from './report-followup.ts';
 import {compositionReference,dependentCompositionSignal,dependentAmountFilterRoles,explicitNewCompositionTask,independentReportClauses} from './independent-composition.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,supportsCompositionBinding,supportsLoanCompositionBinding,supportsReadCompositionBinding} from './composition-bindings.ts';
-import {compositionDomainError,compositionErrorCodes} from './composition-errors.ts';
+import {compositionDomainError,compositionReadError,compositionDependencyFailed,compositionResultsValid} from './composition-errors.ts';
 import type {CompositionBinding} from './composition-bindings.ts';
 import type {CompositionErrorCode} from './composition-errors.ts';
 import {localLoanGroupPlan} from './loan-group.ts';
@@ -781,25 +781,30 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
  if(task.kind==='composed_report'){
   const queries=task.sections.flatMap(section=>section.kind==='read'?[{query:section.query,presentation:section.presentation}]:[]);
   const dynamic=task.sections.some(section=>section.kind==='read'&&section.bindings?.length);
-  if(dynamic?!services.readGraph:queries.length&&!services.readReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
-  // Compute hypothetical values before private reads. No tool is allowed
-  // to mutate financial data in this report. All reads share the usual
-  // guarded readReport snapshot, then the whole result is guarded again.
-  const reads=!dynamic&&queries.length?await services.readReport!(clone(queries)):[];
-  if(!dynamic&&reads.length!==queries.length)fail('TASK_RESULT_KIND_MISMATCH');
+  // Use one guarded snapshot for all graph reads, not just dynamic reads.
+  // The legacy batch adapter remains usable for purely static read inputs.
+  const graph=queries.length>0&&!!services.readGraph;
+  if(dynamic&&!graph||queries.length&&!graph&&!services.readReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
+  const reads=!graph&&queries.length?await services.readReport!(clone(queries)):[];
+  if(!graph&&reads.length!==queries.length)fail('TASK_RESULT_KIND_MISMATCH');
   const run=async(reader?:GraphReader)=>{
   let readIndex=0;
   const sections:CompositionResult[]=[];
   // The graph is topologically ordered by the compiler. Every node has its
   // own result; only explicitly bound dependents inherit a domain failure.
   for(const [index,section] of task.sections.entries()){
-   if((section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'&&section.bindings?.length)&&section.bindings!.some(binding=>sections.some(result=>result.key===binding.step&&result.kind==='error'))){
+   if(compositionDependencyFailed(section,sections)){
     sections.push({key:section.key,kind:'error',code:'TASK_COMPOSITION_DEPENDENCY_FAILED'});continue;
    }
    if(section.kind==='read'){
     let bound:ReturnType<typeof resolveBoundRead>|undefined;
     if(section.bindings?.length){try{bound=resolveBoundRead(section,task.sections.slice(0,index),sections);}catch(error){const code=compositionDomainError(error);if(!code)throw error;sections.push({key:section.key,kind:'error',code});continue;}}
-    const result=reader?await reader({query:bound?.query??section.query,presentation:section.presentation}):reads[readIndex++]!;
+    const query=bound?.query??section.query;
+    // Exceptions from a private read are not assumed recoverable. Only a
+    // deterministic, explicitly classified unavailable result is local.
+    const result=reader?await reader({query,presentation:section.presentation}):reads[readIndex++]!;
+    const code=compositionReadError(query,result);
+    if(code){sections.push({key:section.key,kind:'error',code});continue;}
     sections.push({key:section.key,kind:'read',result:clone(result),...(bound?{query:bound.query,facts:bound.facts}:{})});continue;
    }
    try{
@@ -824,9 +829,10 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
   return sections;
   };
   await services.guard(clone(task));
-  const sections=dynamic?await services.readGraph!(reader=>run(reader)):await run();
+  const sections=graph?await services.readGraph!(reader=>run(reader)):await run();
   // An all-error report is not a successful task.
-  if(sections.every(section=>section.kind==='error'))fail(sections[0]!.kind==='error'?sections[0]!.code:'TASK_RESULT_KIND_MISMATCH');
+  if(sections.every(section=>section.kind==='error'))fail(sections[0]?.kind==='error'?sections[0].code:'TASK_RESULT_KIND_MISMATCH');
+  if(!compositionResultsValid(task.sections,sections))fail('TASK_RESULT_KIND_MISMATCH');
   await services.guard(clone(task));
   return {kind:'composed_report',sections:clone(sections)};
  }
@@ -927,7 +933,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
   stored={...common,kind:'read',node:clone(task.node),result:clone(outcome.result)};
  }else if(task.kind==='read_report'&&outcome.kind==='read_report')stored={...common,kind:'read_report',count:task.queries.length,parts:clone(task.queries),globalRevision:env.global.revision};
  else if(task.kind==='composed_report'&&outcome.kind==='composed_report'){
-  if(outcome.sections.length!==task.sections.length||outcome.sections.every(section=>section.kind==='error')||outcome.sections.some((section,index)=>section.key!==task.sections[index]?.key||(section.kind==='error'?(task.sections[index]?.kind==='read'&&!(task.sections[index] as Extract<CompositionSection,{kind:'read'}>).bindings?.length)||!compositionErrorCodes.includes(section.code):section.kind!==task.sections[index]?.kind)))fail('TASK_RESULT_KIND_MISMATCH');
+  if(!compositionResultsValid(task.sections,outcome.sections))fail('TASK_RESULT_KIND_MISMATCH');
   const partial=outcome.sections.some(section=>section.kind==='error');
   stored={...common,kind:'composed_report',count:task.sections.length,...(partial?{partial:true as const}:task.sections.length>=2&&task.sections.every(section=>section.kind==='loan')?{loanGroups:task.sections.map(section=>clone((section as Extract<CompositionSection,{kind:'loan'}>).inputs))}:{})};
  }

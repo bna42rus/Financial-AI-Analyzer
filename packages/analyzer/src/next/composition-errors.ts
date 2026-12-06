@@ -1,13 +1,75 @@
-/** The allowlist is intentionally narrow. Transport, stale context, access,
- * invariant and unknown programming errors remain atomic failures. */
-export const compositionErrorCodes=['TASK_COMPOSITION_FACT_UNAVAILABLE','TASK_COMPOSITION_VALUE_INVALID','TASK_COMPOSITION_DEPENDENCY_FAILED','CALCULATOR_INPUT_INVALID','CALCULATOR_TAX_BANDS_INVALID','CALCULATOR_TAX_BANDS_INCOMPLETE','CALCULATOR_SCHEDULE_INVALID'] as const;
-export type CompositionErrorCode=typeof compositionErrorCodes[number];
+import type {WidgetResult} from '../../../finance-core/src/overview.ts';
+import type {Query} from '../registry.ts';
+import type {CompositionSection,CompositionResult} from './tasks.ts';
+
+/** Explicit, audited input/domain failures only. Database, transport,
+ * access, stale revisions, invariant failures and unknown errors stay atomic. */
+const calculatorErrors={
+ CALCULATOR_INPUT_INVALID:'Условия расчёта несовместимы или выходят за допустимые пределы.',
+ CALCULATOR_TAX_BANDS_INVALID:'Налоговые ступени должны идти по возрастанию.',
+ CALCULATOR_TAX_BANDS_INCOMPLETE:'Заданные налоговые ступени не покрывают расчётную базу.',
+ CALCULATOR_SCHEDULE_INVALID:'Проверьте сроки и повторяющиеся события в графике.',
+ CALCULATOR_POSITIVE_PAYMENT_REQUIRED:'Для расчёта нужны положительные сумма долга или платёж.',
+ CALCULATOR_PAYMENT_TOO_SMALL:'Заданный платёж слишком мал для расчёта кредита.',
+ CALCULATOR_PAYMENT_BELOW_INTEREST:'Платёж не покрывает начисляемые проценты.',
+ CALCULATOR_TERM_EXCEEDS_600_MONTHS:'При заданных условиях погашение выходит за пределы 600 месяцев расчётной модели.',
+ CALCULATOR_GOAL_NOT_REACHED:'При заданных условиях цель не достигается за 600 месяцев расчётной модели.',
+ CALCULATOR_DEBT_BUDGET_INSUFFICIENT:'Бюджет не покрывает необходимые минимальные платежи или проценты по долгам.',
+ CALCULATOR_DOWN_PAYMENT_MUST_BE_BELOW_PRICE:'Первоначальный взнос должен быть меньше цены покупки для расчёта кредита.',
+ CALCULATOR_INCOME_DROP_OUT_OF_RANGE:'Снижение дохода должно быть от 0% до 100%.',
+ CALCULATOR_EARLY_CLOSE_TERM:'Прошедший срок должен быть короче срока вклада.',
+ CALCULATOR_PREPAY_COMPARISON_INPUT:'Проверьте срок кредита и сумму досрочного взноса.',
+ CALCULATOR_RENT_INCREASE_INPUT:'Проверьте прежнюю и новую аренду и исходные расходы.',
+ CALCULATOR_EVENT_OUTSIDE_PERIOD:'Одно или несколько событий выходят за пределы указанного периода.',
+} as const;
+type CalculatorErrorCode=keyof typeof calculatorErrors;
+const bindingErrors=['TASK_COMPOSITION_FACT_UNAVAILABLE','TASK_COMPOSITION_VALUE_INVALID'] as const;
+type BindingErrorCode=typeof bindingErrors[number];
+const readComparisonError='TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE' as const;
+const dependencyError='TASK_COMPOSITION_DEPENDENCY_FAILED' as const;
+export type CompositionErrorCode=CalculatorErrorCode|BindingErrorCode|typeof readComparisonError|typeof dependencyError;
+export const compositionErrorCodes:readonly CompositionErrorCode[]=[
+ ...bindingErrors,dependencyError,readComparisonError,...(Object.keys(calculatorErrors) as CalculatorErrorCode[]),
+];
+function isCalculatorError(code:string):code is CalculatorErrorCode{return Object.hasOwn(calculatorErrors,code);}
+function isBindingError(code:string):code is BindingErrorCode{return (bindingErrors as readonly string[]).includes(code);}
 export function compositionDomainError(error:unknown):CompositionErrorCode|null{
- return error instanceof TypeError&&compositionErrorCodes.includes(error.message as CompositionErrorCode)&&error.message!=='TASK_COMPOSITION_DEPENDENCY_FAILED'?error.message as CompositionErrorCode:null;
+ return error instanceof TypeError&&(isCalculatorError(error.message)||isBindingError(error.message))?error.message:null;
 }
-export function compositionErrorText(code:CompositionErrorCode){
+/** Derive read availability from the deterministic result, not a localized
+ * warning string or an arbitrary exception. A valid zero is still a result. */
+export function compositionReadError(query:Query,result:WidgetResult):typeof readComparisonError|null{
+ if(query.comparison==='none'){
+  if(result.comparisonFilter!==null)throw new TypeError('TASK_RESULT_KIND_MISMATCH');
+  return null;
+ }
+ return result.comparisonFilter===null?readComparisonError:null;
+}
+export function compositionDependencyFailed(section:CompositionSection,previous:readonly CompositionResult[]):boolean{
+ const bindings=section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'?section.bindings:undefined;
+ return !!bindings?.some(binding=>previous.some(result=>result.key===binding.step&&result.kind==='error'));
+}
+/** Shared result contract for execution, checkpoint and presentation. A
+ * dependent node cannot succeed after a failed prerequisite; error kinds
+ * are only valid for a step that actually supports the respective failure. */
+export function compositionResultsValid(sections:readonly CompositionSection[],results:readonly CompositionResult[]):boolean{
+ return sections.length===results.length&&results.some(result=>result.kind!=='error')&&results.every((result,index)=>{
+  const section=sections[index]!;
+  if(section.key!==result.key)return false;
+  const blocked=compositionDependencyFailed(section,results.slice(0,index));
+  if(blocked)return result.kind==='error'&&result.code===dependencyError;
+  if(result.kind!=='error')return section.kind===result.kind;
+  if(result.code===dependencyError)return false;
+  if(section.kind==='read')return result.code===readComparisonError?section.query.comparison!=='none':
+   !!section.bindings?.length&&isBindingError(result.code);
+  return isCalculatorError(result.code)||
+   (section.kind==='bound_calculation'||section.kind==='bound_loan')&&isBindingError(result.code);
+ });
+}
+export function compositionErrorText(code:CompositionErrorCode):string{
  if(code==='TASK_COMPOSITION_FACT_UNAVAILABLE')return 'Для расчёта не подтверждено необходимое значение из предыдущего раздела. Отсутствие данных не заменено нулём.';
- if(code==='TASK_COMPOSITION_DEPENDENCY_FAILED')return 'Не рассчитано: необходимый предыдущий раздел не завершён.';
+ if(code===dependencyError)return 'Не рассчитано: необходимый предыдущий раздел не завершён.';
  if(code==='TASK_COMPOSITION_VALUE_INVALID')return 'Полученное значение не подходит для условий этого расчёта. Уточните исходные данные.';
- return 'Условия этого расчёта несовместимы или выходят за допустимые пределы. Уточните параметры.';
+ if(code===readComparisonError)return 'Не удалось определить период сравнения по заданным условиям и сохранённым операциям. Укажите даты сравнения.';
+ return calculatorErrors[code]+' Уточните параметры.';
 }

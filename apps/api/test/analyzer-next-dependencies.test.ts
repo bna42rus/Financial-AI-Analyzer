@@ -2,7 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
-import {compileTask,emptyState,taskProjection,executeTask} from '../../../packages/analyzer/src/next/tasks.ts';
+import {compileTask,emptyState,taskProjection,executeTask,finishTask} from '../../../packages/analyzer/src/next/tasks.ts';
+import {compositionDomainError,compositionReadError,compositionResultsValid} from '../../../packages/analyzer/src/next/composition-errors.ts';
+import {presentNextResult} from '../src/analyzer-next-presenter.ts';
 import type {Environment,ReportRead,CompositionSection,CompositionResult} from '../../../packages/analyzer/src/next/tasks.ts';
 import {supportsCompositionBinding,resolveBoundCompositionInput,resolveBoundRead} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 import {calculateFinancial} from '../../../packages/analyzer/src/calculators.ts';
@@ -36,7 +38,7 @@ const chained=structuredClone(candidate);
  intent:envelope('calculate',{calculator:'percentage',edits:[edit('percent','25','25%')]})});
 function readResult({query}:ReportRead,empty=false){
  return calculateWidget(parseWidget({id:id(1991),name:'Учебный отчёт',metrics:[query.metric],grouping:query.grouping,filter:query.filter,
- comparison:{kind:'none'},chart:'table'}),empty?[]:rows,catalog,{},new Date(env.date+'T12:00:00Z'),'Europe/Moscow',true);
+ comparison:query.comparison==='custom'?{kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},chart:'table'}),empty?[]:rows,catalog,{},new Date(env.date+'T12:00:00Z'),'Europe/Moscow',true);
 }
 
 test('dependency contract uses a closed fact vocabulary and retains exact fingerprint',()=>{
@@ -299,4 +301,95 @@ test('read threshold intersects preserved literal bounds and rejects an impossib
  assert.equal(section.query.filter.amountFrom,'12000');
  assert.throws(()=>resolveBoundRead({...section,bindings:[{field:'amountBelow',step:'threshold',fact:'share'}]},[source],[result]),/TASK_COMPOSITION_VALUE_INVALID/);
  assert.throws(()=>resolveBoundRead({...section,query:{...query,filter:{...query.filter,amountBasis:'signed_operation'}}},[source],[result]),/TASK_COMPOSITION_VALUE_INVALID/);
+});
+
+/** Exercise the executor, state commit and presenter independently of the
+ * language model. Missing comparison dates are a real core read limitation. */
+test('static and graph snapshots isolate unavailable comparison without dropping a genuine zero or independent calculation',async()=>{
+ const p=compileTask(emptyState(scope),chain,chained).preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report'||p.task.sections[0]?.kind!=='read')assert.fail('report');
+ const source=p.task.sections[0];
+ const comparison:CompositionSection={...source,key:'comparison',query:{...source.query,comparison:'previous_same',filter:{accountIds:[account]}}};
+ const zero:CompositionSection={...source,key:'zero'};
+ const separate:CompositionSection={key:'separate',kind:'calculation',presentation:source.presentation,input:{kind:'percentage',baseRubles:'1000',percent:'10'}};
+ const task={...p.task,sections:[comparison,zero,separate]};
+ for(const graph of [false,true]){
+  let batches=0,reads=0,guards=0;
+  const zeroResult=readResult(zero,true);
+  const out=await executeTask(task,{guard:async()=>{guards++;},read:async()=>assert.fail('separate read'),
+   readReport:async queries=>{assert.equal(graph,false);batches++;return queries.map(q=>{reads++;return readResult(q,true);});},
+   ...(graph?{readGraph:async run=>{batches++;return run(async q=>{reads++;return readResult(q,true);});}}:{}),
+  });
+  assert.equal(out.kind,'composed_report');if(out.kind!=='composed_report')assert.fail('report');
+  assert.equal(batches,1);assert.equal(reads,2);assert.equal(guards,3);
+  assert.deepEqual(out.sections.map(s=>s.kind==='error'?s.code:s.kind),['TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE','read','calculation']);
+  assert.ok(compositionResultsValid(task.sections,out.sections));
+  const finished=finishTask(p.state,chain,task,out);
+  assert.ok(finished.applied);const stored=finished.state.history.at(-1);assert.ok(stored?.kind==='composed_report'&&stored.partial);
+  const result={status:'completed' as const,outcome:out,replayed:false,understandingCalls:0,asOfRevision:chain.dataRevision,historical:false};
+  const answer=presentNextResult(result,task,undefined,[{registryVersion,mode:'deterministic',text:'Учебный отчёт',query:zero.query,result:zeroResult}]);
+  assert.match(answer.text,/2 из 3/);
+  assert.equal(answer.report?.sections[0]?.error?.code,'TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE');
+  assert.ok(answer.report?.facts.some(f=>f.ref==='s2.total'&&f.value==='0'));
+  assert.ok(answer.report?.facts.some(f=>f.ref==='s3.metric2'&&f.value==='10000'));
+  assert.ok(!answer.report?.facts.some(f=>f.ref.startsWith('s1.')));
+  const forged=structuredClone(out);forged.sections[1]={key:'zero',kind:'error',code:'TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE'};
+  assert.throws(()=>finishTask(p.state,chain,task,forged),/TASK_RESULT_KIND_MISMATCH/);
+  assert.throws(()=>presentNextResult({...result,outcome:forged},task),/NEXT_RESULT_INVALID/);
+ }
+ const complete=readResult({...comparison,query:{...comparison.query,filter:source.query.filter}},true);
+ assert.notEqual(complete.comparisonFilter,null);
+ assert.equal(compositionReadError(comparison.query,complete),null);
+ await assert.rejects(()=>executeTask({...task,sections:[comparison]},{guard:async()=>{},read:async()=>assert.fail('separate read'),readReport:async qs=>qs.map(q=>readResult(q,true))}),/TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE/);
+});
+
+test('a failed bound read blocks only its descendants, even when another read shares the same snapshot',async()=>{
+ const p=compileTask(emptyState(scope),chain,chained).preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report'||p.task.sections[0]?.kind!=='read')assert.fail('report');
+ const independent=p.task.sections[0];
+ const presentation=independent.presentation;
+ const sections:CompositionSection[]=[
+  {key:'threshold',kind:'calculation',presentation,input:{kind:'percentage',baseRubles:'400',percent:'25'}},
+  {key:'filtered',kind:'read',presentation,query:{...independent.query,filter:{...independent.query.filter,amountFrom:'12000',amountBasis:'absolute_operation'}},asOf:env.date,bindings:[{field:'amountBelow',step:'threshold',fact:'share'}]},
+  {key:'descendant',kind:'bound_calculation',presentation,calculator:'percentage',input:{percent:'10'},asOf:env.date,bindings:[{field:'baseRubles',step:'filtered',fact:'total'}]},
+  {...independent,key:'independent'},
+ ];
+ const task={...p.task,sections};let calls=0;
+ const out=await executeTask(task,{guard:async()=>{},read:async()=>assert.fail('separate read'),readReport:async()=>assert.fail('batch forbidden'),
+  readGraph:run=>run(async q=>{calls++;assert.deepEqual(q.query,independent.query);return readResult(q);})});
+ if(out.kind!=='composed_report')assert.fail('report');
+ assert.equal(calls,1);
+ assert.deepEqual(out.sections.map(s=>s.kind==='error'?s.code:s.kind),['calculation','TASK_COMPOSITION_VALUE_INVALID','TASK_COMPOSITION_DEPENDENCY_FAILED','read']);
+ const finished=finishTask(p.state,chain,task,out);assert.ok(finished.applied);
+ const forged=structuredClone(out);
+ const value=calculateFinancial({kind:'percentage',baseRubles:'100',percent:'10'});
+ if(value.kind==='loan')assert.fail('calculation');
+ forged.sections[2]={key:'descendant',kind:'bound_calculation',result:value,facts:[]};
+ assert.equal(compositionResultsValid(sections,forged.sections),false);
+ assert.throws(()=>finishTask(p.state,chain,task,forged),/TASK_RESULT_KIND_MISMATCH/);
+ for(const code of ['TASK_ACCESS_DENIED','TASK_RESULT_STALE','TASK_SUPERSEDED','ANALYSIS_TOTAL_MISMATCH','UNEXPECTED_INTERNAL_FAILURE','CALCULATOR_PAYMENT_BELOW_INTEREST']){
+  await assert.rejects(()=>executeTask(task,{guard:async()=>{},read:async()=>assert.fail('separate read'),
+   readGraph:run=>run(async()=>{throw new TypeError(code);})}),{message:code});
+ }
+});
+
+test('audited calculator domain failures preserve a separate result without masking read or invariant exceptions',async()=>{
+ const p=compileTask(emptyState(scope),chain,chained).preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report'||p.task.sections[0]?.kind!=='read')assert.fail('report');
+ const presentation=p.task.sections[0].presentation;
+ const sections:CompositionSection[]=[
+  {kind:'calculation',key:'credit',presentation,input:{kind:'loan_term',principalRubles:'100000',annualRatePercent:'12',monthlyPaymentRubles:'1'}},
+  {kind:'calculation',key:'goal',presentation,input:{kind:'goal_term',targetRubles:'1000',initialRubles:'0',monthlyAdditionRubles:'0',annualRatePercent:'0'}},
+  {kind:'calculation',key:'valid',presentation,input:{kind:'percentage',baseRubles:'1000',percent:'10'}},
+ ];
+ const task={...p.task,sections};
+ const out=await executeTask(task,{guard:async()=>{},read:async()=>assert.fail('unexpected read')});
+ if(out.kind!=='composed_report')assert.fail('report');
+ assert.deepEqual(out.sections.map(s=>s.kind==='error'?s.code:s.kind),['CALCULATOR_PAYMENT_BELOW_INTEREST','CALCULATOR_GOAL_NOT_REACHED','calculation']);
+ assert.ok(compositionResultsValid(sections,out.sections));
+ assert.ok(finishTask(p.state,chain,task,out).applied);
+ assert.equal(compositionDomainError(new TypeError('ANALYSIS_TOTAL_MISMATCH')),null);
+ assert.equal(compositionDomainError(new TypeError('TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE')),null);
+ assert.equal(compositionDomainError(new Error('CALCULATOR_GOAL_NOT_REACHED')),null);
+ await assert.rejects(()=>executeTask({...task,sections:sections.slice(0,2)},{guard:async()=>{},read:async()=>assert.fail('unexpected read')}),/CALCULATOR_PAYMENT_BELOW_INTEREST/);
 });

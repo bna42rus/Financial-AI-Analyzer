@@ -21,6 +21,7 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
 import {conceptDialogue} from '../../../packages/analyzer/src/next/concept-dialogue.ts';
 import {courtesyText} from '../../../packages/analyzer/src/next/courtesy.ts';
 import {dependentCompositionSignal,explicitNewCompositionTask} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {compositionReadError} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
@@ -71,6 +72,12 @@ function creativeOnly(question:string){
 /** Same ordinary engine for HTTP and synthetic acceptance. The caller owns
  * authorization/read transactions; expectations are never execution services. */
 type ReadExecution={answer:Answer;dependencyIds?:string[]};
+/** The executor and the answer/dependency collector classify the exact same
+ * deterministic read. Failed sections never expose facts or dependency IDs. */
+function keepCompositionRead(entry:ReadExecution):boolean{
+ if(!entry.answer.query||!entry.answer.result)throw new TypeError('NEXT_RESULT_INVALID');
+ return compositionReadError(entry.answer.query,entry.answer.result)===null;
+}
 type GraphRun=Parameters<import('../../../packages/analyzer/src/next/tasks.ts').GraphReadSnapshot>[0];
 export type NextDiagnosticCode='bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
@@ -314,9 +321,10 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     read=await readTool(query,task,interpretedBy);
     return read.answer.result!;
    },readReport:additional?.readReport?async (queries,goalBudget)=>{
-    report=await additional.readReport!(queries,interpretedBy,goalBudget);
-    return report.map(entry=>entry.answer.result!);
-   }:undefined,readGraph:additional?.readGraph?async run=>{report=[];return additional.readGraph!(run,interpretedBy,entry=>report!.push(entry));}:undefined,budgets:additional?.budgets?async request=>{budgets=await additional.budgets!(request);return budgets.value;}:undefined,
+    const entries=await additional.readReport!(queries,interpretedBy,goalBudget);
+    report=prepared?.kind==='composed_report'?entries.filter(keepCompositionRead):entries;
+    return entries.map(entry=>entry.answer.result!);
+   }:undefined,readGraph:additional?.readGraph?async run=>{report=[];return additional.readGraph!(run,interpretedBy,entry=>{if(keepCompositionRead(entry))report!.push(entry);});}:undefined,budgets:additional?.budgets?async request=>{budgets=await additional.budgets!(request);return budgets.value;}:undefined,
     propose:additional?.propose?async (change,source)=>{
      const prepared=await additional.propose!(change,source);proposalDependencies=prepared.dependencyIds;
      return prepared.proposal;
