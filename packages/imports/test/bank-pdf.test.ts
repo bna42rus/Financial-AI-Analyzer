@@ -102,7 +102,7 @@ test('Sber processing-date continuation with a clock is not a new rejected trans
 test('only explicit header periods survive preparation, negotiated metadata has no raw text',async()=>{
  const layout=syntheticLayout('tbank');
  layout[0]!.push(item('Период выписки (по дате операции): с 01.09.2026 по 30.09.2026',50,739),item('Количество операций: 2',50,726));
- const f=parse('tbank',layout),expected={version:statementPeriodVersion,from:'2026-09-01',through:'2026-09-30',basis:'operation',declaredRows:2};
+ const f=parse('tbank',layout),expected={version:statementPeriodVersion,from:'2026-09-01',through:'2026-09-30',basis:'operation' as const,declaredRows:2};
  assert.deepEqual(f.statementPeriod,expected);
  assert.equal(parse('tbank').statementPeriod,undefined);
  assert.equal((await prepare('tbank',layout)).files[0]!.statementPeriod,undefined);
