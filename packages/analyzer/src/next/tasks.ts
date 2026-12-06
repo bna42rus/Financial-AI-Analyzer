@@ -1,3 +1,8 @@
+import {resolveRegistryReadSubject} from './registry-read.ts';
+import {selectRegistry} from '../obligations.ts';
+import {materializeRegistryCalendar,registryProjection} from '../obligations.ts';
+import type {RegistrySnapshot,RegistrySource} from '../obligations.ts';
+import {calculationMissing} from './calculation.ts';
 import {resolveLedgerEvidence} from './ledger-evidence.ts';
 /** Isolated deterministic prototype. No provider, persistence, mutations or API route.
  * State/env are server-owned values, not a deserialization or authorization API.
@@ -70,22 +75,22 @@ type Draft=ReadDraft|{kind:'loan';input:LoanDraft;unresolvedFields?:string[]}|Ca
 type Base={handle:string;requestId:string;dataRevision:string};
 export type ReadTask=Base&{kind:'read';node:TaskNode;result:WidgetResult};
 export type LoanTask=Base&{kind:'loan';input:LoanDraft;results:LoanResult[];unresolvedFields?:string[];comparison?:Extract<Outcome,{kind:'loan_comparison'}>;goal?:GoalDraft};
-export type ObligationSourceSnapshot={revision:string;dependencyIds:string[]};
+export type ObligationSourceSnapshot=RegistrySource;
 export type CalculationTask=Base&CalculationDraft&{result:GeneralCalculatorResult;goal?:GoalDraft;obligationSource?:ObligationSourceSnapshot};
 export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';request:BudgetTaskRequest})|(Base&{kind:'proposal'})|
  (Base&{kind:'deposit_comparison';scenarios:string[]})|(Base&{kind:'calculation_comparison';scenarios:string[];goal?:GoalDraft})|
  (Base&{kind:'read_report';count:number;parts?:ReportRead[];globalRevision?:number;partial?:true})|
- (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][];partial?:true;calendar?:{section:number;input:CashflowCalendarInput}});
+ (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][];partial?:true;calendar?:{section:number;input:CashflowCalendarInput;obligationSource?:ObligationSourceSnapshot}});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
   lastSource?:{requestId:string;request:FinancialSourceRequest};education?:import('./concept-dialogue.ts').EducationContext};
-export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string};
+export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string;registrySnapshot?:RegistrySnapshot};
 type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null;recovery?:{pending:State['pending'];active:string|null;globalRevision:number;date:string;timezone:string|null}};
 type Work=
   {kind:'proposal';change:NextChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[];goalBudget?:GoalDraft}|
   {kind:'source';request:FinancialSourceRequest;goalMarket?:{draft:GoalDraft;selection:MarketRateSelection;date:string}}|
   {kind:'budgets';request:BudgetTaskRequest}|{kind:'composed_report';sections:CompositionSection[]}|
-  {kind:'loan';input:LoanDraft;inputs:LoanInput[];goalRelated?:GoalRelated}|{kind:'calculation';input:GeneralCalculatorInput;goal?:{draft:GoalDraft;execution:GoalExecution}}|
+  {kind:'loan';input:LoanDraft;inputs:LoanInput[];goalRelated?:GoalRelated}|{kind:'calculation';input:GeneralCalculatorInput;obligationSource?:RegistrySource;goal?:{draft:GoalDraft;execution:GoalExecution}}|
   {kind:'loan_comparison';inputs:LoanInput[];criterion:'interest'|'total_paid'|'payment';objective:'min'|'max'}|
   {kind:'deposit_comparison';inputs:DepositInput[];scenarios:string[];criterion:'interest'|'net_return'|'value';objective:'min'|'max';differentTerms?:true;capitalizationVariants?:true}|
   {kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[];goalRelated?:GoalRelated};
@@ -94,7 +99,7 @@ export type ReportRead={query:Query;presentation:Presentation};
 export type GraphReader=(read:ReportRead)=>Promise<WidgetResult>;
 export type GraphReadSnapshot=(run:(read:GraphReader)=>Promise<CompositionResult[]>)=>Promise<CompositionResult[]>;
 export type CompositionSection=BoundCalculationSection|BoundLoanSection|EducationSection|({key:string;presentation:Presentation}&(
- {kind:'read';query:Query;bindings?:CompositionBinding[];asOf?:string}|{kind:'calculation';input:GeneralCalculatorInput}|{kind:'loan';inputs:LoanInput[]}));
+ {kind:'read';query:Query;bindings?:CompositionBinding[];asOf?:string}|{kind:'calculation';input:GeneralCalculatorInput;obligationSource?:RegistrySource}|{kind:'loan';inputs:LoanInput[]}));
 /** Authenticated pending state; these sections are not executable Work. */
 export type PendingLoanSection={kind:'pending_loan';key:string;calculator:'loan';input:LoanDraft;presentation:Presentation};
 export type PendingReadSection={kind:'pending_read';key:string;draft:ReadDraft;presentation:Presentation};
@@ -152,7 +157,7 @@ function wait(state:State,_env:Environment,draft:Draft,parent:string|null,code:s
 /** Bound fields come from previous facts, never from clarification. */
 function compositionMissing(section:BoundCalculationSection):string[]{
  const bound=new Set(section.bindings.map(binding=>binding.field));
- const missing=requiredCalculatorFields(section.calculator).filter(field=>section.input[field]===undefined&&!bound.has(field));
+ const missing=calculationMissing(section.calculator,section.input).filter(field=>!bound.has(field));
  if(section.calculator==='cashflow_calendar'&&bound.has('entries')&&section.input.scheduleAnchors===undefined)missing.push('scheduleAnchors');
  return missing;
 }
@@ -181,10 +186,17 @@ function finishComposition(state:State,env:Environment,draft:CompositionDraft):P
  const sections:CompositionSection[]=draft.sections.map(section=>{
   if(section.kind==='pending_read')return fail('TASK_COMPOSITION_DRAFT_INVALID');
   if(section.kind==='pending_loan')return {key:section.key,kind:'loan',inputs:loanInputs(section.input),presentation:section.presentation};
-  if(section.kind!=='bound_calculation'||section.bindings.length)return section;
-  const input=parseCalculatorInput({...section.input,kind:section.calculator});
+  if((section.kind==='calculation'||section.kind==='bound_calculation')&&section.obligationSource&&section.obligationSource.revision!==env.dataRevision)fail('TASK_RESULT_STALE');
+  if(section.kind!=='bound_calculation')return section;
+  let resolved=section.input,source=section.obligationSource;
+  if(resolved.registrySelection!==undefined){
+   if(section.calculator!=='cashflow_calendar')fail('TASK_OBLIGATION_SELECTION_UNRESOLVED');
+   const materialized=materializeRegistryCalendar(resolved,env.registrySnapshot,env.dataRevision,section.bindings.some(b=>b.field==='entries'));resolved=materialized.raw;source=materialized.source;
+  }
+  if(section.bindings.length)return {...section,input:resolved,...(source?{obligationSource:source}:{})};
+  const input=parseCalculatorInput({...resolved,kind:section.calculator});
   if(input.kind==='loan')fail('TASK_COMPOSITION_DRAFT_INVALID');
-  return {key:section.key,kind:'calculation',input,presentation:section.presentation};
+  return {key:section.key,kind:'calculation',input,presentation:section.presentation,...(source?{obligationSource:source}:{})};
  });
  return start(state,env,{kind:'composed_report',sections},draft.presentation,null);
 }
@@ -264,7 +276,7 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
  const next=clone(draft),changed={...target.section,input:resolved.draft.input};
  const remaining=compositionMissing(changed);
  const required=new Set(requiredCalculatorFields(target.section.calculator));
- const expectedMissing=[...new Set([...remaining.filter(field=>required.has(field)),...target.section.bindings.map(binding=>binding.field).filter(field=>required.has(field))])].sort();
+ const expectedMissing=[...new Set([...remaining.filter(field=>required.has(field)),...target.section.bindings.map(binding=>binding.field).filter(field=>required.has(field)&&calculationMissing(target.section.calculator,changed.input).includes(field))])].sort();
  if(remaining.length>(target.missing.length-(correction?0:1))||resolved.draft.unresolvedFields?.length||
     canonical([...resolved.missing].sort())!==canonical(expectedMissing))
   return unsupported('TASK_COMPOSITION_CLARIFICATION_INVALID');
@@ -386,7 +398,8 @@ function prepareLoan(state:State,env:Environment,intent:Extract<Intent,{action:'
  return start(state,env,{kind:'loan',input,inputs},intent.presentation,parent);
 }
 function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{action:'calculate'}>,previous:StoredTask|null):Preparation{
- if(previous?.kind==='calculation'&&previous.obligationSource&&previous.obligationSource.revision!==env.dataRevision)fail('TASK_RESULT_STALE');
+ const priorSource=previous?.kind==='calculation'?previous.obligationSource:previous?.kind==='composed_report'?previous.calendar?.obligationSource:undefined;
+ if(priorSource&&priorSource.revision!==env.dataRevision)fail('TASK_RESULT_STALE');
  if(!state.pending&&intent.binding.mode==='continue'&&intent.binding.conditions==='pin'&&intent.parameters.calculator==='deposit'&&!intent.parameters.edits.length&&
     previous?.kind==='calculation'&&previous.result.kind==='deposit'&&!previous.unresolvedFields?.length&&asksForCapitalizationComparison(env.question)){
   const input=previous.result.input;
@@ -399,12 +412,21 @@ function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{a
  const savedCalendar:CalculationDraft|undefined=calendar?{kind:'calculation',calculator:'cashflow_calendar',input:clone(calendar.input)}:undefined;
  if(savedCalendar)delete savedCalendar.input.kind;
  const prior=pending?.kind==='calculation'?pending:previous?.kind==='calculation'?previous:savedCalendar;
- if(pending?.kind==='calculation'&&!preservesClarification(pending.input,[...requiredCalculatorFields(pending.calculator).filter(field=>pending.input[field]===undefined),...pending.unresolvedFields??[]],intent.parameters.edits,env.question,Object.keys(calculatorCapabilities.find(c=>c.kind===pending.calculator)?.schema.properties??{}).filter(field=>field!=='kind')))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
+ if(pending?.kind==='calculation'&&!preservesClarification(pending.input,[...calculationMissing(pending.calculator,pending.input),...pending.unresolvedFields??[]],intent.parameters.edits,env.question,Object.keys(calculatorCapabilities.find(c=>c.kind===pending.calculator)?.schema.properties??{}).filter(field=>field!=='kind')))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
  let resolved;
  try{resolved=calculatorDraft(intent.parameters,env.question,prior);}catch(e){if(e instanceof TypeError&&/^TASK_[A-Z_]+$/.test(e.message))fail(e.message);throw e;}
  const parent=previous?.handle??null;
+ if(resolved.draft.input.registrySelection!==undefined&&!resolved.missing.length){
+  if(resolved.draft.calculator!=='cashflow_calendar'||priorSource)fail('TASK_OBLIGATION_SELECTION_UNRESOLVED');
+  try{
+   const materialized=materializeRegistryCalendar(resolved.draft.input,env.registrySnapshot,env.dataRevision);
+   const input=parseCalculatorInput({...materialized.raw,kind:'cashflow_calendar'});
+   if(input.kind!=='cashflow_calendar')fail('TASK_OBLIGATION_SELECTION_UNRESOLVED');
+   return start(state,env,{kind:'calculation',input,obligationSource:materialized.source},intent.presentation,parent);
+  }catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);return wait(state,env,{...resolved.draft,unresolvedFields:['calculation_conditions']},parent,'TASK_CALCULATION_CONDITION_CONFLICT',['calculation_conditions']);}
+ }
  if(!resolved.input)return wait(state,env,resolved.draft,parent,resolved.missing.includes('calculation_conditions')?'TASK_CALCULATION_CONDITION_CONFLICT':'TASK_INPUT_REQUIRED',resolved.missing);
- return start(state,env,{kind:'calculation',input:resolved.input},intent.presentation,parent);
+ return start(state,env,{kind:'calculation',input:resolved.input,...(priorSource?{obligationSource:priorSource}:{})},intent.presentation,parent);
 }
 export function compileTask(state:State,env:Environment,raw:unknown):CompiledTask{
  check(state,env);
@@ -513,6 +535,12 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
  if(intent.action==='explain'){
   const subject=intent.parameters.subject;
+  if(subject.kind==='registry'){
+   if(intent.binding.mode!=='new')fail('TASK_CONTEXT_INCOMPATIBLE');
+   try{const request=resolveRegistryReadSubject(subject,env.question,env.date);if(!env.registrySnapshot||env.registrySnapshot.revision!==env.dataRevision)fail('TASK_OBLIGATION_SELECTION_UNRESOLVED');selectRegistry(env.registrySnapshot,request.selection,false);}
+   catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
+   return {status:'explanation',state:clone(state),subject:clone(subject),historical:null};
+  }
   if(subject.kind!=='concept'&&subject.kind!=='result'){
    if(intent.binding.mode!=='new')fail('TASK_CONTEXT_INCOMPATIBLE');
    try{resolveLedgerEvidence(subject,env);}
@@ -614,16 +642,16 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
      const calculator=step.intent.parameters.calculator;
      const capability=calculatorCapabilities.find(entry=>entry.kind===calculator);
      const fields=capability?.schema.properties??{};
-     let draft:CalculationDraft|undefined;
+     let draft:CalculationDraft|undefined,registrySource:RegistrySource|undefined;
      if(p.status==='waiting'&&p.code==='TASK_INPUT_REQUIRED'&&p.state.pending?.draft.kind==='calculation'&&
        p.state.pending.parent===null&&!p.state.pending.draft.unresolvedFields?.length)draft=p.state.pending.draft;
      else if(p.status==='ready'&&p.task.kind==='calculation'&&p.task.parent===null){
-      const {kind,...input}=p.task.input;draft={kind:'calculation',calculator:kind,input};
+      const {kind,...input}=p.task.input;draft={kind:'calculation',calculator:kind,input};registrySource=p.task.obligationSource;
      }
      if(!draft||draft.calculator!==step.intent.parameters.calculator||
        boundFields.some(field=>!Object.hasOwn(fields,field)||Object.hasOwn(draft!.input,field)))
       return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
-     sections.push({key:step.key,kind:'bound_calculation',calculator:draft.calculator,input:draft.input,bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});
+     sections.push({key:step.key,kind:'bound_calculation',calculator:draft.calculator,input:draft.input,bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation,...(registrySource?{obligationSource:registrySource}:{})});
      continue;
     }
     const p=prepareTask(state,{...env,question},step.intent);
@@ -652,7 +680,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     else if(step.intent.action==='calculate'&&(task.kind==='calculation'||task.kind==='loan')){
      if(task.presentation.format!=='auto'||task.presentation.detail!=='normal')
       return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_PRESENTATION_UNSUPPORTED'};
-     sections.push(task.kind==='calculation'?{...header,kind:'calculation',input:task.input}:{...header,kind:'loan',inputs:task.inputs});
+     sections.push(task.kind==='calculation'?{...header,kind:'calculation',input:task.input,...(task.obligationSource?{obligationSource:task.obligationSource}:{})}:{...header,kind:'loan',inputs:task.inputs});
     }else return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
    }
    // For dependent reports each graph key has exactly one visible section.
@@ -987,13 +1015,13 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
   const partial=outcome.sections.some(section=>section.kind==='error');
   // Retain a unique verified scenario for a subsequent explicitly selected calendar turn.
   // The graph is still a report; other result types and ambiguous calendars cannot be continued as a calculator.
-  const calendars:{section:number;input:CashflowCalendarInput}[]=[];
+  const calendars:{section:number;input:CashflowCalendarInput;obligationSource?:RegistrySource}[]=[];
   for(const [index,result] of outcome.sections.entries()){
    if((result.kind!=='calculation'&&result.kind!=='bound_calculation')||result.result.input.kind!=='cashflow_calendar')continue;
    const source=task.sections[index]!;
    const input=source.kind==='bound_calculation'?resolveBoundCompositionInput(source,task.sections.slice(0,index),outcome.sections.slice(0,index)).input:source.kind==='calculation'?source.input:null;
    if(!input||input.kind!=='cashflow_calendar'||canonical(input)!==canonical(result.result.input)||canonical(calculateFinancial(input))!==canonical(result.result))fail('TASK_RESULT_KIND_MISMATCH');
-   calendars.push({section:index+1,input:clone(input)});
+   calendars.push({section:index+1,input:clone(input),...((source.kind==='calculation'||source.kind==='bound_calculation')&&source.obligationSource?{obligationSource:clone(source.obligationSource)}:{})});
   }
   stored={...common,kind:'composed_report',count:task.sections.length,...(calendars.length===1?{calendar:calendars[0]}:{}),...(partial?{partial:true as const}:task.sections.length>=2&&task.sections.every(section=>section.kind==='loan')?{loanGroups:task.sections.map(section=>clone((section as Extract<CompositionSection,{kind:'loan'}>).inputs))}:{})};
  }
@@ -1003,7 +1031,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
  else if(task.kind==='calculation_comparison'&&outcome.kind==='calculation_comparison')stored={...common,kind:'calculation_comparison',scenarios:[...task.scenarios],...(task.goalRelated?{goal:clone(task.goalRelated.draft)}:{})};
  else if(task.kind==='loan'&&outcome.kind==='loan')stored={...common,kind:'loan',input:clone(task.input),results:clone(outcome.results),...(task.goalRelated?{goal:clone(task.goalRelated.draft)}:{})};
  else if(task.kind==='calculation'&&outcome.kind==='calculation'){
-  const {kind,...input}=task.input;stored={...common,kind:'calculation',calculator:kind,input:clone(input),result:clone(outcome.result),...(task.goal?{goal:clone(task.goal.draft)}:{})};
+  const {kind,...input}=task.input;stored={...common,kind:'calculation',calculator:kind,input:clone(input),result:clone(outcome.result),...(task.obligationSource?{obligationSource:clone(task.obligationSource)}:{}),...(task.goal?{goal:clone(task.goal.draft)}:{})};
  }
  else if(task.kind==='loan_comparison'&&outcome.kind==='loan_comparison'){
   // Keep the comparison as a checked result. Common conditions can continue;
@@ -1023,16 +1051,16 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
 export function taskProjection(state:State){
  const pending=state.pending;
  const composition=pending?.draft.kind==='composed_report'?compositionPendingTarget(pending.draft):null;
- const missing=composition?composition.missing:pending?.draft.kind==='goal'?(pending.draft.questionFields??goalMissing(pending.draft)):pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...requiredCalculatorFields(pending.draft.calculator).filter(k=>(pending.draft as CalculationDraft).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:['metric'];
+ const missing=composition?composition.missing:pending?.draft.kind==='goal'?(pending.draft.questionFields??goalMissing(pending.draft)):pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...calculationMissing(pending.draft.calculator,pending.draft.input),...pending.draft.unresolvedFields??[]])]:['metric'];
  const pendingProjection:{handle:string;kind:Draft['kind'];missing:string[];calculator?:CalculationDraft['calculator']|'loan';composition?:CompositionQuestion;goal?:ReturnType<typeof goalProjection>}|null=
   pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='goal'?{goal:goalProjection(pending.draft)}:pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:composition?{...(composition.section.kind==='pending_read'?{}:{calculator:composition.section.calculator}),composition:compositionQuestion(composition)}:{})}:null;
  return {active:state.active,pending:pendingProjection,tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
-  task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count,...(task.partial?{partial:true as const}:{}),...(task.calendar?{calendar:{section:task.calendar.section,...(task.handle===state.active?{input:clone(task.calendar.input)}:{})}}:{})}:
+  task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count,...(task.partial?{partial:true as const}:{}),...(task.calendar?{calendar:{section:task.calendar.section,...(task.handle===state.active?{input:clone(task.calendar.obligationSource?.selectedCount!==undefined?registryProjection(task.calendar.input,task.calendar.obligationSource):task.calendar.input)}:{})}}:{})}:
   task.kind==='read_report'?{handle:task.handle,kind:task.kind,...(task.partial?{partial:true as const}:{})}:
   task.kind==='proposal'?{handle:task.handle,kind:task.kind}:
   task.kind==='deposit_comparison'||task.kind==='calculation_comparison'?{handle:task.handle,kind:task.kind,scenarios:[...task.scenarios],...(task.kind==='calculation_comparison'&&task.goal?{goal:goalProjection(task.goal)}:{})}:
   task.kind==='budgets'?{handle:task.handle,kind:task.kind,view:task.request.view,date:task.request.date,named:!!task.request.names}:
-  task.kind==='calculation'?{handle:task.handle,kind:task.kind,calculator:task.calculator,input:clone(task.input),...(task.goal?{goal:goalProjection(task.goal)}:{})}:{handle:task.handle,kind:task.kind,...(task.goal?{goal:goalProjection(task.goal)}:{}),variants:task.results.map((r,i)=>({handle:task.handle+'_v'+(i+1),input:clone(r.input)}))})};
+  task.kind==='calculation'?{handle:task.handle,kind:task.kind,calculator:task.calculator,input:clone(task.obligationSource?.selectedCount!==undefined?registryProjection(task.input,task.obligationSource):task.input),...(task.goal?{goal:goalProjection(task.goal)}:{})}:{handle:task.handle,kind:task.kind,...(task.goal?{goal:goalProjection(task.goal)}:{}),variants:task.results.map((r,i)=>({handle:task.handle+'_v'+(i+1),input:clone(r.input)}))})};
 }
 /** Equality is proven using effective server filters. Only chat-local classes
  * and existing handles travel to the reviewer, never the scope signature. */

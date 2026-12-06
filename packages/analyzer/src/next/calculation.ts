@@ -2,6 +2,8 @@
 import {calculatorCapabilities,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,CalculatorResult,LoanInput} from '../calculators.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
+import {checkRegistrySelection} from '../obligations.ts';
+import type {RegistrySelection} from '../cashflow-calendar.ts';
 import type {CalculationParameters} from './intent.ts';
 
 export type GeneralCalculatorInput=Exclude<CalculatorInput,LoanInput>;
@@ -22,6 +24,7 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  const draft:CalculationDraft={kind:'calculation',calculator:params.calculator,input:structuredClone(previous?.input??{})};
  for(const edit of params.edits){if(edit.op==='clear')delete draft.input[edit.field];else{
   if(!sourceOccurrences(edit.quote,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
+  if(params.calculator==='cashflow_calendar'&&edit.field==='registrySelection')checkRegistrySelection(edit.value as RegistrySelection,edit.quote);
   draft.input[edit.field]=structuredClone(edit.value);
  }}
  // A self-contained change to a saved deposit supplies zero even if the
@@ -37,8 +40,9 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  // Explicit periodic schedule provides the coupon plan; an empty list
  // means no additional irregular payments, not an assumption of no coupons.
  if(draft.calculator==='bond_cashflow'&&draft.input.couponSchedule!==undefined&&draft.input.coupons===undefined)draft.input.coupons=[];
- const missing=requiredCalculatorFields(draft.calculator).filter(field=>draft.input[field]===undefined);
- if(missing.length)return {draft,missing,input:null};
+ if(draft.calculator==='cashflow_calendar'&&draft.input.registrySelection!==undefined&&draft.input.planCoverage===undefined)draft.input.planCoverage='partial';
+ const missing=calculationMissing(draft.calculator,draft.input);
+ if(missing.length||draft.input.registrySelection!==undefined)return {draft,missing,input:null};
  try{
   const input=parseCalculatorInput({...draft.input,kind:draft.calculator});
   if(input.kind==='loan')throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
@@ -48,3 +52,5 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
   draft.unresolvedFields=['calculation_conditions'];return {draft,missing:['calculation_conditions'],input:null};
  }
 }
+
+export function calculationMissing(kind:GeneralCalculatorKind,input:Record<string,unknown>){return requiredCalculatorFields(kind).filter(field=>input[field]===undefined&&!(kind==='cashflow_calendar'&&field==='entries'&&input.registrySelection!==undefined&&input.scheduleAnchors===undefined));}

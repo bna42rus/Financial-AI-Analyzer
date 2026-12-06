@@ -3018,3 +3018,35 @@ test('R11 saved obligations: local dialog, exact selection, authenticated actual
  const fresh=await run({...req,id:randomUUID()});assert.equal(fresh.statusCode,200,fresh.body);assert.equal(fresh.json().result.status,'completed',fresh.body);assert.equal(fresh.json().answer.calculation.input.entries[0].amountRubles,'250');
  assert.match(fresh.json().answer.text,/Устаревшие связи/u);assert.equal(calls,0);
 });
+
+test('R11 semantic registry selector: free wording, exact scope, verified fact, no private actuals in reviewer, and composition with loan schedule',async()=>{
+ const id=randomUUID(),other=randomUUID(),entry={label:'Аренда',kind:'mandatory',certainty:'confirmed',amountRubles:'200',firstDate:'2026-09-10',repeat:'months',interval:1,endDate:'2027-12-10',dayRule:'anchor'};
+ for(const [oid,e] of [[id,entry],[other,{...entry,label:'Другое',amountRubles:'987654'}]] as const){
+  const r=await request('/finance/obligations-change',{kind:'save',generation,id:oid,revision:null,enabled:true,entry:e});assert.equal(r.statusCode,200,r.body);
+ }
+ const dueDate='2026-09-10',candidates=await request('/finance/obligations',{kind:'reconcile',generation,selection:[{id,revision:'0'}],asOf:'2026-09-01',through:'2026-09-30',dueDate});
+ const candidate=candidates.json().candidates[0];assert.ok(candidate);
+ const linked=await request('/finance/obligations-change',{kind:'match',generation,id,revision:'0',dueDate,operationId:candidate.id,fingerprint:candidate.fingerprint});assert.equal(linked.statusCode,200,linked.body);
+ const q='Хочу узнать, хватит ли 1000 рублей на начало сентября 2026 на мои обязательства, кроме «Другое», если резерв 100 рублей и учитывать уже оплаченные суммы.';
+ const edit=(field:string,value:unknown,quote=q)=>({field,op:'set',value,quote});
+ const calc=(edits:unknown[])=>intent('calculate',{calculator:'cashflow_calendar',edits});
+ outputs.push(calc([edit('registrySelection',{scope:'exclude',names:['Другое'],settlementMode:'actual'}),edit('asOf','2026-09-01'),edit('through','2026-09-30'),edit('initialRubles','1000'),edit('reserveRubles','100')]));
+ const req={...await body(),text:q},reply=await run(req);assert.equal(reply.statusCode,200,reply.body);
+ assert.equal(reply.json().result.status,'completed',reply.body);assert.equal(calls,2);
+ assert.deepEqual(reply.json().answer.calculation.input.entries.map((e:any)=>e.label),['Аренда']);
+ assert.equal(reply.json().answer.calculation.calendar.rows.find((r:any)=>r.date==='2026-09-10').mandatoryMinor,'7655');
+ const review=JSON.stringify(outgoing[1]);assert.doesNotMatch(review,/987654|12345|7655/u);assert.match(review,/registrySource/u);
+ const state=await saved(req),task=state.history.at(-1);assert.ok(task?.kind==='calculation'&&task.obligationSource?.selectedCount===1);
+ const list='Что я записал в реестр обязательств, кроме «Другое»?';
+ outputs.push(intent('explain',{subject:{kind:'registry',view:'list',selection:{scope:'exclude',names:['Другое'],settlementMode:'planned'},quote:list,periodQuote:null}}));
+ const listed=await run({...req,id:randomUUID(),text:list});assert.equal(listed.statusCode,200,listed.body);assert.equal(listed.json().result.status,'explanation',listed.body);assert.match(listed.json().answer.text,/Аренда/u);assert.doesNotMatch(listed.json().answer.text,/Другое/u);
+ const part1='Рассчитай аннуитетный кредит 3000 рублей под 0% на 3 месяца.';
+ const part2='Используя рассчитанный график кредита, составь план денежных потоков вместе с моими обязательствами «Аренда» с 2026-10-01 по 2026-12-31, остаток 10000 рублей, резерв 500 рублей, платежи по кредиту с 10 октября 2026 ежемесячно в тот же день.';
+ const graphQ=part1+' '+part2;
+ const loanEdits=[edit('principalRubles','3000',part1),edit('annualRatePercent','0',part1),edit('months',3,part1),edit('payment','annuity',part1)];
+ const calendarEdits=[edit('registrySelection',{scope:'include',names:['Аренда'],settlementMode:'planned'},part2),edit('asOf','2026-10-01',part2),edit('through','2026-12-31',part2),edit('initialRubles','10000',part2),edit('reserveRubles','500',part2),edit('scheduleAnchors',[{step:'credit',fact:'payment_schedule',label:'Новый кредит',firstDate:'2026-10-10',dayRule:'anchor'}],part2)];
+ outputs.push(intent('report',{steps:[{key:'credit',after:[],bindings:[],intent:loan(loanEdits).intent},{key:'calendar',after:['credit'],bindings:[{field:'entries',step:'credit',fact:'payment_schedule'}],intent:calc(calendarEdits).intent}]}));
+ const graphReq={...await body(),text:graphQ},graph=await run(graphReq);assert.equal(graph.statusCode,200,graph.body);assert.equal(graph.json().result.status,'completed',graph.body);
+ const outcome=graph.json().result.outcome;assert.equal(outcome.kind,'composed_report');assert.equal(outcome.sections[1].result.calendar.rows.find((r:any)=>r.date==='2026-10-10').mandatoryMinor,'120000');
+ const graphState=await saved(graphReq),last=graphState.history.at(-1);assert.ok(last?.kind==='composed_report'&&last.calendar?.obligationSource?.selectedCount===1);
+});

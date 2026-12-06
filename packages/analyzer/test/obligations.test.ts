@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseObligationEntry,clipObligation,calculateObligationPlan} from '../src/obligations.ts';
+import {parseObligationEntry,clipObligation,calculateObligationPlan,checkRegistrySelection,materializeRegistryCalendar,selectRegistry} from '../src/obligations.ts';
 import type {CalendarEntry} from '../src/cashflow-calendar.ts';
 const rent:CalendarEntry={label:'Аренда',kind:'mandatory',certainty:'confirmed',amountRubles:'100',firstDate:'2024-01-31',repeat:'months',interval:1,endDate:'2030-01-31',dayRule:'anchor'};
 test('long-lived saved recurrence is clipped without losing original month day or skipping leap day',()=>{
@@ -38,4 +38,19 @@ test('confirmed actuals: split payments, overpayment, early and late, no double 
  assert.equal(r.calendar.rows.find(x=>x.date==='2024-04-30')?.mandatoryMinor,'10000');
  assert.deepEqual(plan.settlementSummary,{linkedOperations:4,reflectedBeforeOpening:1,actualWithinWindow:3,staleLinks:1,dependencyIds:['early','paid','late','partial']});
  assert.throws(()=>calculateObligationPlan({initialRubles:'1000',reserveRubles:'0',asOf:'2024-02-01',through:'2024-04-30',planCoverage:'partial'},[row],[actuals[0]!,actuals[0]!]));
+});
+
+test('registry source selector materializes only owned revision-pinned rows, excludes names, preserves manual flows and rejects duplicate or ungrounded selection',()=>{
+ const snapshot={revision:'5',entries:[{id:'one',revision:'0',enabled:true,entry:rent},{id:'two',revision:'0',enabled:true,entry:{...rent,label:'Связь'}},{id:'off',revision:'0',enabled:false,entry:{...rent,label:'Пауза'}}],settlements:[]};
+ const selection=checkRegistrySelection({scope:'exclude',names:['Связь'],settlementMode:'planned'},'По моим обязательствам кроме «Связь»');
+ const raw={registrySelection:selection,asOf:'2024-02-01',through:'2024-03-31',initialRubles:'500',reserveRubles:'0',planCoverage:'partial',manualEntries:[{label:'Новый доход',kind:'income',certainty:'conditional',amountRubles:'20',firstDate:'2024-02-02',repeat:'once'}]};
+ const r=materializeRegistryCalendar(raw,snapshot,'5');assert.equal(r.source.selectedCount,1);assert.deepEqual((r.raw as any).entries.map((e:any)=>e.label),['Аренда','Аренда','Новый доход']);
+ assert.equal('registrySelection'in r.raw,false);
+ assert.throws(()=>materializeRegistryCalendar(raw,snapshot,'6'));
+ assert.throws(()=>materializeRegistryCalendar({...raw,entries:[]},snapshot,'5'));
+ assert.throws(()=>materializeRegistryCalendar({...raw,manualEntries:[rent]},snapshot,'5'));
+ assert.throws(()=>materializeRegistryCalendar({...raw,planCoverage:'declared_complete'},snapshot,'5'));
+ assert.throws(()=>checkRegistrySelection({scope:'include',names:['Связь'],settlementMode:'planned'},'Посчитай мои обязательства'));
+ assert.throws(()=>selectRegistry(snapshot,{scope:'include',names:['Пауза'],settlementMode:'planned'}));
+ assert.equal(selectRegistry(snapshot,{scope:'include',names:['Пауза'],settlementMode:'planned'},false).length,1);
 });

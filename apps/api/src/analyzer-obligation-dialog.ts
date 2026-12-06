@@ -2,7 +2,7 @@
  * privately select an operation for a financial settlement. */
 import type {PoolClient} from 'pg';
 import {obligationBook,obligationRead} from './obligations.ts';
-import {obligationLabelKey} from '../../../packages/analyzer/src/obligations.ts';
+import {obligationLabelKey,selectRegistry} from '../../../packages/analyzer/src/obligations.ts';
 import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -29,7 +29,7 @@ export function obligationDialogRequest(question:string){
  const plan=planPattern.exec(q),reconcile=reconcilePattern.exec(q);
  if(plan&&(!plan[2]||!/(?:всем|все) сохраненн/u.test(plan[1]!)))return {kind:'plan' as const,labels:plan[2]?.match(/"[^"]+"/gu)?.map(s=>s.slice(1,-1)),asOf:plan[3]!,through:plan[4]!,initialRubles:plan[5]!,reserveRubles:plan[6]!,useSettlements:plan[7]==='с учетом фактических платежей'};
  if(reconcile&&(!reconcile[2]||!/(?:всем|все) сохраненн/u.test(reconcile[1]!)))return {kind:'reconcile' as const,labels:reconcile[2]?.match(/"[^"]+"/gu)?.map(s=>s.slice(1,-1)),asOf:reconcile[3]!,through:reconcile[4]!};
- if(/^(?:рассчитай|посчитай|построй|составь|пересчитай|сверь|сравни|проверь|удали|отмени|измени|добавь|приостанови|возобнови|покажи|выведи|перечисли) /u.test(q))return {kind:'clarify' as const};
+ if(/^(?:удали|отмени|измени|добавь|приостанови|возобнови) /u.test(q)&&!/[;.!?]/u.test(q))return {kind:'clarify' as const};
  return null;
 }
 export async function obligationDialog(db:PoolClient,userId:string,env:Environment,request:NonNullable<ReturnType<typeof obligationDialogRequest>>):Promise<ObligationDialogResult>{
@@ -52,13 +52,22 @@ export async function obligationDialog(db:PoolClient,userId:string,env:Environme
    const lines=r.rows.map(row=>row.dueDate+' · '+row.label+': план '+money(row.plannedMinor)+', подтверждённый факт '+money(row.actualMinor)+', отклонение '+money(row.deltaMinor)+'; '+statuses[row.status]+(row.staleCount?' (устаревшие связи: '+row.staleCount+')':''));
    return info('Сверка по явно подтверждённым связям. Отсутствие связи не доказывает отсутствие оплаты.\n'+(lines.length?lines.join('\n'):'В периоде нет плановых событий.')+(r.orphaned.length?'\nСвязей вне выбранного периода или актуального графика: '+r.orphaned.length+'.':''),r.dependencyIds);
   }
-  const r=await obligationRead(db,userId,{kind:'plan',generation:w.generation,selection,asOf:request.asOf,through:request.through,initialRubles:request.initialRubles,reserveRubles:request.reserveRubles,planCoverage:'partial',useSettlements:request.useSettlements});
-  if(!('result'in r)||r.result.input.kind!=='cashflow_calendar')throw Error('OBLIGATION_RESULT_INVALID');
-  const input=r.result.input,quote=env.question;
+  const quote=env.question;
   if(quote.length>1000)return info('Сократите перечень названий. '+example,[],true);
-  const edits=Object.entries(input).filter(([field])=>field!=='kind').map(([field,value])=>({field,op:'set',value,quote}));
+  const input={registrySelection:{scope:request.labels?'include':'all',names:request.labels??[],settlementMode:request.useSettlements?'actual':'planned'},asOf:request.asOf,through:request.through,initialRubles:request.initialRubles,reserveRubles:request.reserveRubles,planCoverage:'partial'};
+  const edits=Object.entries(input).map(([field,value])=>({field,op:'set',value,quote}));
   const intent=parseIntent({version:intentVersion,action:'calculate',binding:{mode:'new'},parameters:{calculator:'cashflow_calendar',edits},presentation:{format:'auto',detail:'normal'}});
-  const summary=r.settlementSummary;
-  return {kind:'calculation',intent,text:'План по сохранённым потокам: '+selected.map(s=>s.entry.label).join(', ')+'. '+(request.useSettlements?'Учтено подтверждённых операций: '+summary.linkedOperations+'; до начальной даты уже отражено: '+summary.reflectedBeforeOpening+'; внутри периода: '+summary.actualWithinWindow+'. '+(summary.staleLinks?'Устаревшие связи не учтены: '+summary.staleLinks+'. ':''):'Без учёта фактических платежей. ')+(r.outsideWindow.length?'Потоков без плановых дат в периоде: '+r.outsideWindow.length+'. ':'')+'Начальный остаток задан пользователем; полнота не доказана.',dependencyIds:summary.dependencyIds};
+  return {kind:'calculation',intent,text:'План по сохранённым потокам.',dependencyIds:[]};
  }catch(error){if(error instanceof TypeError||error instanceof HttpError&&error.status===400)return info('Не удалось построить расчёт по указанным условиям. Проверьте даты, сумму, горизонт (до 1096 дней) и число событий. '+example,[],true);throw error;}
+}
+
+export async function registryDialogRead(db:PoolClient,userId:string,env:Environment,request:import('../../../packages/analyzer/src/next/registry-read.ts').RegistryReadRequest){
+ const w=await prepareFinance(db,userId),book=await obligationBook(db,userId,w.generation);
+ if(w.revision!==env.dataRevision)throw new HttpError(409,'FINANCE_CHANGED');
+ const rows=selectRegistry({revision:w.revision,entries:book.entries,settlements:[]},request.selection,false);
+ if(request.view==='list'){
+  return info('Сохранённые условия (не банковские договоры):\n'+(rows.length?rows.map(r=>r.entry.label+' — '+money(calculatorRublesMinor(r.entry.amountRubles))+', '+kinds[r.entry.kind]+', '+r.entry.firstDate+(r.entry.repeat==='once'?' разово':', каждые '+r.entry.interval+(r.entry.repeat==='days'?' дн.':' мес.')+' до '+r.entry.endDate)+(r.enabled?'':', приостановлен')+(r.entry.certainty==='conditional'?', условно':'')).join('\n'):'Нет записей в выбранной области.'));
+ }
+ if(!rows.length)return info('Нет записей в выбранной области.');
+ return obligationDialog(db,userId,env,{kind:'reconcile',labels:rows.map(r=>r.entry.label),asOf:request.asOf,through:request.through});
 }

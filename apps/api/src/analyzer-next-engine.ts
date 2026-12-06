@@ -9,7 +9,9 @@ import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {runNextRequest} from './analyzer-next-store.ts';
 import type {NextTimings} from './analyzer-next-store.ts';
 import {executeNextTurn} from './analyzer-next-turn.ts';
-import {obligationDialog} from './analyzer-obligation-dialog.ts';
+import {obligationDialog,obligationDialogRequest,registryDialogRead} from './analyzer-obligation-dialog.ts';
+import {obligationRegistrySnapshot} from './obligations.ts';
+import {registryReferenceSignal} from '../../../packages/analyzer/src/obligations.ts';
 import type {AssistantModel} from './assistant-workflow.ts';
 import {prepareAssistantChange} from './assistant-changes.ts';
 import {ledgerEvidence} from './analyzer-next-ledger-evidence.ts';
@@ -86,9 +88,14 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    }
    return result;
   };
+  const pending=session.snapshot().pending?.draft;
+  const pendingRegistry=pending?.kind==='calculation'&&pending.input.registrySelection!==undefined||pending?.kind==='composed_report'&&pending.sections.some(s=>s.kind==='bound_calculation'&&s.input.registrySelection!==undefined);
+  const localRegistryRequest=obligationDialogRequest(env.question);
+  if(pendingRegistry||localRegistryRequest?.kind==='plan'||registryReferenceSignal(env.question)&&!localRegistryRequest)env.registrySnapshot=await within(db=>timed('readMs',()=>obligationRegistrySnapshot(db,userId,env.dataRevision)));
   const execution=await executeNextTurn(session,env,()=>observed(provider.forNextRequest()),journal,()=>within(async()=>{}),
    (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
     obligations:request=>within(db=>obligationDialog(db,userId,env,request)),
+    registryRead:request=>within(db=>registryDialogRead(db,userId,env,request)),
     deadline:performance.now()+Math.max(0,nextModelDeadlineMs-Math.max(0,Date.now()-calendar.now.getTime())),
     diagnose:code=>{if(code==='bare_intent_v1')timings.normalization=code;else timings.firstFailure??=code;},
     strong:strong?()=>observed(strong.model()):undefined,

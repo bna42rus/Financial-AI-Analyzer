@@ -23,7 +23,7 @@ export const compositionLoanBindingFields=['principalRubles'] as const;
 export const compositionFactKeys=['total','monthly_average','ending','interest','contributed','principal','payment','total_paid','target','shortfall','share'] as const;
 export type CompositionBinding=ReportStep['bindings'][number];
 export type BoundCalculationSection={key:string;kind:'bound_calculation';presentation:Presentation;calculator:GeneralCalculatorKind;
- input:Record<string,unknown>;bindings:CompositionBinding[];asOf:string};
+ input:Record<string,unknown>;bindings:CompositionBinding[];asOf:string;obligationSource?:import('../obligations.ts').RegistrySource};
 
 export type BoundLoanSection={key:string;kind:'bound_loan';presentation:Presentation;calculator:'loan';
  input:Partial<Omit<LoanInput,'kind'>>&{payment:LoanInput['payment']};bindings:CompositionBinding[];asOf:string};

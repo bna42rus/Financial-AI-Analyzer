@@ -299,6 +299,8 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE')return unavailable(compositionErrorText(code),code,true);
  if(code==='TASK_COMPOSITION_FACT_UNAVAILABLE'||code==='TASK_COMPOSITION_VALUE_INVALID')
   return unavailable('Не удалось получить подходящее подтверждённое значение для следующего расчёта. Уточните исходные данные или период; связанный расчёт не выполнен.',code,true);
+ if(code==='TASK_OBLIGATION_SELECTION_UNRESOLVED')return unavailable('Не удалось однозначно выбрать сохранённые обязательства. Уточните названия, область и учёт фактических платежей. Проверьте записи в панели «Обязательства».',code,true);
+ if(code==='TASK_RESULT_STALE')return unavailable('Исходные финансовые данные изменились. Выполните новый расчёт по актуальным условиям; ранее сохранённый сценарий не обновляется автоматически.',code,true);
  if(code==='TASK_COMPOSITION_SCOPE_UNRESOLVED')return unavailable('Не удалось однозначно разделить условия между частями задачи. Укажите каждую самостоятельную просьбу отдельно. Ничего из этого отчёта не выполнено.',code,true);
  if(code==='TASK_COMPOSITION_CONTEXT_CHANGED')return unavailable('С момента уточнения изменились данные, доступ, дата или фильтры. Для безопасного пересчёта начните новую задачу с актуальными условиями (например, «Новый расчёт: …»).',code,true);
  if(code==='TASK_COMPOSITION_CLARIFICATION_REQUIRED'||code==='TASK_COMPOSITION_CLARIFICATION_INVALID')

@@ -156,3 +156,14 @@ async function changeSettlement(db:PoolClient,userId:string,row:Obligation,r:Rec
  if(Number((await db.query('SELECT count(*) AS n FROM finance.obligation_settlement WHERE user_id=$1',[userId])).rows[0].n)>=20000)throw new HttpError(409,'OBLIGATION_LIMIT');
  await db.query('INSERT INTO finance.obligation_settlement(user_id,id,obligation_id,due_date,actual_date,amount_minor,entry_hash,operation_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[userId,id,row.id,dueDate,actual.date,actual.amountMinor,entryHash,actual.fingerprint]);await bump(db,userId);
 }
+
+/** Bounded, guarded input for the semantic compiler. Not a provider payload.
+ * Use the same effective operation verification as the panel. */
+export async function obligationRegistrySnapshot(db:PoolClient,userId:string,expectedRevision:string):Promise<import('../../../packages/analyzer/src/obligations.ts').RegistrySnapshot>{
+ const w=await prepareFinance(db,userId);
+ if(w.revision!==expectedRevision)throw new HttpError(409,'FINANCE_CHANGED');
+ const entries=(await obligationBook(db,userId,w.generation)).entries;
+ const stored=(await db.query<StoredSettlement>('SELECT id,obligation_id,due_date::text,actual_date::text,amount_minor,entry_hash,operation_hash FROM finance.obligation_settlement WHERE user_id=$1 ORDER BY due_date,id LIMIT 20001',[userId])).rows;
+ if(stored.length>20000)return invalid();
+ return {revision:expectedRevision,entries,settlements:stored.length?verifySettlements(stored,entries,(await operationsDataset(db,userId)).operations):[]};
+}

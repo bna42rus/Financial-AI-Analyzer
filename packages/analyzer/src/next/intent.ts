@@ -17,6 +17,8 @@ import {conditionFields} from '../task-context.ts';
 import type {Condition} from '../task-context.ts';
 import {analysisOptionsSchema} from '../analysis.ts';
 import type {AnalysisOptions} from '../analysis.ts';
+import {registryReadSubjectSchema} from './registry-read.ts';
+import type {RegistryReadSubject} from './registry-read.ts';
 import type {LedgerSubject} from './ledger-evidence.ts';
 
 import {goalParametersSchema} from './goal-context.ts';
@@ -68,7 +70,7 @@ export type SimpleIntent =
   | Envelope<'budgets',BudgetTaskRequest>
   | Envelope<'calculate',CalculationParameters>
   | Envelope<'compare',{scenarios:string[]; criterion:'interest'|'total_paid'|'payment'|'net_return'|'value'; objective:'min'|'max'}>
-  | Envelope<'explain',{subject:{kind:'concept'; question:string}|{kind:'result'; handle:string}|LedgerSubject}>
+  | Envelope<'explain',{subject:{kind:'concept'; question:string}|{kind:'result'; handle:string}|LedgerSubject|RegistryReadSubject}>
   | Envelope<'advise',{goal:string; constraints:string[]; evidence:string[]}>
   | Envelope<'propose',NextChange>
   | Envelope<'source',FinancialSourceRequest>
@@ -81,7 +83,9 @@ const envelope = (action:string, parameters:unknown) => closed({version:en([inte
 export const goalIntentSchema=envelope('goal',goalParametersSchema);
 export const standaloneInvestmentIntentSchema=envelope('calculate',standaloneInvestmentCalculationSchema);
 export const standaloneInvestmentRuntimeIntentSchema=envelope('calculate',calculatorEdits(standaloneInvestmentRuntimeCapabilities));
-export const cashflowCalendarIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarCapabilities));
+export const registryCalendarIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarCapabilities));
+export const cashflowCalendarIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarCapabilities.map(c=>({...c,schema:{...c.schema,properties:Object.fromEntries(Object.entries(c.schema.properties).filter(([field])=>field!=='registrySelection'))}}))));
+export const registryReadIntentSchema=envelope('explain',closed({subject:registryReadSubjectSchema}));
 export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,view:en(budgetViews)}});
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
 export const sourceIntentSchema=envelope('source',financialSourceSchema);
@@ -139,8 +143,8 @@ export function parseIntent(raw:unknown):Intent {
         if(step && typeof step==='object') (step as Record<string,unknown>).intent=null;
       assertClosedSchema(frame,reportSchema({type:'null'}));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
-        assertClosedSchema(step.intent,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,cashflowCalendarIntentSchema]});
-    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,cashflowCalendarIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
+        assertClosedSchema(step.intent,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema]});
+    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema,registryReadIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
   if(intent.action!=='report') {checkSimple(intent); return intent;}

@@ -14,16 +14,19 @@ export type CalendarScheduleFact=typeof calendarScheduleFacts[number];
 const calendarEntriesSchema={type:'array',maxItems:120,items:closed({label:{type:'string',minLength:1,maxLength:80},kind:en(['income','mandatory','discretionary','savings']),certainty:en(['confirmed','conditional']),amountRubles:amount,firstDate:date,repeat:en(['once','days','months']),interval:{type:'integer',minimum:1,maximum:366},endDate:date,dayRule:en(['anchor','end_of_month'])},['label','kind','certainty','amountRubles','firstDate','repeat'])};
 const scheduleAnchorSchema=closed({step:{type:'string',pattern:'^[a-z][a-z0-9_]{0,31}$'},fact:en(calendarScheduleFacts),label:{type:'string',minLength:1,maxLength:80},firstDate:date,dayRule:en(['anchor','end_of_month'])},['step','fact','label','firstDate','dayRule']);
 export type CalendarScheduleAnchor={step:string;fact:CalendarScheduleFact;label:string;firstDate:string;dayRule:'anchor'|'end_of_month'};
+export const registrySelectionSchema=closed({scope:en(['all','include','exclude']),names:{type:'array',maxItems:120,items:{type:'string',minLength:1,maxLength:80}},settlementMode:en(['planned','actual'])});
+export type RegistrySelection={scope:'all'|'include'|'exclude';names:string[];settlementMode:'planned'|'actual'};
 export const cashflowCalendarSchema=closed({
  kind:en(['cashflow_calendar']),initialRubles:amount,asOf:date,through:date,reserveRubles:amount,planCoverage:en(['declared_complete','partial']),
  entries:calendarEntriesSchema,
  // Draft-only source mapping; resolved by the graph before calculator execution.
+ registrySelection:registrySelectionSchema,
  manualEntries:calendarEntriesSchema,scheduleAnchors:{type:'array',minItems:1,maxItems:12,items:scheduleAnchorSchema},
  amendments:{type:'array',minItems:1,maxItems:120,items:amendmentSchema}
 },['kind','initialRubles','asOf','through','reserveRubles','planCoverage','entries']);
 export type CalendarEntry={label:string;kind:'income'|'mandatory'|'discretionary'|'savings';certainty:'confirmed'|'conditional';amountRubles:string;firstDate:string;repeat:'once'|'days'|'months';interval?:number;endDate?:string;dayRule?:'anchor'|'end_of_month'};
 export type CalendarAmendment={op:'cancel'|'change'|'add';label:string;kind:CalendarEntry['kind'];from?:string;through?:string;date?:string;amountRubles?:string;remainingPercent?:string;certainty?:CalendarEntry['certainty']};
-export type CashflowCalendarInput={kind:'cashflow_calendar';initialRubles:string;asOf:string;through:string;reserveRubles:string;planCoverage:'declared_complete'|'partial';entries:CalendarEntry[];amendments?:CalendarAmendment[];manualEntries?:CalendarEntry[];scheduleAnchors?:CalendarScheduleAnchor[]};
+export type CashflowCalendarInput={kind:'cashflow_calendar';initialRubles:string;asOf:string;through:string;reserveRubles:string;planCoverage:'declared_complete'|'partial';entries:CalendarEntry[];amendments?:CalendarAmendment[];manualEntries?:CalendarEntry[];scheduleAnchors?:CalendarScheduleAnchor[];registrySelection?:RegistrySelection};
 export type CashflowCalendarRow={date:string;confirmedIncomeMinor:string;conditionalIncomeMinor:string;mandatoryMinor:string;discretionaryMinor:string;savingsMinor:string;closingMinor:string;conservativeClosingMinor:string;minimumIntradayMinor:string;conservativeMinimumIntradayMinor:string};
 export type CashflowCalendarDetails={version:'cashflow-calendar/1';rows:CashflowCalendarRow[];firstShortageDate:string|null;firstReserveBreachDate:string|null;conservativeFirstShortageDate:string|null;conservativeFirstReserveBreachDate:string|null;conditionalFreeMinor:string|null;expandedEntries:number;amendments?:{affectedEvents:number;addedEvents:number;cancelledEvents:number;baselineClosingMinor:string;baselineStressClosingMinor:string;baselineRequiredOpeningMinor:string;requiredOpeningMinor:string;closingDeltaMinor:string;stressClosingDeltaMinor:string;requiredOpeningDeltaMinor:string}};
 const fail=():never=>{throw new TypeError('CALCULATOR_INPUT_INVALID');};
@@ -123,7 +126,7 @@ export function parseCashflowCalendar(raw:unknown,money:(v:string)=>string):Cash
  try{assertClosedSchema(raw,cashflowCalendarSchema);}catch{return fail();}
  const input=structuredClone(raw) as CashflowCalendarInput;
  // A model cannot pass a draft-only mapping directly into the executor.
- if(input.scheduleAnchors!==undefined||input.manualEntries!==undefined)return fail();
+ if(input.scheduleAnchors!==undefined||input.manualEntries!==undefined||input.registrySelection!==undefined)return fail();
  expand(input,money);
  return input;
 }

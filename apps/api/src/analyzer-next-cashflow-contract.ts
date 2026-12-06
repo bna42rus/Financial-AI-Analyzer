@@ -1,21 +1,21 @@
-import {cashflowCalendarIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
+import {cashflowCalendarIntentSchema,registryCalendarIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {dependentCompositionSignal,explicitNewCompositionTask} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {educationCompositionClauses} from '../../../packages/analyzer/src/next/education-composition.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {CompletionInput} from './assistant-workflow.ts';
-export function cashflowCalendarContract(call:CompletionInput,input:ProviderInput,legacy=false):CompletionInput{
+export function cashflowCalendarContract(call:CompletionInput,input:ProviderInput,legacy=false,registry=false):CompletionInput{
  const q=foldSource(input.question),pending=input.context.pending,active=input.context.tasks.find(t=>t.handle===input.context.active),saved=pending?.calculator??(active?.kind==='calculation'?active.calculator:!legacy&&active?.kind==='composed_report'&&active.calendar?'cashflow_calendar':undefined);
  const signal=/(?:календарь (?:денежных потоков|обязательств)|план денежных потоков|кассовый разрыв|платежный календарь|кассовый план)/u.test(q)&&/(?:резерв|обязательств|повтор|зарплат|поступлен|доход|расход|платеж|поток)/u.test(q);
  if(pending&&!explicitNewCompositionTask(q)&&saved!=='cashflow_calendar')return call;
  const priorCalendar=!legacy&&input.context.tasks.some(t=>t.kind==='composed_report'&&t.calendar);
- if(!signal&&saved!=='cashflow_calendar')return call;
+ if(!signal&&saved!=='cashflow_calendar'&&!registry)return call;
  const schema=structuredClone(call.schema) as any,financial=schema.anyOf?.[0]?.properties?.intent;
  const action=(a:any)=>a.properties?.action?.enum?.[0];
  if(!financial?.anyOf||financial.anyOf.some((a:any)=>action(a)==='goal'))return call;
  const scheduleMode=!legacy&&(dependentCompositionSignal(input.question)||pending?.kind==='composed_report'&&saved==='cashflow_calendar');
- const extension=structuredClone(cashflowCalendarIntentSchema) as any;
- if(!scheduleMode){for(const branch of extension.properties.parameters.anyOf){const items=branch.properties.edits.items;items.anyOf=items.anyOf.filter((edit:any)=>!['manualEntries','scheduleAnchors'].includes(edit.properties.field.enum[0]));}}
+ const extension=structuredClone(registry?registryCalendarIntentSchema:cashflowCalendarIntentSchema) as any;
+ if(!scheduleMode){for(const branch of extension.properties.parameters.anyOf){const items=branch.properties.edits.items;items.anyOf=items.anyOf.filter((edit:any)=>!(registry?['scheduleAnchors']:['manualEntries','scheduleAnchors']).includes(edit.properties.field.enum[0]));}}
  const add=(actions:any[])=>{
   const c=actions.find(a=>action(a)==='calculate');
   if(c?.properties?.parameters?.anyOf){if(!c.properties.parameters.anyOf.some((a:any)=>a.properties.calculator.enum[0]==='cashflow_calendar'))c.properties.parameters.anyOf.push(...structuredClone(extension.properties.parameters.anyOf));}

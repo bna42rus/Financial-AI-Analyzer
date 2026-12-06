@@ -3,7 +3,8 @@
 import {object,dateFact} from '../../finance-core/src/model.ts';
 import {safeText} from '../../privacy/src/text.ts';
 import {parseCashflowCalendar,recurringDay} from './cashflow-calendar.ts';
-import type {CalendarEntry,CalendarAmendment} from './cashflow-calendar.ts';
+import type {CalendarEntry,CalendarAmendment,RegistrySelection} from './cashflow-calendar.ts';
+import {foldSource,sourceOccurrences} from './next/source-literals.ts';
 import {calculateFinancial,calculatorRublesMinor} from './calculators.ts';
 
 export type Obligation={id:string;revision:string;enabled:boolean;entry:CalendarEntry};
@@ -140,4 +141,56 @@ export function adjustObligationPlan(selected:readonly Obligation[],asOf:string,
  if(amendments.length>120)return fail();
  const inScope=valid.filter(s=>s.dueDate>=asOf&&s.dueDate<=through||s.actualDate>=asOf&&s.actualDate<=through);
  return {amendments,summary:{linkedOperations:inScope.length,reflectedBeforeOpening:inScope.filter(s=>s.actualDate<asOf).length,actualWithinWindow:inScope.filter(s=>s.actualDate>=asOf).length,staleLinks:relevant.filter(s=>!s.valid).length,dependencyIds:inScope.map(s=>s.id)}};
+}
+
+/** A server-owned, revision-pinned snapshot. Never included in the model
+ * input or accepted as model output. Materialization is shared by the graph
+ * and standalone calculation. */
+export type RegistrySnapshot={revision:string;entries:Obligation[];settlements:ObligationSettlement[]};
+export type RegistrySource={revision:string;dependencyIds:string[];selectedCount?:number;scope?:RegistrySelection['scope'];settlementMode?:RegistrySelection['settlementMode'];staleLinks?:number};
+export function registryReferenceSignal(question:string){
+ const q=foldSource(question).replace(/"[^"]*"/gu,' ');
+ return /(?:реестр(?:а|е|у|ом)? (?:обязательств|платеж|поступлен|поток)|(?:сохраненн|записанн|зарегистрированн|подтвержденн|добавленн|внесенн)\p{L}* (?:обязательств|платеж|поступлен|поток|график|подписк|расход|доход)|(?:мо(?:и|их|им|ими|его|ему)|наш\p{L}*|ранее добавленн\p{L}*) (?:планов\p{L}* )?(?:обязательств|поток)|обязательств\p{L}* (?:из реестра|которые (?:я|мы) (?:сохранил|записал|добавил)))/u.test(q);
+}
+const scopeError=():never=>{throw new TypeError('TASK_OBLIGATION_SELECTION_UNRESOLVED');};
+export function checkRegistrySelection(selection:RegistrySelection,question:string){
+ if(!registryReferenceSignal(question)||!['all','include','exclude'].includes(selection.scope)||!['planned','actual'].includes(selection.settlementMode)||
+  !Array.isArray(selection.names)||selection.names.length>120||selection.names.some(n=>typeof n!=='string'||!n.trim()||!sourceOccurrences(n,question).length)||
+  selection.scope==='all'&&selection.names.length!==0||selection.scope!=='all'&&!selection.names.length||new Set(selection.names.map(obligationLabelKey)).size!==selection.names.length)return scopeError();
+ if(selection.scope==='exclude'&&!/(?:кроме|исключ|не учитыва|не включа|без )/u.test(foldSource(question)))return scopeError();
+ return selection;
+}
+export function selectRegistry(snapshot:RegistrySnapshot,selection:RegistrySelection,activeOnly=true){
+ const rows=snapshot.entries.filter(r=>!activeOnly||r.enabled),names=selection.names.map(obligationLabelKey);
+ if(selection.scope==='all'&&names.length||selection.scope!=='all'&&!names.length||new Set(names).size!==names.length)return scopeError();
+ if(names.some(name=>rows.filter(r=>obligationLabelKey(r.entry.label)===name).length!==1))return scopeError();
+ return rows.filter(r=>selection.scope==='all'||(selection.scope==='include')===names.includes(obligationLabelKey(r.entry.label)));
+}
+export function materializeRegistryCalendar(input:Record<string,unknown>,snapshot:RegistrySnapshot|undefined,revision:string,schedules=false){
+ const {registrySelection,manualEntries,amendments,entries,...rest}=input;
+ if(!registrySelection||!snapshot||snapshot.revision!==revision||entries!==undefined||typeof rest.asOf!=='string'||typeof rest.through!=='string')return scopeError();
+ windowDays(rest.asOf,rest.through);
+ const selection=registrySelection as RegistrySelection,selected=selectRegistry(snapshot,selection);
+ if(!selected.length)return scopeError();
+ if(rest.planCoverage==='declared_complete'&&selection.scope!=='all')return scopeError();
+ const saved=selected.flatMap(r=>clipObligation(r.entry,rest.asOf as string,rest.through as string)),manual=(manualEntries??[]) as CalendarEntry[];
+ if(!Array.isArray(manual))return scopeError();
+ const labels=new Set(selected.map(r=>obligationLabelKey(r.entry.label)));
+ if(manual.some(e=>labels.has(obligationLabelKey(e.label))))return scopeError();
+ const related=selection.settlementMode==='actual'?snapshot.settlements.filter(s=>
+  selected.some(r=>r.id===s.obligationId)&&(s.dueDate>=String(rest.asOf)&&s.dueDate<=String(rest.through)||s.actualDate>=String(rest.asOf)&&s.actualDate<=String(rest.through))):[];
+ const actual=adjustObligationPlan(selected,rest.asOf,rest.through,related);
+ if(rest.planCoverage==='declared_complete'&&actual.summary.staleLinks)return scopeError();
+ if(amendments!==undefined&&!Array.isArray(amendments))return scopeError();
+ const edits=[...actual.amendments,...(amendments??[]) as CalendarAmendment[]];
+ const raw={...rest,...(schedules?{manualEntries:[...saved,...manual]}:{entries:[...saved,...manual]}),...(edits.length?{amendments:edits}:{})};
+ return {raw,source:{revision,dependencyIds:actual.summary.dependencyIds,selectedCount:selected.length,scope:selection.scope,settlementMode:selection.settlementMode,staleLinks:actual.summary.staleLinks} satisfies RegistrySource};
+}
+
+/** Provider view of a previously materialized registry scenario. The user
+ * can supply a new label/date/amount; private saved amounts and actuals stay
+ * in the authenticated checkpoint. */
+export function registryProjection(input:Record<string,unknown>,source:RegistrySource){
+ const {entries,manualEntries,amendments,...rest}=input;
+ return {...rest,registrySource:{selectedCount:source.selectedCount??null,scope:source.scope??null,settlementMode:source.settlementMode??null,staleLinks:source.staleLinks??0},entriesCount:Array.isArray(entries)?entries.length:Array.isArray(manualEntries)?manualEntries.length:0};
 }

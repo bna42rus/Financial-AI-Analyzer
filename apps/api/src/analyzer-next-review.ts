@@ -1,3 +1,4 @@
+import {registryProjection as registryEffect} from '../../../packages/analyzer/src/obligations.ts';
 /** General source/completeness review. No pilot cases, expected answers,
  * financial reads, arbitrary text verdicts or automatic repair calls. */
 import {isDeepStrictEqual} from 'node:util';
@@ -38,16 +39,17 @@ function reviewGoal(draft:import('../../../packages/analyzer/src/next/goal-conte
  const {budgetCandidate,budgetSource,optimizationBasis,relatedScenarios,relatedDrafts,...rest}=draft;
  return {...rest,...(budgetCandidate?{budgetCandidateAvailable:budgetCandidate.eligible}:{}),...(budgetSource?{budgetSource:{from:budgetSource.from,through:budgetSource.through,amountRubles:budgetSource.amountRubles}}:{})};
 }
+
 function effect(preparation:Preparation):unknown{
  if(preparation.status==='ready'){
   const task=preparation.task;
-  if(task.kind==='calculation')return {status:'ready',kind:'calculation',input:publicFields(task.input),presentation:task.presentation,...(task.goal?{goal:publicFields(reviewGoal(task.goal.draft)),monthlyAvailableMinor:task.goal.execution.monthlyAvailableMinor}: {})};
+  if(task.kind==='calculation')return {status:'ready',kind:'calculation',input:publicFields(task.obligationSource?registryEffect(task.input,task.obligationSource):task.input),presentation:task.presentation,...(task.goal?{goal:publicFields(reviewGoal(task.goal.draft)),monthlyAvailableMinor:task.goal.execution.monthlyAvailableMinor}: {})};
   if(task.kind==='proposal')return {status:'ready',kind:'proposal',change:task.change,sourceAnswerId:task.sourceAnswerId,presentation:task.presentation};
   if(task.kind==='deposit_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),criterion:task.criterion,objective:task.objective,presentation:task.presentation,...(task.differentTerms?{differentTerms:true}:{})};
   if(task.kind==='calculation_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),presentation:task.presentation,...(task.goalRelated?{goal:publicFields(reviewGoal(task.goalRelated.draft))}:{})};
   if(task.kind==='budgets')return {status:'ready',kind:'budgets',request:task.request,presentation:task.presentation};
   if(task.kind==='source')return {status:'ready',kind:'source',request:task.request,presentation:task.presentation};
-  if(task.kind==='composed_report')return {status:'ready',kind:task.kind,sections:publicFields(task.sections.map(section=>section.kind==='calculation'&&section.input.kind==='deposit'?
+  if(task.kind==='composed_report')return {status:'ready',kind:task.kind,sections:publicFields(task.sections.map(section=>(section.kind==='calculation'||section.kind==='bound_calculation')&&section.obligationSource?{key:section.key,kind:section.kind,input:registryEffect(section.input,section.obligationSource),presentation:section.presentation,...(section.kind==='bound_calculation'?{calculator:section.calculator,bindings:section.bindings}: {})}:section.kind==='calculation'&&section.input.kind==='deposit'?
    {...section,input:{...section.input,monthlyAdditionRubles:section.input.monthlyAdditionRubles??defaultDepositMonthlyAdditionRubles}}:section)),presentation:task.presentation};
   if(task.kind==='read_report')return {status:'ready',kind:task.kind,sections:publicFields(task.queries),presentation:task.presentation,...(task.goalBudget?{goalBudget:publicFields(reviewGoal(task.goalBudget))}:{})};
   return task.kind==='read'?{status:'ready',kind:'read',query:publicFields(task.node.query),presentation:task.presentation}:
@@ -56,7 +58,7 @@ function effect(preparation:Preparation):unknown{
  if(preparation.status==='waiting'){
   const draft=preparation.state.pending?.draft;
   if(draft?.kind==='goal')return {status:'waiting',kind:'goal',goal:publicFields(reviewGoal(draft)),missing:preparation.missing,code:preparation.code};
-  if(draft?.kind==='composed_report')return {status:'waiting',kind:draft.kind,sections:publicFields(draft.sections),missing:preparation.missing,
+  if(draft?.kind==='composed_report')return {status:'waiting',kind:draft.kind,sections:publicFields(draft.sections.map(section=>(section.kind==='calculation'||section.kind==='bound_calculation')&&section.obligationSource?{key:section.key,kind:section.kind,input:registryEffect(section.input,section.obligationSource),presentation:section.presentation,...(section.kind==='bound_calculation'?{calculator:section.calculator,bindings:section.bindings}: {})}:section)),missing:preparation.missing,
    composition:preparation.composition,code:preparation.code};
   return {status:'waiting',missing:preparation.missing,code:preparation.code};
  }
@@ -70,7 +72,7 @@ function reviewContext(input:ProviderInput,reply:Understanding,state:State,env:E
  const preparation=resolved?.preparation;
  const inputEffect=preparation?effect(preparation):{status:reply.relevance};
  const pending=state.pending?.draft;
- const pendingInputs=pending?.kind==='composed_report'?{kind:pending.kind,sections:pending.sections,
+ const pendingInputs=pending?.kind==='composed_report'?{kind:pending.kind,sections:pending.sections.map(section=>(section.kind==='calculation'||section.kind==='bound_calculation')&&section.obligationSource?{key:section.key,kind:section.kind,input:registryEffect(section.input,section.obligationSource),presentation:section.presentation,...(section.kind==='bound_calculation'?{calculator:section.calculator,bindings:section.bindings}: {})}:section),
   target:taskProjection(state).pending?.composition}:pending?.kind==='goal'?reviewGoal(pending):pending??null;
  const payload=publicFields({version:nextReviewVersion,question:input.question,date:input.date,context:input.context,pendingInputs,candidate,effect:inputEffect}) as {question:string;effect:unknown};
  return {payload,intent:candidate.intent,task:preparation?.status==='ready'?preparation.task:null};
