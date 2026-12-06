@@ -348,8 +348,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   if(prepared)answer.presentation=prepared.presentation;
   if(local&&answer.mode==='ai')answer.mode='deterministic';
   const recordedUnderstands=journal.receipt.route&&journal.receipt.calls.filter(call=>call.phase==='understand').length;
+  const unavailable=result.status==='completed'&&result.outcome.kind==='read_report'?new Set(result.outcome.unavailable?.map(entry=>entry.index)):undefined;
   return {result:local?{...result,understandingCalls:0}:recordedUnderstands&&!result.replayed?
    {...result,understandingCalls:recordedUnderstands}:result,answer,
-   dependencyIds:result.status==='completed'&&report?report.flatMap(entry=>entry.dependencyIds??[]):read?.dependencyIds??budgets?.dependencyIds??proposalDependencies,
+   dependencyIds:result.status==='completed'&&report?report.flatMap((entry,i)=>unavailable?.has(i+1)?[]:entry.dependencyIds??[]):read?.dependencyIds??budgets?.dependencyIds??proposalDependencies,
    localClarification:clarification!==null};
 }

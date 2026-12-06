@@ -1,6 +1,6 @@
 import type {WidgetResult} from '../../../finance-core/src/overview.ts';
 import type {Query} from '../registry.ts';
-import type {CompositionSection,CompositionResult} from './tasks.ts';
+import type {CompositionSection,CompositionResult,ReportRead} from './tasks.ts';
 
 /** Explicit, audited input/domain failures only. Database, transport,
  * access, stale revisions, invariant failures and unknown errors stay atomic. */
@@ -72,4 +72,26 @@ export function compositionErrorText(code:CompositionErrorCode):string{
  if(code==='TASK_COMPOSITION_VALUE_INVALID')return 'Полученное значение не подходит для условий этого расчёта. Уточните исходные данные.';
  if(code===readComparisonError)return 'Не удалось определить период сравнения по заданным условиям и сохранённым операциям. Укажите даты сравнения.';
  return calculatorErrors[code]+' Уточните параметры.';
+}
+
+/** Preserve original one-based section numbers. Only successful results cross
+ * the public outcome boundary; unavailable reads retain their reason. */
+export type ReadReportFailure={index:number;code:typeof readComparisonError};
+export function partitionReadReportResults(queries:readonly ReportRead[],raw:readonly WidgetResult[]):{results:WidgetResult[];unavailable?:ReadReportFailure[]}{
+ if(queries.length!==raw.length)throw new TypeError('TASK_RESULT_KIND_MISMATCH');
+ const results:WidgetResult[]=[],unavailable:ReadReportFailure[]=[];
+ for(const [i,query] of queries.entries()){
+  const result=raw[i]!,code=compositionReadError(query.query,result);
+  if(code)unavailable.push({index:i+1,code});else results.push(result);
+ }
+ return unavailable.length?{results,unavailable}:{results};
+}
+export function readReportResultsValid(queries:readonly ReportRead[],results:readonly WidgetResult[],unavailable?:readonly ReadReportFailure[]):boolean{
+ const failed=unavailable??[];
+ if(!results.length||results.length+failed.length!==queries.length||unavailable&&!failed.length)return false;
+ if(failed.some((entry,i)=>!Number.isInteger(entry.index)||entry.index<1||entry.index>queries.length||
+  entry.code!==readComparisonError||queries[entry.index-1]?.query.comparison==='none'||i>0&&entry.index<=failed[i-1]!.index))return false;
+ const indexes=new Set(failed.map(entry=>entry.index));
+ let next=0;
+ return queries.every((query,i)=>indexes.has(i+1)||compositionReadError(query.query,results[next++]!)===null);
 }

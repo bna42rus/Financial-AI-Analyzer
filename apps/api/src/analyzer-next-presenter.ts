@@ -7,7 +7,7 @@ import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {deriveReportFact,factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
 import type {Fact,ReportSection} from '../../../packages/analyzer/src/report.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead} from '../../../packages/analyzer/src/next/composition-bindings.ts';
-import {compositionResultsValid,compositionErrorText,compositionReadError} from '../../../packages/analyzer/src/next/composition-errors.ts';
+import {compositionResultsValid,compositionErrorText,compositionReadError,partitionReadReportResults,readReportResultsValid} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import {weekdayLabel} from '../../../packages/analyzer/src/next/weekdays.ts';
 import {asksForLoanOverpaymentDifference} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {calculatorText,uniformPrepaymentStrategy} from '../../../packages/analyzer/src/calculators.ts';
@@ -49,17 +49,28 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    return structuredClone(readAnswer);
   }
   if(out.kind==='read_report'){
-   if(!reportAnswers||reportAnswers.length!==out.results.length||reportAnswers.some((part,i)=>!part.query||!isDeepStrictEqual(part.result,out.results[i])))
+   if(prepared?.kind!=='read_report'||!reportAnswers||reportAnswers.length!==prepared.queries.length||
+     reportAnswers.some((part,i)=>!part.result||!isDeepStrictEqual(part.query,prepared.queries[i]?.query)))
     throw new TypeError('NEXT_RESULT_INVALID');
-   if(prepared?.kind==='read_report'&&prepared.goalBudget){
-    if(!prepared.recovery||prepared.queries.length!==reportAnswers.length||prepared.queries.some((part,i)=>!isDeepStrictEqual(part.query,reportAnswers[i]?.query)))throw new TypeError('NEXT_RESULT_INVALID');
+   const raw=reportAnswers.map(part=>part.result!);
+   if(prepared.goalBudget){
+    if(!prepared.recovery||out.unavailable||!isDeepStrictEqual(raw,out.results))throw new TypeError('NEXT_RESULT_INVALID');
     const env={date:prepared.recovery.date,dataRevision:prepared.dataRevision,accessRevision:prepared.accessRevision,global:{revision:prepared.recovery.globalRevision},timezone:prepared.recovery.timezone??undefined};
     const evidence=buildGoalBudget(prepared.queries,out.results,env);
     const draft=prepared.goalBudget;
     return {registryVersion,mode:'ai',text:[goalBudgetText(evidence,draft.values.incomeBasis==='gross'&&!draft.netIncome?undefined:disposableIncome(draft),draft.values.monthlyLivingRubles),draft.optimizationSelection?categoryExpenseOptimizationText(draft,evidence):expenseOptimizationText(draft,evidence),evidence.grossExpensesMinor!==undefined?goalRecurringText(reportAnswers[0]?.analysis,reportAnswers.at(-1)?.analysis):''].filter(Boolean).join('\n\n')};
    }
-   const sections=reportAnswers.map((answer,i)=>readReportSection(answer,i+1));
+   const partition=partitionReadReportResults(prepared.queries,raw);
+   if(!readReportResultsValid(prepared.queries,out.results,out.unavailable)||
+     !isDeepStrictEqual(partition.results,out.results)||!isDeepStrictEqual(partition.unavailable,out.unavailable))throw new TypeError('NEXT_RESULT_INVALID');
+   const failures=new Map(out.unavailable?.map(entry=>[entry.index,entry.code]));
+   const sections:ReportSection[]=reportAnswers.map((answer,i)=>{
+    const code=failures.get(i+1);
+    return code?{index:i+1,label:'Раздел '+(i+1)+' · не рассчитан',error:{code,text:compositionErrorText(code)}}:readReportSection(answer,i+1);
+   });
    const operation=sourceQuestion&&ledgerReportDerivation(sourceQuestion),facts=sections.flatMap(sectionFacts);
+   if(failures.size)return {registryVersion,mode:'ai',text:'Выполнена часть задачи: '+out.results.length+' из '+prepared.queries.length+' разделов. Недоступные результаты не подставлены в производные расчёты; ниже указаны причины.',
+    report:{version:'cashneuro-report/1',sections,facts,narrative:operation?[{kind:'limitation',text:'Связанный показатель по неполному набору выборок не рассчитан.'}]:[]}};
    function commonScope(key:'categoryIds'|'accountIds'){
     const [left,right]=reportAnswers!.map(a=>{const filter={...a.query!.filter};delete filter[key];if(key==='categoryIds')delete filter.subcategoryIds;return filter;});
     return isDeepStrictEqual(left,right);
@@ -259,7 +270,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if(p.subject.kind==='result'&&p.historical?.kind==='loan')return {registryVersion,mode:'ai',text:'Это сохранённый расчёт по условиям того вопроса. '+p.historical.results.map((r,i)=>'Вариант '+(i+1)+': срок '+r.months+' мес., проценты за весь срок '+factDisplay(r.interestMinor,'money')+', всего выплат '+factDisplay(r.totalPaidMinor,'money')+'.').join(' ')};
   if(p.subject.kind==='result'&&p.historical?.kind==='read')return {registryVersion,mode:'ai',text:'Это сохранённый результат по выбранным тогда условиям. '+p.historical.result.analysis+' При новом расчёте используются актуальные операции.'};
   if(p.subject.kind==='result'&&p.historical?.kind==='composed_report')return {registryVersion,mode:'ai',text:'В сохранённом отчёте '+p.historical.count+' самостоятельных частей. Для продолжения расчёта укажите, какую именно часть нужно изменить.'};
-  if(p.subject.kind==='result'&&p.historical?.kind==='read_report')return {registryVersion,mode:'ai',text:'В отчёте '+p.historical.count+' выборок. Каждая рассчитана по своему показателю и фильтрам на одном наборе операций. Условия можно открыть в «Как рассчитано» внутри нужного раздела.'};
+  if(p.subject.kind==='result'&&p.historical?.kind==='read_report')return {registryVersion,mode:'ai',text:p.historical.partial?'В отчёте запрошено '+p.historical.count+' выборок, но рассчитаны не все. В каждом доступном разделе можно открыть условия; для повторного расчёта уточните недоступные условия.':'В отчёте '+p.historical.count+' выборок. Каждая рассчитана по своему показателю и фильтрам на одном наборе операций. Условия можно открыть в «Как рассчитано» внутри нужного раздела.'};
   if(p.subject.kind==='concept'&&/аннуитет|дифференц|тип.{0,15}плат[её]ж/iu.test(p.subject.question))return {registryVersion,mode:'ai',text:'При аннуитетном кредите регулярный платёж обычно одинаковый: сначала больше процентов, затем больше погашение долга. При дифференцированном основной долг гасится равными частями, а проценты и общий платёж уменьшаются. Тип платежа указан в кредитном договоре и графике банка. Для сравнения нужны одинаковые сумма, ставка, срок и дополнительные условия.'};
   return unavailable('Не удалось подготовить объяснение именно этого понятия. Уточните термин или контекст вопроса. Для расчёта по вашим данным укажите нужный показатель и условия.','NEXT_EXPLANATION_UNSUPPORTED',true);
  }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {compileTask,emptyState,taskProjection,executeTask,finishTask} from '../../../packages/analyzer/src/next/tasks.ts';
-import {compositionDomainError,compositionReadError,compositionResultsValid} from '../../../packages/analyzer/src/next/composition-errors.ts';
+import {compositionDomainError,compositionReadError,compositionResultsValid,partitionReadReportResults,readReportResultsValid} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import {presentNextResult} from '../src/analyzer-next-presenter.ts';
 import type {Environment,ReportRead,CompositionSection,CompositionResult} from '../../../packages/analyzer/src/next/tasks.ts';
 import {supportsCompositionBinding,resolveBoundCompositionInput,resolveBoundRead} from '../../../packages/analyzer/src/next/composition-bindings.ts';
@@ -392,4 +392,75 @@ test('audited calculator domain failures preserve a separate result without mask
  assert.equal(compositionDomainError(new TypeError('TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE')),null);
  assert.equal(compositionDomainError(new Error('CALCULATOR_GOAL_NOT_REACHED')),null);
  await assert.rejects(()=>executeTask({...task,sections:sections.slice(0,2)},{guard:async()=>{},read:async()=>assert.fail('unexpected read')}),/CALCULATOR_PAYMENT_BELOW_INTEREST/);
+});
+
+test('read-only report isolation retains original scopes, zero values and section numbers, never private failed results',async()=>{
+ const p=compileTask(emptyState(scope),chain,chained).preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report'||p.task.sections[0]?.kind!=='read')assert.fail('report');
+ const source=p.task.sections[0];
+ const {sections:_,...header}=p.task;
+ const queries:ReportRead[]=[
+  {presentation:source.presentation,query:{...source.query,comparison:'previous_same',filter:{accountIds:[account]}}},
+  {presentation:source.presentation,query:{...source.query,metric:'income'}},
+  {presentation:source.presentation,query:{...source.query,comparison:'previous_same'}},
+ ];
+ const task={...header,kind:'read_report' as const,queries};
+ const raw=queries.map(q=>readResult(q,true));
+ assert.equal(raw[0]?.comparisonFilter,null);assert.notEqual(raw[2]?.comparisonFilter,null);
+ const out=await executeTask(task,{guard:async()=>{},read:async()=>assert.fail('separate read'),readReport:async()=>raw});
+ if(out.kind!=='read_report')assert.fail('read report');
+ assert.deepEqual(out.unavailable,[{index:1,code:'TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE'}]);
+ assert.deepEqual(out.results,raw.slice(1));
+ assert.ok(readReportResultsValid(queries,out.results,out.unavailable));
+ const committed=finishTask(p.state,chain,task,out);
+ const stored=committed.state.history.at(-1);
+ assert.ok(committed.applied&&stored?.kind==='read_report'&&stored.partial);
+ assert.deepEqual(stored.parts,queries);
+ const projected=taskProjection(committed.state).tasks.at(-1);
+ assert.ok(projected?.kind==='read_report'&&projected.partial);
+ const reportAnswers=queries.map((q,i)=>({registryVersion,mode:'deterministic' as const,text:'Учебный отчёт',query:q.query,result:raw[i]!}));
+ const result={status:'completed' as const,outcome:out,replayed:false,understandingCalls:0,asOfRevision:chain.dataRevision,historical:false};
+ const answer=presentNextResult(result,task,undefined,reportAnswers,'Какая разница между результатами?');
+ assert.match(answer.text,/2 из 3/);
+ assert.equal(answer.report?.sections[0]?.error?.code,'TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE');
+ assert.equal(answer.report?.sections[0]?.answer,undefined);
+ assert.ok(answer.report?.facts.some(f=>f.ref==='s2.total'&&f.value==='0'));
+ assert.ok(!answer.report?.facts.some(f=>f.ref.startsWith('s1.')));
+ assert.equal(answer.report?.sections[2]?.answer?.result?.comparisonFilter?.from,raw[2]?.comparisonFilter?.from);
+ const forged=structuredClone(out);forged.unavailable![0]!.index=2;
+ assert.throws(()=>finishTask(p.state,chain,task,forged),/TASK_RESULT_KIND_MISMATCH/);
+ assert.throws(()=>presentNextResult({...result,outcome:forged},task,undefined,reportAnswers),/NEXT_RESULT_INVALID/);
+ assert.deepEqual(partitionReadReportResults(queries.slice(1),raw.slice(1)),{results:raw.slice(1)});
+ await assert.rejects(()=>executeTask({...task,queries:[queries[0]!]},{guard:async()=>{},read:async()=>assert.fail('separate read'),readReport:async()=>[raw[0]!]}),/TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE/);
+});
+
+test('partial read-report results exclude the failed adapter entry from the public result and saved dependencies',async()=>{
+ const raw=envelope('report',{steps:[
+  {key:'comparison',after:[],bindings:[],intent:envelope('read',{metric:'expenses',grouping:'none',comparison:'previous_same',conditions:[],options:{}})},
+  {key:'income',after:[],bindings:[],intent:envelope('read',{metric:'income',grouping:'none',comparison:'none',conditions:[],options:{}})},
+ ]});
+ const e={...env,question:'Сравни расходы с предыдущим периодом, а доходы покажи отдельно.'};
+ const p=compileTask(emptyState(scope),e,raw).preparation;
+ assert.equal(p.status,'ready',JSON.stringify(p));
+ if(p.status!=='ready'||p.task.kind!=='read_report')assert.fail('read report');
+ assert.equal(p.task.queries[0]?.query.filter.from,undefined);
+ let batches=0;
+ const journal:AssistantJournal={receipt:{fingerprint:'a'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}};
+ const model:AssistantModel={bound:{modelVersion:'synthetic',inputTokens:131072,outputTokens:2400},async complete(call,before){
+  await before();
+  return {value:call.phase==='understand'?{relevance:'financial',intent:raw}:{version:nextReviewVersion,decision:'accept',conditions:[{quote:e.question,covered:true}]},usage:{modelVersion:'synthetic',inputTokens:100,outputTokens:50}};
+ }};
+ const session=new PrototypeSession(scope);
+ const reply=await executeNextTurn(session,e,()=>model,journal,async()=>{},async()=>assert.fail('separate read forbidden'),'allow',{
+  readReport:async queries=>{batches++;return queries.map((q,i)=>({answer:{registryVersion,mode:'ai',text:'Учебный отчёт',query:q.query,result:readResult(q,true)},dependencyIds:[rows[i]!.id]}));},
+ });
+ assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));
+ if(reply.result.status!=='completed'||reply.result.outcome.kind!=='read_report')assert.fail('read report');
+ assert.equal(batches,1);assert.equal(reply.result.outcome.results.length,1);
+ assert.equal(reply.result.outcome.unavailable?.[0]?.index,1);
+ assert.deepEqual(reply.dependencyIds,[rows[1]!.id]);
+ assert.equal(reply.answer.report?.sections[0]?.answer,undefined);
+ assert.ok(reply.answer.report?.facts.some(f=>f.ref==='s2.total'&&f.value==='0'));
+ const stored=session.snapshot().history.at(-1);
+ assert.ok(stored?.kind==='read_report'&&stored.partial);
 });
