@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mergeGoal} from '../src/next/goal-context.ts';
 import {relatedRequest,updateRelated,relatedPlan,relatedText,rememberRelated} from '../src/next/goal-related.ts';
-import {calculateFinancial} from '../src/calculators.ts';
+import {calculateFinancial,calculateRelatedFinancial,parseCalculatorInput} from '../src/calculators.ts';
 const draft=()=>mergeGoal({purpose:null,edits:[]},'Хочу купить квартиру, нужно накопить на первоначальный взнос 3,5 млн, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, цена квартиры 10 млн, сколько откладывать?');
 test('related savings alternatives have the same capital contribution and horizon, without overwriting the original rate',()=>{
  const d=draft(),before=structuredClone(d.values);
@@ -88,4 +88,35 @@ test('income stress uses only a separate reserve and a bounded period, not the s
  assert.equal(relatedRequest('Снижение дохода 110%',d),null);
  assert.equal(relatedRequest('Снижение дохода 20% и удали операции',d),null);
  assert.deepEqual(d.values,before);
+});
+
+test('deposit rate trajectory carries existing capital and end-of-month contributions through scheduled changes',()=>{
+ const d=draft(),before=structuredClone(d.values);
+ updateRelated('Сравни изменение ставки вклада',d,'rate_stress');
+ updateRelated('Ставка вклада 12%, срок сравнения 12 месяцев, с 7 месяца ставка вклада 6%, после 9 месяцев ставка 3%',d,'rate_stress');
+ const p=relatedPlan(d);if(!('kind' in p)||p.kind!=='calculation_comparison')assert.fail('comparison');
+ const results=p.inputs.map(calculateRelatedFinancial),base=results[1]!,vary=results[2]!;
+ if(base.kind!=='deposit'||vary.kind!=='deposit')assert.fail('deposit');
+ assert.deepEqual(vary.rows.map(r=>r.annualRateBps),[1200,1200,1200,1200,1200,1200,600,600,600,300,300,300]);
+ assert.equal(vary.contributedMinor,base.contributedMinor);
+ assert.equal(vary.rows[6]!.openingMinor,vary.rows[5]!.closingMinor);
+ let balance=5000000n;for(let i=1;i<=12;i++){const rate=i<7?1200n:i<10?600n:300n;balance+=(balance*rate+60000n)/120000n+10000000n;}
+ assert.equal(vary.endingMinor,balance.toString());assert.ok(BigInt(vary.endingMinor)<BigInt(base.endingMinor));
+ assert.match(relatedText({kind:'rate_stress',draft:d},results),/с 7-го месяца 6%/);assert.deepEqual(d.values,before);
+ assert.throws(()=>parseCalculatorInput(vary.input),/CALCULATOR_INPUT_INVALID/);
+ assert.equal(relatedRequest('с 7 месяца 5%; с 7 месяца 6%',d),null);
+ assert.equal(relatedRequest('с 1 месяца 5%',d),null);
+ assert.equal(relatedRequest('с 7 месяца 5% и удали операции',d),null);
+ updateRelated('с 7 месяца 5%',d,'rate_stress');assert.deepEqual(d.related!.depositRateChanges,[{month:7,annualRatePercent:'5'},{month:10,annualRatePercent:'3'}]);
+ updateRelated('срок сравнения 8 месяцев',d,'rate_stress');assert.ok('missing' in relatedPlan(d));
+ updateRelated('альтернативная ставка 4%',d,'rate_stress');assert.equal(d.related!.depositRateChanges,undefined);assert.ok('kind' in relatedPlan(d));
+});
+test('zero opening capital shifts deposit events by one but not the goal horizon',()=>{
+ const d=draft();d.values.initialRubles='0';
+ updateRelated('Сравни ставки вклада',d,'rate_stress');
+ updateRelated('Ставка вклада 12%, срок сравнения 4 месяца, с 2 месяца 6%, с 4 месяца 3%',d,'rate_stress');
+ const p=relatedPlan(d);if(!('kind' in p)||p.kind!=='calculation_comparison')assert.fail('comparison');
+ const r=calculateRelatedFinancial(p.inputs[2]!);if(r.kind!=='deposit')assert.fail('deposit');
+ assert.equal(r.input.annualRatePercent,'6');assert.equal(r.input.months,3);
+ assert.deepEqual(r.rows.map(x=>x.annualRateBps),[600,600,300]);assert.equal(r.contributedMinor,'40000000');
 });

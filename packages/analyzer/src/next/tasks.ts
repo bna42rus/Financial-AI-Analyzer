@@ -24,7 +24,7 @@ import {normalizeReadBinding} from './read-binding.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
 import {asksForCapitalizationComparison,asksForRecentRecurringPayments,asksForRegularSubscriptions,normalizeSourceIntent,readScopeWithoutPeriod,sourcePeriodEdit} from './source-intent.ts';
 import {assistantAmountLiteral} from '../assistant-money.ts';
-import {calculateFinancial,parseCalculatorInput,calculatorRublesMinor} from '../calculators.ts';
+import {calculateFinancial,calculateRelatedFinancial,parseCalculatorInput,calculatorRublesMinor} from '../calculators.ts';
 import type {LoanInput,CalculatorResult} from '../calculators.ts';
 import {calculatorDraft,requiredCalculatorFields} from './calculation.ts';
 import {calculatorCapabilities} from '../calculators.ts';
@@ -804,7 +804,7 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
    const plan=relatedPlan(application);
    if('missing' in plan)return {kind:'source',result:clone(result),application:{kind:'missing',message:plan.message}};
    if(plan.kind==='loan')return {kind:'source',result:clone(result),application:{kind:'loan',results:plan.inputs.map(input=>calculateFinancial(input) as LoanResult)}};
-   return {kind:'source',result:clone(result),application:{kind:'calculation_comparison',results:plan.inputs.map(input=>calculateFinancial(input) as GeneralCalculatorResult)}};
+   return {kind:'source',result:clone(result),application:{kind:'calculation_comparison',results:plan.inputs.map(input=>calculateRelatedFinancial(input) as GeneralCalculatorResult)}};
   }
   return {kind:'source',result:clone(result)};
  }
@@ -813,7 +813,7 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
   const values=ranked(results.map(result=>task.criterion==='value'?result.endingMinor:result.interestMinor),task.objective);
   return {kind:'deposit_comparison',results,...values,...(task.differentTerms?{winnerIndexes:[]}:{})};
  }
- if(task.kind==='calculation_comparison')return {kind:'calculation_comparison',results:task.inputs.map(input=>calculateFinancial(input) as GeneralCalculatorResult)};
+ if(task.kind==='calculation_comparison')return {kind:'calculation_comparison',results:task.inputs.map(input=>(task.goalRelated?calculateRelatedFinancial(input):calculateFinancial(input)) as GeneralCalculatorResult)};
  const results=task.inputs.map(input=>calculateFinancial(input) as LoanResult);
  if(task.kind==='loan')return {kind:'loan',results};
  const valuesMinor=results.map(r=>task.criterion==='interest'?r.interestMinor:task.criterion==='total_paid'?r.totalPaidMinor:r.regularPaymentMinor);

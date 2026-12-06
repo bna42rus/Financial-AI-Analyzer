@@ -15,6 +15,8 @@ export const calculatorSchema={anyOf:[
  closed({kind:enumeration(['deposit']),principalRubles:decimal,annualRatePercent:decimal,months:month,capitalization:{type:'boolean'},monthlyAdditionRubles:decimal},['kind','principalRubles','annualRatePercent','months','capitalization']),
  closed({kind:enumeration(['real_return']),netReturnPercent:{...decimal,pattern:'^-?[0-9][0-9 \\u00a0\\u202f]*(?:[.,][0-9]{1,2})?$'},inflationPercent:{...decimal,pattern:'^-?[0-9][0-9 \\u00a0\\u202f]*(?:[.,][0-9]{1,2})?$'}}),
 ]};
+const relatedDepositSchema={anyOf:[closed({kind:enumeration(['deposit']),principalRubles:decimal,annualRatePercent:decimal,months:month,capitalization:{type:'boolean'},monthlyAdditionRubles:decimal,
+ rateChanges:{type:'array',minItems:1,maxItems:60,items:closed({month,annualRatePercent:decimal})}},['kind','principalRubles','annualRatePercent','months','capitalization','rateChanges'])]};
 // The same kind/field inventory serves the calculator validator and the
 // semantic edit schema. These entries describe executable formulas, not live coverage.
 export const calculatorCapabilities=calculatorSchema.anyOf.map(schema=>({
@@ -25,7 +27,7 @@ export const calculatorCapabilities=calculatorSchema.anyOf.map(schema=>({
  requiredFields:schema.required.filter(field=>field!=='kind'),
 }));
 export type LoanInput={kind:'loan';principalRubles:string;annualRatePercent:string;months:number;payment:'annuity'|'differentiated';prepayments?:{month:number;amountRubles:string;strategy:'reduce_term'|'reduce_payment'}[];rateChanges?:{month:number;annualRatePercent:string}[]};
-export type BasicCalculatorInput=LoanInput|{kind:'deposit';principalRubles:string;annualRatePercent:string;months:number;capitalization:boolean;monthlyAdditionRubles?:string}|{kind:'real_return';netReturnPercent:string;inflationPercent:string};
+export type BasicCalculatorInput=LoanInput|{kind:'deposit';principalRubles:string;annualRatePercent:string;months:number;capitalization:boolean;monthlyAdditionRubles?:string;rateChanges?:{month:number;annualRatePercent:string}[]}|{kind:'real_return';netReturnPercent:string;inflationPercent:string};
 export const defaultDepositMonthlyAdditionRubles='0';
 export type CalculatorInput=BasicCalculatorInput|ScenarioInput;
 export type LoanRow={month:number;openingMinor:string;annualRateBps:number;interestMinor:string;principalMinor:string;paymentMinor:string;extraMinor:string;unusedExtraMinor:string;closingMinor:string};
@@ -33,7 +35,7 @@ export function uniformPrepaymentStrategy(input:LoanInput){
  const first=input.prepayments?.[0]?.strategy;
  return first&&input.prepayments?.every(event=>event.strategy===first)?first:null;
 }
-export type DepositRow={month:number;openingMinor:string;interestMinor:string;additionMinor:string;closingMinor:string};
+export type DepositRow={month:number;annualRateBps?:number;openingMinor:string;interestMinor:string;additionMinor:string;closingMinor:string};
 export type BasicCalculatorResult={version:typeof calculatorVersion;kind:'loan';input:LoanInput;principalMinor:string;regularPaymentMinor:string;totalPaidMinor:string;interestMinor:string;months:number;interestSavedMinor:string;monthsSaved:number;unappliedPrepayments:number[];rows:LoanRow[];assumptions:string[]}
  |{version:typeof calculatorVersion;kind:'deposit';input:Extract<CalculatorInput,{kind:'deposit'}>;contributedMinor:string;interestMinor:string;endingMinor:string;rows:DepositRow[];assumptions:string[]}
  |{version:typeof calculatorVersion;kind:'real_return';input:Extract<CalculatorInput,{kind:'real_return'}>;realReturnPercent:string;assumptions:string[]};
@@ -51,13 +53,20 @@ const round=(a:bigint,b:bigint)=>(a+b/2n)/b;
 const min=(a:bigint,b:bigint)=>a<b?a:b;
 const monthlyDenominator=120_000n;
 const signedPercent=(s:string)=>{const n=(s.startsWith('-')?-1n:1n)*hundredths(s.replace(/^-/u,''));if(n< -10_000n||n>100_000n)fail();return n;};
-export function parseCalculatorInput(raw:unknown):CalculatorInput{
- try{assertClosedSchema(raw,calculatorSchema);}catch{fail();}
+export function parseCalculatorInput(raw:unknown):CalculatorInput{return parseCalculatorInputInternal(raw);}
+export function parseRelatedCalculatorInput(raw:unknown):CalculatorInput{return parseCalculatorInputInternal(raw,{relatedDepositSchedule:true});}
+function parseCalculatorInputInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorInput{
+ const scheduled=options?.relatedDepositSchedule===true&&raw!==null&&typeof raw==='object'&&(raw as {kind?:string}).kind==='deposit'&&Object.hasOwn(raw,'rateChanges');
+ try{assertClosedSchema(raw,scheduled?relatedDepositSchema:calculatorSchema);}catch{fail();}
  if(!['loan','deposit','real_return'].includes((raw as {kind:string}).kind)){const v=parseScenarioInput(raw);for(const [key,value]of Object.entries(v))if(typeof value==='string'&&key!=='kind'){if(key==='changePercent')signedPercent(value);else if(/RatePercent$|^percent$/u.test(key))rate(value);else if(/Rubles$/u.test(key))amount(value);}return v;}
  const v=structuredClone(raw) as BasicCalculatorInput;
  if(v.kind==='real_return'){signedPercent(v.netReturnPercent);if(signedPercent(v.inflationPercent)<=-10_000n)fail();return v;}
  amount(v.principalRubles,true);rate(v.annualRatePercent);
- if(v.kind==='deposit'){if(v.monthlyAdditionRubles!==undefined)amount(v.monthlyAdditionRubles);return v;}
+ if(v.kind==='deposit'){
+  if(v.monthlyAdditionRubles!==undefined)amount(v.monthlyAdditionRubles);
+  const seen=new Set<number>();for(const event of v.rateChanges??[]){rate(event.annualRatePercent);if(event.month<2||event.month>v.months||seen.has(event.month))fail();seen.add(event.month);}
+  v.rateChanges?.sort((a,b)=>a.month-b.month);return v;
+ }
  const months=new Set<number>();
  for(const event of v.prepayments??[]){amount(event.amountRubles,true);if(event.month>v.months||months.has(event.month))fail();months.add(event.month);}
  months.clear();for(const event of v.rateChanges??[]){rate(event.annualRatePercent);if(event.month>v.months||months.has(event.month))fail();months.add(event.month);}
@@ -100,8 +109,10 @@ function loan(input:LoanInput){
  }
  if(balance!==0n)fail();return {rows,regular,principal,total,interestTotal};
 }
-export function calculateFinancial(raw:unknown):CalculatorResult{
- const parsed=parseCalculatorInput(raw);
+export function calculateFinancial(raw:unknown):CalculatorResult{return calculateFinancialInternal(raw);}
+export function calculateRelatedFinancial(raw:unknown):CalculatorResult{return calculateFinancialInternal(raw,{relatedDepositSchedule:true});}
+function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorResult{
+ const parsed=parseCalculatorInputInternal(raw,options);
  if(!['loan','deposit','real_return'].includes(parsed.kind))return calculateScenario(parsed as ScenarioInput,{money:calculatorRublesMinor,payment:annuity,calculate:input=>calculateFinancial(input) as BasicCalculatorResult});
  const input=parsed as BasicCalculatorInput;
  if(input.kind==='real_return'){
@@ -109,13 +120,14 @@ export function calculateFinancial(raw:unknown):CalculatorResult{
   return {version:calculatorVersion,kind:input.kind,input,realReturnPercent:(difference<0n&&absolute?'-':'')+(absolute/100n)+'.'+(absolute%100n).toString().padStart(2,'0'),assumptions:['Реальная доходность = (1 + чистая номинальная доходность) / (1 + инфляция) − 1.','Чистая доходность уже учитывает комиссии и налоги; оба процента относятся к одному периоду. Это введённые условия, не текущие рыночные данные.']};
  }
  if(input.kind==='deposit'){
-  let balance=amount(input.principalRubles,true),contributed=balance,totalInterest=0n;const bps=rate(input.annualRatePercent),addition=amount(input.monthlyAdditionRubles??defaultDepositMonthlyAdditionRubles),rows:DepositRow[]=[];
+  let balance=amount(input.principalRubles,true),contributed=balance,totalInterest=0n,bps=rate(input.annualRatePercent);const addition=amount(input.monthlyAdditionRubles??defaultDepositMonthlyAdditionRubles),rows:DepositRow[]=[];
   for(let m=1;m<=input.months;m++){
+   const change=input.rateChanges?.find(event=>event.month===m);if(change)bps=rate(change.annualRatePercent);
    const opening=balance,interest=round(balance*bps,monthlyDenominator);totalInterest+=interest;contributed+=addition;
    balance+=addition+(input.capitalization?interest:0n);
-   rows.push({month:m,openingMinor:opening.toString(),interestMinor:interest.toString(),additionMinor:addition.toString(),closingMinor:balance.toString()});
+   rows.push({month:m,...(input.rateChanges?.length?{annualRateBps:Number(bps)}:{}),openingMinor:opening.toString(),interestMinor:interest.toString(),additionMinor:addition.toString(),closingMinor:balance.toString()});
   }
-  return {version:calculatorVersion,kind:input.kind,input,contributedMinor:contributed.toString(),interestMinor:totalInterest.toString(),endingMinor:(balance+(input.capitalization?0n:totalInterest)).toString(),rows,assumptions:['Расчётная модель: годовая ставка / 12, равные месяцы; проценты округляются до копейки каждый месяц.','Пополнение поступает в конце месяца после начисления процентов. Без капитализации проценты выплачиваются отдельно и включены в общий итог.','Налоги, комиссии, ежедневный календарь и условия конкретного банка не включены. Это не официальный график банка.']};
+  return {version:calculatorVersion,kind:input.kind,input,contributedMinor:contributed.toString(),interestMinor:totalInterest.toString(),endingMinor:(balance+(input.capitalization?0n:totalInterest)).toString(),rows,assumptions:['Расчётная модель: годовая ставка / 12, равные месяцы; проценты округляются до копейки каждый месяц.','Пополнение поступает в конце месяца после начисления процентов. Без капитализации проценты выплачиваются отдельно и включены в общий итог.',...(input.rateChanges?.length?['Условная ставка изменяется перед начислением процентов за указанный месяц. Это сценарий реинвестирования/изменения условий, не обещание банка.']:[]),'Налоги, комиссии, ежедневный календарь и условия конкретного банка не включены. Это не официальный график банка.']};
  }
  const result=loan(input),baseline=loan({...input,prepayments:[]});
  return {version:calculatorVersion,kind:input.kind,input,principalMinor:result.principal.toString(),regularPaymentMinor:result.rows[0]!.paymentMinor,totalPaidMinor:result.total.toString(),interestMinor:result.interestTotal.toString(),months:result.rows.length,interestSavedMinor:(baseline.interestTotal-result.interestTotal).toString(),monthsSaved:baseline.rows.length-result.rows.length,unappliedPrepayments:(input.prepayments??[]).filter(e=>e.month>result.rows.length).map(e=>e.month),rows:result.rows,assumptions:['Расчётная модель: проценты на остаток долга по годовой ставке / 12, равные месяцы, округление до копейки; последний платёж выравнивает остаток.',...(input.rateChanges?.length?['Изменение ставки действует перед указанным ежемесячным платежом; платёж пересчитывается до текущего планового срока.']:[]),...(input.prepayments?.length?['Досрочное погашение — после обычного платежа в указанном месяце. Уменьшение срока сохраняет платёж (у дифференцированного — основной долг в платеже); уменьшение платежа сохраняет текущий плановый срок.']:[]),...(input.prepayments?.length?['Экономия сравнивается с той же последовательностью ставок без досрочных платежей. Неиспользованные досрочные суммы показаны отдельно.']:[]),'Комиссии, страховки, налоги, переносы дат и банковский ежедневный метод не включены. Это не официальный график банка; реальные операции и обязательства не изменяются.']};
