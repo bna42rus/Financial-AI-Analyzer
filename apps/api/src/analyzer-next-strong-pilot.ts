@@ -1,3 +1,4 @@
+import {sourceCompositionContract} from './analyzer-next-source-composition-contract.ts';
 import {registryUnderstandingContract} from './analyzer-next-registry-contract.ts';
 import {bankOfferContract} from './analyzer-next-bank-contract.ts';
 import {cashflowCalendarContract} from './analyzer-next-cashflow-contract.ts';
@@ -54,7 +55,9 @@ export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(oldCashflow))return oldCashflow;
  const cashflow=cashflowCalendarContract(bank,projected);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(cashflow))return cashflow;
- return registryUnderstandingContract(cashflow,projected);
+ const registry=registryUnderstandingContract(cashflow,projected);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(registry))return registry;
+ return sourceCompositionContract(registry,projected);
 }
 
 /** Keep the complete previous role and fingerprint search for paid receipts. */

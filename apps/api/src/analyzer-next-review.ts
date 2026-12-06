@@ -234,6 +234,7 @@ function previousNextReviewCall(input:ProviderInput,reply:Understanding,state:St
 export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
  const call=previousNextReviewCall(input,reply,state,env,stored,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
+ if(reply.intent?.action==='report'&&reply.intent.parameters.steps.some(step=>step.sourceQuote!==undefined))return {...call,prompt:call.prompt+'\nsourceQuote: сервер проверяет буквальное непрерывное покрытие исходного запроса. Независимо проверь смысл каждого шага и всех его условий, явность и направление связей, отсутствие пропущенной задачи или переноса условия между задачами. Не принимай разбиение за доказательство смысла.'};
  const effect=(call.input as {effect?:{sections?:{kind:string}[]}}).effect;
  if(!effect?.sections?.some(section=>section.kind==='explanation'))return call;
  return {...call,prompt:call.prompt+'\nСекции explanation: проверь каждую образовательную просьбу целиком, не заменяй ею вычисления. subject.kind=concept содержит точную фразу из исходного запроса; subject.kind=section ссылается только на непосредственно предыдущий раздел, который сервер выполнит. Не придумывай чисел или фактических банковских условий. При уточнении сохраняются все секции и ссылки. Не одобряй пропущенное действие или неверную ссылку.'};

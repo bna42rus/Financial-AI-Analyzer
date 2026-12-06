@@ -41,7 +41,7 @@ import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
 import {asksForSourceDate,resolveFinancialSource} from './local-source.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import {reportFollowUp} from './report-followup.ts';
-import {compositionReference,dependentCompositionSignal,dependentAmountFilterRoles,explicitNewCompositionTask,independentReportClauses} from './independent-composition.ts';
+import {compositionReference,dependentCompositionSignal,dependentAmountFilterRoles,explicitNewCompositionTask,independentReportClauses,sourceQuotedClauses,sourceCompositionSignal} from './independent-composition.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,supportsCompositionBinding,supportsLoanCompositionBinding,supportsReadCompositionBinding} from './composition-bindings.ts';
 import {compositionDomainError,compositionReadError,compositionDependencyFailed,compositionResultsValid,partitionReadReportResults,readReportResultsValid} from './composition-errors.ts';
 import type {ReadReportFailure} from './composition-errors.ts';
@@ -60,7 +60,7 @@ import type {MarketRateSelection} from './goal-market.ts';
 import {familyRuleMissing} from './goal-mortgage.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
 import type {Fact} from '../report.ts';
-import {educationCompositionClauses,compileEducationSection,resolveEducationSection} from './education-composition.ts';
+import {educationCompositionClauses,educationCompositionParts,compileEducationSection,resolveEducationSection} from './education-composition.ts';
 import type {EducationSection} from './education-composition.ts';
 
 type LoanResult=Extract<CalculatorResult,{kind:'loan'}>;
@@ -550,6 +550,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   const historical=intent.parameters.subject.kind==='result'?lookup(state,intent.parameters.subject.handle).task:null;
   return {status:'explanation',state:clone(state),subject:clone(intent.parameters.subject),historical:clone(historical),...(intent.presentation.detail!=='normal'?{detail:intent.presentation.detail}:{})};
  }
+ if(intent.action!=='report'&&sourceCompositionSignal(env.question))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
  if(intent.action==='report'){
   // A list of alternative loan amounts is one task with shared terms.
   // Never rely on model-generated inherited values or drop variants.
@@ -571,22 +572,27 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    if(!queries.length)fail('TASK_REPORT_READ_INCOMPLETE');
    return start(state,env,{kind:'read_report',queries},intent.presentation,previous.handle);
   }
-  const education=educationCompositionClauses(env.question);
+  const quoted=steps.some(step=>step.sourceQuote!==undefined);
+  const sourceClauses=quoted?sourceQuotedClauses(env.question,steps):null;
+  if(quoted&&!sourceClauses||!quoted&&sourceCompositionSignal(env.question))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+  const education=sourceClauses?educationCompositionParts(sourceClauses):educationCompositionClauses(env.question);
+  const reference=(clause:string)=>compositionReference(clause);
+  const hasDependency=sourceClauses?sourceClauses.slice(1).some(reference):dependentCompositionSignal(env.question);
   const dependent=steps.some(step=>step.after.length||step.bindings.length);
   const financialDependency=steps.some(step=>step.intent.action!=='explain'&&(step.after.length||step.bindings.length));
   if(intent.binding.mode!=='new'||steps.length<2||steps.length>5||
      steps.some(step=>!['read','calculate','explain'].includes(step.intent.action)||step.intent.binding.mode!=='new')||
      steps.some(step=>step.intent.action==='explain')&&!education)
    return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
-  if(dependentCompositionSignal(env.question)&&!dependent)
+  if(hasDependency&&!dependent)
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
-  if(dependent&&(state.pending||state.running||state.failure||financialDependency&&!dependentCompositionSignal(env.question)||!financialDependency&&!education))
+  if(dependent&&(state.pending||state.running||state.failure||financialDependency&&!hasDependency||!financialDependency&&!education))
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
   if(steps.some(step=>step.intent.action==='calculate'||step.intent.action==='explain')||dependent){
    // Every child uses the ordinary compiler. Ordered, typed edges can
    // supply missing required calculator fields, never overwrite literals
    // or expand a read filter at execution time.
-   const clauses=education?.parts??independentReportClauses(env.question);
+   const clauses=sourceClauses??education?.parts??independentReportClauses(env.question);
    if(!clauses||clauses.length!==steps.length)
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
    if(intent.presentation.format!=='auto'||intent.presentation.detail!=='normal')
@@ -601,7 +607,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
      if(!section)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
      sections.push(section);continue;
     }
-    if(financialDependency&&compositionReference(question)!==!!step.bindings.length)
+    if((financialDependency||quoted)&&reference(question)!==!!step.bindings.length)
      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
     if(step.after.length||step.bindings.length){
      const dependencies=[...new Set(step.bindings.map(binding=>binding.step))];
@@ -694,8 +700,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     presentation:intent.presentation,date:env.date,timezone:env.timezone??null,generation:env.scope.generation,
     global:clone(env.global),dataRevision:env.dataRevision,accessRevision:env.accessRevision});
   }
-  const queries=steps.map(step=>{
-   const p=prepareTask(state,env,step.intent);
+  const queries=steps.map((step,index)=>{
+   const p=prepareTask(state,sourceClauses?{...env,question:sourceClauses[index]!}:env,step.intent);
    if(p.status!=='ready'||p.task.kind!=='read'||p.task.parent!==null)fail('TASK_REPORT_READ_INCOMPLETE');
    return {query:p.task.node.query,presentation:p.task.presentation};
   });

@@ -77,7 +77,7 @@ export type SimpleIntent =
   | Envelope<'interface',{command:string}>
   | Envelope<'clarify',{question:string; missing:string[]}>
   | Envelope<'unrelated',{message:string}>;
-export type ReportStep = {key:string; after:string[]; intent:SimpleIntent; bindings:{field:string; step:string; fact:string}[]};
+export type ReportStep = {key:string; sourceQuote?:string; after:string[]; intent:SimpleIntent; bindings:{field:string; step:string; fact:string}[]};
 export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[]}>;
 const envelope = (action:string, parameters:unknown) => closed({version:en([intentVersion]), action:en([action]), binding:bindingSchema, parameters, presentation:presentationSchema});
 export const goalIntentSchema=envelope('goal',goalParametersSchema);
@@ -111,8 +111,8 @@ const simpleSchemas = [
   envelope('clarify',closed({question:text, missing:list(text,20,1)})),
   envelope('unrelated',closed({message:text})),
 ];
-const reportSchema = (stepIntent:unknown) => envelope('report',closed({steps:list(closed({
-  key:alias, after:list(alias,12), intent:stepIntent, bindings:list(closed({field:fieldName,step:alias,fact:fieldName}),20),
+const reportSchema = (stepIntent:unknown,quoted=false) => envelope('report',closed({steps:list(closed({
+  key:alias, after:list(alias,12), intent:stepIntent, bindings:list(closed({field:fieldName,step:alias,fact:fieldName}),20),...(quoted?{sourceQuote:text}:{}) ,
 }),12,1)}));
 export const intentSchema = {anyOf:[...simpleSchemas,reportSchema({anyOf:simpleSchemas})]};
 const independent={type:'array',maxItems:0,items:{type:'null'}};
@@ -141,7 +141,8 @@ export function parseIntent(raw:unknown):Intent {
       const params = frame.parameters as {steps?:unknown[]} | null;
       if(params && Array.isArray(params.steps)) for(const step of params.steps)
         if(step && typeof step==='object') (step as Record<string,unknown>).intent=null;
-      assertClosedSchema(frame,reportSchema({type:'null'}));
+      const quoted=!!params?.steps?.some(step=>step&&typeof step==='object'&&Object.hasOwn(step,'sourceQuote'));
+      assertClosedSchema(frame,reportSchema({type:'null'},quoted));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
         assertClosedSchema(step.intent,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema]});
     } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema,registryReadIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});

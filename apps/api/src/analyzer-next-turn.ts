@@ -20,7 +20,7 @@ import {localSourceIntent} from '../../../packages/analyzer/src/next/local-sourc
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {conceptDialogue} from '../../../packages/analyzer/src/next/concept-dialogue.ts';
 import {courtesyText} from '../../../packages/analyzer/src/next/courtesy.ts';
-import {dependentCompositionSignal,explicitNewCompositionTask} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {dependentCompositionSignal,explicitNewCompositionTask,sourceCompositionSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {compositionReadError} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
@@ -92,10 +92,10 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const recordRoutingTime=()=>additional?.observe?.('route',performance.now()-routeStarted);
   const localOnly=localOnlyQuestion(env.question);
   const localText=localOnly??env.question;
-  const dependent=dependentCompositionSignal(localText);
+  const dependent=dependentCompositionSignal(localText)||sourceCompositionSignal(localText);
   const registryTask=registryReferenceSignal(localText);
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
-  const obligationRequest=!hasRoute&&additional?.obligations?obligationDialogRequest(localText):null;
+  const obligationRequest=!hasRoute&&!sourceCompositionSignal(localText)&&additional?.obligations?obligationDialogRequest(localText):null;
   const savedObligations=obligationRequest?await additional!.obligations!(obligationRequest):null;
   if(savedObligations?.kind==='information'){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
@@ -169,7 +169,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const composed=state&&!pendingComposition&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
   const directLocal=goalLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
-  const local=savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined;
+  const local=savedObligations?.kind==='calculation'?savedObligations.intent:registryTask||sourceCompositionSignal(localText)?undefined:!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined;
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();

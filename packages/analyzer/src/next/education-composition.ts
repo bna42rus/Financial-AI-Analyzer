@@ -60,6 +60,9 @@ export function educationCompositionClauses(question:string){
   if(!split)return null;
   parts.push(...split);
  }
+ return educationCompositionParts(parts);
+}
+export function educationCompositionParts(parts:string[]){
  if(parts.length<2||parts.length>5)return null;
  const roles=parts.map((clause,i)=>{const role=roleOf(clause);return role==='section'&&i===0?null:role;});
  return roles.some(Boolean)&&roles.some(role=>role===null)?{parts,roles}:null;

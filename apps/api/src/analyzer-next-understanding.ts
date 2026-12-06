@@ -1,3 +1,4 @@
+import {sourceCompositionContract} from './analyzer-next-source-composition-contract.ts';
 import {registryUnderstandingContract} from './analyzer-next-registry-contract.ts';
 import {bankOfferContract} from './analyzer-next-bank-contract.ts';
 import {cashflowCalendarContract} from './analyzer-next-cashflow-contract.ts';
@@ -54,7 +55,9 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(oldCashflow))return oldCashflow;
  const cashflow=cashflowCalendarContract(bank,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(cashflow))return cashflow;
- return registryUnderstandingContract(cashflow,input);
+ const registry=registryUnderstandingContract(cashflow,input);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(registry))return registry;
+ return sourceCompositionContract(registry,input);
 }
 
 /** R11 prior contract, retained verbatim for historical fingerprints. */

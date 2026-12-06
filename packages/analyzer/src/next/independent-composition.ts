@@ -57,3 +57,58 @@ export function dependentAmountFilterRoles(clause:string):string[]{
 export function dependentAmountFilterSignal(question:string):boolean{
  return independentReportClauses(question)?.slice(1).some(clause=>dependentAmountFilterRoles(clause).length>0)??false;
 }
+
+/** Exact, ordered source coverage. A graph may partition a single sentence,
+ * but only at a top-level boundary, with no discarded financial wording.
+ * This proves coverage, NOT the semantic interpretation of a fragment. */
+function topLevelBoundaries(question:string):Set<number>|null{
+ const result=new Set<number>([0]),stack:string[]=[];
+ let quote:string|null=null;
+ for(let i=0;i<question.length;i++){
+  const char=question[i]!;
+  if(quote){if(char===quote)quote=null;}
+  else if(char==='«'||char==='“'||char==='"'||char==="'")quote=char==='«'?'»':char==='“'?'”':char;
+  else if(char==='('||char==='['||char==='{')stack.push(char==='('?')':char==='['?']':'}');
+  else if(char===')'||char===']'||char==='}') {if(stack.pop()!==char)return null;}
+  if(!quote&&!stack.length)result.add(i+1);
+ }
+ return quote||stack.length?null:result;
+}
+const separators=/^[\s,;.!?]+(?:(?:и(?:\s+затем)?|а\s+(?:затем|также)|затем|потом|после\s+этого)\s+)?$/iu;
+export function sourceQuotedClauses(question:string,steps:readonly {sourceQuote?:string}[]):string[]|null{
+ if(steps.length<2||steps.length>5||question.length>2000)return null;
+ const boundaries=topLevelBoundaries(question);
+ if(!boundaries)return null;
+ let cursor=0;
+ const parts:string[]=[];
+ for(const step of steps){
+  const q=step.sourceQuote;
+  if(typeof q!=='string'||!q||q.length>1000||q.trim()!==q)return null;
+  const start=question.indexOf(q,cursor),end=start+q.length;
+  if(start<0||!boundaries.has(start)||!boundaries.has(end))return null;
+  const gap=question.slice(cursor,start);
+  if(parts.length){
+   // A decimal separator or punctuation inside a word is not a clause break.
+   if(!separators.test(gap)||!/\s/u.test(gap))return null;
+   if(/[\p{L}\p{N}]/u.test(question[cursor-1]??'')&&/^[.,]\s*$/u.test(gap)&&/^\d/u.test(q)&&/\d$/u.test(parts.at(-1)!))return null;
+  }else if(!/^\s*$/u.test(gap))return null;
+  parts.push(q);cursor=end;
+ }
+ return /^[\s.!?]*$/u.test(question.slice(cursor))?parts:null;
+}
+/** Offer the source-span wire for explicit multi-action language that the
+ * previous sentence splitter cannot handle. This is a routing hint only. */
+export function sourceCompositionSignal(question:string):boolean{
+ if(independentReportClauses(question))return false;
+ const boundaries=topLevelBoundaries(question);
+ if(!boundaries)return false;
+ const text=question.toLocaleLowerCase('ru-RU').replace(/ё/g,'е');
+ const pattern=/(?:,\s*|\s+)(?:и\s+затем|а\s+затем|а\s+также|затем|потом|после\s+этого|и)\s+(?:(?:отдельно|еще)\s+)?(?:рассчитай|посчитай|покажи|выведи|построй|составь|найди|определи|оцени|сверь|используя)\b/gu;
+ // JS word boundaries are ASCII; use an explicit Unicode boundary below.
+ const candidate= new RegExp(pattern.source.replace(/\\b$/u,'(?=$|[^\\p{L}\\p{N}])'),'gu');
+ for(const m of text.matchAll(candidate)){
+  const start=m.index!;
+  if(start>0&&boundaries.has(start)&&boundaries.has(start+m[0].length)&&/\p{L}/u.test(text.slice(0,start)))return true;
+ }
+ return false;
+}

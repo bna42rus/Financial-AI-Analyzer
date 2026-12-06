@@ -146,3 +146,30 @@ test('typed graph prompt publishes the source inventory without contradicting ne
   assert.ok(!c.prompt.includes('Остальные условия кредита — буквальные edits;'));
  }
 });
+
+
+test('source spans cover the entire single-sentence graph and preserve typed dependencies',async()=>{
+ const {sourceQuotedClauses,sourceCompositionSignal}=await import('../../../packages/analyzer/src/next/independent-composition.ts');
+ const first='Расходы с 1 сентября по 31 октября 2025 года',second='рассчитай финансовую подушку на 6 месяцев на основе среднемесячных расходов';
+ const q=first+', а затем '+second+'.';
+ const quoted=structuredClone(report) as any;
+ quoted.parameters.steps[0].sourceQuote=first;quoted.parameters.steps[1].sourceQuote=second;
+ assert.equal(sourceCompositionSignal(q),true);
+ assert.deepEqual(sourceQuotedClauses(q,quoted.parameters.steps),[first,second]);
+ assert.equal(compileTask(emptyState(scope),{...env,question:q},quoted).preparation.status,'waiting');
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const i=input(q),c=build(i),graph=actions(c).find(a=>a.properties.action.enum[0]==='report');
+  assert.ok(graph.properties.parameters.properties.steps.items.required.includes('sourceQuote'));
+  assert.ok(graph.properties.parameters.properties.steps.items.properties.bindings.items.properties.fact.enum.includes('monthly_average'));
+  assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(c)}),c);
+ }
+ for(const changed of [q.replace(', а затем ', ', но не '),q+' Не учитывай продукты.',q.replace(', а затем ', ', кроме аренды, а затем ')]){
+  assert.equal(sourceQuotedClauses(changed,quoted.parameters.steps),null);
+  assert.equal(compileTask(emptyState(scope),{...env,question:changed},quoted).preparation.status,'unsupported');
+ }
+ const missing=structuredClone(quoted);delete missing.parameters.steps[1].sourceQuote;assert.throws(()=>parseIntent(missing));
+ assert.equal(sourceQuotedClauses(q,[{sourceQuote:second},{sourceQuote:first}]),null);
+ assert.equal(sourceQuotedClauses('Покажи «А и Б», затем рассчитай вклад',[{sourceQuote:'Покажи «А'},{sourceQuote:'Б», затем рассчитай вклад'}]),null);
+ assert.equal(sourceQuotedClauses('100, 5 рублей',[{sourceQuote:'100'},{sourceQuote:'5 рублей'}]),null);
+ assert.equal(compileTask(emptyState(scope),{...env,question:q},report).preparation.status,'unsupported');
+});
