@@ -108,7 +108,7 @@ export function sourceCompositionSignal(question:string):boolean{
   const start=m.index!,end=start+m[0].length;
   if(start===0||!boundaries.has(start)||!boundaries.has(end)||!/\p{L}/u.test(text.slice(0,start)))continue;
   // A rendering request for the same result is not a second financial task.
-  if(['покажи','выведи','построй'].includes(m[1]!)&&/^\s+(?:(?:его|ее|этот|оба|общий|подробный)\s+)?(?:график|диаграмм|таблиц|результат|итог|расчет|сводк|разбивк|формул)/u.test(text.slice(end)))continue;
+  if(['покажи','выведи','построй'].includes(m[1]!)&&/^\s+(?:(?:его|ее|их|это)(?=$|[^\p{L}\p{N}])|(?:(?:его|ее|этот|оба|общий|подробный)\s+)?(?:график|диаграмм|таблиц|результат|итог|расчет|сводк|разбивк|формул))/u.test(text.slice(end)))continue;
   return true;
  }
  return false;

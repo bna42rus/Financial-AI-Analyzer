@@ -156,6 +156,7 @@ test('source spans cover the entire single-sentence graph and preserve typed dep
  quoted.parameters.steps[0].sourceQuote=first;quoted.parameters.steps[1].sourceQuote=second;
  assert.equal(sourceCompositionSignal(q),true);
  assert.equal(sourceCompositionSignal('Вернись к расчёту кредита и покажи график ежемесячных платежей.'),false);
+ assert.equal(sourceCompositionSignal('Верни сводку трат по категориям и покажи её за сентябрь.'),false);
  assert.deepEqual(sourceQuotedClauses(q,quoted.parameters.steps),[first,second]);
  assert.equal(compileTask(emptyState(scope),{...env,question:q},quoted).preparation.status,'waiting');
  for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
