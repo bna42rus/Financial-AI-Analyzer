@@ -33,6 +33,6 @@ test('spoken integer amounts, terms and rates use explicit units and complete gr
  assert.equal(scalarValue('annualRatePercent','минус пять процентов',false),null);
  assert.equal(scalarValue('months','полтора года',false),18);assert.equal(scalarValue('months','полгода',false),6);
  assert.equal(scalarValue('months','пятьдесят один год',false),null);
- for(const q of ['пять','сто два три рублей','два миллиона три миллиона рублей','тысяча миллион рублей','пять или шесть тысяч рублей','сто тысяч рублей и удали операции','минус пять рублей'])assert.equal(scalarValue('principalRubles',q,false),null,q);
+ for(const q of ['пять','сто два три рублей','два миллиона три миллиона рублей','тысяча миллион рублей','миллион тысяч рублей','миллион тысяча рублей','тысяч рублей','пять или шесть тысяч рублей','сто тысяч рублей и удали операции','минус пять рублей'])assert.equal(scalarValue('principalRubles',q,false),null,q);
  assert.equal(scalarClarificationEdits('Пятьсот тысяч', ['principalRubles','targetRubles'],['principalRubles','targetRubles']),null);
 });

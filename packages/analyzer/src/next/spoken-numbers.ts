@@ -41,6 +41,7 @@ export function spokenMoneyLiteral(raw:string,explicit:boolean):string|null{
   const w=words[i]!,scale=/^миллиард(?:а|ов)?$/u.test(w)?1_000_000_000n:/^миллион(?:а|ов)?$/u.test(w)?1_000_000n:/^тысяч(?:а|и)?$/u.test(w)?1000n:null;
   if(scale===null)continue;
   if(scale>=lastScale)return null;
+  if(i===start&&(hasScale||!['миллиард','миллион','тысяча'].includes(w)))return null;
   const n=i===start?1:spokenInteger(words.slice(start,i).join(' '));
   if(n===null||n<=0)return null;
   result+=BigInt(n)*scale;lastScale=scale;start=i+1;hasScale=true;
