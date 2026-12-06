@@ -3,6 +3,7 @@
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {localLoanRate} from '../loan-rate-literal.ts';
 import {foldSource} from './source-literals.ts';
+import {spokenDurationMonths,spokenMoneyLiteral,spokenPercentLiteral} from './spoken-numbers.ts';
 export type ScalarEdit={field:string;op:'set';value:string|number|boolean;quote:string};
 const aliases:Record<string,string[]>={
  principalRubles:['сумма кредита','сумма вклада','основной долг','начальная сумма','сумма'],
@@ -20,18 +21,22 @@ const aliases:Record<string,string[]>={
 };
 export function scalarValue(field:string,literal:string,explicit:boolean):ScalarEdit['value']|null{
  if(field.endsWith('Rubles')){
+  const spoken=spokenMoneyLiteral(literal,explicit);
+  if(spoken!==null)literal=spoken;
   if(!explicit&&!/^\d[\d ,.]*\s*(?:[кk]|тыс(?:яч[а-я]*)?\.?|млн\.?|миллион[а-я]*|руб(?:лей|ля|ль)?\.?|р\.?|₽)$/u.test(literal))return null;
   try{const n=BigInt(parseMoneyLiteral(literal.replace(/(?<=\d)\s*[кk]$/u,' тыс')));return n<0n||n>1000000000000000n?null:(n/100n).toString()+(n%100n?'.'+(n%100n).toString().padStart(2,'0'):'');}catch{return null;}
  }
  if(field==='percent'||field.endsWith('Percent')){
   // The field's declared schema still validates signed/unsigned values.
-  const sign=/^(?:минус |[-−])/u.exec(literal),rate=localLoanRate(literal.slice(sign?.[0].length??0));
+  const sign=/^(?:минус |[-−])/u.exec(literal),unsigned=literal.slice(sign?.[0].length??0),rate=localLoanRate(unsigned)??localLoanRate(spokenPercentLiteral(unsigned)??'');
   if(sign&&!['netReturnPercent','inflationPercent','changePercent'].includes(field))return null;
   return rate===null?null:sign?'-'+rate:rate;
  }
  if(field==='months'||field.endsWith('Months')){
-  const m=/^(\d{1,3})\s*(месяц(?:а|ев)?|мес\.?|год(?:а)?|лет)$/u.exec(explicit?literal.replace(/^на\s+/u,''):literal);
-  if(!m)return null;const n=Number(m[1])*(m[2]!.startsWith('мес')?1:12);return n>=1&&n<=600?n:null;
+  const term=explicit?literal.replace(/^на\s+/u,''):literal;
+  const m=/^(\d{1,3})\s*(месяц(?:а|ев)?|мес\.?|год(?:а)?|лет)$/u.exec(term);
+  const n=m?Number(m[1])*(m[2]!.startsWith('мес')?1:12):spokenDurationMonths(term);
+  return n!==null&&n>=1&&n<=600?n:null;
  }
  if(field==='capitalization'){
   if(/^(?:с (?:ежемесячной )?капитализацией)$/u.test(literal)||explicit&&/^(?:да|ежемесячная|ежемесячно)$/u.test(literal))return true;

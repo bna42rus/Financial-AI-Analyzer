@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {scalarClarificationEdits} from '../src/next/clarification-scalars.ts';
+import {scalarClarificationEdits,scalarValue} from '../src/next/clarification-scalars.ts';
 import {preservesClarification} from '../src/next/clarification-guard.ts';
 test('typed scalar clarification only resolves unique roles, including explicit corrections',()=>{
  const fields=['principalRubles','annualRatePercent','months'],missing=['principalRubles','annualRatePercent'];
@@ -21,4 +21,18 @@ test('natural compound replies resolve named fields without positional guessing'
  assert.deepEqual(scalarClarificationEdits(q,fields,missing)?.map(({field,value})=>({field,value})),[{field:'annualRatePercent',value:'12'},{field:'months',value:24}]);
  for(const q of ['Ставка 12%, срок 24 месяца','Ставка до 12%','Ставка 12% или 15%','Ставка 12% и удали операции','Ставка 12%, исправь срок на 24 месяца, срок 36 месяцев'])assert.equal(scalarClarificationEdits(q,fields,missing),null,q);
  assert.equal(preservesClarification({months:12},missing,[{field:'annualRatePercent',op:'set',value:'12',quote:q}],q,fields),false);
+});
+
+test('spoken integer amounts, terms and rates use explicit units and complete grammar',()=>{
+ const fields=['principalRubles','annualRatePercent','months'];
+ assert.deepEqual(scalarClarificationEdits('Пятьсот тысяч рублей, ноль процентов и два года',fields,fields)?.map(({field,value})=>({field,value})),[{field:'principalRubles',value:'500000'},{field:'annualRatePercent',value:'0'},{field:'months',value:24}]);
+ assert.equal(scalarValue('principalRubles','два миллиона триста тысяч рублей',false),'2300000');
+ assert.equal(scalarValue('principalRubles','одна тысяча двадцать три рубля',false),'1023');
+ assert.equal(scalarValue('annualRatePercent','двадцать пять процентов годовых',false),'25');
+ assert.equal(scalarValue('netReturnPercent','минус пять процентов',false),'-5');
+ assert.equal(scalarValue('annualRatePercent','минус пять процентов',false),null);
+ assert.equal(scalarValue('months','полтора года',false),18);assert.equal(scalarValue('months','полгода',false),6);
+ assert.equal(scalarValue('months','пятьдесят один год',false),null);
+ for(const q of ['пять','сто два три рублей','два миллиона три миллиона рублей','тысяча миллион рублей','пять или шесть тысяч рублей','сто тысяч рублей и удали операции','минус пять рублей'])assert.equal(scalarValue('principalRubles',q,false),null,q);
+ assert.equal(scalarClarificationEdits('Пятьсот тысяч', ['principalRubles','targetRubles'],['principalRubles','targetRubles']),null);
 });

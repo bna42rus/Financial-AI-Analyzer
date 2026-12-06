@@ -186,7 +186,7 @@ test('independent composed loan preserves all conditions and the other report th
  assert.equal(rejected.status,'unsupported');assert.deepEqual(rejected.state,state);
  const answer=value('annualRatePercent','0','0%',pending.handle,'loan');
  assert.equal(compileTask(state,{...response(12,'0%'),dataRevision:'2'},answer).preparation.status,'unsupported');
- const completed=await run(response(13,'Без ИИ. 0%'));
+ const completed=await run(response(13,'Без ИИ. Ставка составляет ноль процентов'));
  assert.equal(completed.result.status,'completed',JSON.stringify(completed.result));assert.equal(sends,2);assert.equal(batches,1);
  assert.equal(completed.result.understandingCalls,0);assert.equal(session.snapshot().pending,null);
  const report=completed.answer.report!;assert.equal(report.sections.length,2);
