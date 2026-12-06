@@ -58,7 +58,7 @@ export function ObligationsPanel({candidate,disabled,onClose,onAccessError,onDia
  const reconciliationRow=book?.entries.find(row=>row.id===reconcile);
  function dialogQuestion(){
   const names=active.filter(row=>selected.includes(row.id)).map(row=>row.entry.label);
-  if(!allSelected&&names.some(n=>/[«»\"“”]/u.test(n)))return report(new Error('Для текстового выбора используйте названия без кавычек или выберите все активные потоки.'));
+  if(!allSelected&&names.some(n=>/[«»"“”]/u.test(n)))return report(new Error('Для текстового выбора используйте названия без кавычек или выберите все активные потоки.'));
   const target=allSelected?'всем сохранённым обязательствам':'сохранённым обязательствам '+names.map(n=>'«'+n+'»').join('; ');
   const question='Рассчитай календарь по '+target+' с '+asOf+' по '+through+', начальный остаток '+initial+' ₽, резерв '+reserve+' ₽'+(useSettlements?', с учётом фактических платежей':', по плану');
   if(question.length>1000)return report(new Error('Сократите перечень потоков.'));

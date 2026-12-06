@@ -1,6 +1,8 @@
 import type {PoolClient} from 'pg';
 import {createHash} from 'node:crypto';
 import {operationsDataset} from './operations.ts';
+import {financialTimezone} from './finance-profile.ts';
+import {calendarDay} from '../../../packages/finance-core/src/budgets.ts';
 import type {OperationRow} from '../../../packages/finance-core/src/operations.ts';
 import {object,uuid,dateFact,operationDay} from '../../../packages/finance-core/src/model.ts';
 import {calculateObligationPlan,obligationLabelKey,parseObligationEntry,obligationDates,obligationOccurrences} from '../../../packages/analyzer/src/obligations.ts';
@@ -128,7 +130,7 @@ export async function reconcileObligations(db:PoolClient,userId:string,selected:
  let candidates:NonNullable<ReturnType<typeof payment>>[]=[],limited=false;
  if(dueDate&&dataset){
   const used=new Set((await db.query<{id:string}>('SELECT id FROM finance.obligation_settlement WHERE user_id=$1',[userId])).rows.map(r=>r.id));
-  const now=(await db.query('SELECT clock_timestamp()::date::text AS today')).rows[0].today as string;
+  const now=calendarDay((await db.query('SELECT clock_timestamp() AS now')).rows[0].now,await financialTimezone(db,userId)??'Etc/UTC');
   const all=dataset.operations.flatMap(op=>{const p=payment(op,selected[0]!);return p&&!used.has(p.id)&&p.date<=now&&distance(p.date,dueDate)<=31?[p]:[];})
    .sort((a,b)=>distance(a.date,dueDate)-distance(b.date,dueDate)||a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
   candidates=all.slice(0,200);limited=all.length>200;
@@ -144,7 +146,7 @@ async function changeSettlement(db:PoolClient,userId:string,row:Obligation,r:Rec
  }
  if(!obligationDates(row.entry,dueDate,dueDate).length||typeof r.fingerprint!=='string'||!/^[a-f0-9]{64}$/u.test(r.fingerprint))return invalid();
  const dataset=await operationsDataset(db,userId),op=dataset.operations.find(o=>o.id===id),actual=op?payment(op,row):null;
- const now=(await db.query('SELECT clock_timestamp()::date::text AS today')).rows[0].today as string;
+ const now=calendarDay((await db.query('SELECT clock_timestamp() AS now')).rows[0].now,await financialTimezone(db,userId)??'Etc/UTC');
  if(!actual||actual.date>now||distance(actual.date,dueDate)>31||actual.fingerprint!==r.fingerprint)return changed();
  const entryHash=hash(row.entry);
  if(old){

@@ -52,7 +52,7 @@ for(const mobile of [false,true])test('obligations panel: observed candidate, co
  });
  const browser=await chromium.launch({...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{}),args:['--disable-dev-shm-usage']}),context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},locale:'ru-RU',timezoneId:'Europe/Moscow'}),page=await context.newPage();
  page.setDefaultTimeout(30000);
- const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ const errors:string[]=[];page.on('pageerror',e=>{errors.push(e.message);console.error('Obligations browser page error:',e.message);});
  const panel=page.getByRole('region',{name:'Реестр обязательств'}),editor=panel.getByRole('form',{name:'Условия потока'}),planner=panel.getByRole('form',{name:'Расчёт календаря'});
  const stored=()=>pg.owner.query("SELECT entry,enabled FROM finance.obligation WHERE user_id='operator'");
  try{

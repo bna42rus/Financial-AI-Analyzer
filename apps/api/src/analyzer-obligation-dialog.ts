@@ -50,7 +50,7 @@ export async function obligationDialog(db:PoolClient,userId:string,env:Environme
    if(!('rows'in r))throw Error('OBLIGATION_RESULT_INVALID');
    if(r.rows.length>120)return info('Слишком много плановых событий для одного текстового отчёта. Выберите более короткий период или отдельные потоки.',[],true);
    const lines=r.rows.map(row=>row.dueDate+' · '+row.label+': план '+money(row.plannedMinor)+', подтверждённый факт '+money(row.actualMinor)+', отклонение '+money(row.deltaMinor)+'; '+statuses[row.status]+(row.staleCount?' (устаревшие связи: '+row.staleCount+')':''));
-   return info('Сверка по явно подтверждённым связям. Отсутствие связи не доказывает отсутствие оплаты.\n'+(lines.length?lines.join('\n'):'В периоде нет плановых событий.')+(r.orphaned.length?'\nСвязей вне актуального графика: '+r.orphaned.length+'.':''),r.dependencyIds);
+   return info('Сверка по явно подтверждённым связям. Отсутствие связи не доказывает отсутствие оплаты.\n'+(lines.length?lines.join('\n'):'В периоде нет плановых событий.')+(r.orphaned.length?'\nСвязей вне выбранного периода или актуального графика: '+r.orphaned.length+'.':''),r.dependencyIds);
   }
   const r=await obligationRead(db,userId,{kind:'plan',generation:w.generation,selection,asOf:request.asOf,through:request.through,initialRubles:request.initialRubles,reserveRubles:request.reserveRubles,planCoverage:'partial',useSettlements:request.useSettlements});
   if(!('result'in r)||r.result.input.kind!=='cashflow_calendar')throw Error('OBLIGATION_RESULT_INVALID');
