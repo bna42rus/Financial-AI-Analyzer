@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "enabled": false,
-  "sequence": 0,
+  "enabled": true,
+  "sequence": 1,
   "phase": "AUDIT_READY",
   "taskId": "R11-BUDGET-RECURRING-AUDIT",
   "taskFile": "CURRENT_TASK.md",
