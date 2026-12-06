@@ -81,7 +81,7 @@ function relatedEdits(q:string,stage:RelatedStage):Partial<RelatedStage>|null{
     const value=scalarValue('annualRatePercent',raw.replace(/^[+-]/u,'')+'%',true);if(typeof value!=='string'||m(value)>10000n)return null;
     edits[field]=value;edits.investmentMode='annual';continue;
    }
-   const management=/^(?:годовая комиссия за управление|годовая комиссия инвестиций|комиссия за управление)\s*[:=]?\s*(\d+(?:[.,]\d{1,2})?\s*%)$/u.exec(clause);
+   const management=/^(?:годовая комиссия за управление|годовая комиссия инвестиций)\s*[:=]?\s*(\d+(?:[.,]\d{1,2})?\s*%)$/u.exec(clause);
    if(management){const val=scalarValue('annualRatePercent',management[1]!,true);if(typeof val!=='string'||m(val)>10000n||edits.investmentAnnualFeePercent!==undefined||edits.investmentMode==='terminal')return null;edits.investmentMode='annual';edits.investmentAnnualFeePercent=val;continue;}
    const shock=/^(рост|падение) стоимости портфеля\s*[:=]?\s*(\d+(?:[.,]\d{1,2})?\s*%)$/u.exec(clause);
    if(shock){

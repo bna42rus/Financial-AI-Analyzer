@@ -2650,6 +2650,20 @@ test('R11 investment stress compares explicit alternative rates and portfolio ga
  const back=await send('Вернись к накоплениям');assert.equal(back.json().result.status,'completed',back.body);assert.equal(back.json().answer.calculation.input.annualRatePercent,'0');assert.equal(calls,used);
 });
 
+test('R11 monthly portfolio trajectory preserves contributions and goal context through HTTP',async()=>{
+ const b={...await body(),text:'Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?'};
+ outputs=[intent('goal',{purpose:null,edits:[]})];
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const used=calls,send=(text:string)=>run({...b,id:randomUUID(),text});
+ assert.equal((await send('Сравни вклад и инвестиции')).json().result.status,'waiting');
+ const answer=await send('Ставка вклада 10%, срок сравнения 12 месяцев, оптимистичная годовая доходность портфеля 12%, негативная годовая доходность портфеля -12%, годовая комиссия за управление 1,2%, комиссия при выходе 1000 рублей');
+ assert.equal(answer.json().result.status,'completed',answer.body);
+ const sections=answer.json().answer.report.sections;
+ assert.equal(sections.length,4);assert.equal(sections[2].calculation.metrics[0].value,'125000000');
+ assert.equal(sections[3].calculation.rows.length,12);assert.match(answer.json().answer.text,/капиталу на начало месяца/);
+ const restored=await send('Вернись к накоплениям');assert.equal(restored.json().result.status,'completed',restored.body);assert.equal(restored.json().answer.calculation.input.initialRubles,'50000.00');assert.equal(calls,used);
+});
+
 test('R11 income stress checks a separate reserve and keeps the original savings plan',async()=>{
  const b={...await body(),text:'Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?'};
  outputs=[intent('goal',{purpose:null,edits:[]})];
