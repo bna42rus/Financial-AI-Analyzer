@@ -207,3 +207,52 @@ test('common contribution and horizon are revalidated on a changed goal budget a
  const pinned=relatedPlan(d);if(!('kind' in pinned)||pinned.kind!=='calculation_comparison'||pinned.inputs[0]?.kind!=='deposit')assert.fail('plan');
  assert.equal(pinned.inputs[0].months,6);
 });
+
+test('explicit cashflows, fees, tax and inflation share identical contributions and month timing',()=>{
+ const d=draft(),base=structuredClone(d.values);
+ const q='Сравни вклад и инвестиции; ставка вклада 12%; срок сравнения 2 месяца; оптимистичная годовая доходность портфеля 0%; негативная годовая доходность портфеля 0%';
+ updateRelated(q,d,'investment');
+ updateRelated('ежемесячный взнос 10000 рублей; годовая инфляция 12%; налог на положительный результат вклада 10%; налог на положительный результат портфеля 10%; комиссия вклада 100 рублей; комиссия при выходе 100 рублей',d,'investment');
+ updateRelated('купон в 1 месяце 1000 рублей; купон в 2 месяце 2000 рублей; изменение цены в 2 месяце -10%',d,'investment');
+ let p=relatedPlan(d);assert.ok('missing'in p);if('missing'in p)assert.deepEqual(p.missing,['investment_return_basis']);
+ updateRelated('Годовая доходность портфеля без купонов',d,'investment');
+ p=relatedPlan(d);assert.ok('missing'in p);if('missing'in p)assert.deepEqual(p.missing,['investment_coupon_treatment']);
+ updateRelated('Купоны выплачиваются отдельно',d,'investment');
+ p=relatedPlan(d);if(!('kind'in p)||p.kind!=='calculation_comparison')assert.fail('comparison');
+ const results=p.inputs.map(calculateRelatedFinancial);
+ assert.equal(results.length,4);
+ for(const r of results){if(r.kind!=='investment_change'||!('metrics'in r))assert.fail('scenario');assert.equal(r.metrics[0]!.value,'7000000');assert.equal(r.rows.length,2);}
+ const [cash,dep,port]=results;
+ if(!cash||!dep||!port||!('metrics'in cash)||!('metrics'in dep)||!('metrics'in port))assert.fail('metrics');
+ // Cash: 50000 + 10000 + 10000. Deposit: interest 500 + 605,
+ // fee 100, tax 100.50 on the positive net result of 1005.
+ assert.equal(cash.metrics[4]!.value,'7000000');
+ assert.equal(dep.metrics[12]!.value,'10050');assert.equal(dep.metrics[4]!.value,'7090450');
+ // Portfolio: first coupon stays outside, 60000 * 0.9 + second
+ // contribution 10000 + coupons 3000 - fee 100 = 66900; no tax.
+ assert.equal(port.metrics[4]!.value,'6690000');assert.equal(port.metrics[9]!.value,'300000');assert.equal(port.metrics[10]!.value,'300000');assert.equal(port.metrics[12]!.value,'0');
+ assert.equal(cash.metrics[13]!.value,'6862072');
+ assert.equal(cash.metrics[14]!.value,'6970395');
+ assert.equal(cash.metrics[15]!.value,'-108323');
+ assert.match(relatedText({kind:'investment',draft:d},results),/не является годовой доходностью/);
+ assert.deepEqual(d.values,base);
+ // Reinvesting the first coupon exposes it to the later price shock.
+ updateRelated('Реинвестируй купоны',d,'investment');const reinvest=relatedPlan(d);
+ if(!('kind'in reinvest)||reinvest.kind!=='calculation_comparison')assert.fail('reinvest');
+ const rr=calculateRelatedFinancial(reinvest.inputs[2]!);if(!('metrics'in rr))assert.fail('metrics');
+ assert.equal(rr.metrics[4]!.value,'6680000');
+ assert.equal(rr.metrics[10]!.value,'0');
+});
+test('cashflow constraints reject invalid events, incompatible basis and unknown actions',()=>{
+ const d=draft();updateRelated('Сравни вклад и инвестиции; ставка вклада 12%; срок сравнения 2 месяца; оптимистичная годовая доходность портфеля 0%; негативная годовая доходность портфеля 0%',d,'investment');
+ for(const q of ['купон в 0 месяце 100 рублей','купон в 1 месяце 0 рублей','изменение цены в 1 месяце -101%','годовая инфляция 101%','налог на положительный результат портфеля 101%','купон в 1 месяце 100 рублей; удали операции','купон в 1 месяце 100 рублей; купон в 1 месяце 200 рублей'])assert.equal(relatedRequest(q,d),null,q);
+ updateRelated('купон в 3 месяце 100 рублей; годовая доходность портфеля без купонов; реинвестируй купоны',d,'investment');
+ const wait=relatedPlan(d);assert.ok('missing'in wait);if('missing'in wait)assert.deepEqual(wait.missing,['comparison_months']);
+ updateRelated('Срок сравнения 3 месяца',d,'investment');
+ const p=relatedPlan(d);if(!('kind'in p)||p.kind!=='calculation_comparison')assert.fail('comparison');
+ const bad=structuredClone(p.inputs[2]!) as any;
+ bad.trajectory.cashflow.coupons.push({month:3,amountRubles:'50'});assert.throws(()=>calculateRelatedFinancial(bad),/CALCULATOR_INPUT_INVALID/);
+ bad.trajectory.cashflow.coupons.pop();delete bad.trajectory.cashflow.returnBasis;assert.throws(()=>calculateRelatedFinancial(bad),/CALCULATOR_INPUT_INVALID/);
+ bad.trajectory.cashflow.returnBasis='price';bad.trajectory.cashflow.instrument='deposit';assert.throws(()=>calculateRelatedFinancial(bad),/CALCULATOR_INPUT_INVALID/);
+ assert.throws(()=>parseCalculatorInput(p.inputs[2]),/CALCULATOR_INPUT_INVALID/);
+});

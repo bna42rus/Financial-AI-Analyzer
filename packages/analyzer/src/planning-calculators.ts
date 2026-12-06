@@ -1,4 +1,6 @@
 import {assertClosedSchema} from './closed-schema.ts';
+import {investmentCashflowSchema,validateInvestmentCashflow,calculateInvestmentCashflow} from './investment-cashflow.ts';
+import type {InvestmentCashflow} from './investment-cashflow.ts';
 const closed=(properties:Record<string,unknown>,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
 const en=(v:readonly string[])=>({type:'string',enum:v}),money={type:'string',minLength:1,maxLength:40,pattern:'^(0|[1-9][0-9]*)([.,][0-9]{1,2})?$'},month={type:'integer',minimum:1,maximum:600};
 export const planningSchemas=[
@@ -7,9 +9,9 @@ export const planningSchemas=[
  closed({kind:en(['insurance_case']),premiumRubles:money,insuredLimitRubles:money,deductibleRubles:money,deductibleKind:en(['conditional','unconditional']),lossRubles:money}),
  closed({kind:en(['savings_schedule']),initialRubles:money,annualRatePercent:money,months:month,targetRubles:money,additions:{type:'array',maxItems:120,items:closed({month,amountRubles:money})}},['kind','initialRubles','annualRatePercent','months','additions']),
 ];
-export type InvestmentTrajectory={months:number;monthlyAdditionRubles:string;annualFeePercent:string};
+export type InvestmentTrajectory={months:number;monthlyAdditionRubles:string;annualFeePercent:string;cashflow?:InvestmentCashflow};
 export type PlanningInput={kind:'investment_change';initialRubles:string;changePercent:string;feesRubles:string;trajectory?:InvestmentTrajectory}|{kind:'tax_by_rules';incomeRubles:string;exemptionRubles:string;rounding:'kopeck'|'ruble';bands:{upToRubles:string|null;ratePercent:string}[]}|{kind:'insurance_case';premiumRubles:string;insuredLimitRubles:string;deductibleRubles:string;deductibleKind:'conditional'|'unconditional';lossRubles:string}|{kind:'savings_schedule';initialRubles:string;annualRatePercent:string;months:number;targetRubles?:string;additions:{month:number;amountRubles:string}[]};
-const trajectorySchema=closed({kind:en(['investment_change']),initialRubles:money,changePercent:{...money,pattern:'^-?(0|[1-9][0-9]*)([.,][0-9]{1,2})?$'},feesRubles:money,trajectory:closed({months:month,monthlyAdditionRubles:money,annualFeePercent:money})});
+const trajectorySchema=closed({kind:en(['investment_change']),initialRubles:money,changePercent:{...money,pattern:'^-?(0|[1-9][0-9]*)([.,][0-9]{1,2})?$'},feesRubles:money,trajectory:closed({months:month,monthlyAdditionRubles:money,annualFeePercent:money,cashflow:investmentCashflowSchema},['months','monthlyAdditionRubles','annualFeePercent'])});
 export type PlanningResult={version:'cashneuro-scenario/1';kind:PlanningInput['kind'];input:PlanningInput;title:string;metrics:{label:string;value:string;unit:'money'|'count'|'percent'}[];rows:{month:number;amountMinor:string;closingMinor:string}[];assumptions:string[]};
 const round=(a:bigint,b:bigint)=>(a+b/2n)/b;
 function fail(code='CALCULATOR_INPUT_INVALID'):never{throw new TypeError(code);}
@@ -17,12 +19,14 @@ export function parseInvestmentTrajectory(raw:unknown,parseMoney:(v:string)=>str
  try{assertClosedSchema(raw,trajectorySchema);}catch{fail();}
  const input=structuredClone(raw) as Extract<PlanningInput,{kind:'investment_change'}>;
  const t=input.trajectory!,change=BigInt(parseMoney(input.changePercent.replace(/^-/u,''))),fee=BigInt(parseMoney(t.annualFeePercent));
- if(change>10000n||fee>10000n)fail();
+ if(change>(t.cashflow?.instrument==='deposit'?100000n:10000n)||fee>10000n)fail();
  parseMoney(input.initialRubles);parseMoney(input.feesRubles);parseMoney(t.monthlyAdditionRubles);
+ validateInvestmentCashflow(input,parseMoney);
  return input;
 }
 export function calculateInvestmentTrajectory(raw:unknown,parseMoney:(v:string)=>string):PlanningResult{
  const input=parseInvestmentTrajectory(raw,parseMoney),t=input.trajectory!;
+ if(t.cashflow)return calculateInvestmentCashflow(input,parseMoney);
  const amount=(s:string)=>BigInt(parseMoney(s)),initial=amount(input.initialRubles),addition=amount(t.monthlyAdditionRubles),exitFee=amount(input.feesRubles);
  const bps=amount(input.changePercent.replace(/^-/u,''))*(input.changePercent.startsWith('-')?-1n:1n),feeBps=amount(t.annualFeePercent);
  let balance=initial,contributed=initial,returns=0n,managementFees=0n,maxShortfall=0n;
