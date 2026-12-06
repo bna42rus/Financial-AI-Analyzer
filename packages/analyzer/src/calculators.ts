@@ -120,7 +120,7 @@ export function calculateFinancial(raw:unknown):CalculatorResult{return calculat
 export function calculateRelatedFinancial(raw:unknown):CalculatorResult{return calculateFinancialInternal(raw,{relatedDepositSchedule:true});}
 function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorResult{
  const parsed=parseCalculatorInputInternal(raw,options);
- if(parsed.kind==='bond_cashflow'||parsed.kind==='portfolio_cashflow')return calculateStandaloneInvestment(parsed,calculatorRublesMinor);
+ if(parsed.kind==='bond_cashflow'||parsed.kind==='portfolio_cashflow'||parsed.kind==='ru_deposit_tax')return calculateStandaloneInvestment(parsed,calculatorRublesMinor);
  if(parsed.kind==='investment_change'&&parsed.trajectory)return calculateInvestmentTrajectory(parsed,calculatorRublesMinor);
  if(!['loan','deposit','real_return'].includes(parsed.kind))return calculateScenario(parsed as ScenarioInput,{money:calculatorRublesMinor,payment:annuity,calculate:input=>calculateFinancial(input) as BasicCalculatorResult});
  const input=parsed as BasicCalculatorInput;

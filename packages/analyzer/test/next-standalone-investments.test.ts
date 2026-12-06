@@ -53,6 +53,18 @@ test('standalone structured local intent uses registered roles, quotes and ordin
  const out=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('read')});
  if(out.kind!=='calculation'||!('metrics'in out.result))assert.fail('result');
  assert.equal(out.result.metrics[10]!.value,'39000');
- assert.ok(finishTask(p.state,env,p.task,out).history.length);
+ const finished=finishTask(p.state,env,p.task,out);assert.ok(finished.applied);assert.ok(finished.state.history.length);
  assert.equal(localCalculatorIntent(question+'; удали операции',state),null);
+});
+
+test('historical deposit tax uses the year-specific exemption, marginal aggregate base, carryover and residency',()=>{
+ const input={kind:'ru_deposit_tax',taxYear:2025,residency:'resident',eligibleInterestRubles:'300000',eligibleCarryoverRubles:'0',otherAggregateBaseRubles:'0'};
+ const a=result(input);assert.equal(a.metrics[1]!.value,'21000000');assert.equal(a.metrics[3]!.value,'9000000');assert.equal(a.metrics[6]!.value,'1170000');
+ const b=result({...input,otherAggregateBaseRubles:'2350000'});assert.equal(b.metrics[4]!.value,'5000000');assert.equal(b.metrics[5]!.value,'4000000');assert.equal(b.metrics[6]!.value,'1250000');
+ const non=result({...input,residency:'nonresident',otherAggregateBaseRubles:'2350000'});assert.equal(non.metrics[6]!.value,'1350000');
+ const carry=result({...input,eligibleCarryoverRubles:'100000'});assert.equal(carry.metrics[2]!.value,'9000000');assert.equal(carry.metrics[6]!.value,'0');
+ assert.throws(()=>calculateFinancial({...input,taxYear:2026}),/CALCULATOR_TAX_YEAR_UNVERIFIED/);
+ assert.throws(()=>calculateFinancial({...input,taxYear:2024}),/CALCULATOR_TAX_YEAR_UNVERIFIED/);
+ assert.match(a.assumptions.join(' '),/https:\/\/www\.nalog\.gov\.ru/);
+ assert.match(a.assumptions.join(' '),/не зарплата/);
 });

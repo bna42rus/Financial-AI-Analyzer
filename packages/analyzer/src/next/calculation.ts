@@ -40,5 +40,8 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
   const input=parseCalculatorInput({...draft.input,kind:draft.calculator});
   if(input.kind==='loan')throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
   return {draft,missing:[],input};
- }catch{draft.unresolvedFields=['calculation_conditions'];return {draft,missing:['calculation_conditions'],input:null};}
+ }catch(error){
+  if(error instanceof TypeError&&error.message==='CALCULATOR_TAX_YEAR_UNVERIFIED'){draft.unresolvedFields=['taxYear'];return {draft,missing:['taxYear'],input:null};}
+  draft.unresolvedFields=['calculation_conditions'];return {draft,missing:['calculation_conditions'],input:null};
+ }
 }

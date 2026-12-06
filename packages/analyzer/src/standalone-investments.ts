@@ -3,6 +3,8 @@ import {calculateInvestmentTrajectory,parseInvestmentTrajectory} from './plannin
 import {investmentCashflowSchema} from './investment-cashflow.ts';
 import type {InvestmentCashflow} from './investment-cashflow.ts';
 import type {ScenarioResult} from './scenario-calculators.ts';
+import {depositTaxRule,calculateDepositTax} from './deposit-tax-rules.ts';
+import type {DepositTaxInput} from './deposit-tax-rules.ts';
 
 const closed=(properties:Record<string,unknown>,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
 const en=(v:readonly string[])=>({type:'string',enum:v});
@@ -21,12 +23,13 @@ export const bondCashflowSchema=closed({
  depositComparison:closed({annualRatePercent:amount,feesRubles:amount,taxPercent:optionalRate})
 },['kind','quantity','nominalRubles','purchaseDate','exitDate','purchasePricePercent','purchaseAccruedRubles','exitKind','exitPricePercent','exitAccruedRubles','entryFeesRubles','exitFeesRubles','coupons','redemptions','couponTaxPercent','capitalTaxPercent']);
 export const standaloneCashflowSchema=closed({kind:en(['portfolio_cashflow']),initialRubles:amount,changePercent:signed,feesRubles:amount,months:month,monthlyAdditionRubles:amount,annualFeePercent:amount,cashflow:investmentCashflowSchema});
-export const standaloneInvestmentSchemas=[bondCashflowSchema,standaloneCashflowSchema];
+export const depositTaxSchema=closed({kind:en(['ru_deposit_tax']),taxYear:{type:'integer',minimum:2023,maximum:2100},residency:en(['resident','nonresident']),eligibleInterestRubles:amount,eligibleCarryoverRubles:amount,otherAggregateBaseRubles:amount});
+export const standaloneInvestmentSchemas=[bondCashflowSchema,standaloneCashflowSchema,depositTaxSchema];
 type Payment={date:string;amountRubles:string};
 export type BondCashflowInput={kind:'bond_cashflow';quantity:number;nominalRubles:string;purchaseDate:string;exitDate:string;purchasePricePercent:string;purchaseAccruedRubles:string;exitKind:'sale'|'redemption';exitPricePercent:string;exitAccruedRubles:string;entryFeesRubles:string;exitFeesRubles:string;coupons:Payment[];redemptions:Payment[];couponTaxPercent:string|null;capitalTaxPercent:string|null;depositComparison?:{annualRatePercent:string;feesRubles:string;taxPercent:string|null}};
 export type PortfolioCashflowInput={kind:'portfolio_cashflow';initialRubles:string;changePercent:string;feesRubles:string;months:number;monthlyAdditionRubles:string;annualFeePercent:string;cashflow:InvestmentCashflow};
-export type StandaloneInvestmentInput=BondCashflowInput|PortfolioCashflowInput;
-export const standaloneInvestmentKinds=['bond_cashflow','portfolio_cashflow'] as const;
+export type StandaloneInvestmentInput=BondCashflowInput|PortfolioCashflowInput|DepositTaxInput;
+export const standaloneInvestmentKinds=['bond_cashflow','portfolio_cashflow','ru_deposit_tax'] as const;
 const fail=():never=>{throw new TypeError('CALCULATOR_INPUT_INVALID');};
 const rounded=(a:bigint,b:bigint)=>a<0n?-((-a+b/2n)/b):(a+b/2n)/b;
 const positive=(n:bigint)=>n>0n?n:0n;
@@ -64,6 +67,11 @@ export function parseStandaloneInvestment(raw:unknown,money:(v:string)=>string):
  try{assertClosedSchema(raw,{anyOf:standaloneInvestmentSchemas});}catch{fail();}
  const input=structuredClone(raw) as StandaloneInvestmentInput;
  if(input.kind==='bond_cashflow'){bondTerms(input,money);return input;}
+ if(input.kind==='ru_deposit_tax'){
+  depositTaxRule(input.taxYear);
+  for(const amount of [input.eligibleInterestRubles,input.eligibleCarryoverRubles,input.otherAggregateBaseRubles])money(amount);
+  return input;
+ }
  parseInvestmentTrajectory(portfolioInput(input),money);return input;
 }
 function portfolioInput(input:PortfolioCashflowInput){
@@ -74,6 +82,7 @@ function portfolioInput(input:PortfolioCashflowInput){
  * intentionally omitted: no claim about exchange YTM, reinvestment or IRR. */
 export function calculateStandaloneInvestment(raw:unknown,money:(v:string)=>string):ScenarioResult{
  const input=parseStandaloneInvestment(raw,money);
+ if(input.kind==='ru_deposit_tax')return calculateDepositTax(input,money);
  if(input.kind==='portfolio_cashflow'){
   const r=calculateInvestmentTrajectory(portfolioInput(input),money);
   return {...r,kind:input.kind,input};

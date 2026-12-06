@@ -7,6 +7,7 @@ import {resolveEducationSection} from './education-composition.ts';
  * access, stale revisions, invariant failures and unknown errors stay atomic. */
 const calculatorErrors={
  CALCULATOR_INPUT_INVALID:'Условия расчёта несовместимы или выходят за допустимые пределы.',
+ CALCULATOR_TAX_YEAR_UNVERIFIED:'Нет подтверждённой версии налоговых правил и необлагаемого минимума для указанного года. Налог не рассчитан.',
  CALCULATOR_TAX_BANDS_INVALID:'Налоговые ступени должны идти по возрастанию.',
  CALCULATOR_TAX_BANDS_INCOMPLETE:'Заданные налоговые ступени не покрывают расчётную базу.',
  CALCULATOR_SCHEDULE_INVALID:'Проверьте сроки и повторяющиеся события в графике.',

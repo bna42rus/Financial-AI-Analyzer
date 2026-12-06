@@ -216,6 +216,10 @@ const calculators:readonly Calculator[]=[
  {kind:'percentage',names:['процент от суммы'],fields:[['baseRubles','сумма',money],['percent','процент',localLoanRate]]},
  {kind:'investment_change',names:['сценарий вложения'],fields:[initial,['changePercent','изменение стоимости',signedRate],['feesRubles','комиссии',money]]},
  {kind:'portfolio_cashflow',names:['инвестиционная траектория','инвестиционный денежный поток'],fields:[initial,['changePercent','годовая доходность',signedRate],['feesRubles','комиссия при выходе',money],term,addition,['annualFeePercent','годовая комиссия',localLoanRate],['cashflow','условия выплат',portfolioTerms]]},
+ {kind:'ru_deposit_tax',names:['ндфл с процентов по вкладам','налог с процентов по вкладам','налог на вклады'],fields:[
+  ['taxYear','налоговый год',v=>/^20\d{2}$/u.test(v)?Number(v):null],['residency','статус',v=>v==='резидент рф'||v==='налоговый резидент рф'?'resident':v==='нерезидент рф'||v==='налоговый нерезидент рф'?'nonresident':null],
+  ['eligibleInterestRubles','учитываемые проценты по всем банкам',money],['eligibleCarryoverRubles','применимый остаток превышения',money],['otherAggregateBaseRubles','прочая налоговая база по пункту 6 статьи 210',money]
+ ]},
  {kind:'bond_cashflow',names:['облигации','расчет облигаций','денежные потоки облигаций'],fields:[
   ['quantity','количество',v=>/^\d{1,8}(?: (?:шт\.?|бумаг|облигаций))?$/u.test(v)?Number(v.split(' ')[0]):null],
   ['nominalRubles','номинал',money],['purchaseDate','дата покупки',day],['exitDate','дата выхода',day],
