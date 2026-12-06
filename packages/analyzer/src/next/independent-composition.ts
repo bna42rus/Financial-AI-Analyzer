@@ -30,7 +30,7 @@ export function independentReportClauses(question:string):string[]|null{
  * Quoted merchant/category names must not create dependencies. */
 export function compositionReference(clause:string):boolean{
  const text=clause.toLocaleLowerCase('ru-RU').replace(/ё/g,'е').replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' ');
- return /(?<!\p{L})(?:на (?:основе|основании)|исходя из|от (?:этой|полученной|рассчитанной) суммы|по (?:этому|полученному|рассчитанному) результату|использу(?:й|йте|я) (?:эт[иуо]|полученн|рассчитанн)|возьми (?:эту|полученную|рассчитанную|этот) (?:сумм|результат|итог|значени)|с учетом (?:этого|полученного|рассчитанного))(?=$|[\s\p{L},.!?])/u.test(text);
+ return /(?<!\p{L})(?:на (?:основе|основании)|исходя из|от (?:этой|полученной|рассчитанной) суммы|по (?:этому|полученному|рассчитанному) результату|использу(?:й|йте|я) (?:эт[иуо]|полученн|рассчитанн)|возьми (?:эту|полученную|рассчитанную|этот) (?:сумм|результат|итог|значени)|с учетом (?:этого|полученного|рассчитанного)|(?:не менее|не более|выше|ниже|больше|меньше|дороже|дешевле) (?:этой|полученной|рассчитанной) сумм)(?=$|[\s\p{L},.!?])/u.test(text);
 }
 export function dependentCompositionSignal(question:string):boolean{
  return independentReportClauses(question)?.slice(1).some(compositionReference)??false;
@@ -39,4 +39,10 @@ export function dependentCompositionSignal(question:string):boolean{
 /** Explicit abandonment is never inferred from a bare value. */
 export function explicitNewCompositionTask(question:string):boolean{
  return /^(?:(?:без ии)[.!?;,:]\s*)?(?:новый (?:вопрос|расчет|отчет)|отдельная задача):\s*\S/iu.test(question.trim().replace(/ё/gu,'е'));
+}
+
+/** Schema affordance only. Semantic review checks the source, inequality
+ * and absolute operation amount; a lexical match never authorizes a read. */
+export function dependentAmountFilterSignal(question:string):boolean{
+ return independentReportClauses(question)?.slice(1).some(clause=>compositionReference(clause)&&/(?:операци|покупк|трат|списан|расход|поступлен)/iu.test(clause)&&/(?:не менее|не более|выше|ниже|больше|меньше|дороже|дешевле)/iu.test(clause))??false;
 }

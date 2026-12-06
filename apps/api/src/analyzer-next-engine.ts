@@ -105,6 +105,14 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
      }
      return results;
     }),
+    readGraph:(run,modelVersion,onRead)=>within(async db=>{
+     const dataset=await timed('readMs',()=>operationsDataset(db,userId));
+     return run(async ({query,presentation})=>{
+      const result=await read(db,query,modelVersion,false,dataset);
+      onRead({...result,answer:{...result.answer,presentation}});
+      return result.answer.result!;
+     });
+    }),
     ledgerEvidence:request=>within(async db=>{
      const dataset=await timed('readMs',()=>operationsDataset(db,userId));
      return ledgerEvidence(request,env,{catalog:dataset.state,rows:dataset.operations});

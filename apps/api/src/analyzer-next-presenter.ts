@@ -6,7 +6,7 @@ import type {TurnResult} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {deriveReportFact,factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
 import type {Fact,ReportSection} from '../../../packages/analyzer/src/report.ts';
-import {resolveBoundCompositionInput,resolveBoundLoanInput} from '../../../packages/analyzer/src/next/composition-bindings.ts';
+import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 import {compositionErrorCodes,compositionErrorText} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import {weekdayLabel} from '../../../packages/analyzer/src/next/weekdays.ts';
 import {asksForLoanOverpaymentDifference} from '../../../packages/analyzer/src/next/local-loan.ts';
@@ -80,7 +80,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if(out.kind==='composed_report'){
    if(prepared?.kind!=='composed_report'||prepared.sections.length!==out.sections.length)
     throw new TypeError('NEXT_RESULT_INVALID');
-   const expectedReads=prepared.sections.filter(section=>section.kind==='read').length;
+   const expectedReads=out.sections.filter(section=>section.kind==='read').length;
    if((reportAnswers?.length??0)!==expectedReads)throw new TypeError('NEXT_RESULT_INVALID');
    const sections:ReportSection[]=[],boundFacts:Fact[]=[],narrative:NonNullable<Answer['report']>['narrative']=[];
    let readIndex=0;
@@ -90,16 +90,23 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     if(result.key!==expected.key)throw new TypeError('NEXT_RESULT_INVALID');
     displayIndexes.push(sections.length+1);
     if(result.kind==='error'){
-     if(expected.kind==='read'||!compositionErrorCodes.includes(result.code))throw new TypeError('NEXT_RESULT_INVALID');
-     const dependencyFailed=(expected.kind==='bound_calculation'||expected.kind==='bound_loan')&&expected.bindings.some(binding=>out.sections.slice(0,i).some(part=>part.key===binding.step&&part.kind==='error'));
+     if(expected.kind==='read'&&!expected.bindings?.length||!compositionErrorCodes.includes(result.code))throw new TypeError('NEXT_RESULT_INVALID');
+     const dependencyFailed=(expected.kind==='bound_calculation'||expected.kind==='bound_loan'||expected.kind==='read'&&expected.bindings?.length)&&expected.bindings!.some(binding=>out.sections.slice(0,i).some(part=>part.key===binding.step&&part.kind==='error'));
      if(dependencyFailed!==(result.code==='TASK_COMPOSITION_DEPENDENCY_FAILED'))throw new TypeError('NEXT_RESULT_INVALID');
      sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · не рассчитан',error:{code:result.code,text:compositionErrorText(result.code)}});continue;
     }
     if(result.kind!==expected.kind)throw new TypeError('NEXT_RESULT_INVALID');
     if(result.kind==='read'){
      const answer=reportAnswers?.[readIndex++];
-     if(expected.kind!=='read'||!answer?.query||!isDeepStrictEqual(answer.query,expected.query)||!isDeepStrictEqual(answer.result,result.result))
-      throw new TypeError('NEXT_RESULT_INVALID');
+     if(expected.kind!=='read'||!answer?.query||!isDeepStrictEqual(answer.result,result.result))throw new TypeError('NEXT_RESULT_INVALID');
+     const resolved=expected.bindings?.length?resolveBoundRead(expected,prepared.sections.slice(0,i),out.sections.slice(0,i)):undefined;
+     if(!isDeepStrictEqual(answer.query,resolved?.query??expected.query)||!isDeepStrictEqual(result.query,resolved?.query)||!isDeepStrictEqual(result.facts,resolved?.facts))throw new TypeError('NEXT_RESULT_INVALID');
+     if(resolved)for(const [j,fact] of resolved.facts.entries()){
+      const binding=expected.bindings![j]!,sourceIndex=prepared.sections.findIndex(section=>section.key===binding.step),displayIndex=displayIndexes[sourceIndex]!;
+      boundFacts.push({...fact,ref:fact.ref.replace(/^s\d+\./u,'s'+displayIndex+'.')});
+      const operator=binding.field==='amountAtLeast'?'≥':binding.field==='amountAtMost'?'≤':binding.field==='amountAbove'?'>':'<';
+      narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+' использует абсолютную сумму операции '+operator+' '+fact.display+' из раздела '+displayIndex+'.'});
+     }
      sections.push(readReportSection(answer,sections.length+1));
     }else if(result.kind==='calculation'){
      sections.push({index:sections.length+1,label:'Расчёт '+(i+1),calculation:structuredClone(result.result)});

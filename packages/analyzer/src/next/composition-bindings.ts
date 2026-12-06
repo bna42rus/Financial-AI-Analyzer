@@ -3,7 +3,7 @@
  * bank balance, placeholder money, arbitrary formula, or runtime tool. */
 import {bindReportValues,deriveReportFact,factDisplay,sectionFacts} from '../report.ts';
 import type {Fact,ReportSection} from '../report.ts';
-import {readCapability,registryVersion} from '../registry.ts';
+import {readCapability,registryVersion,parseTool} from '../registry.ts';
 import type {Query} from '../registry.ts';
 import {parseCalculatorInput} from '../calculators.ts';
 import type {LoanInput} from '../calculators.ts';
@@ -12,6 +12,8 @@ import type {CompositionSection,CompositionDraftSection,CompositionResult} from 
 import type {Presentation,ReportStep} from './intent.ts';
 
 export const compositionBindingFields=['baseRubles','monthlyExpensesRubles','monthlyIncomeRubles','targetRubles','reserveRubles'] as const;
+export const compositionReadBindingFields=['amountAtLeast','amountAtMost','amountAbove','amountBelow'] as const;
+export type ReadBindingField=typeof compositionReadBindingFields[number];
 export const compositionLoanBindingFields=['principalRubles'] as const;
 export const compositionFactKeys=['total','monthly_average','ending','interest','contributed','principal','payment','total_paid','target','shortfall','share'] as const;
 export type CompositionBinding=ReportStep['bindings'][number];
@@ -78,6 +80,9 @@ export function supportsCompositionBinding(section:CompositionDraftSection,bindi
 }
 /** Explicitly selected monetary amount, not evidence of affordability,
  * availability of funds or bank approval. No generic unit coercion. */
+export function supportsReadCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
+ return (compositionReadBindingFields as readonly string[]).includes(binding.field)&&descriptor(section,{...binding,field:'baseRubles'},asOf)!==null;
+}
 export function supportsLoanCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
  return binding.field==='principalRubles'&&binding.fact!=='monthly_average'&&
   descriptor(section,{...binding,field:'baseRubles'},asOf)!==null;
@@ -89,14 +94,16 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
  const prefix='s'+index+'.';
  let report:ReportSection;
  if(section.kind==='read'&&result.kind==='read'){
-  const value=result.result.totals[section.query.metric];
+  const query=result.query??section.query;
+  const value=result.result.totals[query.metric];
   if(typeof value!=='string'||! /^-?(?:0|[1-9]\d*)$/u.test(value)||result.result.comparisonFilter!==null)return unavailable();
   // Check returned period before trusting a flow. Empty ledger coverage is
   // not evidence of a complete month's spending.
-  if(result.result.filter.from!==section.query.filter.from||result.result.filter.through!==section.query.filter.through||
-   result.result.filter.postedFrom!==section.query.filter.postedFrom||result.result.filter.postedThrough!==section.query.filter.postedThrough)return unavailable();
+  if(result.result.filter.from!==query.filter.from||result.result.filter.through!==query.filter.through||
+   result.result.filter.postedFrom!==query.filter.postedFrom||result.result.filter.postedThrough!==query.filter.postedThrough||
+   section.bindings?.length&&(result.result.filter.amountFrom!==query.filter.amountFrom||result.result.filter.amountThrough!==query.filter.amountThrough||result.result.filter.amountBasis!==query.filter.amountBasis))return unavailable();
   if(d.monthly&&result.result.operationCount===0)return unavailable();
-  report={index,label:d.label,answer:{registryVersion,mode:'deterministic',text:'',query:section.query,result:result.result}};
+  report={index,label:d.label,answer:{registryVersion,mode:'deterministic',text:'',query,result:result.result}};
  }else if(result.kind==='bound_loan'){
   if(section.kind!=='bound_loan')return unavailable();
   report={index,label:d.label,calculation:result.result};
@@ -155,4 +162,28 @@ export function resolveBoundLoanInput(section:BoundLoanSection,previous:readonly
   if(error instanceof TypeError)throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
   throw error;
  }
+}
+
+/** Bind only a monetary threshold. Original scope and literal limits are
+ * intersected, never replaced; absolute amounts are explicit in this contract. */
+export function resolveBoundRead(section:Extract<CompositionSection,{kind:'read'}>,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
+ const query=structuredClone(section.query),facts:Fact[]=[];
+ if(!section.bindings?.length||!section.asOf)return unavailable();
+ if(query.filter.amountBasis==='signed_operation')throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
+ const f=query.filter;
+ if([f.amountFrom,f.amountThrough].some(v=>v!==undefined&&BigInt(v)<0n))throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
+ for(const binding of section.bindings){
+  const index=previous.findIndex(part=>part.key===binding.step),source=previous[index],result=results[index];
+  if(!source||!result||!supportsReadCompositionBinding(source,binding,section.asOf))return unavailable();
+  const fact=sourceFact(source,result,{...binding,field:'baseRubles'},index+1,section.asOf);
+  const n=BigInt(fact.value);if(n<0n)throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
+  const lower=binding.field==='amountAtLeast'||binding.field==='amountAbove';
+  const limit=n+(binding.field==='amountAbove'?1n:binding.field==='amountBelow'?-1n:0n);
+  if(limit<0n)throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');
+  const key=lower?'amountFrom':'amountThrough',old=f[key];
+  f[key]=(old===undefined||(lower?limit>BigInt(old):limit<BigInt(old))?limit:BigInt(old)).toString();
+  facts.push(fact);
+ }
+ f.amountBasis='absolute_operation';
+ try{return {query:parseTool(query) as Query,facts};}catch(error){if(error instanceof TypeError)throw new TypeError('TASK_COMPOSITION_VALUE_INVALID');throw error;}
 }

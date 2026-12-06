@@ -8,8 +8,8 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 import {sharedReportEvidence} from './analyzer-next-report-proof.ts';
 import {projectExplicitNewTask,specializedUnderstanding,understandingFamily} from './analyzer-next-contract.ts';
-import {dependentCompositionSignal,independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
-import {compositionBindingFields,compositionFactKeys} from '../../../packages/analyzer/src/next/composition-bindings.ts';
+import {dependentCompositionSignal,dependentAmountFilterSignal,independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {compositionBindingFields,compositionFactKeys,compositionReadBindingFields} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 
 import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract} from './analyzer-next-composition-contract.ts';
 
@@ -51,7 +51,10 @@ export function previousNextUnderstandingCall(input:ProviderInput,stored?:CallRe
  if(input.context.pending||!sharedReportEvidence(input.question,input.date)){
   const previousComposition=withIndependentComposition(envelope,input);
   if(stored?.fingerprint===nextCallFingerprint(previousComposition))return previousComposition;
-  return dependentCompositionSignal(input.question)&&!input.context.pending?withDependentComposition(envelope,input):previousComposition;
+  if(!dependentCompositionSignal(input.question)||input.context.pending)return previousComposition;
+  const previous=withDependentComposition(envelope,input);
+  if(stored?.fingerprint===nextCallFingerprint(previous))return previous;
+  return dependentAmountFilterSignal(input.question)?withDependentComposition(envelope,input,true):previous;
  }
  return {...envelope,
   schema:{anyOf:[{type:'object',additionalProperties:false,required:['relevance','intent'],
@@ -94,7 +97,7 @@ function withIndependentComposition(call:CompletionInput,input:ProviderInput):Co
 
 /** Add the bounded dependency vocabulary to the existing semantic report
  * frame only when the source explicitly refers to a preceding result. */
-function withDependentComposition(call:CompletionInput,input:ProviderInput):CompletionInput{
+function withDependentComposition(call:CompletionInput,input:ProviderInput,readThresholds=false):CompletionInput{
  const schema=structuredClone(call.schema) as {anyOf:[{properties:{intent:{anyOf:any[]}}},unknown]};
  const actions=schema.anyOf[0].properties.intent.anyOf;
  const calculate=actions.find(action=>action.properties.action.enum[0]==='calculate');
@@ -105,12 +108,12 @@ function withDependentComposition(call:CompletionInput,input:ProviderInput):Comp
  const key=step.key;
  step.after={type:'array',maxItems:4,items:key};
  step.bindings={type:'array',maxItems:5,items:{type:'object',additionalProperties:false,required:['field','step','fact'],properties:{
-  field:{type:'string',enum:[...compositionBindingFields]},step:key,fact:{type:'string',enum:[...compositionFactKeys]},
+  field:{type:'string',enum:[...compositionBindingFields,...(readThresholds?compositionReadBindingFields:[])]},step:key,fact:{type:'string',enum:[...compositionFactKeys]},
  }}};
  step.intent={anyOf:[step.intent,{...calculate,properties:{...calculate.properties,binding}}]};
  schema.anyOf[0].properties.intent.anyOf=actions.filter(action=>action.properties.action.enum[0]!=='report').concat(graph);
  return {...call,schema,prompt:call.prompt+
-  '\nДля явно зависимых расчётов используй report, 2–5 шагов в исходном порядке самостоятельных фраз, binding.mode=new. Read — независимая выборка, calculate — сценарий. У каждого шага уникальный key. В after перечисли только более ранние шаги, результат которых нужен. В bindings укажи field, step и fact. Не записывай вымышленное числовое значение в edits для связанного поля. Несвязанные параметры должны иметь буквальные цитаты из своей фразы. Read: total для baseRubles; monthly_average для baseRubles или monthlyExpensesRubles / monthlyIncomeRubles — сумма расходов или доходов за полные завершённые календарные месяцы, grouping=none, statistic=sum, comparison=none. Не используй среднюю покупку вместо среднемесячной суммы. Резерв: reserve.target и reserve.shortfall; вклад: ending, interest, contributed; процент: share; один вариант кредита: principal, payment, interest, total_paid. baseRubles может брать допустимый денежный факт; targetRubles и reserveRubles — только reserve.target. Фактический остаток, уже доступные накопления и неизвестные суммы нельзя выводить из движения денег: нужны явно заданные данные. Если существенная связь или отдельная просьба не поддерживается, не заменяй её независимым расчётом.'};
+  '\nДля явно зависимых расчётов используй report, 2–5 шагов в исходном порядке самостоятельных фраз, binding.mode=new. Read — независимая выборка, calculate — сценарий. У каждого шага уникальный key. В after перечисли только более ранние шаги, результат которых нужен. В bindings укажи field, step и fact. Не записывай вымышленное числовое значение в edits для связанного поля. Несвязанные параметры должны иметь буквальные цитаты из своей фразы. Read: total для baseRubles; monthly_average для baseRubles или monthlyExpensesRubles / monthlyIncomeRubles — сумма расходов или доходов за полные завершённые календарные месяцы, grouping=none, statistic=sum, comparison=none. Не используй среднюю покупку вместо среднемесячной суммы. Резерв: reserve.target и reserve.shortfall; вклад: ending, interest, contributed; процент: share; один вариант кредита: principal, payment, interest, total_paid. baseRubles может брать допустимый денежный факт; targetRubles и reserveRubles — только reserve.target. Фактический остаток, уже доступные накопления и неизвестные суммы нельзя выводить из движения денег: нужны явно заданные данные. Если существенная связь или отдельная просьба не поддерживается, не заменяй её независимым расчётом.'+(readThresholds?'\nДля зависимого read допустимы только пороги абсолютной суммы отдельной операции: amountAtLeast (не менее), amountAtMost (не более), amountAbove (строго больше), amountBelow (строго меньше), из денежного факта более раннего шага. Не записывай вычисляемый порог в conditions; сохраняй все остальные явные фильтры. Не подменяй групповой итог, долю или количество абсолютной суммой операции.':'')};
 }
 
 export function expandedUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{

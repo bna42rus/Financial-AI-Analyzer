@@ -35,9 +35,10 @@ import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
 import {asksForSourceDate,resolveFinancialSource} from './local-source.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import {reportFollowUp} from './report-followup.ts';
-import {compositionReference,dependentCompositionSignal,explicitNewCompositionTask,independentReportClauses} from './independent-composition.ts';
-import {resolveBoundCompositionInput,resolveBoundLoanInput,supportsCompositionBinding,supportsLoanCompositionBinding} from './composition-bindings.ts';
+import {compositionReference,dependentCompositionSignal,dependentAmountFilterSignal,explicitNewCompositionTask,independentReportClauses} from './independent-composition.ts';
+import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,supportsCompositionBinding,supportsLoanCompositionBinding,supportsReadCompositionBinding} from './composition-bindings.ts';
 import {compositionDomainError,compositionErrorCodes} from './composition-errors.ts';
+import type {CompositionBinding} from './composition-bindings.ts';
 import type {CompositionErrorCode} from './composition-errors.ts';
 import {localLoanGroupPlan} from './loan-group.ts';
 import {preservesClarification,preservesCompositionClarification} from './clarification-guard.ts';
@@ -85,8 +86,10 @@ type Work=
   {kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[];goalRelated?:GoalRelated};
 export type Prepared=Header&Work;
 export type ReportRead={query:Query;presentation:Presentation};
+export type GraphReader=(read:ReportRead)=>Promise<WidgetResult>;
+export type GraphReadSnapshot=(run:(read:GraphReader)=>Promise<CompositionResult[]>)=>Promise<CompositionResult[]>;
 export type CompositionSection=BoundCalculationSection|BoundLoanSection|({key:string;presentation:Presentation}&(
- {kind:'read';query:Query}|{kind:'calculation';input:GeneralCalculatorInput}|{kind:'loan';inputs:LoanInput[]}));
+ {kind:'read';query:Query;bindings?:CompositionBinding[];asOf?:string}|{kind:'calculation';input:GeneralCalculatorInput}|{kind:'loan';inputs:LoanInput[]}));
 /** Authenticated pending state; these sections are not executable Work. */
 export type PendingLoanSection={kind:'pending_loan';key:string;calculator:'loan';input:LoanDraft;presentation:Presentation};
 export type PendingReadSection={kind:'pending_read';key:string;draft:ReadDraft;presentation:Presentation};
@@ -96,7 +99,7 @@ export type CompositionDraft={kind:'composed_report';version:'cashneuro-composit
 export type CompositionQuestion={step:number;count:number}&({calculator:BoundCalculationSection['calculator']|'loan'}|{action:'read'});
 export type CompositionResult={key:string}&(
  {kind:'error';code:CompositionErrorCode}|
- {kind:'read';result:WidgetResult}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]}|
+ {kind:'read';result:WidgetResult;query?:Query;facts?:Fact[]}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]}|
  {kind:'bound_calculation';result:GeneralCalculatorResult;facts:Fact[]}|{kind:'bound_loan';result:LoanResult;facts:Fact[]});
 export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
   {kind:'source';result:FinancialSourcesResult;application?:{kind:'missing';message:string}|{kind:'loan';results:LoanResult[]}|{kind:'calculation_comparison';results:GeneralCalculatorResult[]}}|{kind:'calculation_comparison';results:GeneralCalculatorResult[]}|
@@ -179,9 +182,9 @@ function finishComposition(state:State,env:Environment,draft:CompositionDraft):P
  return start(state,env,{kind:'composed_report',sections},draft.presentation,null);
 }
 function compositionBindingsValid(draft:CompositionDraft){
- return !draft.sections.some((section,index)=>(section.kind==='bound_calculation'||section.kind==='bound_loan')&&section.bindings.some(binding=>{
+ return !draft.sections.some((section,index)=>(section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'&&section.bindings?.length)&&section.bindings!.some(binding=>{
   const source=draft.sections.slice(0,index).find(part=>part.key===binding.step);
-  return !source||!(section.kind==='bound_loan'?supportsLoanCompositionBinding(source,binding,draft.date):supportsCompositionBinding(source,binding,draft.date));
+  return !source||!(section.kind==='bound_loan'?supportsLoanCompositionBinding(source,binding,draft.date):section.kind==='read'?supportsReadCompositionBinding(source,binding,draft.date):supportsCompositionBinding(source,binding,draft.date));
  }));
 }
 function resumeComposition(state:State,env:Environment,intent:Intent,draft:CompositionDraft):Preparation{
@@ -549,13 +552,23 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     if(step.after.length||step.bindings.length){
      const dependencies=[...new Set(step.bindings.map(binding=>binding.step))];
      if(!step.bindings.length||dependencies.length!==step.after.length||step.after.some(key=>!dependencies.includes(key))||
-       step.intent.action!=='calculate'||
+       !['calculate','read'].includes(step.intent.action)||
        step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal'||
        step.bindings.some(binding=>{
         const source=sections.find(section=>section.key===binding.step);
-        return !source||!(step.intent.action==='calculate'&&step.intent.parameters.calculator==='loan'?
+        return !source||!(step.intent.action==='read'?supportsReadCompositionBinding(source,binding,env.date):step.intent.action==='calculate'&&step.intent.parameters.calculator==='loan'?
          supportsLoanCompositionBinding(source,binding,env.date):supportsCompositionBinding(source,binding,env.date));
        }))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
+     if(step.intent.action==='read'){
+      const p=prepareTask(state,{...env,question},step.intent);
+      if(p.status!=='ready'||p.task.kind!=='read'||p.task.parent!==null||p.task.node.query.filter.amountBasis==='signed_operation'||
+       !dependentAmountFilterSignal(env.question))
+       return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
+      // Independently compiled literal/global bounds remain in the base filter.
+      sections.push({key:step.key,kind:'read',query:p.task.node.query,bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation});
+      continue;
+     }
+     if(step.intent.action!=='calculate')fail('TASK_COMPOSITION_BINDING_UNSUPPORTED');
      const boundFields=step.bindings.map(binding=>binding.field);
      if(step.intent.parameters.edits.some(edit=>boundFields.includes(edit.field)))
       return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_CONFLICT'};
@@ -751,7 +764,7 @@ function canonical(value:unknown):string{
 /** Caller must authorize before exposing state/aliases; guard also checks the
  * expected access/data revisions at execution. A future DB adapter must make
  * that check and its read one consistent snapshot. No permissive default. */
-export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>}):Promise<Outcome>{
+export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;readGraph?:GraphReadSnapshot;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>}):Promise<Outcome>{
  await services.guard(clone(task));
  if(task.kind==='calculation')return {kind:'calculation',result:calculateFinancial(task.input) as GeneralCalculatorResult};
  if(task.kind==='read'){
@@ -766,21 +779,27 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
  }
  if(task.kind==='composed_report'){
   const queries=task.sections.flatMap(section=>section.kind==='read'?[{query:section.query,presentation:section.presentation}]:[]);
-  if(queries.length&&!services.readReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
+  const dynamic=task.sections.some(section=>section.kind==='read'&&section.bindings?.length);
+  if(dynamic?!services.readGraph:queries.length&&!services.readReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
   // Compute hypothetical values before private reads. No tool is allowed
   // to mutate financial data in this report. All reads share the usual
   // guarded readReport snapshot, then the whole result is guarded again.
-  const reads=queries.length?await services.readReport!(clone(queries)):[];
-  if(reads.length!==queries.length)fail('TASK_RESULT_KIND_MISMATCH');
+  const reads=!dynamic&&queries.length?await services.readReport!(clone(queries)):[];
+  if(!dynamic&&reads.length!==queries.length)fail('TASK_RESULT_KIND_MISMATCH');
+  const run=async(reader?:GraphReader)=>{
   let readIndex=0;
   const sections:CompositionResult[]=[];
   // The graph is topologically ordered by the compiler. Every node has its
   // own result; only explicitly bound dependents inherit a domain failure.
-  await services.guard(clone(task));
   for(const [index,section] of task.sections.entries()){
-   if(section.kind==='read'){sections.push({key:section.key,kind:'read',result:clone(reads[readIndex++]!)});continue;}
-   if((section.kind==='bound_calculation'||section.kind==='bound_loan')&&section.bindings.some(binding=>sections.some(result=>result.key===binding.step&&result.kind==='error'))){
+   if((section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'&&section.bindings?.length)&&section.bindings!.some(binding=>sections.some(result=>result.key===binding.step&&result.kind==='error'))){
     sections.push({key:section.key,kind:'error',code:'TASK_COMPOSITION_DEPENDENCY_FAILED'});continue;
+   }
+   if(section.kind==='read'){
+    let bound:ReturnType<typeof resolveBoundRead>|undefined;
+    if(section.bindings?.length){try{bound=resolveBoundRead(section,task.sections.slice(0,index),sections);}catch(error){const code=compositionDomainError(error);if(!code)throw error;sections.push({key:section.key,kind:'error',code});continue;}}
+    const result=reader?await reader({query:bound?.query??section.query,presentation:section.presentation}):reads[readIndex++]!;
+    sections.push({key:section.key,kind:'read',result:clone(result),...(bound?{query:bound.query,facts:bound.facts}:{})});continue;
    }
    try{
     if(section.kind==='calculation'){
@@ -801,6 +820,10 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
     sections.push({key:section.key,kind:'error',code});
    }
   }
+  return sections;
+  };
+  await services.guard(clone(task));
+  const sections=dynamic?await services.readGraph!(reader=>run(reader)):await run();
   // An all-error report is not a successful task.
   if(sections.every(section=>section.kind==='error'))fail(sections[0]!.kind==='error'?sections[0]!.code:'TASK_RESULT_KIND_MISMATCH');
   await services.guard(clone(task));
@@ -903,7 +926,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
   stored={...common,kind:'read',node:clone(task.node),result:clone(outcome.result)};
  }else if(task.kind==='read_report'&&outcome.kind==='read_report')stored={...common,kind:'read_report',count:task.queries.length,parts:clone(task.queries),globalRevision:env.global.revision};
  else if(task.kind==='composed_report'&&outcome.kind==='composed_report'){
-  if(outcome.sections.length!==task.sections.length||outcome.sections.every(section=>section.kind==='error')||outcome.sections.some((section,index)=>section.key!==task.sections[index]?.key||(section.kind==='error'?task.sections[index]?.kind==='read'||!compositionErrorCodes.includes(section.code):section.kind!==task.sections[index]?.kind)))fail('TASK_RESULT_KIND_MISMATCH');
+  if(outcome.sections.length!==task.sections.length||outcome.sections.every(section=>section.kind==='error')||outcome.sections.some((section,index)=>section.key!==task.sections[index]?.key||(section.kind==='error'?(task.sections[index]?.kind==='read'&&!(task.sections[index] as Extract<CompositionSection,{kind:'read'}>).bindings?.length)||!compositionErrorCodes.includes(section.code):section.kind!==task.sections[index]?.kind)))fail('TASK_RESULT_KIND_MISMATCH');
   const partial=outcome.sections.some(section=>section.kind==='error');
   stored={...common,kind:'composed_report',count:task.sections.length,...(partial?{partial:true as const}:task.sections.length>=2&&task.sections.every(section=>section.kind==='loan')?{loanGroups:task.sections.map(section=>clone((section as Extract<CompositionSection,{kind:'loan'}>).inputs))}:{})};
  }
