@@ -73,3 +73,22 @@ export function bondCalendarContract(call:CompletionInput):CompletionInput{
  visit(schema);
  return changed?{...call,schema,prompt:call.prompt+'\nДля фиксированных периодических купонов bond_cashflow передай couponSchedule={firstDate,lastDate,interval,intervalUnit:days/months,dayRule:anchor/end_of_month,amountRubles}. Даты и правило должны быть явно известны; lastDate — дата последнего купона, не произвольный предел. Не перечисляй выдуманные будущие даты. coupons содержит только дополнительные явно заданные разовые выплаты. Если график единственный, сервер не требует отдельный пустой массив coupons. Не считай ставку плавающего купона постоянной. YTM/XIRR вычислит сервер по подтверждённому сценарию.'}:call;
 }
+
+export function historicalDepositTaxContract(call:CompletionInput):CompletionInput{
+ const schema=structuredClone(call.schema) as any;
+ const branch=(standaloneInvestmentRuntimeIntentSchema as any).properties.parameters.anyOf.find((b:any)=>b.properties.calculator.enum[0]==='ru_deposit_tax');
+ let changed=false;
+ const visit=(node:any)=>{
+  if(!node||typeof node!=='object')return;
+  if(Array.isArray(node)){for(const child of node)visit(child);return;}
+  if(Array.isArray(node.anyOf)){
+   const index=node.anyOf.findIndex((b:any)=>b.properties?.calculator?.enum?.[0]==='ru_deposit_tax');
+   if(index>=0){node.anyOf[index]=structuredClone(branch);changed=true;}
+  }
+  for(const value of Object.values(node))visit(value);
+ };
+ visit(schema);
+ // Keep the earlier prompt verbatim for fingerprint reconstruction above
+ // this layer, but remove contradictory year scope in the current call.
+ return changed?{...call,schema,prompt:call.prompt.replace('Сервер имеет подтверждённую историческую версию за 2025 год; другой год не подменяй 2025.','Сервер имеет проверенные версии за 2023, 2024 и 2025 годы; не переноси правила на незавершённый или иной год.').replace('otherAggregateBaseRubles — прочая уже определённая база п.6 ст.210, не зарплата и не выручка.','otherAggregateBaseRubles — прочая уже определённая соответствующая налоговая база по правилам заданного года (для 2025 года п.6 ст.210, без зарплаты). Не используй валовые доходы или выручку вместо налоговой базы.')+'\nДля 2023 и 2024 годов применяется порог 5 млн ₽; для 2025 года — 2,4 млн ₽ у резидента, 15% у нерезидента. appliedDeductionRubles — только явно подтверждённая применимая к процентам сумма вычетов за 2023–2024 годы. Не рассчитывай право на вычет из суммы расходов и не применяй его к процентам 2025 года.'}:call;
+}

@@ -64,7 +64,7 @@ test('historical deposit tax uses the year-specific exemption, marginal aggregat
  const non=result({...input,residency:'nonresident',otherAggregateBaseRubles:'2350000'});assert.equal(non.metrics[6]!.value,'1350000');
  const carry=result({...input,eligibleCarryoverRubles:'100000'});assert.equal(carry.metrics[2]!.value,'9000000');assert.equal(carry.metrics[6]!.value,'0');
  assert.throws(()=>calculateFinancial({...input,taxYear:2026}),/CALCULATOR_TAX_YEAR_UNVERIFIED/);
- assert.throws(()=>calculateFinancial({...input,taxYear:2024}),/CALCULATOR_TAX_YEAR_UNVERIFIED/);
+ assert.throws(()=>calculateFinancial({...input,taxYear:2022}),/CALCULATOR_TAX_YEAR_UNVERIFIED/);
  assert.match(a.assumptions.join(' '),/https:\/\/www\.nalog\.gov\.ru/);
  assert.match(a.assumptions.join(' '),/не зарплата/);
 });
@@ -88,7 +88,17 @@ test('unique ACT/365 XIRR uses actual cashflow dates, rejects no-return and nonc
  assert.deepEqual(annualizedBondYield([flow('2024-01-01','-100000'),flow('2024-12-31','110000'),flow('2025-12-31','0')]),{basisPoints:'1000'});
  assert.deepEqual(annualizedBondYield([flow('2025-01-01','-100000'),flow('2026-01-01','0')]),{unavailable:'no_payout'});
  assert.deepEqual(annualizedBondYield([flow('2025-01-01','-100000'),flow('2025-07-01','200000'),flow('2026-01-01','-10000')]),{unavailable:'nonconventional'});
- const r=result({...bond,quantity:1,nominalRubles:'1000',purchasePricePercent:'100',purchaseAccruedRubles:'0',exitKind:'redemption',exitPricePercent:'100',exitAccruedRubles:'0',entryFeesRubles:'0',exitFeesRubles:'0',coupons:[{date:'2026-01-01',amountRubles:'100'}],redemptions:[],couponTaxPercent:'10',capitalTaxPercent:'0',depositComparison:undefined});
+ const {depositComparison:ignored,...base}=bond;
+ const r=result({...base,quantity:1,nominalRubles:'1000',purchasePricePercent:'100',purchaseAccruedRubles:'0',exitKind:'redemption',exitPricePercent:'100',exitAccruedRubles:'0',entryFeesRubles:'0',exitFeesRubles:'0',coupons:[{date:'2026-01-01',amountRubles:'100'}],redemptions:[],couponTaxPercent:'10',capitalTaxPercent:'0'});
  assert.equal(r.metrics.find(m=>m.label.startsWith('Расчётная годовая доходность к погашению'))?.value,'1000');
  assert.equal(r.metrics.find(m=>m.label.startsWith('Годовая XIRR'))?.value,'900');
+});
+
+test('historical deposit tax versions preserve distinct allowances, prior progressive threshold and documented deductions',()=>{
+ const input={kind:'ru_deposit_tax',taxYear:2023,residency:'nonresident',eligibleInterestRubles:'300000',eligibleCarryoverRubles:'0',otherAggregateBaseRubles:'0'};
+ const a=result(input);assert.equal(a.metrics[1]!.value,'15000000');assert.equal(a.metrics[6]!.value,'1950000');
+ const b=result({...input,taxYear:2024,residency:'resident',otherAggregateBaseRubles:'4950000'});assert.equal(b.metrics[1]!.value,'21000000');assert.equal(b.metrics[6]!.value,'1250000');
+ const c=result({...input,taxYear:2024,appliedDeductionRubles:'50000'});assert.equal(c.metrics[3]!.value,'4000000');assert.equal(c.metrics[6]!.value,'520000');
+ assert.throws(()=>result({...input,taxYear:2025,appliedDeductionRubles:'50000'}),/CALCULATOR_INPUT_INVALID/);
+ assert.match(a.assumptions.join(' '),/не заданы и не учтены/);
 });

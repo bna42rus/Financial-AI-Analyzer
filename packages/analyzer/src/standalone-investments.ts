@@ -3,7 +3,7 @@ import {calculateInvestmentTrajectory,parseInvestmentTrajectory} from './plannin
 import {investmentCashflowSchema} from './investment-cashflow.ts';
 import type {InvestmentCashflow} from './investment-cashflow.ts';
 import type {ScenarioResult} from './scenario-calculators.ts';
-import {depositTaxRule,calculateDepositTax} from './deposit-tax-rules.ts';
+import {validateDepositTaxInput,calculateDepositTax} from './deposit-tax-rules.ts';
 import type {DepositTaxInput} from './deposit-tax-rules.ts';
 import {expandCouponSchedule,annualizedBondYield} from './bond-calendar.ts';
 import type {CouponSchedule} from './bond-calendar.ts';
@@ -29,7 +29,8 @@ export const depositTaxSchema=closed({kind:en(['ru_deposit_tax']),taxYear:{type:
 export const standaloneInvestmentSchemas=[bondCashflowSchema,standaloneCashflowSchema,depositTaxSchema];
 // Preserve legacy wire for previously received model receipts.
 export const bondCashflowExtendedSchema=closed({...bondCashflowSchema.properties,couponSchedule:closed({firstDate:date,lastDate:date,interval:{type:'integer',minimum:1,maximum:366},intervalUnit:en(['days','months']),dayRule:en(['anchor','end_of_month']),amountRubles:amount})},bondCashflowSchema.required);
-export const standaloneInvestmentRuntimeSchemas=[bondCashflowExtendedSchema,standaloneCashflowSchema,depositTaxSchema];
+export const depositTaxExtendedSchema=closed({...depositTaxSchema.properties,appliedDeductionRubles:amount},depositTaxSchema.required);
+export const standaloneInvestmentRuntimeSchemas=[bondCashflowExtendedSchema,standaloneCashflowSchema,depositTaxExtendedSchema];
 type Payment={date:string;amountRubles:string};
 export type BondCashflowInput={kind:'bond_cashflow';quantity:number;nominalRubles:string;purchaseDate:string;exitDate:string;purchasePricePercent:string;purchaseAccruedRubles:string;exitKind:'sale'|'redemption';exitPricePercent:string;exitAccruedRubles:string;entryFeesRubles:string;exitFeesRubles:string;coupons:Payment[];couponSchedule?:CouponSchedule;redemptions:Payment[];couponTaxPercent:string|null;capitalTaxPercent:string|null;depositComparison?:{annualRatePercent:string;feesRubles:string;taxPercent:string|null}};
 export type PortfolioCashflowInput={kind:'portfolio_cashflow';initialRubles:string;changePercent:string;feesRubles:string;months:number;monthlyAdditionRubles:string;annualFeePercent:string;cashflow:InvestmentCashflow};
@@ -75,8 +76,7 @@ export function parseStandaloneInvestment(raw:unknown,money:(v:string)=>string):
  const input=structuredClone(raw) as StandaloneInvestmentInput;
  if(input.kind==='bond_cashflow'){bondTerms(input,money);return input;}
  if(input.kind==='ru_deposit_tax'){
-  depositTaxRule(input.taxYear);
-  for(const amount of [input.eligibleInterestRubles,input.eligibleCarryoverRubles,input.otherAggregateBaseRubles])money(amount);
+  validateDepositTaxInput(input,money);
   return input;
  }
  parseInvestmentTrajectory(portfolioInput(input),money);return input;
