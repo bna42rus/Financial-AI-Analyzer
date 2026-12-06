@@ -8,6 +8,8 @@ import type {CompletionInput} from './assistant-workflow.ts';
 import {compositionLoanBindingFields,compositionExtraBindingFields,compositionExtraFactKeys} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 
 import {compositionCalculatorFacts,compositionLoanFacts} from '../../../packages/analyzer/src/next/composition-fact-registry.ts';
+import {educationCompositionClauses} from '../../../packages/analyzer/src/next/education-composition.ts';
+import {intentSchema,independentReadReportSchema} from '../../../packages/analyzer/src/next/intent.ts';
 
 type Schema={type?:string;enum?:unknown[];properties?:Record<string,Schema>;required?:string[];additionalProperties?:boolean;
  anyOf?:Schema[];items?:Schema;minItems?:number;maxItems?:number;[key:string]:unknown};
@@ -148,4 +150,40 @@ export function coherentTypedCompositionContract(call:CompletionInput,input:Prov
   .replace('Остальные условия кредита — буквальные edits; если ставка или срок не заданы, оставь их для уточнения.','Остальные условия кредита — буквальные edits или разрешённые типизированные связи; уточняй только действительно недостающие исходные поля.')
   .replace('principalRubles в bindings предназначен только для loan; остальные поля и контракты прежние.','principalRubles в bindings допустим для объявленного денежного параметра калькулятора, если пользователь явно выбрал эту гипотетическую сумму.')+
   '\nДопустимые ключи результатов по источнику (не произвольные индексы): '+inventory+'. Для read доступны total и monthly_average по ранее указанным правилам. Наличие ключа не означает, что он подходит для любого поля: проверяй единицу, назначение и явное условие пользователя.'};
+}
+
+/** Mixed education and execution share the report graph. This is a new wire
+ * version reached only after reconstructing the previous paid fingerprint. */
+export function educationalCompositionContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending)return call;
+ const plan=educationCompositionClauses(input.question);
+ if(!plan)return call;
+ const schema=structuredClone(call.schema) as Schema,financial=schema.anyOf?.[0]?.properties?.intent;
+ const actions=financial?.anyOf;
+ if(!financial||!actions||actions.some(entry=>entry.properties?.action?.enum?.[0]==='goal'))return call;
+ const action=(entry:Schema)=>entry.properties?.action?.enum?.[0];
+ const existing=actions.find(entry=>action(entry)==='report');
+ const graph=structuredClone(existing??independentReadReportSchema) as Schema;
+ const step=graph.properties?.parameters?.properties?.steps?.items?.properties;
+ if(!step?.intent||!step.after||!step.bindings||!step.key)return call;
+ const registry=(intentSchema as unknown as Schema).anyOf??[];
+ const oldChildren=step.intent.anyOf??[step.intent];
+ const children:Schema[]=[];
+ for(const name of ['read','calculate','explain']){
+  const raw=name==='explain'?registry.find(entry=>action(entry)===name):oldChildren.find(entry=>action(entry)===name)??actions.find(entry=>action(entry)===name)??registry.find(entry=>action(entry)===name);
+  if(!raw?.properties)return call;
+  const child=structuredClone(raw);
+  child.properties!.binding={type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}};
+  if(name==='explain'){
+   const subject=child.properties!.parameters?.properties?.subject;
+   if(!subject?.anyOf)return call;
+   subject.anyOf=subject.anyOf.filter(entry=>['concept','result'].includes(String(entry.properties?.kind?.enum?.[0])));
+  }
+  children.push(child);
+ }
+ step.intent={anyOf:children};
+ step.after={type:'array',maxItems:Math.max(step.after.maxItems??0,1),items:step.key};
+ financial.anyOf=[graph];
+ return {...call,schema,prompt:call.prompt+
+  '\nЗапрос содержит отдельный образовательный раздел вместе с финансовыми действиями. Используй report, один шаг на каждую самостоятельную часть, в исходном порядке. Не заменяй вычисление объяснением. Для известных понятий explain.subject.kind=concept, question — полная дословная фраза этого раздела; after=[], bindings=[]. Для явного пояснения непосредственно предыдущего расчёта или поддерживаемого отчёта explain.subject.kind=result, handle=key предыдущего шага, after=[этот key], bindings=[]. Это ссылка внутри нового графа, не handle истории чата. Сервер самостоятельно вычислит и объяснит результат. Для остальных шагов используй read или calculate, сохраняй все условия и разрешённые финансовые зависимости. Не задавай связанные параметры буквально. Если фраза не поддерживается, не теряй её и не подменяй другим действием; верни ambiguous. Отдельные части исходного вопроса: '+JSON.stringify(plan.parts)};
 }

@@ -7,6 +7,7 @@ import {foldSource} from './source-literals.ts';
 import {calculatorText} from '../calculators.ts';
 import type {CalculatorResult} from '../calculators.ts';
 import {factDisplay} from '../report.ts';
+import {metricNames} from '../../../finance-core/src/overview.ts';
 import type {CompositionDraftSection,CompositionSection,CompositionResult} from './tasks.ts';
 import type {SimpleIntent,Presentation} from './intent.ts';
 export type EducationSubject={kind:'concept';question:string}|{kind:'section';step:string};
@@ -15,14 +16,59 @@ export function resultExplanationClause(question:string){
  const q=foldSource(question).replace(/[.!?]+$/u,'');
  return /^(?:(?:а|и|затем) )?(?:(?:объясни|поясни|разбери)(?: простыми словами)? (?:этот расчет|этот результат|полученный результат|как (?:это|он) рассчитан[о]?)(?: простыми словами)?|как (?:это|он) рассчитан[о]?|как получилась (?:эта|такая) сумма|откуда (?:взялась|получилась) эта сумма)$/u.test(q);
 }
+type EducationRole='concept'|'section'|null;
+const roleOf=(clause:string):EducationRole=>conceptDialogue(clause)?'concept':resultExplanationClause(clause)?'section':null;
+/** A conjunction is only a boundary if one complete side is educational.
+ * Scan outside quoted names and brackets; ambiguous splits fail closed.
+ * Never split a fully recognized list of concepts. */
+function educationSplit(clause:string):string[]|null{
+ if(roleOf(clause))return [clause];
+ let quote:string|null=null,depth=0;
+ const candidates:string[][]=[];
+ for(let i=0;i<clause.length;i++){
+  const c=clause[i]!;
+  if(quote){if(c===quote)quote=null;continue;}
+  if(c==='«'||c==='“'||c==='"'||c==="'"){quote=c==='«'?'»':c==='“'?'”':c;continue;}
+  if(c==='('||c==='['){depth++;continue;}
+  if(c===')'||c===']'){depth--;if(depth<0)return null;continue;}
+  if(depth)continue;
+  const boundary=/^(?:,?\s+)(?:и|а затем|затем)\s+/iu.exec(clause.slice(i));
+  if(!boundary)continue;
+  const left=clause.slice(0,i).trim(),right=clause.slice(i+boundary[0].length).trim();
+  if(left&&right&&(roleOf(left)==='concept'||roleOf(right)))candidates.push([left,right]);
+  i+=boundary[0].length-1;
+ }
+ if(quote||depth)return null;
+ if(!candidates.length)return [clause];
+ // Prefer the maximal complete glossary clause rather than split its term list.
+ const complete=candidates.filter(([left,right])=>roleOf(left!)||roleOf(right!));
+ if(complete.length!==1){
+  const suffix=complete.filter(([,right])=>roleOf(right!));
+  const prefix=complete.filter(([left])=>roleOf(left!)==='concept');
+  if(suffix.length===1&&!prefix.length)return suffix[0]!;
+  if(prefix.length&&suffix.length===0)return prefix.sort((a,b)=>b[0]!.length-a[0]!.length)[0]!;
+  return null;
+ }
+ return complete[0]!;
+}
 export function educationCompositionClauses(question:string){
- const parts=independentReportClauses(question);
- if(!parts)return null;
- const roles=parts.map((clause,i)=>conceptDialogue(clause)?'concept' as const:i>0&&resultExplanationClause(clause)?'section' as const:null);
+ if(conceptDialogue(question))return null;
+ const sentences=independentReportClauses(question)??[question.trim()];
+ const parts:string[]=[];
+ for(const sentence of sentences){
+  const split=educationSplit(sentence);
+  if(!split)return null;
+  parts.push(...split);
+ }
+ if(parts.length<2||parts.length>5)return null;
+ const roles=parts.map((clause,i)=>{const role=roleOf(clause);return role==='section'&&i===0?null:role;});
  return roles.some(Boolean)&&roles.some(role=>role===null)?{parts,roles}:null;
 }
 export function educationSourceSupported(section:CompositionDraftSection|undefined){
- return !!section&&section.kind!=='explanation'&&section.kind!=='pending_read'&&section.kind!=='read';
+ if(!section||section.kind==='explanation'||section.kind==='pending_read')return false;
+ if(section.kind==='read')return (!section.query.options?.statistic||section.query.options.statistic==='sum')&&
+  (!section.query.options?.purpose||section.query.options.purpose==='summary');
+ return true;
 }
 export function compileEducationSection(question:string,step:{key:string;after:string[];bindings:unknown[];intent:SimpleIntent},previous:readonly CompositionDraftSection[]):EducationSection|null{
  const {intent}=step;
@@ -61,6 +107,14 @@ export function resolveEducationSection(section:EducationSection,previous:readon
  }
  const step=section.subject.step,index=previous.findIndex(part=>part.key===step),source=previous[index],result=results[index];
  if(!source||!result||result.key!==source.key||!educationSourceSupported(source)||result.kind!==source.kind)throw new TypeError('TASK_RESULT_KIND_MISMATCH');
+ if(result.kind==='read'&&source.kind==='read'){
+  const query=result.query??source.query,value=result.result.totals[query.metric];
+  if(typeof value!=='string')throw new TypeError('TASK_RESULT_KIND_MISMATCH');
+  const filter=result.result.filter,period=filter.from&&filter.through?' Период: '+filter.from+' — '+filter.through+'.':'';
+  return metricNames[query.metric]+'. '+result.result.analysis+period+
+   ' Итог получен по операциям, соответствующим заданным условиям, с правилами учёта выбранного показателя. Это не подтверждает полноту импортированных выписок.'+
+   (result.result.warning?' Ограничение: '+result.result.warning:'');
+ }
  if(result.kind==='loan')return result.results.map((r,i)=>(result.results.length>1?'Вариант '+(i+1)+'. ':'')+calculationExplanation(r,section.presentation.detail)).join('\n\n');
  if(result.kind==='calculation'||result.kind==='bound_calculation'||result.kind==='bound_loan')return calculationExplanation(result.result,section.presentation.detail);
  throw new TypeError('TASK_RESULT_KIND_MISMATCH');

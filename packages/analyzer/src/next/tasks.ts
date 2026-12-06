@@ -550,7 +550,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    // Every child uses the ordinary compiler. Ordered, typed edges can
    // supply missing required calculator fields, never overwrite literals
    // or expand a read filter at execution time.
-   const clauses=independentReportClauses(env.question);
+   const clauses=education?.parts??independentReportClauses(env.question);
    if(!clauses||clauses.length!==steps.length)
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
    if(intent.presentation.format!=='auto'||intent.presentation.detail!=='normal')

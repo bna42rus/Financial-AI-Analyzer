@@ -197,7 +197,7 @@ function baseReviewCall(input:ProviderInput,reply:Understanding,state:State,env:
  return counterparty?{...existing,input:{...existing.input as object,verifiedCounterpartyQuote:counterparty},prompt:existing.prompt+
   '\nverifiedCounterpartyQuote: сервер подтвердил указанного контрагента или явно запрошенное отсутствие привязки. transfers_in считает только входящие переводы в этой выборке, transfers_out — исходящие, other_transfers_out — исходящие другим людям без собственных переводов. Не требуй дополнительного поля для ограничения, которое уже обеспечивают показатель и фильтр.'}:existing;
 }
-export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
+function previousNextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
  const call=baseReviewCall(input,reply,state,env,stored,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
  const payload=call.input as {context:ProviderInput['context'];effect:{kind?:string;input?:{kind?:string;monthlyAdditionRubles?:string}}};
@@ -228,6 +228,13 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
   prompt:call.prompt+'\nДля вклада effect.input.monthlyAdditionRubles — фактическое пополнение, в том числе унаследованное значение или применённый ноль. Явное отсутствие пополнений покрыто только нулём. Не требуй дублировать в candidate значение, которое уже применил сервер. Для положительного пополнения проверь сумму и периодичность.',
  };
  return call;
+}
+export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
+ const call=previousNextReviewCall(input,reply,state,env,stored,compiled);
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
+ const effect=(call.input as {effect?:{sections?:{kind:string}[]}}).effect;
+ if(!effect?.sections?.some(section=>section.kind==='explanation'))return call;
+ return {...call,prompt:call.prompt+'\nСекции explanation: проверь каждую образовательную просьбу целиком, не заменяй ею вычисления. subject.kind=concept содержит точную фразу из исходного запроса; subject.kind=section ссылается только на непосредственно предыдущий раздел, который сервер выполнит. Не придумывай чисел или фактических банковских условий. При уточнении сохраняются все секции и ссылки. Не одобряй пропущенное действие или неверную ссылку.'};
 }
 /** Independent review of another model's prepared plan, not a second
  * interpretation. Never includes the malformed first verdict. */

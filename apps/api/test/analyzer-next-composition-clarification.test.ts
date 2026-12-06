@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
-import {compileTask,emptyState,taskProjection,executeTask} from '../../../packages/analyzer/src/next/tasks.ts';
+import {compileTask,emptyState,taskProjection,executeTask,finishTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Environment,ReportRead} from '../../../packages/analyzer/src/next/tasks.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -11,6 +11,9 @@ import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import {executeNextTurn} from '../src/analyzer-next-turn.ts';
 import {nextReviewInput,nextReviewVersion} from '../src/analyzer-next-review.ts';
 import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
+import {strongPilotUnderstanding} from '../src/analyzer-next-strong-pilot.ts';
+import {proveLocalComposition} from '../src/analyzer-next-verification.ts';
+import {presentNextResult} from '../src/analyzer-next-presenter.ts';
 import {localCalculatorClarification} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localComposedLoanClarification} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localComposedReadClarification} from '../../../packages/analyzer/src/next/local-report.ts';
@@ -383,4 +386,73 @@ test('explicit correction of payment type in a bound loan preserves the binding 
  if(out.kind!=='composed_report'||out.sections[1]?.kind!=='bound_loan')assert.fail('loan result');
  assert.equal(out.sections[1].result.input.payment,'differentiated');
  assert.equal(out.sections[1].result.principalMinor,'28800');
+});
+
+test('mixed theory and exact calculation use the shared graph, including an explicit same-sentence continuation',async()=>{
+ for(const q of [
+  'Что такое капитализация? Посчитай 25% от 1000 рублей. Объясни этот расчёт.',
+  'Посчитай 25% от 1000 рублей и объясни этот расчёт.',
+  'Что такое капитализация и посчитай 25% от 1000 рублей.',
+ ]){
+  const e=response(110,q),proof=proveLocalComposition(emptyState(scope),e);
+  assert.ok(proof,q);
+  const p=proof.compiled.preparation;
+  if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('report '+JSON.stringify(p));
+  const out=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('read')});
+  if(out.kind!=='composed_report')assert.fail('report');
+  assert.ok(out.sections.some(s=>s.kind==='calculation'));
+  assert.ok(out.sections.some(s=>s.kind==='explanation'));
+  const r={status:'completed' as const,outcome:out,replayed:false,understandingCalls:0,asOfRevision:e.dataRevision,historical:false};
+  const answer=presentNextResult(r,p.task,undefined,[]);
+  assert.ok(answer.report?.narrative.some(n=>n.kind==='explanation'));
+  assert.ok(answer.report?.facts.some(f=>f.value==='25000'));
+  const forged=structuredClone(out),index=forged.sections.findIndex(s=>s.kind==='explanation');
+  forged.sections[index]={key:forged.sections[index]!.key,kind:'explanation',text:'Выдуманная сумма 999999 рублей'};
+  assert.throws(()=>finishTask(p.state,e,p.task,forged),/TASK_RESULT_KIND_MISMATCH/);
+  assert.throws(()=>presentNextResult({...r,outcome:forged},p.task,undefined,[]),/NEXT_RESULT_INVALID/);
+  const input={version:workflowPrototypeVersion,question:q,date:e.date,context:taskProjection(emptyState(scope))};
+  for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+   const call=build(input);
+   assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:proof.intent},call.schema));
+  }
+ }
+ for(const q of ['Что такое капитализация? Посчитай 25% от 1000 рублей. Удали операции.',
+ 'Что такое капитализация? Посчитай 25% от 1000 рублей. Объясни причины расходов.',
+ 'Объясни этот расчёт. Посчитай 25% от 1000 рублей.'])assert.equal(proveLocalComposition(emptyState(scope),response(111,q)),null,q);
+});
+test('a pending mixed report retains educational sections across checkpoint and completes locally',async()=>{
+ let session=new PrototypeSession(scope);
+ const q='Что такое капитализация? Вклад 10000 рублей под 0% на 12 месяцев. Объясни этот расчёт.';
+ const e=response(120,q);
+ const firstProof=proveLocalComposition(emptyState(scope),e);
+ assert.ok(firstProof);
+ const journal=():AssistantJournal=>({receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){assert.fail('provider reserve');},async settle(){assert.fail('provider settle');}});
+ const run=(e:Environment)=>executeNextTurn(session,e,()=>assert.fail('provider'),journal(),async()=>{},async()=>assert.fail('ledger'),'allow');
+ const first=await run(e);
+ assert.equal(first.result.status,'waiting',JSON.stringify(first.result));
+ if(first.result.status!=='waiting'||first.result.preparation.status!=='waiting')assert.fail('waiting');
+ assert.deepEqual(first.result.preparation.missing,['capitalization']);
+ const key=new Uint8Array(32).fill(11);session=restoreNextSession(scope,sealNextSession(session,key),key);
+ const completed=await run(response(121,'Без капитализации'));
+ assert.equal(completed.result.status,'completed',JSON.stringify(completed.result));
+ assert.equal(completed.result.understandingCalls,0);
+ assert.ok(completed.answer.report?.narrative.some(n=>n.text.includes('Капитализация')));
+ assert.ok(completed.answer.report?.narrative.some(n=>n.text.includes('10 000,00 ₽')||n.text.includes('10 000,00 ₽')));
+ assert.equal(session.snapshot().pending,null);
+});
+test('a failed source blocks its own explanation but preserves independent education and calculations',async()=>{
+ const q='Рассчитай срок кредита 12000 рублей под 12% с платежом 1 рубль. Объясни этот расчёт. Что такое капитализация? Посчитай 25% от 1000 рублей.';
+ const e=response(130,q),raw=envelope('report',{steps:[
+  {key:'loan',after:[],bindings:[],intent:envelope('calculate',{calculator:'loan_term',edits:[edit('principalRubles','12000','12000 рублей'),edit('annualRatePercent','12','12%'),edit('monthlyPaymentRubles','1','1 рубль')]})},
+  {key:'explain',after:['loan'],bindings:[],intent:envelope('explain',{subject:{kind:'result',handle:'loan'}})},
+  {key:'theory',after:[],bindings:[],intent:envelope('explain',{subject:{kind:'concept',question:'Что такое капитализация?'}})},
+  {key:'share',after:[],bindings:[],intent:envelope('calculate',{calculator:'percentage',edits:[edit('percent','25','25%'),edit('baseRubles','1000','1000 рублей')]})},
+ ]});
+ const p=compileTask(emptyState(scope),e,raw).preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('report '+JSON.stringify(p));
+ const out=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('ledger')});
+ if(out.kind!=='composed_report')assert.fail('report');
+ assert.deepEqual(out.sections.map(s=>s.kind==='error'?s.code:s.kind),['CALCULATOR_PAYMENT_BELOW_INTEREST','TASK_COMPOSITION_DEPENDENCY_FAILED','explanation','calculation']);
+ const wrong=structuredClone(raw) as any;wrong.parameters.steps[1].intent.parameters.subject.handle='share';wrong.parameters.steps[1].after=['share'];
+ assert.equal(compileTask(emptyState(scope),e,wrong).preparation.status,'unsupported');
 });

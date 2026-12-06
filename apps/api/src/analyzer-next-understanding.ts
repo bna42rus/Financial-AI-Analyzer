@@ -11,7 +11,7 @@ import {projectExplicitNewTask,specializedUnderstanding,understandingFamily} fro
 import {dependentCompositionSignal,dependentAmountFilterSignal,independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {compositionBindingFields,compositionFactKeys,compositionReadBindingFields} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 
-import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract,typedCompositionContract,coherentTypedCompositionContract} from './analyzer-next-composition-contract.ts';
+import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract,typedCompositionContract,coherentTypedCompositionContract,educationalCompositionContract} from './analyzer-next-composition-contract.ts';
 
 import {goalUnderstandingContract} from './analyzer-next-goal-contract.ts';
 
@@ -30,7 +30,9 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(goal))return goal;
  const typed=typedCompositionContract(goal,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(typed))return typed;
- return coherentTypedCompositionContract(typed,input);
+ const coherent=coherentTypedCompositionContract(typed,input);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(coherent))return coherent;
+ return educationalCompositionContract(coherent,input);
 }
 
 /** R11 prior contract, retained verbatim for historical fingerprints. */
