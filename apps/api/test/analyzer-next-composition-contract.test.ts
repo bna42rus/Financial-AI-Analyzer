@@ -104,7 +104,7 @@ test('dependent graph retains all prior child capabilities and omits impossible 
 test('both model roles reconstruct exact pre-optimization and new fingerprints',()=>{
  for(const i of [input(question),input('У меня пять тысяч рублей',pending.state)]){
   for(const [old,build] of [[previousNextUnderstandingCall,nextUnderstandingCall],[previousStrongPilotUnderstanding,strongPilotUnderstanding]] as const){
-   for(const c of [old(i),compactCompositionContract(old(i),i),extendedCompositionFactContract(compactCompositionContract(old(i),i),i),boundLoanCompositionContract(extendedCompositionFactContract(compactCompositionContract(old(i),i),i),i),build(i)])for(const state of ['sent','received','unknown'] as const){
+   for(const c of [old(i),compactCompositionContract(old(i),i),extendedCompositionFactContract(compactCompositionContract(old(i),i),i),boundLoanCompositionContract(extendedCompositionFactContract(compactCompositionContract(old(i),i),i),i),typedCompositionContract(boundLoanCompositionContract(extendedCompositionFactContract(compactCompositionContract(old(i),i),i),i),i),build(i)])for(const state of ['sent','received','unknown'] as const){
     const receipt={phase:'understand' as const,state,fingerprint:nextCallFingerprint(c)};
     assert.deepEqual(build(i,receipt),c);
     assert.notEqual(nextCallFingerprint(build({...i,question:i.question+' Уточни.'},receipt)),receipt.fingerprint);
@@ -134,5 +134,15 @@ test('fully parsed independent report with missing calculator input asks locally
  assert.equal(session.snapshot().pending?.draft.kind,'composed_report');
  for(const question of [e.question+' Объясни причины расходов.',env.question,'Расходы за октябрь 2025. На сколько месяцев хватит накоплений без дохода и покажи график?']){
   assert.equal(proveLocalComposition(emptyState(scope),{...e,question}),null,question);
+ }
+});
+
+test('typed graph prompt publishes the source inventory without contradicting newly allowed destinations',()=>{
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(input(question));
+  assert.ok(c.prompt.includes('loan_term: months, interest, total_paid'));
+  assert.ok(c.prompt.includes('insurance_case: payout, shortfall, cost'));
+  assert.ok(!c.prompt.includes('principalRubles в bindings предназначен только для loan'));
+  assert.ok(!c.prompt.includes('Остальные условия кредита — буквальные edits;'));
  }
 });

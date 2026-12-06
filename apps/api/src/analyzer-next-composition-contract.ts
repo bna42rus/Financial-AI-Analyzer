@@ -7,6 +7,8 @@ import {dependentCompositionSignal,explicitNewCompositionTask} from '../../../pa
 import type {CompletionInput} from './assistant-workflow.ts';
 import {compositionLoanBindingFields,compositionExtraBindingFields,compositionExtraFactKeys} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 
+import {compositionCalculatorFacts,compositionLoanFacts} from '../../../packages/analyzer/src/next/composition-fact-registry.ts';
+
 type Schema={type?:string;enum?:unknown[];properties?:Record<string,Schema>;required?:string[];additionalProperties?:boolean;
  anyOf?:Schema[];items?:Schema;minItems?:number;maxItems?:number;[key:string]:unknown};
 const only=(node:Schema,value:string):Schema=>({...node,enum:[value]});
@@ -134,4 +136,16 @@ export function typedCompositionContract(call:CompletionInput,input:ProviderInpu
  facts.enum=[...new Set([...facts.enum,...compositionExtraFactKeys])];
  return {...call,schema,prompt:call.prompt+
   '\nТипизированные связи: months из рассчитанного срока кредита, loan_term, savings_goal, goal_term или cash_runway можно использовать как months/reserveMonths, но не как число операций. return_percent из real_return допустим только как явно выбранный percent за тот же смысловой период, не как годовая ставка кредита или вклада. payment из кредита, loan_capacity, secured_loan или refinance — monthlyPaymentRubles; monthly_addition из savings_goal/goal_term — monthlyAdditionRubles; monthly_income из income_stress — monthlyIncomeRubles; monthly_expenses из cash_runway/rent_increase — monthlyExpensesRubles. Для baseRubles и явно выбранного сценарного principalRubles допустимы денежные факты, кроме monthly_average для principalRubles. Дополнительные денежные факты: interest_saved, net_result, tax, payout, cost, total_cost, change, cashflow; ending/interest/contributed/shortfall — только там, где калькулятор действительно выдаёт соответствующий показатель. shortfall допустим как новая цель только при явном выборе. Не используй результат сценария как доказательство фактического остатка, платёжеспособности или доходности. Не смешивай деньги, сроки и проценты. При неизвестной роли или неподдерживаемой связи уточняй.'};
+}
+
+/** Keep the first typed wire reconstructible, but remove superseded
+ * instructions from the live version and publish the exact source inventory. */
+export function coherentTypedCompositionContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending||!dependentCompositionSignal(input.question)||!call.prompt.includes('Типизированные связи:'))return call;
+ const inventory=[['loan',compositionLoanFacts] as const,...Object.entries(compositionCalculatorFacts)]
+  .map(([kind,facts])=>kind+': '+Object.keys(facts).join(', ')).join('; ');
+ return {...call,prompt:call.prompt
+  .replace('Остальные условия кредита — буквальные edits; если ставка или срок не заданы, оставь их для уточнения.','Остальные условия кредита — буквальные edits или разрешённые типизированные связи; уточняй только действительно недостающие исходные поля.')
+  .replace('principalRubles в bindings предназначен только для loan; остальные поля и контракты прежние.','principalRubles в bindings допустим для объявленного денежного параметра калькулятора, если пользователь явно выбрал эту гипотетическую сумму.')+
+  '\nДопустимые ключи результатов по источнику (не произвольные индексы): '+inventory+'. Для read доступны total и monthly_average по ранее указанным правилам. Наличие ключа не означает, что он подходит для любого поля: проверяй единицу, назначение и явное условие пользователя.'};
 }

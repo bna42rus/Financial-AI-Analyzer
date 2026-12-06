@@ -6,7 +6,7 @@ import {BenchmarkFailure,candidates,createDeepSeekStrongPilotTransport,deepSeekS
 import {inspectCloudTaskModel,inspectCloudTaskModels} from './task-trial.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {previousNextUnderstandingCall} from './analyzer-next-understanding.ts';
-import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract,typedCompositionContract} from './analyzer-next-composition-contract.ts';
+import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract,typedCompositionContract,coherentTypedCompositionContract} from './analyzer-next-composition-contract.ts';
 import {strongReviewProtocol} from './analyzer-next-review.ts';
 import type {AssistantModel,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -28,7 +28,9 @@ export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(bound))return bound;
  const goal=goalUnderstandingContract(bound,projected);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(goal))return goal;
- return typedCompositionContract(goal,projected);
+ const typed=typedCompositionContract(goal,projected);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(typed))return typed;
+ return coherentTypedCompositionContract(typed,projected);
 }
 
 /** Keep the complete previous role and fingerprint search for paid receipts. */
