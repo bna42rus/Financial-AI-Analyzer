@@ -1,5 +1,5 @@
-import {parseFinancialSourceRequest} from '../financial-sources.ts';
-import type {FinancialSourceRequest} from '../financial-sources.ts';
+import {parseFinancialSourceRequest,bankOfferBanks} from '../financial-sources.ts';
+import type {FinancialSourceRequest,BankOfferRequest} from '../financial-sources.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import {mortgageProgramRateQuestion,mortgageMarketProduct} from './mortgage-program.ts';
@@ -39,18 +39,35 @@ export function marketReferenceQuestion(question:string):Extract<FinancialSource
  if(/^(?:средняя ставка|средние ставки) по кредитам физическим лицам$/u.test(subject))return {kind:'market_reference',product:'retail_credit'};
  return null;
 }
+/** Product and bank identity are separate roles. Do not silently drop a
+ * user's term, amount, eligibility condition, historical date or extra action. */
+export function bankOfferQuestion(question:string):BankOfferRequest|null{
+ const q=foldSource(question).replace(/[.?!]+$/u,'').replace(/ (?:сейчас|на сегодня)$/u,'');
+ const m=/^(?:(?:покажи(?:те)?|найди(?:те)?|сравни(?:те)?|проверь(?:те)?|посмотри(?:те)?|какие)(?: сейчас)? )?(?:актуальные |текущие )?(?:предложения|ставки|условия)(?: банков)? (?:по|на) (вкладам|депозитам|вклад|кредитам наличными|кредиту наличными|кредит наличными|ипотеке на вторичное жилье|ипотеку на вторичное жилье|ипотеке на вторичку)(?: (?:в|у|банков) (.+))?$/u.exec(q);
+ if(!m)return null;
+ const product:BankOfferRequest['product']=m[1]!.startsWith('кредит')?'cash_credit':m[1]!.startsWith('ипотек')?'secondary_mortgage':'deposit';
+ if(!m[2]||m[2]==='банках')return {kind:'bank_offers',product,banks:[...bankOfferBanks]};
+ const aliases:Record<string,BankOfferRequest['banks'][number]>={сбер:'sber',сбере:'sber',сбера:'sber',сбербанк:'sber',сбербанке:'sber',сбербанка:'sber',втб:'vtb','дом.рф':'domrf','дом рф':'domrf','банке дом.рф':'domrf','банк дом.рф':'domrf','банка дом.рф':'domrf'};
+ const names=m[2].split(/\s*(?:,\s*|\s+и\s+)\s*/u);
+ const ids=names.map(name=>aliases[name]);if(!ids.length||ids.some(id=>!id)||new Set(ids).size!==ids.length)return null;
+ return {kind:'bank_offers',product,banks:bankOfferBanks.filter(id=>ids.includes(id))};
+}
 export function localSourceIntent(question:string,state:State):SimpleIntent|null{
  const q=foldSource(question).replace(/[.?!]+$/u,'');
  const key=/^(?:(?:какая (?:сейчас )?|покажи )?ключевая ставка(?: (?:цб|банка россии))?(?: (?:на )?сегодня| сейчас)?|какая сейчас ключевая ставка и откуда эти сведения)$/u.test(q);
  const currency=/^(?:покажи )?курс (usd|eur|cny) на сегодня$/u.exec(q);
  const deductions=/^какие (?:налоговые )?вычеты стоит проверить в моей ситуации в россии$/u.test(q);
- const parameters:FinancialSourceRequest|null=marketReferenceQuestion(question)??(key?{kind:'key_rate'}:currency?{kind:'currency',currency:currency[1]!.toUpperCase()}:deductions?{kind:'official_guidance',topic:'tax_deductions'}:null);
+ const parameters:FinancialSourceRequest|null=bankOfferQuestion(question)??marketReferenceQuestion(question)??(key?{kind:'key_rate'}:currency?{kind:'currency',currency:currency[1]!.toUpperCase()}:deductions?{kind:'official_guidance',topic:'tax_deductions'}:null);
  if(asksForSourceDate(question)&&state.lastSource&&!state.running)
   return {version:intentVersion,action:'source',binding:{mode:'continue',conditions:'pin'},parameters:state.lastSource.request,presentation:{format:'auto',detail:'normal'}};
  return parameters?{version:intentVersion,action:'source',binding:{mode:'new'},parameters,presentation:{format:'auto',detail:'normal'}}:null;
 }
 export function resolveFinancialSource(raw:FinancialSourceRequest,question:string):FinancialSourceRequest|null{
  const request=parseFinancialSourceRequest(raw);
+ if(request.kind==='bank_offers'){
+  const actual=bankOfferQuestion(question);
+  return actual&&actual.product===request.product&&actual.banks.length===request.banks.length&&actual.banks.every(id=>request.banks.includes(id))?actual:null;
+ }
  if(request.kind==='market_reference')return marketReferenceQuestion(question)?.product===request.product?request:null;
  if(request.kind==='official_guidance')return request.topic===topic(question)?request:null;
  const dates=question.match(/\b\d{4}-\d{2}-\d{2}\b/gu)??[];

@@ -9,7 +9,7 @@ import type {CalculatorInput} from '../calculators.ts';
 import {assistantChangeSchema} from '../assistant-changes.ts';
 import {localChangeSchema} from './change.ts';
 import type {NextChange} from './change.ts';
-import {financialSourceSchema,marketReferenceSchema} from '../financial-sources.ts';
+import {financialSourceSchema,marketReferenceSchema,bankOfferSchema} from '../financial-sources.ts';
 import type {FinancialSourceRequest} from '../financial-sources.ts';
 import {readCapability} from '../registry.ts';
 import type {Query} from '../registry.ts';
@@ -84,6 +84,7 @@ export const standaloneInvestmentRuntimeIntentSchema=envelope('calculate',calcul
 export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,view:en(budgetViews)}});
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
 export const sourceIntentSchema=envelope('source',financialSourceSchema);
+export const bankOfferIntentSchema=envelope('source',bankOfferSchema);
 const readSchema=envelope('read',closed({metric:nullable(en(readCapability.metrics)), grouping:nullable(en(readCapability.groupings)), comparison:nullable(en(readCapability.comparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema}));
 export const ledgerSubjectSchemas=[
   closed({kind:en(['category_children']),categoryQuote:text}),
@@ -138,7 +139,7 @@ export function parseIntent(raw:unknown):Intent {
       assertClosedSchema(frame,reportSchema({type:'null'}));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
         assertClosedSchema(step.intent,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema]});
-    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema)]});
+    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
   if(intent.action!=='report') {checkSimple(intent); return intent;}

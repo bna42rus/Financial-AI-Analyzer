@@ -116,3 +116,25 @@ test('NIS uses exact year in official contribution table and computes a labelled
  assert.equal(r.sources[0]!.facts[1]!.minor,'41118490');assert.equal(r.sources[0]!.facts[2]!.minor,'3426541');assert.match(r.sources[0]!.notice!,/не является гарантированным платежом/);
  await assert.rejects(readFinancialSources(request,'2027-01-01',fetcher,now),/UNAVAILABLE/);
 });
+
+test('bank product source reads only pinned public endpoints and labels headline maximum, nominal range and PSK separately',async()=>{
+ const urls:string[]=[];
+ const fetcher:typeof fetch=async(u,o)=>{
+  const url=String(u);urls.push(url);assert.equal(o?.redirect,'error');
+  return new Response(url.includes('sberbank.ru')?'<title>Вклад Сбер</title><h1>СберВклад</h1><p>до&nbsp;13,5% годовых</p><h2>Другие продукты</h2><p>до 90% годовых</p>':url.includes('vtb.ru')?'<h1>ВТБ-Вклад в рублях</h1><p>до 14% годовых</p>':'<h1>Вклады</h1><h2>Каталог</h2><p>до 99% годовых</p>');
+ };
+ const r=await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['sber','vtb','domrf']},'2026-11-17',fetcher,now);
+ assert.equal(r.sources.length,3);assert.equal(r.sources.find(s=>s.url.includes('sberbank'))?.facts[1]?.value,'до 13.5% годовых');assert.equal(r.sources.find(s=>s.url.includes('vtb.ru'))?.facts[1]?.value,'до 14% годовых');assert.equal(r.sources.find(s=>s.url.includes('domrf'))?.facts.length,1);
+ assert.ok(r.sources.every(s=>s.notice?.includes('не является минимальной гарантированной ставкой')));
+ assert.equal(urls.length,3);await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['vtb','domrf','sber']},'2026-11-17',fetcher,now);assert.equal(urls.length,3);
+ const credit=await readFinancialSources({kind:'bank_offers',product:'cash_credit',banks:['vtb']},'2026-11-17',async()=>new Response('<h1>Кредит наличными</h1><p>Полная стоимость кредита (ПСК) – 19,900%-55,400% годовых, ставка 9,6%-40,9% годовых с услугой «Максимум выгоды»(МВ).</p>'),now);
+ assert.equal(credit.sources[0]!.facts[1]!.value,'19.900–55.400% годовых');assert.match(credit.sources[0]!.facts[2]!.label,/Максимум выгоды/);assert.equal(credit.sources[0]!.facts[2]!.value,'9.6–40.9% годовых');
+});
+test('bank source fails closed for an unrelated page, blocked request, ambiguous rate, private params or unregistered bank',async()=>{
+ const request={kind:'bank_offers',product:'secondary_mortgage',banks:['sber','vtb']};
+ const r=await readFinancialSources(request,'2026-11-17',async(u)=>{if(String(u).includes('sberbank'))throw Error('blocked');return new Response('<h1>Семейная ипотека</h1><p>Ставка 6%</p>');},now);
+ assert.ok(r.sources.every(s=>s.facts.length===1&&s.facts[0]!.label==='Статус проверки'));assert.ok(r.sources.every(s=>s.url.startsWith('https://')));
+ for(const patch of [{banks:['unknown']},{banks:['vtb','vtb']},{amount:'500000'},{url:'http://127.0.0.1'},{product:'mortgage_family'}])assert.throws(()=>parseFinancialSourceRequest({...request,...patch}));
+ const ambiguous=await readFinancialSources({kind:'bank_offers',product:'cash_credit',banks:['vtb']},'2026-11-17',async()=>new Response('<h1>Кредит наличными</h1><p>Полная стоимость кредита (ПСК) – 10%-20% годовых. Полная стоимость кредита (ПСК) – 30%-50% годовых.</p>'),now);
+ assert.equal(ambiguous.sources[0]!.facts.length,1);
+});

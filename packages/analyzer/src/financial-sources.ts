@@ -7,7 +7,11 @@ export const financialSourceSchema={anyOf:[closed({kind:{type:'string',enum:['ke
 /** Local server-proven extension; legacy model wire fingerprints remain unchanged. */
 export const marketReferenceSchema=closed({kind:{type:'string',enum:['market_reference']},product:{type:'string',enum:['deposit','mortgage_market','retail_credit','nis_contribution',...programMarketProducts]}});
 export type MarketReferenceRequest={kind:'market_reference';product:'deposit'|'mortgage_market'|'retail_credit'|'nis_contribution'|ProgramMarketProduct};
-export type FinancialSourceRequest=MarketReferenceRequest|{kind:'key_rate';date?:string}|{kind:'currency';currency:string;date?:string;amount?:string}|{kind:'official_guidance';topic:'tax_deposits'|'tax_deductions'|'deposit_insurance'|'credit_insurance'|'investment_risks'};
+export const bankOfferBanks=['sber','vtb','domrf'] as const;
+export const bankOfferProducts=['deposit','cash_credit','secondary_mortgage'] as const;
+export const bankOfferSchema=closed({kind:{type:'string',enum:['bank_offers']},product:{type:'string',enum:bankOfferProducts},banks:{type:'array',minItems:1,maxItems:3,uniqueItems:true,items:{type:'string',enum:bankOfferBanks}}});
+export type BankOfferRequest={kind:'bank_offers';product:typeof bankOfferProducts[number];banks:(typeof bankOfferBanks[number])[]};
+export type FinancialSourceRequest=BankOfferRequest|MarketReferenceRequest|{kind:'key_rate';date?:string}|{kind:'currency';currency:string;date?:string;amount?:string}|{kind:'official_guidance';topic:'tax_deposits'|'tax_deductions'|'deposit_insurance'|'credit_insurance'|'investment_risks'};
 export type VerifiedSource={id:string;title:string;url:string;retrievedAt:string;publishedDate?:string;facts:{label:string;value:string;unit:'text'|'percent'|'money';minor?:string}[];notice?:string};
 export type FinancialSourcesResult={version:'cashneuro-financial-sources/1';request:FinancialSourceRequest;sources:VerifiedSource[]};
-export function parseFinancialSourceRequest(value:unknown):FinancialSourceRequest{assertClosedSchema(value,{anyOf:[...financialSourceSchema.anyOf,marketReferenceSchema]});const q=structuredClone(value) as FinancialSourceRequest;if('date'in q&&q.date)dateFact({precision:'day',date:q.date});return q;}
+export function parseFinancialSourceRequest(value:unknown):FinancialSourceRequest{assertClosedSchema(value,{anyOf:[...financialSourceSchema.anyOf,marketReferenceSchema,bankOfferSchema]});const q=structuredClone(value) as FinancialSourceRequest;if('date'in q&&q.date)dateFact({precision:'day',date:q.date});return q;}
