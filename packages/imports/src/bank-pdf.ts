@@ -148,5 +148,5 @@ export function parseBankPdf(fileId:string,bytes:Uint8Array,layout:PdfLayout):Ex
   continuation=c;
  }
  if(!seenHeader)throw new BankPdfError('UNSUPPORTED_LAYOUT');
- return {fileId,bank,bytes,rows,...(statementPeriod?{statementPeriod}:{})};
+ return {fileId,bank,bytes,rows,...(statementPeriod?{statementPeriod}:{}),...(statementPeriod?.declaredRows===0&&rows.length===0?{statementAccount:alias}:{})};
 }

@@ -5,6 +5,7 @@ import {csvTable,parseBankTable,tableDate,localBankAdapter} from '../src/bank-ta
 import {localSourceSanitizer,extractSafeSource,parseSafeSource,sourceFields} from '../src/safe-source.ts';
 import {createLocalPreparation} from '../src/local.ts';
 import {validatePreparedBatch} from '../src/contract.ts';
+import {reconcilesStatementRows,statementPeriodVersion,statementPeriodVersion2} from '../src/statement-period.ts';
 
 const text='Банк;Т-Банк\nНомер счета;00000000000000000001\nДата операции;Сумма операции;Валюта;Описание;Дата обработки\n01.09.2026;-10.01;RUB;Покупка OZON Private-Terminal;02.09.2026\n2026-09-02;20,5;RUB;Возврат покупки OZON;';
 const parse=(s=text)=>parseBankTable(randomUUID(),new TextEncoder().encode(s),csvTable(s));
@@ -65,4 +66,28 @@ test('explicit cash, cashback and transfer signals preserve signs and never infe
  const cases=[['Снятие наличных ATM Private','-100','cash_withdrawal'],['Внесение наличных ATM Private','100','cash_deposit'],['Кешбэк за покупки Private','100','cashback'],['Входящий перевод Private Person','100','transfer_in'],['Исходящий перевод Private Person','-100','transfer_out']] as const;
  for(const [description,amount,event] of cases){const signal=extractSafeSource(description,amount,localSourceSanitizer);assert.deepEqual(signal,{event,merchant:null});assert.equal(sourceFields(signal).sourceKind,event);assert.equal(sourceFields(signal).description.includes('Private'),false);assert.throws(()=>parseSafeSource(signal,amount,'bank-source/2'));assert.equal(extractSafeSource(description,(-BigInt(amount)).toString(),localSourceSanitizer),null);}
  assert.equal(extractSafeSource('Перевод между моими счетами Private','-100',localSourceSanitizer),null);assert.equal(extractSafeSource('Снятие наличных комиссия банка','-100',localSourceSanitizer),null);
+});
+
+test('v2 empty and posted statements preserve explicit identity and date basis without raw account data',async()=>{
+ const head='Банк;Т-Банк\nНомер счета;00000000000000000001\n';
+ const columns='Дата операции;Сумма операции;Валюта;Описание;Дата обработки\n';
+ const empty=parse(head+'Период выписки (по дате операции);с 01.09.2026 по 30.09.2026\nКоличество операций;0\n'+columns);
+ const posted=parse(head+'Период выписки (по дате проводки);с 01.09.2026 по 30.09.2026\nКоличество операций;1\n'+columns+'31.08.2026;-100;RUB;Покупка;01.09.2026');
+ const unknown=parse(head+'Период выписки;с 01.09.2026 по 30.09.2026\nКоличество операций;0\n'+columns);
+ assert.equal(empty.rows.length,0);assert.equal(empty.statementPeriod?.version,statementPeriodVersion2);
+ assert.equal(posted.statementPeriod?.basis,'posted');assert.equal(unknown.statementPeriod?.basis,'unspecified');
+ const session=await createLocalPreparation({contextId:randomUUID(),generation:randomUUID(),keyVersion:randomUUID(),key:Buffer.alloc(32,17).toString('base64url'),expiresAt:new Date(Date.now()+60000).toISOString(),statementPeriodVersion,statementPeriodVersions:[statementPeriodVersion,statementPeriodVersion2]},undefined,localBankAdapter,localSourceSanitizer);
+ try{
+  const b=await session.prepare(randomUUID(),[empty,posted,unknown]),[e,p,u]=b.files;
+  assert.ok(e?.statementAccount);assert.equal(e.statementAccount.hmac,p?.rows[0]?.account.hmac);
+  assert.ok(reconcilesStatementRows(e.statementPeriod!,0,[],0,e.statementAccount));
+  assert.equal(reconcilesStatementRows(e.statementPeriod!,0,[],0),false);
+  assert.ok(reconcilesStatementRows(p!.statementPeriod!,1,p!.rows,0));
+  assert.equal(reconcilesStatementRows({...p!.statementPeriod!,basis:'operation'},1,p!.rows,0),false);
+  assert.equal(reconcilesStatementRows(p!.statementPeriod!,1,[{...p!.rows[0]!,postedDate:null}],0),false);
+  assert.equal(u?.statementAccount,undefined);assert.equal(JSON.stringify(b).includes('00000000000000000001'),false);
+  const bad=structuredClone(b);delete bad.files[0]!.statementAccount;assert.throws(()=>validatePreparedBatch(bad),/INVALID_IMPORT_PAYLOAD/);
+  const forged=structuredClone(b);forged.files[1]!.statementAccount=e.statementAccount;assert.throws(()=>validatePreparedBatch(forged),/INVALID_IMPORT_PAYLOAD/);
+  assert.equal((await prepare(empty)).files[0]!.statementPeriod,undefined);
+ }finally{session.dispose();}
 });

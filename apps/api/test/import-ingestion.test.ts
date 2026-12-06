@@ -663,3 +663,33 @@ test('R11 declared statement coverage survives ingestion but not cancellation; o
  await command({kind:'cancel_import',batchId:second.batchId});
  const after=await coverage();assert.equal(after.accounts[0]!.coveredDays,20);assert.deepEqual(after.accounts[0]!.uncovered,[{from:'2026-09-21',through:'2026-09-30'}]);assert.equal(after.accounts[0]!.declaredFiles,2);
 });
+
+test('R11 v2 empty statement links existing tenant account, rechecks contradictory activity and separates posting coverage',async()=>{
+ const ctx=await context();assert.deepEqual(ctx.statementPeriodVersions,['statement-period/1','statement-period/2']);
+ const seed=await batch([row({operationDate:{precision:'day',date:'2026-08-20'},postedDate:{precision:'day',date:'2026-08-21'},bankReference:'Empty-known-account'})],'Existing account');
+ await accept(seed);await drain(seed.batchId);
+ const range={from:'2026-09-01',through:'2026-09-30'};
+ const cover=(basis:'operation'|'posted'='operation',user='first')=>within(user,async db=>readStatementCoverage(db,user,await operationsDataset(db,user),range,basis));
+ const empty=async(identifier=account,ref='Empty',basis='operation')=>{
+  const local=await createLocalPreparation(await context(),undefined,localBankAdapter,localSourceSanitizer);
+  const csv='Банк;Т-Банк\nНомер счета;'+identifier+'\nПериод выписки (по дате '+basis.replace('operation','операции').replace('posted','проводки')+');с 01.09.2026 по 30.09.2026\nКоличество операций;0\nДата операции;Сумма операции;Валюта;Описание;Дата обработки\n';
+  try{return await local.prepare(randomUUID(),[parseBankTable(randomUUID(),new TextEncoder().encode(csv),csvTable(csv))]);}finally{local.dispose();}
+ };
+ const e=await empty();assert.ok(e.files[0]!.statementAccount);
+ await accept(e);assert.equal((await cover()).accounts[0]!.coveredDays,0);
+ await drain(e.batchId);assert.equal((await cover()).accounts[0]!.coveredDays,30);
+ assert.equal((await cover('posted')).accounts[0]!.coveredDays,0);
+ assert.equal((await cover('operation','second')).accounts.length,0);
+ const unknown=await empty('00000000000000000002');await accept(unknown);await drain(unknown.batchId);
+ assert.equal((await counts()).account,1);assert.equal((await cover()).accounts[0]!.declaredFiles,1);
+ const local=await createLocalPreparation(await context());
+ let posted:PreparedBatch;
+ try{posted=await local.prepare(randomUUID(),[{fileId:randomUUID(),bank:'tbank',bytes:new TextEncoder().encode('Synthetic posting'),rows:[row({operationDate:{precision:'day',date:'2026-08-31'},postedDate:{precision:'day',date:'2026-09-01'},bankReference:'Posting-cross-month'})],statementPeriod:{version:'statement-period/2',from:range.from,through:range.through,basis:'posted',declaredRows:1}}]);}finally{local.dispose();}
+ await accept(posted);await drain(posted.batchId);assert.equal((await cover('posted')).accounts[0]!.coveredDays,30);
+ assert.equal((await cover()).accounts[0]!.coveredDays,30);
+ const activity=await batch([row({operationDate:{precision:'day',date:'2026-09-15'},bankReference:'Contradicts-empty'})],'Activity');
+ await accept(activity);await drain(activity.batchId);assert.equal((await cover()).accounts[0]!.coveredDays,0);
+ await command({kind:'cancel_import',batchId:activity.batchId});assert.equal((await cover()).accounts[0]!.coveredDays,30);
+ await command({kind:'cancel_import',batchId:e.batchId});assert.equal((await cover()).accounts[0]!.coveredDays,0);
+ await command({kind:'cancel_import',batchId:posted.batchId});assert.equal((await cover('posted')).accounts[0]!.coveredDays,0);
+});

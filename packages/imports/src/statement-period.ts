@@ -3,7 +3,8 @@
 import {dateFact,operationDay} from '../../finance-core/src/model.ts';
 import type {PreparedRow} from './contract.ts';
 export const statementPeriodVersion='statement-period/1' as const;
-export type StatementPeriod={version:typeof statementPeriodVersion;from:string;through:string;basis:'operation'|'unspecified';declaredRows:number|null};
+export const statementPeriodVersion2='statement-period/2' as const;
+export type StatementPeriod={version:typeof statementPeriodVersion|typeof statementPeriodVersion2;from:string;through:string;basis:'operation'|'posted'|'unspecified';declaredRows:number|null};
 function iso(value:unknown){
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/u.test(value)||value.startsWith('0000-'))throw new TypeError('INVALID_STATEMENT_PERIOD');
  dateFact({precision:'day',date:value});return value;
@@ -11,10 +12,10 @@ function iso(value:unknown){
 export function parseStatementPeriod(value:unknown):StatementPeriod{
  if(!value||typeof value!=='object'||Array.isArray(value))throw new TypeError('INVALID_STATEMENT_PERIOD');
  const r=value as Record<string,unknown>,keys=['version','from','through','basis','declaredRows'];
- if(Object.keys(r).length!==keys.length||keys.some(k=>!Object.hasOwn(r,k))||r.version!==statementPeriodVersion||r.basis!=='operation'&&r.basis!=='unspecified'||r.declaredRows!==null&&(!Number.isSafeInteger(r.declaredRows)||Number(r.declaredRows)<0||Number(r.declaredRows)>1000))throw new TypeError('INVALID_STATEMENT_PERIOD');
+ if(Object.keys(r).length!==keys.length||keys.some(k=>!Object.hasOwn(r,k))||(r.version!==statementPeriodVersion&&r.version!==statementPeriodVersion2)||r.basis!=='operation'&&r.basis!=='unspecified'&&!(r.version===statementPeriodVersion2&&r.basis==='posted')||r.declaredRows!==null&&(!Number.isSafeInteger(r.declaredRows)||Number(r.declaredRows)<0||Number(r.declaredRows)>1000))throw new TypeError('INVALID_STATEMENT_PERIOD');
  const from=iso(r.from),through=iso(r.through);
  if(from>through)throw new TypeError('INVALID_STATEMENT_PERIOD');
- return {version:statementPeriodVersion,from,through,basis:r.basis,declaredRows:r.declaredRows as number|null};
+ return {version:r.version as StatementPeriod['version'],from,through,basis:r.basis as StatementPeriod['basis'],declaredRows:r.declaredRows as number|null};
 }
 function day(s:string){const parts=/^(\d{2})\.(\d{2})\.(\d{4})$/u.exec(s);return iso(parts?parts[3]+'-'+parts[2]+'-'+parts[1]:s);}
 const fold=(s:string)=>s.normalize('NFKC').toLowerCase().replaceAll('ё','е').replace(/\s+/gu,' ').trim();
@@ -25,16 +26,22 @@ export function declaredStatementPeriod(header:readonly string[]):StatementPerio
  const period=lines.filter(s=>/^(?:период выписки|период справки|период формирования выписки|период операций)(?:\s|:|$)/u.test(s));
  const counts=lines.filter(s=>/^(?:количество операций|всего операций)(?:\s|:|$)/u.test(s));
  if(period.length!==1||counts.length>1)return;
- const m=/^(?:период выписки|период справки|период формирования выписки|период операций)(?:\s+\(по дате операции\))?\s*:\s*с (\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}) по (\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?: включительно)?$/u.exec(period[0]!);
+ const m=/^(?:период выписки|период справки|период формирования выписки|период операций)(?:\s+\(по дате (операции|проводки|обработки)\))?\s*:\s*с (\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}) по (\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?: включительно)?$/u.exec(period[0]!);
  if(!m)return;
  const count=counts.length?/^(?:количество операций|всего операций)\s*:\s*(\d{1,4})$/u.exec(counts[0]!):null;
  if(counts.length&&!count)return;
- try{return parseStatementPeriod({version:statementPeriodVersion,from:day(m[1]!),through:day(m[2]!),basis:period[0]!.includes('(по дате операции)')?'operation':'unspecified',declaredRows:count?Number(count[1]):null});}catch{return;}
+ try{
+  const basis=m[1]==='операции'?'operation':m[1]?'posted':'unspecified',declaredRows=count?Number(count[1]):null;
+  return parseStatementPeriod({version:basis==='posted'||basis==='operation'&&declaredRows===0?statementPeriodVersion2:statementPeriodVersion,from:day(m[2]!),through:day(m[3]!),basis,declaredRows});
+ }catch{return;}
 }
-export function reconcilesStatementRows(period:StatementPeriod,rowsFound:number,rows:readonly PreparedRow[],issues:number){
- if(period.basis!=='operation'||period.declaredRows!==rowsFound||rowsFound<=0||rows.length!==rowsFound||issues!==0)return false;
+export function reconcilesStatementRows(period:StatementPeriod,rowsFound:number,rows:readonly PreparedRow[],issues:number,emptyAccount?:PreparedRow['account']){
+ if(period.basis==='unspecified'||period.version===statementPeriodVersion&&period.basis!=='operation'||period.declaredRows!==rowsFound||rowsFound<0||rows.length!==rowsFound||issues!==0)return false;
+ if(rowsFound===0)return period.version===statementPeriodVersion2&&!!emptyAccount;
  const account=rows[0]!.account;
- return rows.every(r=>r.account.kind===account.kind&&r.account.hmac===account.hmac&&
-  (r.operationDate.precision==='day'||r.operationDate.sourceOffsetMinutes!==undefined&&r.operationDate.sourceOffsetMinutes!==null)&&
-  operationDay(r.operationDate)>=period.from&&operationDay(r.operationDate)<=period.through);
+ return rows.every(r=>{
+  const date=period.basis==='posted'?r.postedDate:r.operationDate;
+  return r.account.kind===account.kind&&r.account.hmac===account.hmac&&!!date&&
+   (date.precision==='day'||typeof date.sourceOffsetMinutes==='number')&&operationDay(date)>=period.from&&operationDay(date)<=period.through;
+ });
 }

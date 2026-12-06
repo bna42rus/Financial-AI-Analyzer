@@ -82,5 +82,5 @@ export function parseBankTable(fileId:string,bytes:Uint8Array,table:string[][]):
   row.localMcc=r[idx(['mcc','код mcc'])];row.localBankCategory=r[idx(['категория','категория банка'])];row.localMerchant=r[idx(['магазин','название магазина','торговая точка'])];row.localDescription=r[description];row.safeSource=extractSafeSource(row.localDescription,row.amountMinor,localSourceSanitizer);return row;
  });
  const statementPeriod=declaredStatementPeriod(table.slice(0,h).filter(r=>r.length===2).map(r=>r[0]+': '+r[1]));
- return {fileId,bank,bytes,rows,...(statementPeriod?{statementPeriod}:{})};
+ return {fileId,bank,bytes,rows,...(statementPeriod?{statementPeriod}:{}),...(statementPeriod?.declaredRows===0&&rows.length===0&&accountMeta.length===1?{statementAccount:{kind:bank==='ozon'?'bank_contract':'bank_account',value:accountMeta[0]}}:{})};
 }

@@ -28,7 +28,7 @@ export async function readLocalPdf(engine:LocalPdfEngine,fileId:string,bytes:Uin
    }finally{page.cleanup();}
   }
   if(signal?.aborted)throw new BankPdfError('PREPARATION_CLOSED');const result=parseBankPdf(fileId,bytes,layout);
-  if(scanned)delete result.statementPeriod;
+  if(scanned){delete result.statementPeriod;delete result.statementAccount;}
   if(scanned)for(const row of result.rows){row.parser=result.bank+'-ocr/1';row.localDescription=undefined;row.safeSource=null;row.bankReference=undefined;}
   return result;
  }catch(error){
