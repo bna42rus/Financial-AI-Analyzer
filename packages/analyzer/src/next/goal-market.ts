@@ -2,7 +2,7 @@ import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-s
 import type {GoalDraft} from './goal-context.ts';
 import {mortgageMarketProduct} from './mortgage-program.ts';
 import {foldSource} from './source-literals.ts';
-import {isMilitary,selectFamilyRule,selectNISContribution} from './goal-mortgage.ts';
+import {isMilitary,selectFamilyRule,selectNISContribution,familyRuleUrl,nisContributionUrl} from './goal-mortgage.ts';
 type MarketRequest=Extract<FinancialSourceRequest,{kind:'market_reference'}>;
 export type MarketRateSelection='mortgage'|'short'|'long'|'family_rule'|'nis';
 export type GoalMarketEvidence={product:MarketRequest['product'];selection:MarketRateSelection;ratePercent:string;label:string;url:string;publishedDate:string;period:string;retrievedAt:string};
@@ -10,11 +10,17 @@ const normalize=(question:string)=>foldSource(question).replace(/[.!?]+$/u,'');
 const delegation=/^(?:не знаю(?: ставку| процентную ставку)?|возьми среднюю(?: ставку)?|возьмите среднюю(?: ставку)?|подбери среднюю ставку|используй среднюю ставку)$/u;
 const familyChoice=/^(?:подбери|подберите|возьми|возьмите|используй|используйте) (?:ставку )?по условиям (?:семейной ипотеки|программы)$/u;
 const nisChoice=/^(?:учти|учтите|используй|используйте|возьми|возьмите) (?:текущий|официальный|ежемесячный) взнос нис$/u;
+const refreshRate=/^(?:обнови(?:те)?|перепроверь(?:те)?|проверь(?:те)? заново) (?:среднюю |рыночную |ранее полученную )?ставку$/u;
+const refreshNIS=/^(?:обнови(?:те)?|перепроверь(?:те)?|проверь(?:те)? заново) (?:текущий |официальный )?взнос нис$/u;
+export function goalMarketRefreshRequested(question:string){const q=normalize(question);return refreshRate.test(q)||refreshNIS.test(q);}
 const depositChoice=/^(?:возьми|возьмите|используй|используйте|подбери) среднюю ставку (?:по вкладам )?(до года|до 1 года|до одного года|свыше года|свыше 1 года|больше года)$/u;
 export function goalMarketRequest(question:string,draft:GoalDraft):MarketRequest|null{
  const q=normalize(question),s=draft.related;
  if(!s||s.kind==='income_stress')return null;
- if(s.kind==='mortgage'&&isMilitary(s)&&s.nisMonthlyRubles===undefined&&nisChoice.test(q))return {kind:'market_reference',product:'nis_contribution'};
+ if(s.kind==='mortgage'&&isMilitary(s)&&((s.nisMonthlyRubles===undefined&&nisChoice.test(q))||(refreshNIS.test(q)&&(s.nisSource||s.nisRefreshRequired))))return {kind:'market_reference',product:'nis_contribution'};
+ if(refreshRate.test(q)&&(s.rateSource||s.refreshRateSelection)){
+  return {kind:'market_reference',product:s.kind==='mortgage'?mortgageMarketProduct(s.mortgageProgram??'market'):'deposit'};
+ }
  if(s.ratePercent!==undefined)return null;
  if(s.mortgageProgram==='family'&&familyChoice.test(q))return {kind:'market_reference',product:'mortgage_family'};
  if(q==='не знаю'&&!(draft.questionFields?.length===1&&['comparison_rate','mortgage_rate'].includes(draft.questionFields[0]!)))return null;
@@ -25,9 +31,39 @@ export function goalMarketSelection(question:string,draft:GoalDraft):MarketRateS
  const q=normalize(question),request=goalMarketRequest(question,draft);
  if(!request)return null;
  if(request.product==='nis_contribution')return 'nis';
+ if(refreshRate.test(q))return draft.related?.rateSource?.selection??draft.related?.refreshRateSelection??null;
  if(draft.related?.kind==='mortgage')return request.product==='mortgage_family'&&(delegation.test(q)||familyChoice.test(q))?'family_rule':delegation.test(q)?'mortgage':null;
  const choice=depositChoice.exec(q);
  return choice?(choice[1]!.startsWith('до ')?'short':'long'):null;
+}
+/** Saved evidence can be viewed historically but must not be used for a
+ * newly prepared calculation after its source-specific validity window. */
+export function goalMarketEvidenceFresh(e:GoalMarketEvidence,date:string){
+ const today=Date.parse(date),publication=Date.parse(e.publishedDate),retrieved=Date.parse(e.retrievedAt);
+ if(!/^\d{4}-\d{2}-\d{2}$/u.test(date)||!Number.isFinite(today)||!Number.isFinite(publication)||!Number.isFinite(retrieved)||publication>today||e.retrievedAt.slice(0,10)>date)return false;
+ if(e.selection==='family_rule')return e.product==='mortgage_family'&&e.url===familyRuleUrl&&e.period==='2026-10-01'&&date>=e.period&&today-publication<=100*86400000;
+ if(e.selection==='nis'||!/^https:\/\/www\.cbr\.ru\/statistics\/bank_sector\/int_rat\/(?:0[1-9]|1[0-2])\d{2}\/$/u.test(e.url)||!/^\d{4}-(?:0[1-9]|1[0-2])$/u.test(e.period))return false;
+ if(e.selection==='mortgage'?e.product!=='mortgage_market':e.product!=='deposit')return false;
+ const [year,month]=e.period.split('-').map(Number),end=Date.UTC(year!,month!,0);
+ return end<=publication&&end<=today&&today-end<=100*86400000&&e.url.slice(-5,-1)===e.period.slice(5)+e.period.slice(2,4);
+}
+export function clearGoalMarketSelection(draft:GoalDraft,selection:MarketRateSelection){
+ const s=draft.related;if(!s)return;
+ if(selection==='nis'){delete s.nisMonthlyRubles;delete s.nisSource;s.nisRefreshRequired=true;}
+ else{delete s.ratePercent;delete s.rateSource;delete s.familyCapRubles;s.refreshRateSelection=selection;if(selection==='family_rule')s.familyRuleRequested=true;}
+ delete s.completed;
+}
+export function expireGoalMarketEvidence(draft:GoalDraft,date:string){
+ const s=draft.related;if(!s)return;
+ if(s.rateSource){
+  const expected=s.kind==='mortgage'?mortgageMarketProduct(s.mortgageProgram??'market'):'deposit';
+  if(s.rateSource.product!==expected||s.rateSource.ratePercent!==s.ratePercent||!goalMarketEvidenceFresh(s.rateSource,date)){
+   const selection=s.rateSource.selection;
+   if(selection==='nis'){delete s.rateSource;delete s.ratePercent;delete s.completed;}
+   else clearGoalMarketSelection(draft,selection);
+  }
+ }
+ if(s.nisSource&&(s.nisSource.year!==date.slice(0,4)||s.nisSource.url!==nisContributionUrl||s.nisSource.monthlyRubles!==s.nisMonthlyRubles||!Number.isFinite(Date.parse(s.nisSource.retrievedAt))||s.nisSource.retrievedAt.slice(0,10)>date))clearGoalMarketSelection(draft,'nis');
 }
 /** Only the server's dated, exact nominal rate fact may enter a calculation.
  * Neither a source title, PСК, a marketing maximum nor a different program
@@ -38,13 +74,13 @@ export function applyGoalMarket(draft:GoalDraft,request:MarketRequest,result:Fin
  if(selection==='nis'){
   if(s.kind!=='mortgage'||!isMilitary(s)||s.nisMonthlyRubles!==undefined||request.product!=='nis_contribution')return null;
   const evidence=selectNISContribution(result,date);if(!evidence)return null;
-  const next=structuredClone(draft);next.related!.nisMonthlyRubles=evidence.monthlyRubles;next.related!.nisSource=evidence;delete next.related!.completed;return next;
+  const next=structuredClone(draft);next.related!.nisMonthlyRubles=evidence.monthlyRubles;next.related!.nisSource=evidence;delete next.related!.nisRefreshRequired;delete next.related!.completed;return next;
  }
  if(s.ratePercent!==undefined)return null;
  if(selection==='family_rule'){
   if(s.kind!=='mortgage'||s.mortgageProgram!=='family'||request.product!=='mortgage_family'||!s.familyRuleRequested)return null;
   const tier=selectFamilyRule(draft,result,date);if(!tier)return null;
-  const next=structuredClone(draft);next.related!.ratePercent=tier.value;next.related!.familyCapRubles=tier.capRubles;next.related!.rateSource={product:'mortgage_family',selection,ratePercent:tier.value,label:tier.label,url:tier.url,publishedDate:tier.publishedDate,period:tier.period,retrievedAt:tier.retrievedAt};delete next.related!.completed;return next;
+  const next=structuredClone(draft);next.related!.ratePercent=tier.value;next.related!.familyCapRubles=tier.capRubles;next.related!.rateSource={product:'mortgage_family',selection,ratePercent:tier.value,label:tier.label,url:tier.url,publishedDate:tier.publishedDate,period:tier.period,retrievedAt:tier.retrievedAt};delete next.related!.refreshRateSelection;delete next.related!.completed;return next;
  }
  const product=s.kind==='mortgage'?mortgageMarketProduct(s.mortgageProgram??'market'):'deposit';
  if(request.product!==product||result.version!=='cashneuro-financial-sources/1'||result.request.kind!=='market_reference'||result.request.product!==product||result.sources.length!==1)return null;
@@ -64,6 +100,7 @@ export function applyGoalMarket(draft:GoalDraft,request:MarketRequest,result:Fin
  const next=structuredClone(draft);
  next.related!.ratePercent=value;
  next.related!.rateSource={product,selection,ratePercent:value,label,url:source.url,publishedDate:source.publishedDate,period,retrievedAt:source.retrievedAt};
+ delete next.related!.refreshRateSelection;
  delete next.related!.completed;
  return next;
 }

@@ -126,7 +126,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     const gm=prepared?.kind==='source'?prepared.goalMarket:undefined;
     const draft=gm&&prepared?.kind==='source'&&prepared.request.kind==='market_reference'?applyGoalMarket(gm.draft,prepared.request,out.result,gm.selection,gm.date):null;
     if(!draft||!draft.related||(!draft.related.rateSource&&!draft.related.nisSource))throw new TypeError('NEXT_RESULT_INVALID');
-    const plan=relatedPlan(draft);
+    const plan=relatedPlan(draft,gm!.date);
     if(out.application.kind==='missing'&&'missing' in plan)return {registryVersion,mode:'ai',text:(gm?.selection==='nis'&&draft.related.nisSource?nisEvidenceText(draft.related.nisSource):draft.related.rateSource?goalMarketEvidenceText(draft.related.rateSource):'')+' '+plan.message,sources:structuredClone(out.result)};
     if('missing' in plan||out.application.kind==='missing'||plan.kind!==out.application.kind||out.application.results.length!==plan.inputs.length||out.application.results.some((r,i)=>!isDeepStrictEqual(r.input,plan.inputs[i])))throw new TypeError('NEXT_RESULT_INVALID');
     const sections=out.application.results.map((calculation,i)=>({index:i+1,label:plan.kind==='loan'?relatedLoanLabel(i,plan.inputs.length,plan.inputs[i]!.payment):plan.scenarios[i]!,calculation:structuredClone(calculation)}));

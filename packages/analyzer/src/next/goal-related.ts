@@ -8,13 +8,13 @@ import type {GoalDraft} from './goal-context.ts';
 import {foldSource} from './source-literals.ts';
 import {mortgageProgramChoice,mortgageProgramLabels} from './mortgage-program.ts';
 import type {MortgageProgram} from './mortgage-program.ts';
-import {goalMarketEvidenceText} from './goal-market.ts';
-import type {GoalMarketEvidence} from './goal-market.ts';
+import {goalMarketEvidenceText,expireGoalMarketEvidence} from './goal-market.ts';
+import type {GoalMarketEvidence,MarketRateSelection} from './goal-market.ts';
 import {scalarValue} from './clarification-scalars.ts';
 import {familyProfileClause,familyRuleMissing,isMilitary,isSubsidizedSplit,combinedLoanInputs,loanScheduleTotals,nisEvidenceText} from './goal-mortgage.ts';
 import type {FamilyProfile,NISEvidence} from './goal-mortgage.ts';
 export type RelatedKind='savings'|'mortgage'|'rate_stress'|'investment'|'income_stress';
-export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;rateSource?:GoalMarketEvidence;familyProfile?:FamilyProfile;familyRuleRequested?:true;familyCapRubles?:string;combinedSubsidizedRubles?:string;combinedMarketRatePercent?:string;nisMonthlyRubles?:string;nisSource?:NISEvidence;postSubsidyRatePercent?:string;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;depositRateChanges?:{month:number;annualRatePercent:string}[];gainPercent?:string;lossPercent?:string;investmentMode?:'terminal'|'annual';investmentAnnualFeePercent?:string;investmentFeesRubles?:string;incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;downPaymentFromGoal?:true;completed?:true};
+export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;rateSource?:GoalMarketEvidence;refreshRateSelection?:Exclude<MarketRateSelection,'nis'>;familyProfile?:FamilyProfile;familyRuleRequested?:true;familyCapRubles?:string;combinedSubsidizedRubles?:string;combinedMarketRatePercent?:string;nisMonthlyRubles?:string;nisSource?:NISEvidence;nisRefreshRequired?:true;postSubsidyRatePercent?:string;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;depositRateChanges?:{month:number;annualRatePercent:string}[];gainPercent?:string;lossPercent?:string;investmentMode?:'terminal'|'annual';investmentAnnualFeePercent?:string;investmentFeesRubles?:string;incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;downPaymentFromGoal?:true;completed?:true};
 export type GoalRelated={kind:RelatedKind;draft:GoalDraft};
 type Plan={missing:string[];message:string}|{kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]}|{kind:'loan';inputs:LoanInput[];input:Partial<Omit<LoanInput,'kind'|'payment'>>};
 const m=(s:string)=>BigInt(calculatorRublesMinor(s));
@@ -145,7 +145,7 @@ export function updateRelated(question:string,draft:GoalDraft,kind:RelatedKind|'
  if(program){
   if(draft.related?.kind!=='mortgage')updateRelated('Рассчитай ипотеку',draft,'mortgage');
   const stage=draft.related!;
-  if(stage.mortgageProgram!==program){delete stage.ratePercent;delete stage.rateSource;delete stage.postSubsidyRatePercent;delete stage.familyProfile;delete stage.familyRuleRequested;delete stage.familyCapRubles;delete stage.combinedSubsidizedRubles;delete stage.combinedMarketRatePercent;delete stage.nisMonthlyRubles;delete stage.nisSource;delete stage.completed;stage.mortgageProgram=program;}
+  if(stage.mortgageProgram!==program){delete stage.ratePercent;delete stage.rateSource;delete stage.refreshRateSelection;delete stage.nisRefreshRequired;delete stage.postSubsidyRatePercent;delete stage.familyProfile;delete stage.familyRuleRequested;delete stage.familyCapRubles;delete stage.combinedSubsidizedRubles;delete stage.combinedMarketRatePercent;delete stage.nisMonthlyRubles;delete stage.nisSource;delete stage.completed;stage.mortgageProgram=program;}
   return;
  }
  if(saveRequest.test(q)||rateStressRequest.test(q)||investmentRequest.test(q)||incomeStressRequest.test(q)||mortgageRequest.test(q)||compareFollowup.test(q)&&draft.related?.completed){
@@ -186,16 +186,19 @@ export function updateRelated(question:string,draft:GoalDraft,kind:RelatedKind|'
   delete stage.gainPercent;delete stage.lossPercent;delete stage.investmentAnnualFeePercent;
  }
  Object.assign(stage,edits);
- if(edits.ratePercent!==undefined){delete stage.rateSource;delete stage.familyCapRubles;delete stage.familyRuleRequested;}
- if(edits.nisMonthlyRubles!==undefined)delete stage.nisSource;
+ if(edits.ratePercent!==undefined){delete stage.rateSource;delete stage.refreshRateSelection;delete stage.familyCapRubles;delete stage.familyRuleRequested;}
+ if(edits.nisMonthlyRubles!==undefined){delete stage.nisSource;delete stage.nisRefreshRequired;}
  delete draft.related.completed;
  if(edits.months!==undefined)delete draft.related.derivedMonths;
  if(edits.downPaymentRubles!==undefined)delete draft.related.downPaymentFromGoal;
 }
-export function relatedPlan(draft:GoalDraft):Plan{
+export function relatedPlan(draft:GoalDraft,date?:string):Plan{
+ if(date)expireGoalMarketEvidence(draft,date);
  const v=draft.values,s=draft.related!;
  const wait=(missing:string[],message:string):Plan=>({missing,message:message+' Исходные условия накопления сохранены. Для возврата напишите «вернись к накоплениям».'});
  if(draft.ambiguousTerms)return wait(['goal_terms_role'],'Сначала уточните ранее введённые неоднозначные условия.');
+ if(s.refreshRateSelection&&s.ratePercent===undefined)return wait([s.kind==='mortgage'?'mortgage_rate':'comparison_rate'],'Ранее полученная ставка требует повторной проверки. Напишите «обнови ставку» для того же источника и выбранного вида ставки либо укажите свою условную ставку.');
+ if(s.nisRefreshRequired&&s.nisMonthlyRubles===undefined)return wait(['mortgage_nis_refresh'],'Ранее полученный взнос НИС больше не подтверждён для нового расчёта. Напишите «обнови взнос НИС», укажите условную месячную сумму или «без покрытия НИС».');
  if(s.kind==='income_stress'){
   const income=disposableIncome(draft),missing:string[]=[];
   if(income===undefined||v.incomeBasis==='gross'&&!draft.netIncome)missing.push('goal_net_income');

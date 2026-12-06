@@ -45,7 +45,7 @@ import type {GoalDraft,GoalExecution} from './goal-context.ts';
 import {relatedRequest,updateRelated,relatedPlan,rememberRelated} from './goal-related.ts';
 import type {GoalRelated} from './goal-related.ts';
 import {optimizationChoice,optimizationBasis,adoptOptimization,categoryOptimizationForDraft,acceptsCategoryOptimization,adoptCategoryOptimization,categoryExpenseOptimizationText} from './goal-optimization.ts';
-import {goalMarketRequest,goalMarketSelection,applyGoalMarket} from './goal-market.ts';
+import {goalMarketRequest,goalMarketSelection,applyGoalMarket,goalMarketRefreshRequested,clearGoalMarketSelection} from './goal-market.ts';
 import type {MarketRateSelection} from './goal-market.ts';
 import {familyRuleMissing} from './goal-mortgage.ts';
 import type {BoundCalculationSection,BoundLoanSection} from './composition-bindings.ts';
@@ -256,7 +256,7 @@ function freezeTask<T>(value:T):T{
 function start(state:State,env:Environment,body:Work,presentation:Presentation,parent:string|null):Preparation{
  const next=clone(state);next.revision++;next.running={requestId:env.requestId,revision:next.revision};
  if(body.kind!=='source'){next.pending=null;next.failure=null;if(parent===null)next.active=null;}
- else if(body.goalMarket?.selection==='family_rule'){const draft=clone(body.goalMarket.draft);draft.questionFields=['mortgage_rate'];next.pending={handle:'q'+next.revision,draft,parent};next.active=parent;next.failure=null;}
+ else if(body.goalMarket&&(body.goalMarket.selection==='family_rule'||body.goalMarket.draft.related?.refreshRateSelection||body.goalMarket.draft.related?.nisRefreshRequired)){const draft=clone(body.goalMarket.draft);draft.questionFields=[body.goalMarket.selection==='nis'?'mortgage_nis_refresh':draft.related?.kind==='mortgage'?'mortgage_rate':'comparison_rate'];next.pending={handle:'q'+next.revision,draft,parent};next.active=parent;next.failure=null;}
  const recovery=body.kind!=='source'&&body.kind!=='proposal'&&(state.pending||state.active)?{pending:state.pending,active:state.active,globalRevision:env.global.revision,date:env.date,timezone:env.timezone??null}:undefined;
  const task:Prepared=freezeTask(clone({...body,requestId:env.requestId,scope:env.scope,revision:next.revision,dataRevision:env.dataRevision,accessRevision:env.accessRevision,presentation,parent,...(recovery?{recovery}:{})}));
  return {status:'ready',state:next,task};
@@ -422,9 +422,11 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   }
   if(customAccept){try{adoptCategoryOptimization(draft,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}delete draft.related;}
   const market=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?goalMarketRequest(env.question,prior):null;
-  const familyDelegated=market&&goalMarketSelection(env.question,prior!)==='family_rule';
+  const marketSelection=market?goalMarketSelection(env.question,prior!):null;
+  if(marketSelection&&goalMarketRefreshRequested(env.question))clearGoalMarketSelection(draft,marketSelection);
+  const familyDelegated=market&&marketSelection==='family_rule';
   if(familyDelegated){draft.related!.familyRuleRequested=true;}
-  else if(market){const selection=goalMarketSelection(env.question,prior!);return start(state,env,{kind:'source',request:market,...(selection?{goalMarket:{draft,selection,date:env.date}}:{})},intent.presentation,parent);}
+  else if(market){const selection=marketSelection;return start(state,env,{kind:'source',request:market,...(selection?{goalMarket:{draft,selection,date:env.date}}:{})},intent.presentation,parent);}
   if(prior&&(asksGoalBudget(env.question)||asksGoalOptimization(env.question))&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
    if(genericBudgetDelegation(env.question)&&!(prior.questionFields??goalMissing(prior)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))fail('TASK_GOAL_CLARIFICATION_REQUIRED');
    delete draft.optimizationSelection;
@@ -449,7 +451,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    }
    if(!related&&!intent.parameters.edits.length&&prior&&!goalLocalEdits(env.question,prior))fail('TASK_GOAL_ROLE_EVIDENCE');
    let plan:ReturnType<typeof relatedPlan>;
-   try{plan=relatedPlan(draft);}catch(error){if(error instanceof TypeError&&/^CALCULATOR_/u.test(error.message))fail('TASK_GOAL_ROLE_EVIDENCE');throw error;}
+   try{plan=relatedPlan(draft,env.date);}catch(error){if(error instanceof TypeError&&/^CALCULATOR_/u.test(error.message))fail('TASK_GOAL_ROLE_EVIDENCE');throw error;}
    if('missing' in plan){draft.questionFields=[...plan.missing];const p=wait(state,env,draft,parent,'TASK_GOAL_RELATED_INPUT_REQUIRED',plan.missing);if(p.status!=='waiting')fail('TASK_GOAL_PLAN_INVALID');return {...p,goalMessage:plan.message};}
    delete draft.questionFields;
    return start(state,env,{...plan,goalRelated:{kind:draft.related.kind,draft}},intent.presentation,parent);
@@ -801,7 +803,7 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
   const result=await services.source(clone(task.request));await services.guard(clone(task));
   const application=task.goalMarket&&task.request.kind==='market_reference'?applyGoalMarket(task.goalMarket.draft,task.request,result,task.goalMarket.selection,task.goalMarket.date):null;
   if(application){
-   const plan=relatedPlan(application);
+   const plan=relatedPlan(application,task.goalMarket!.date);
    if('missing' in plan)return {kind:'source',result:clone(result),application:{kind:'missing',message:plan.message}};
    if(plan.kind==='loan')return {kind:'source',result:clone(result),application:{kind:'loan',results:plan.inputs.map(input=>calculateFinancial(input) as LoanResult)}};
    return {kind:'source',result:clone(result),application:{kind:'calculation_comparison',results:plan.inputs.map(input=>calculateRelatedFinancial(input) as GeneralCalculatorResult)}};
@@ -850,7 +852,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
    const gm=task.goalMarket;
    const draft=gm&&task.request.kind==='market_reference'&&gm.date===env.date?applyGoalMarket(gm.draft,task.request,outcome.result,gm.selection,gm.date):null;
    if(!draft)fail('TASK_RESULT_KIND_MISMATCH');
-   const plan=relatedPlan(draft);
+   const plan=relatedPlan(draft,env.date);
    if('missing' in plan){
     if(outcome.application.kind!=='missing'||outcome.application.message!==plan.message)fail('TASK_RESULT_KIND_MISMATCH');
     draft.questionFields=[...plan.missing];next.pending={handle:'q'+next.revision,draft,parent:task.parent};next.active=task.parent;

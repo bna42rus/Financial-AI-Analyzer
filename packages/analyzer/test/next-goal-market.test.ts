@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mergeGoal} from '../src/next/goal-context.ts';
 import {updateRelated,relatedPlan,relatedText} from '../src/next/goal-related.ts';
-import {goalMarketSelection,goalMarketRequest,applyGoalMarket} from '../src/next/goal-market.ts';
+import {goalMarketSelection,goalMarketRequest,applyGoalMarket,clearGoalMarketSelection} from '../src/next/goal-market.ts';
 import type {FinancialSourcesResult} from '../src/financial-sources.ts';
 import {calculateFinancial} from '../src/calculators.ts';
 const draft=()=>mergeGoal({purpose:null,edits:[]},'Хочу купить квартиру, нужно накопить на первоначальный взнос 3,5 млн, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, цена квартиры 10 млн, сколько откладывать?');
@@ -38,4 +38,33 @@ test('mortgage delegation is automatic only for a matching quantitative market r
  assert.equal(applyGoalMarket(d,request,wrong,'mortgage',date),null);
  assert.equal(applyGoalMarket(d,request,source('mortgage_market'),'mortgage','2027-03-01'),null);
  assert.equal(applyGoalMarket(d,request,source('deposit'),'mortgage',date),null);
+});
+
+test('saved market evidence is historical and cannot enter a fresh calculation past its validity period',()=>{
+ const d=draft();updateRelated('Сравни способы накопления',d,'savings');
+ const request=goalMarketRequest('Возьми среднюю ставку свыше года',d)!;
+ const applied=applyGoalMarket(d,request,source('deposit'),'long',date)!;
+ assert.ok('kind' in relatedPlan(structuredClone(applied),'2027-01-01'));
+ const copy=structuredClone(applied),expired=relatedPlan(copy,'2027-03-01');
+ assert.ok('missing' in expired);assert.match(expired.message,/повторной проверки/);
+ assert.equal(copy.related!.ratePercent,undefined);assert.equal(copy.related!.rateSource,undefined);
+ assert.equal(copy.related!.refreshRateSelection,'long');
+ assert.equal(goalMarketSelection('Обнови ставку',copy),'long');
+ assert.deepEqual(goalMarketRequest('Обнови ставку',copy),request);
+ assert.equal(applyGoalMarket(copy,request,source('deposit'),'long','2027-03-01'),null);
+ const refreshed=source('deposit');refreshed.sources[0]!.url='https://www.cbr.ru/statistics/bank_sector/int_rat/0127/';refreshed.sources[0]!.publishedDate='2027-02-25';refreshed.sources[0]!.retrievedAt='2027-03-01T00:00:00Z';refreshed.sources[0]!.facts[0]!.value='2027-01';
+ const next=applyGoalMarket(copy,request,refreshed,'long','2027-03-01')!;
+ assert.equal(next.related!.refreshRateSelection,undefined);assert.ok('kind' in relatedPlan(next,'2027-03-01'));
+ updateRelated('Ставка вклада 9%',copy,'savings');assert.equal(copy.related!.refreshRateSelection,undefined);assert.ok('kind' in relatedPlan(copy,'2027-03-01'));
+ assert.equal(applied.related!.ratePercent,'11.8');
+ assert.equal(goalMarketSelection('Обнови ставку',applied),'long');
+ const refresh=structuredClone(applied);clearGoalMarketSelection(refresh,'long');assert.equal(refresh.related!.ratePercent,undefined);
+});
+test('NIS is not reused as a current-year contribution after the year changes',()=>{
+ const d=draft();updateRelated('Военная ипотека',d,'mortgage');updateRelated('Ставка ипотеки 18%, срок ипотеки 20 лет',d,'mortgage');
+ d.related!.nisMonthlyRubles='30000';d.related!.nisSource={year:'2026',monthlyRubles:'30000',url:'https://rosvoenipoteka.ru/rp/lichnaya_informaciya/ejegodnie_vznosi',retrievedAt:'2026-12-06T00:00:00Z'};
+ const p=relatedPlan(d,'2027-01-01');assert.ok('missing' in p);assert.deepEqual(p.missing,['mortgage_nis_refresh']);
+ assert.equal(d.related!.nisMonthlyRubles,undefined);assert.equal(goalMarketSelection('Обнови взнос НИС',d),'nis');
+ updateRelated('Без покрытия НИС',d,'mortgage');assert.equal(d.related!.nisRefreshRequired,undefined);
+ assert.ok('kind' in relatedPlan(d,'2027-01-01'));
 });
