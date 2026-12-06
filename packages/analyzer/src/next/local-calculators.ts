@@ -14,7 +14,7 @@ import {explicitlyWithoutDepositContributions,requiredCalculatorFields} from './
 import {scalarClarificationEdits} from './clarification-scalars.ts';
 import {preservesCompositionClarification} from './clarification-guard.ts';
 
-import type {CalendarEntry} from '../cashflow-calendar.ts';
+import type {CalendarEntry,CalendarAmendment} from '../cashflow-calendar.ts';
 
 type Values=Record<string,unknown>;
 type Parse=(literal:string)=>unknown;
@@ -530,6 +530,20 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
    parameters:{scenarios:pair.map(task=>task.handle),criterion:'value',objective:'max'},presentation:{format:'table',detail:'normal'}};
  }
  const active=state.history.find(task=>task.handle===state.active);
+ const calendar=active?.kind==='composed_report'?active.calendar?.input:active?.kind==='calculation'&&active.result.input.kind==='cashflow_calendar'?active.result.input:undefined;
+ if(calendar){
+  const cancel=/^отмени в плане поток «([^»]+)»$/u.exec(phrase);
+  if(cancel){
+   const label=cancel[1]!,matching=calendar.entries.filter(e=>foldSource(e.label)===label),roles=new Set(matching.map(e=>e.kind));
+   for(const a of calendar.amendments??[])if(a.op==='add'&&foldSource(a.label)===label)roles.add(a.kind);
+   if(matching.length&&roles.size===1){
+    const kind=matching[0]!.kind;
+    const amendments:CalendarAmendment[]=[...(calendar.amendments??[]).filter(a=>foldSource(a.label)!==label||a.kind!==kind),{op:'cancel',label:matching[0]!.label,kind,from:calendar.asOf,through:calendar.through}];
+    try{parseCalculatorInput({...calendar,amendments});return calculation('cashflow_calendar',{amendments},quote,{mode:'continue',conditions:'pin'});}catch{return null;}
+   }
+   return null;
+  }
+ }
  if(active?.kind!=='calculation')return null;
  if(active.calculator==='tax_by_rules'){
   const exemption=/^(?:теперь |пересчитай,? если )необлагаемая сумма(?: будет| составит)? (.+)$/u.exec(phrase);
@@ -559,17 +573,6 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   if(amount!==null)return calculation('deposit',{monthlyAdditionRubles:amount},quote,{mode:'continue',conditions:'pin'});
   const capitalization=depositCapitalization(phrase);
   if(capitalization!==null)return calculation('deposit',{capitalization},quote,{mode:'continue',conditions:'pin'});
- }
- if(active.result.input.kind==='cashflow_calendar'){
-  const cancel=/^отмени в плане поток «([^»]+)»$/u.exec(phrase);
-  if(cancel){
-   const input=active.result.input,entries=input.entries.filter(e=>foldSource(e.label)===cancel[1]);
-   if(entries.length===1&&!input.amendments){
-    const amendments=[{op:'cancel',label:entries[0]!.label,kind:entries[0]!.kind,from:input.asOf,through:input.through}];
-    try{parseCalculatorInput({...input,amendments});return calculation('cashflow_calendar',{amendments},quote,{mode:'continue',conditions:'pin'});}catch{return null;}
-   }
-   return null;
-  }
  }
  if(active.result.input.kind==='cash_schedule'){
   if(/^(?:сколько нужно держать на счете с учетом ближайших обязательств|в какие дни может не хватить денег на известные платежи)$/u.test(phrase))

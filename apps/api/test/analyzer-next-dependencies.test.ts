@@ -8,6 +8,8 @@ import {presentNextResult} from '../src/analyzer-next-presenter.ts';
 import type {Environment,ReportRead,CompositionSection,CompositionResult} from '../../../packages/analyzer/src/next/tasks.ts';
 import {supportsCompositionBinding,resolveBoundCompositionInput,resolveBoundRead} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 import {calculateFinancial} from '../../../packages/analyzer/src/calculators.ts';
+import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
+import {sealNextSession,restoreNextSession} from '../src/analyzer-next-checkpoint.ts';
 import type {GeneralCalculatorInput} from '../../../packages/analyzer/src/next/calculation.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -547,7 +549,21 @@ test('calendar graph compiles multiple typed schedules, uses exact rows, keeps o
  assert.equal(r.calendar.conditionalFreeMinor,null);
  assert.deepEqual(out.sections[2].facts.map(f=>[f.ref,f.value]),[['s1.payment_schedule','3'],['s2.contribution_schedule','3'],['s2.deposit_maturity','1']]);
  assert.equal(r.input.scheduleAnchors,undefined);assert.equal(r.input.manualEntries,undefined);
- assert.ok(finishTask(p.state,e,p.task,out).applied);
+ const stored=finishTask(p.state,e,p.task,out);assert.ok(stored.applied);
+ const saved=stored.state.history.at(-1);assert.ok(saved?.kind==='composed_report'&&saved.calendar);
+ assert.deepEqual(saved.calendar.input,r.input);
+ const key=new Uint8Array(32).fill(3),restored=restoreNextSession(scope,sealNextSession(PrototypeSession.fromTrustedCheckpoint(scope,stored.state),key),key).snapshot();
+ const q='Отмени в плане поток «Кредит»',follow=localCalculatorIntent(q,restored);assert.ok(follow);
+ const changedEnv={...e,requestId:id(2050),question:q};
+ const changed=compileTask(restored,changedEnv,follow).preparation;
+ assert.equal(changed.status,'ready',JSON.stringify(changed));
+ if(changed.status!=='ready'||changed.task.kind!=='calculation'||changed.task.input.kind!=='cashflow_calendar')assert.fail('calendar');
+ assert.deepEqual(changed.task.input.entries,r.input.entries);assert.equal(changed.task.parent,saved.handle);
+ const modified=calculateFinancial(changed.task.input);if(!('metrics'in modified)||!modified.calendar)assert.fail('calendar');
+ assert.equal(modified.calendar.amendments?.cancelledEvents,3);assert.equal(modified.metrics[3]!.value,'50000');
+ assert.equal(saved.calendar.input.amendments,undefined);
+ const forged=structuredClone(out);if(forged.sections[2]?.kind!=='bound_calculation'||forged.sections[2].result.input.kind!=='cashflow_calendar')assert.fail('calendar');forged.sections[2].result.input.entries[0]!.amountRubles='1';
+ assert.throws(()=>finishTask(p.state,e,p.task,forged),/TASK_RESULT_KIND_MISMATCH/);
  const answer=presentNextResult({status:'completed',outcome:out,replayed:false,understandingCalls:0,asOfRevision:e.dataRevision,historical:false},p.task);
  assert.equal(answer.report?.sections.length,3);assert.ok(answer.report?.narrative.some(n=>n.text.includes('Закрытие')));
  const pendingRaw=structuredClone(raw) as any;pendingRaw.parameters.steps[2].intent.parameters.edits=pendingRaw.parameters.steps[2].intent.parameters.edits.filter((e:any)=>e.field!=='scheduleAnchors');
@@ -578,4 +594,20 @@ test('both calendar schedule binding schema and explicit dates are exposed in de
  assert.ok(props?.bindings.items.properties.fact.enum.includes('payment_schedule'));
  assert.match(call.prompt,/scheduleAnchors/u);
  assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
+});
+
+test('unique stored calendar supports repeated explicit cancellations without rewriting original events or independent edits',()=>{
+ const input={kind:'cashflow_calendar' as const,initialRubles:'500',asOf:'2027-01-01',through:'2027-01-31',reserveRubles:'100',planCoverage:'partial' as const,entries:[
+  {label:'Rent',kind:'mandatory' as const,certainty:'confirmed' as const,firstDate:'2027-01-10',amountRubles:'100',repeat:'once' as const},
+  {label:'Rent',kind:'mandatory' as const,certainty:'confirmed' as const,firstDate:'2027-01-20',amountRubles:'100',repeat:'once' as const},
+  {label:'Bonus',kind:'income' as const,certainty:'conditional' as const,firstDate:'2027-01-15',amountRubles:'300',repeat:'once' as const}],
+ amendments:[{op:'change' as const,label:'Rent',kind:'mandatory' as const,from:'2027-01-10',through:'2027-01-10',amountRubles:'150'},{op:'change' as const,label:'Bonus',kind:'income' as const,from:'2027-01-15',through:'2027-01-15',remainingPercent:'50'}]};
+ const state=emptyState(scope);state.history=[{kind:'composed_report',handle:'t1',requestId:id(2051),dataRevision:env.dataRevision,count:3,calendar:{section:3,input}}];state.active='t1';
+ const q='Отмени в плане поток «Rent»',intent=localCalculatorIntent(q,state);assert.ok(intent);
+ const next=compileTask(state,{...env,requestId:id(2052),question:q},intent).preparation;
+ if(next.status!=='ready'||next.task.kind!=='calculation'||next.task.input.kind!=='cashflow_calendar')assert.fail('calendar');
+ assert.deepEqual(next.task.input.entries,input.entries);
+ assert.deepEqual(next.task.input.amendments,[input.amendments[1],{op:'cancel',label:'Rent',kind:'mandatory',from:'2027-01-01',through:'2027-01-31'}]);
+ const noCalendar=structuredClone(state);const report=noCalendar.history[0];if(report?.kind!=='composed_report')assert.fail('report');delete report.calendar;
+ assert.equal(localCalculatorIntent(q,noCalendar),null);
 });
