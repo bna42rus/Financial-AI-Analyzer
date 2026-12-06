@@ -85,7 +85,7 @@ export function categoryExpenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence
  const categories:Array<CategoryReduction&{key:string;observedMinimumMinor:string;savingMinor:string}>=[];
  let basis=0n,saving=0n;
  for(const requested of selection){
-  const matches=categoryNameMatches(requested.label,[...o.allRecurring,...o.allObserved??[]]);
+  const matches=categoryNameMatches(requested.label,[...o.allRecurring,...(o.allObserved??[])]);
   if(matches.length>1)return {reason:'Для «'+requested.label+'» подходят несколько категорий: '+matches.map(c=>'«'+c.label+'»').join(', ')+'. Укажите точное название нужной категории и процент.'};
   const item=matches.length===1?o.allRecurring.find(c=>c.key===matches[0]!.key):undefined;
   if(!item||categories.some(c=>c.key===item.key))return {reason:'Категория «'+requested.label+'» не определена однозначно, повторяется либо не имеет положительных расходов во всех трёх месяцах. Не буду считать отсутствующие наблюдения нулём или гарантированной экономией.'};

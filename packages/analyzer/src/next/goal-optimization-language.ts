@@ -22,6 +22,12 @@ export function categoryOptimizationRequest(question:string):CategoryReduction[]
  let q=foldSource(question).replace(/[.!?]+$/u,'');
  if((q.match(/"/g)?.length??0)%2!==0)return null;
  q=q.replace(intro,'');
+ // A single amount can precede its category. Never use a partial match
+ // from a longer request, or confuse "до 15%" with a reduction of 15%.
+ const reverse=/^(?:сократи(?:те)?|уменьши(?:те)?|снизь(?:те)?|урежь(?:те)?) на (\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|процент(?:а|ов)?)\s+(.+)$/u.exec(q);
+ const lessFirst=/^на (\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|процент(?:а|ов)?)\s+меньше\s+(?:тратить|расходовать)\s+(.+)$/u.exec(q);
+ const single=reverse??lessFirst;
+ if(single){const label=labelOf(single[2]!),percent=percentOf(single[1]!);if(label&&percent!==null)return [{label,percent}];}
  const selected:CategoryReduction[]=[];
  let end=0;
  // Each explicit quantity closes one clause. A comma in a decimal or a
@@ -48,12 +54,7 @@ export function categoryOptimizationRequest(question:string):CategoryReduction[]
   end=match.index+match[0].length+(less?.[0].length??0);
  }
  if(selected.length&&q.slice(end).trim()==='')return selected;
- // A single amount can precede its category. Never use a partial match
- // from a longer request, or confuse "до 15%" with a reduction of 15%.
- const reverse=/^(?:сократи(?:те)?|уменьши(?:те)?|снизь(?:те)?|урежь(?:те)?) на (\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|процент(?:а|ов)?)\s+(.+)$/u.exec(q);
- const lessFirst=/^на (\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|процент(?:а|ов)?)\s+меньше\s+(?:тратить|расходовать)\s+(.+)$/u.exec(q);
- const single=reverse??lessFirst;
- if(single){const label=labelOf(single[2]!),percent=percentOf(single[1]!);if(label&&percent!==null)return [{label,percent}];}
+
  return null;
 }
 export function categoryNameMatches<T extends {key:string;label:string}>(requested:string,categories:readonly T[]):T[]{
