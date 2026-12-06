@@ -1,6 +1,6 @@
 import type {PoolClient} from 'pg';
 import type {BudgetReadRequest,BudgetReadExecution,BudgetView} from '../../../packages/analyzer/src/budget-read.ts';
-import {evaluateBudgetRead,budgetHistoricalWindows,budgetForecastQuality} from '../../../packages/analyzer/src/budget-evaluation.ts';
+import {evaluateBudgetRead,budgetHistoricalWindows,budgetSeasonalWindows,budgetForecastQuality} from '../../../packages/analyzer/src/budget-evaluation.ts';
 import {connectedDependencies} from '../../../packages/analyzer/src/dependencies.ts';
 import {operationsDataset} from './operations.ts';
 import {budgetRows} from './budgets.ts';
@@ -29,7 +29,7 @@ export async function readAnalyzerBudgets(db:PoolClient,userId:string,request:Bu
    if(date<item.period.from||date>item.period.through)continue;
    await ensure({from:item.period.from,through:date},basis);
    const current=cache.get(key({from:item.period.from,through:date},basis));
-   if(view==='forecast'&&current&&current.accounts.length>0&&!current.limited&&current.accounts.every(a=>a.coveredDays===current.days))for(const w of budgetHistoricalWindows(budget,item.period.from))await ensure(w,basis);
+   if(view==='forecast'&&current&&current.accounts.length>0&&!current.limited&&current.accounts.every(a=>a.coveredDays===current.days))for(const w of [...budgetHistoricalWindows(budget,item.period.from),...budgetSeasonalWindows(budget,item.period.from)])await ensure(w,basis);
    const evidence=budgetForecastQuality(budget,data,item.period,date,view,(r,b)=>cache.get(key(r,b)),item.indicator.limitMinor);
    item.scenarioQuality=evidence.quality;
    result.dependencyIds.push(...evidence.dependencies);

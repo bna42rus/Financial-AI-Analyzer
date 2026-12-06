@@ -188,9 +188,10 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     view==='forecast'&&estimated?'При сохранении наблюдаемого темпа расчёт не показывает превышения; это не подтверждает, что лимита точно хватит.':
     view==='forecast'?'Для оценки нужны активный лимит и операции за прошедшие дни периода.':
     view==='exceeded'&&!out.result.items.length?'По этим условиям превышенных бюджетов нет.':'Расчёт по сохранённым бюджетам.';
-   const quality=out.result.items.filter(i=>i.scenarioQuality),uncertain=quality.filter(i=>i.scenarioQuality!.status!=='reconciled'),historical=quality.filter(i=>i.scenarioQuality!.historical);
+   const quality=out.result.items.filter(i=>i.scenarioQuality),uncertain=quality.filter(i=>i.scenarioQuality!.status!=='reconciled'),historical=quality.filter(i=>i.scenarioQuality!.historical),seasonal=quality.filter(i=>i.scenarioQuality!.seasonal);
    const extra=[uncertain.length?'Неполное или неизвестное покрытие: '+uncertain.map(i=>i.name).slice(0,12).join(', ')+'. Ориентиры не являются подтверждённым свободным остатком.':'',
-    ...historical.slice(0,8).map(i=>{const h=i.scenarioQuality!.historical!;const money=(v:string)=>{const n=BigInt(v);return (n/100n).toLocaleString('ru-RU')+','+(n%100n).toString().padStart(2,'0')+' ₽';};return i.name+': исторический стресс-сценарий '+money(h.stressMinor)+(BigInt(h.overMinor)>0n?', превышение '+money(h.overMinor):', в пределах заданного лимита')+'.';})].filter(Boolean).join('\n\n');
+    ...historical.slice(0,8).map(i=>{const h=i.scenarioQuality!.historical!;const money=(v:string)=>{const n=BigInt(v);return (n/100n).toLocaleString('ru-RU')+','+(n%100n).toString().padStart(2,'0')+' ₽';};return i.name+': исторический стресс-сценарий '+money(h.stressMinor)+(BigInt(h.overMinor)>0n?', превышение '+money(h.overMinor):', в пределах заданного лимита')+'.';}),
+    ...seasonal.slice(0,8).map(i=>{const s=i.scenarioQuality!.seasonal!;return i.name+': сезонный ориентир по трём аналогичным периодам прошлых лет '+factDisplay(s.typicalScenarioMinor,'money')+', стресс '+factDisplay(s.stressMinor,'money')+(BigInt(s.overMinor)>0n?', превышение '+factDisplay(s.overMinor,'money'):', в пределах заданного лимита')+'. Это условный сценарий, не гарантия будущих расходов.';})].filter(Boolean).join('\n\n');
    return {registryVersion,mode:'ai',text:[text,extra].filter(Boolean).join('\n\n'),report:{version:'cashneuro-report/1',sections:[section],facts:sectionFacts(section),narrative:[]}};
   }
   if(out.kind==='deposit_comparison'){

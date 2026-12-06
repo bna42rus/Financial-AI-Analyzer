@@ -75,6 +75,22 @@ export function budgetHistoricalWindows(budget:Budget,from:string):DayRange[]{
  }
  return windows;
 }
+/** Same calendar season in each of the preceding three years. */
+export function budgetSeasonalWindows(budget:Budget,from:string):DayRange[]{
+ const p=budget.definition.period;
+ if(p.kind!=='month'&&p.kind!=='quarter'&&!(p.kind==='custom_month'&&p.everyMonths<12&&12%p.everyMonths===0))return [];
+ const year=Number(from.slice(0,4));if(year<=3)return [];
+ const windows:DayRange[]=[];
+ for(let offset=3;offset>=1;offset--){
+  const targetYear=year-offset,month=Number(from.slice(5,7)),d=new Date(0);
+  // Last day of the corresponding month is after its (possibly clamped) anchor.
+  d.setUTCFullYear(targetYear,month,0);
+  const w=budgetWindow(p,d.toISOString().slice(0,10));
+  if(w.from.slice(0,7)!==String(targetYear).padStart(4,'0')+from.slice(4,7)||w.through>=from||day(w.through)-day(w.from)+1>366)return [];
+  windows.push({from:w.from,through:w.through});
+ }
+ return windows;
+}
 export function budgetForecastQuality(budget:Budget,data:Dataset,period:DayRange,asOf:string,view:BudgetView,readCoverage:(range:DayRange,basis:CalendarBasis)=>StatementCoverage|undefined,limitMinor:string):{quality:BudgetForecastQuality;dependencies:string[]}{
  const through=asOf<period.through?asOf:period.through,range={from:period.from,through};
  const basis='operation' as const;
@@ -86,20 +102,42 @@ export function budgetForecastQuality(budget:Budget,data:Dataset,period:DayRange
  const quality:BudgetForecastQuality={from:range.from,through:range.through,status:current.status,knownAccounts:current.knownAccounts,reconciledAccounts:current.reconciledAccounts,
   notice:current.status==='reconciled'?'Заявленные интервалы по известным счетам сверены; полнота семейного бюджета и будущие обязательства не подтверждены.':'Покрытие прошедшей части периода не подтверждено полностью. Темп расходов и недельный остаток — условные оценки по имеющимся операциям, не доказательство отсутствия перерасхода или свободных денег.'};
  if(view!=='forecast')return {quality,dependencies:[]};
- const windows=budgetHistoricalWindows(budget,period.from);
- if(windows.length!==3||current.status!=='reconciled'||windows.some(w=>assess(w).status!=='reconciled')){
-  quality.notice+=' Сопоставимый исторический стресс-сценарий не рассчитан: нужны три предыдущих полностью сверенных периода того же типа и сверенная прошедшая часть текущего периода.';return {quality,dependencies:[]};
- }
- const periods=windows.map(w=>{
+ const currentEvidence=readCoverage(range,basis);
+ // A different account set or contradictory statement balances cannot prove comparability.
+ const scope=(c:StatementCoverage|undefined)=>JSON.stringify(c?.accounts.map(a=>a.accountId).sort());
+ const complete=(w:DayRange)=>{
+  const c=readCoverage(w,basis);
+  return current.status==='reconciled'&&assess(w).status==='reconciled'&&scope(c)===scope(currentEvidence)&&
+   !c?.accounts.some(a=>a.balanceConflictFiles)&&!currentEvidence?.accounts.some(a=>a.balanceConflictFiles);
+ };
+ const windows=budgetHistoricalWindows(budget,period.from),seasons=budgetSeasonalWindows(budget,period.from);
+ const recentReady=windows.length===3&&windows.every(complete),seasonReady=seasons.length===3&&seasons.every(complete);
+ if(!recentReady)quality.notice+=' Сопоставимый исторический стресс-сценарий не рассчитан: нужны три предыдущих полностью сверенных периода того же типа и сверенная прошедшая часть текущего периода на одном наборе счетов.';
+ if(seasons.length&&!seasonReady)quality.notice+=' Сезонный сценарий не рассчитан: нужны три сверенных аналогичных календарных периода за предыдущие годы и текущий период на том же наборе счетов.';
+ if(!recentReady&&!seasonReady)return {quality,dependencies:[]};
+ const summarize=(w:DayRange)=>{
   const r=calculateBudget({...budget,definition:{...budget.definition,period:{kind:'fixed',...w}}},data.operations,data.state,w.through);
   for(const o of queryOperations(data.operations,data.state,{filter:r.filter,sort:'date',direction:'asc',group:'none'}).operations)dependencies.add(o.id);
   const n=BigInt(budget.definition.basis==='gross'?r.summary.grossExpensesMinor:r.summary.netExpensesMinor);
   return {...w,usedMinor:String(n>0n?n:0n)};
- });
- const currentResult=calculateBudget({...budget,definition:{...budget.definition,period:{kind:'fixed',...range}}},data.operations,data.state,range.through);
- const observed=BigInt(budget.definition.basis==='gross'?currentResult.summary.grossExpensesMinor:currentResult.summary.netExpensesMinor),values=periods.map(p=>BigInt(p.usedMinor)).sort((a,b)=>a<b?-1:a>b?1:0);
- const peak=values.at(-1)!,stress=observed>peak?observed:peak,limit=BigInt(limitMinor);
- quality.historical={periods,minimumMinor:String(values[0]),maximumMinor:String(peak),stressMinor:String(stress),overMinor:String(stress>limit?stress-limit:0n)};
- quality.notice+=' Исторический сценарий — максимум из текущих уже учтённых расходов и максимума трёх сопоставимых периодов; расходы не суммируются повторно. Не предсказывает сезонность, цены или новые обязательства.';
+ };
+ const currentResult=summarize(range);
+ const observed=BigInt(currentResult.usedMinor),limit=BigInt(limitMinor);
+ const floor=(v:bigint)=>observed>v?observed:v;
+ const over=(v:bigint)=>v>limit?v-limit:0n;
+ const compare=(w:DayRange[])=>{
+  const periods=w.map(summarize),values=periods.map(p=>BigInt(p.usedMinor)).sort((a,b)=>a<b?-1:a>b?1:0);
+  const peak=values[2]!,stress=floor(peak);
+  return {periods,values,minimumMinor:String(values[0]),maximumMinor:String(peak),stressMinor:String(stress),overMinor:String(over(stress))};
+ };
+ if(recentReady){
+  const {values,...historical}=compare(windows);quality.historical=historical;
+  quality.notice+=' Исторический сценарий — максимум из текущих уже учтённых расходов и максимума трёх сопоставимых периодов; расходы не суммируются повторно.';
+ }
+ if(seasonReady){
+  const {values,...seasonal}=compare(seasons),median=values[1]!;
+  quality.seasonal={...seasonal,medianMinor:String(median),typicalScenarioMinor:String(floor(median))};
+  quality.notice+=' Сезонный сценарий: три аналогичных календарных периода предыдущих лет; типичный итог — медиана, стресс — максимум, оба не ниже текущих учтённых расходов. Это номинальные суммы, не доказательство сезонности и не прогноз цен, доходов или новых обязательств.';
+ }
  return {quality,dependencies:[...dependencies]};
 }
