@@ -736,7 +736,7 @@ function canonical(value:unknown):string{
 /** Caller must authorize before exposing state/aliases; guard also checks the
  * expected access/data revisions at execution. A future DB adapter must make
  * that check and its read one consistent snapshot. No permissive default. */
-export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readReport?:(queries:ReportRead[])=>Promise<WidgetResult[]>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>}):Promise<Outcome>{
+export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>}):Promise<Outcome>{
  await services.guard(clone(task));
  if(task.kind==='calculation')return {kind:'calculation',result:calculateFinancial(task.input) as GeneralCalculatorResult};
  if(task.kind==='read'){
@@ -745,7 +745,7 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
  }
  if(task.kind==='read_report'){
   if(!services.readReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
-  const results=await services.readReport(clone(task.queries));await services.guard(clone(task));
+  const results=await services.readReport(clone(task.queries),!!task.goalBudget);await services.guard(clone(task));
   if(results.length!==task.queries.length)fail('TASK_RESULT_KIND_MISMATCH');
   return {kind:'read_report',results:clone(results)};
  }

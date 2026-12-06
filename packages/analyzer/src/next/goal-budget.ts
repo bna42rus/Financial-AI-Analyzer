@@ -1,6 +1,8 @@
 /** Historical budget diagnostic over the existing reconciled ledger.
  * No assumed coverage, no external data, no model arithmetic or writes. */
 import type {WidgetResult} from '../../../finance-core/src/overview.ts';
+import {statementCoverageText} from '../../../finance-core/src/statement-coverage.ts';
+import type {StatementCoverage} from '../../../finance-core/src/statement-coverage.ts';
 import type {Query} from '../registry.ts';
 import type {Environment,ReportRead} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
@@ -12,7 +14,7 @@ type Metric=typeof metrics[number];
 export type BudgetMonth={month:string;incomeMinor:string;expensesMinor:string;principalMinor:string;outflowMinor:string;remainingMinor:string;operationCount:string;unresolvedMinor:string;otherTransfersMinor:string;cashOutMinor:string};
 export type BudgetReviewCategory={label:string;monthlyMinor:string[];minimumMinor:string};
 export type BudgetOptimizationEvidence={recurring:BudgetReviewCategory[];observedOnly:{label:string;observedMonths:number}[];truncated:boolean;allRecurring?:Array<BudgetReviewCategory&{key:string}>;allObserved?:Array<{key:string;label:string;observedMonths:number}>;allTruncated?:boolean};
-export type GoalBudgetEvidence={optimization?:BudgetOptimizationEvidence;grossExpensesMinor?:string;expenseReductionsMinor?:string;from:string;through:string;months:BudgetMonth[];categories:{label:string;amountMinor:string}[];averageIncomeMinor:string;averageOutflowMinor:string;averageRemainingMinor:string;minimumRemainingMinor:string;maximumOutflowMinor:string;eligible:boolean;issues:string[];dataRevision:string;accessRevision:string;globalRevision:number;date:string;timezone:string|null};
+export type GoalBudgetEvidence={statementCoverage?:StatementCoverage;optimization?:BudgetOptimizationEvidence;grossExpensesMinor?:string;expenseReductionsMinor?:string;from:string;through:string;months:BudgetMonth[];categories:{label:string;amountMinor:string}[];averageIncomeMinor:string;averageOutflowMinor:string;averageRemainingMinor:string;minimumRemainingMinor:string;maximumOutflowMinor:string;eligible:boolean;issues:string[];dataRevision:string;accessRevision:string;globalRevision:number;date:string;timezone:string|null};
 export function asksGoalBudget(question:string){
  const q=foldSource(question).replace(/[.!?]+$/u,'');
  return /^(?:(?:пожалуйста|да)[, ]+)?(?:(?:сам|самостоятельно) (?:рассчитай|рассчитайте|определи|определите|посчитай|посчитайте)(?: (?:мой )?бюджет|,? сколько (?:я )?могу откладывать|,? сколько (?:мне )?нужно оставлять на жизнь)?|(?:проанализируй|проанализируйте|посмотри|посмотрите|учти|учтите|используй|используйте) (?:мои |мои фактические |фактические )?(?:расходы|операции|доходы и расходы)(?: (?:и (?:рассчитай|определи|посчитай) (?:мой )?бюджет|для (?:расчета|плана) накоплений))?|(?:рассчитай|определи|посчитай) (?:мой )?бюджет (?:по (?:моим )?(?:операциям|расходам)|самостоятельно)|(?:по моим|по фактическим|по сохраненным) (?:расходам|операциям))$/u.test(q);
@@ -120,7 +122,9 @@ export function buildGoalBudget(queries:ReportRead[],results:WidgetResult[],env:
  if(months.some(m=>BigInt(m.unresolvedMinor)>0n))issues.push('Есть операции с неопределённым финансовым смыслом.');
  if(months.some(m=>BigInt(m.otherTransfersMinor)>0n||BigInt(m.cashOutMinor)>0n))issues.push('Есть внешние исходящие переводы или снятия наличных; их назначение и фактические расходы нужно проверить.');
  const incomes=months.map(m=>BigInt(m.incomeMinor)),outflows=months.map(m=>BigInt(m.outflowMinor)),remaining=months.map(m=>BigInt(m.remainingMinor));
- const evidence={from,through,months,categories,...(grossExpensesMinor!==undefined?{grossExpensesMinor,expenseReductionsMinor}:{}),...(optimization?{optimization}:{}),averageIncomeMinor:(sum(incomes)/3n).toString(),averageOutflowMinor:(sum(outflows)/3n).toString(),averageRemainingMinor:(sum(remaining)/3n).toString(),minimumRemainingMinor:min(remaining).toString(),maximumOutflowMinor:max(outflows).toString(),eligible:issues.length===0&&min(remaining)>0n&&max(outflows)>0n,issues,dataRevision:env.dataRevision,accessRevision:env.accessRevision,globalRevision:env.global.revision,date:env.date,timezone:env.timezone??null};
+ const coverage=results[0]!.statementCoverage;
+ if(coverage&&(coverage.version!=='statement-coverage/1'||coverage.from!==from||coverage.through!==through))throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
+ const evidence={from,through,months,categories,...(coverage?{statementCoverage:coverage}:{}),...(grossExpensesMinor!==undefined?{grossExpensesMinor,expenseReductionsMinor}:{}),...(optimization?{optimization}:{}),averageIncomeMinor:(sum(incomes)/3n).toString(),averageOutflowMinor:(sum(outflows)/3n).toString(),averageRemainingMinor:(sum(remaining)/3n).toString(),minimumRemainingMinor:min(remaining).toString(),maximumOutflowMinor:max(outflows).toString(),eligible:issues.length===0&&min(remaining)>0n&&max(outflows)>0n,issues,dataRevision:env.dataRevision,accessRevision:env.accessRevision,globalRevision:env.global.revision,date:env.date,timezone:env.timezone??null};
  return evidence;
 }
 export function goalBudgetFresh(e:GoalBudgetEvidence,env:Environment){return e.dataRevision===env.dataRevision&&e.accessRevision===env.accessRevision&&e.globalRevision===env.global.revision&&e.date===env.date&&e.timezone===(env.timezone??null);}
@@ -130,6 +134,7 @@ export function goalBudgetQualityText(e:GoalBudgetEvidence){
  const ordered=[...outflows].sort((a,b)=>a<b?-1:a>b?1:0),median=ordered[1]!,peak=max(outflows),excess=peak-median;
  const lines=[
   'Наблюдаемое покрытие: '+counts.filter(n=>n>0n).length+' из 3 месяцев с операциями, всего '+sum(counts).toString()+'. По месяцам: '+e.months.map((m,i)=>m.month.slice(0,7)+' — '+counts[i]!.toString()).join('; ')+'. Наличие операций не доказывает полноту выписок, особенно по неучтённым счетам и наличным.',
+  e.statementCoverage?statementCoverageText(e.statementCoverage):'Периоды выписок не проверены; покрытие по счетам неизвестно.',
   'Диапазон учтённых доходов: '+fmt(min(incomes))+' — '+fmt(max(incomes))+' в месяц. Диапазон расходов с телом кредита: '+fmt(min(outflows))+' — '+fmt(peak)+'. Медианный месяц по расходам: '+fmt(median)+'.',
   excess>0n?'Самый затратный месяц выше медианы на '+fmt(excess)+'. Это сигнал проверить крупные или нерегулярные расходы, но не доказательство, что разницу можно исключить из бюджета.':'',
   max(principal)>0n?'Погашение тела кредита: '+fmt(sum(principal))+' за период; максимальная месячная сумма '+fmt(max(principal))+'. Эти платежи не считаются свободными средствами.':'',

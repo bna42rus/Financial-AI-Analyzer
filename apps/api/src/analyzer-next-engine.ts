@@ -16,6 +16,7 @@ import {inspectAnalyzerChange} from './analyzer-next-inspection.ts';
 import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
 import {operationsDataset} from './operations.ts';
+import {readStatementCoverage} from './import-statement-coverage.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import {FinancialSourceError,readFinancialSources} from './financial-sources.ts';
 import {PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -92,12 +93,15 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     weakReady:provider.readiness?.weak===undefined||provider.readiness.weak==='ready',
     observe:(stage,ms)=>{timings[stage+'Ms' as 'routeMs'|'prepareMs'|'verifyMs'|'executeMs']+=Math.round(ms);},
     reviewDecision:decision=>{timings.reviewDecision=decision;},
-    readReport:(queries,modelVersion)=>within(async db=>{
+    readReport:(queries,modelVersion,goalBudget)=>within(async db=>{
      const dataset=await timed('readMs',()=>operationsDataset(db,userId));
      const results=[];
      for(const {query,presentation} of queries){
       const result=await read(db,query,modelVersion,false,dataset);
       results.push({...result,answer:{...result.answer,presentation}});
+     }
+     if(goalBudget){const first=results[0]?.answer.result,{from,through}=queries[0]!.query.filter;
+      if(first&&from&&through)first.statementCoverage=await timed('readMs',()=>readStatementCoverage(db,userId,dataset,{from,through}));
      }
      return results;
     }),
