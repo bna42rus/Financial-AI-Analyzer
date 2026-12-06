@@ -209,7 +209,8 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
     intent.presentation.format!=='auto'||intent.presentation.detail!=='normal'||!intent.parameters.edits.length||
     intent.parameters.edits.some(edit=>edit.op!=='set'))
   return unsupported('TASK_COMPOSITION_CLARIFICATION_REQUIRED');
- const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===target.section.calculator)?.schema.properties??{}).filter(field=>field!=='kind');
+ const calculator=target.section.calculator;
+ const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties??{}).filter(field=>field!=='kind');
  const bindings=target.section.kind==='pending_loan'?[]:target.section.bindings.map(binding=>binding.field);
  if(!preservesCompositionClarification(target.section.input as Record<string,unknown>,target.missing,intent.parameters.edits,env.question,fields,bindings))
   return unsupported('TASK_COMPOSITION_CLARIFICATION_REQUIRED');
