@@ -256,6 +256,14 @@ test('dependent reads use exact inclusive and strict amount comparisons, then ex
   ['не менее','amountAtLeast','25000','10000',undefined],
   ['меньше','amountBelow','3800',undefined,'9999'],
   ['не более','amountAtMost','13800',undefined,'10000'],
+  ['не больше','amountAtMost','13800',undefined,'10000'],
+  ['не выше','amountAtMost','13800',undefined,'10000'],
+  ['не дороже','amountAtMost','13800',undefined,'10000'],
+  ['не меньше','amountAtLeast','25000','10000',undefined],
+  ['не ниже','amountAtLeast','25000','10000',undefined],
+  ['не дешевле','amountAtLeast','25000','10000',undefined],
+  ['более','amountAbove','15000','10001',undefined],
+  ['менее','amountBelow','3800',undefined,'9999'],
  ] as const){
   const first='Посчитай 25% от 400 рублей.';
   const second='Посчитай расходы по операциям '+phrase+' полученной суммы с 1 сентября по 31 октября 2025 года.';
@@ -276,7 +284,7 @@ test('dependent reads use exact inclusive and strict amount comparisons, then ex
   assert.equal(answer.result?.totals.expenses,expected);
   assert.equal(reply.answer.report!.sections[2]!.calculation?.kind,'percentage');
   assert.ok(reply.answer.report!.facts.some(f=>f.ref==='s3.metric2'&&f.value===(BigInt(expected)/10n).toString()));
-  const wrong=structuredClone(raw) as any;wrong.parameters.steps[1].bindings[0].field=field==='amountAbove'?'amountAtMost':'amountAbove';
+  const wrong=structuredClone(raw) as any;wrong.parameters.steps[1].bindings[0].field=field==='amountAbove'||field==='amountAtLeast'?'amountAtMost':'amountAbove';
   assert.equal(compileTask(emptyState(scope),e,wrong).preparation.status,'unsupported');
  }
 });

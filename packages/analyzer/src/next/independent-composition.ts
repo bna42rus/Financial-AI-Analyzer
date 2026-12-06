@@ -30,7 +30,7 @@ export function independentReportClauses(question:string):string[]|null{
  * Quoted merchant/category names must not create dependencies. */
 export function compositionReference(clause:string):boolean{
  const text=clause.toLocaleLowerCase('ru-RU').replace(/ё/g,'е').replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' ');
- return /(?<!\p{L})(?:на (?:основе|основании)|исходя из|от (?:этой|полученной|рассчитанной) суммы|по (?:этому|полученному|рассчитанному) результату|использу(?:й|йте|я) (?:эт[иуо]|полученн|рассчитанн)|возьми (?:эту|полученную|рассчитанную|этот) (?:сумм|результат|итог|значени)|с учетом (?:этого|полученного|рассчитанного)|(?:не менее|не более|выше|ниже|больше|меньше|дороже|дешевле) (?:(?:этой|полученной|рассчитанной) сумм|(?:этого|полученного|рассчитанного) (?:значени|результат|итог)))(?=$|[\s\p{L},.!?])/u.test(text);
+ return /(?<!\p{L})(?:на (?:основе|основании)|исходя из|от (?:этой|полученной|рассчитанной) суммы|по (?:этому|полученному|рассчитанному) результату|использу(?:й|йте|я) (?:эт[иуо]|полученн|рассчитанн)|возьми (?:эту|полученную|рассчитанную|этот) (?:сумм|результат|итог|значени)|с учетом (?:этого|полученного|рассчитанного)|(?:не\s+)?(?:менее|более|выше|ниже|больше|меньше|дороже|дешевле) (?:(?:этой|полученной|рассчитанной) сумм|(?:этого|полученного|рассчитанного) (?:значени|результат|итог)))(?=$|[\s\p{L},.!?])/u.test(text);
 }
 export function dependentCompositionSignal(question:string):boolean{
  return independentReportClauses(question)?.slice(1).some(compositionReference)??false;
@@ -47,8 +47,10 @@ export function dependentAmountFilterRoles(clause:string):string[]{
  const q=clause.toLocaleLowerCase('ru-RU').replace(/ё/g,'е').replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' ');
  if(!/(?:операци|покупк|трат|списан|расход|поступлен)/u.test(q))return [];
  const roles:string[]=[];
- for(const m of q.matchAll(/(?<!\p{L})(не менее|не более|выше|ниже|больше|меньше|дороже|дешевле) (?:(?:этой|полученной|рассчитанной) суммы|(?:этого|полученного|рассчитанного) (?:значения|результата|итога))(?=$|[\s,.!?])/gu)){
-  roles.push(m[1]==='не менее'?'amountAtLeast':m[1]==='не более'?'amountAtMost':['выше','больше','дороже'].includes(m[1]!)?'amountAbove':'amountBelow');
+ for(const m of q.matchAll(/(?<!\p{L})(не\s+)?(менее|более|выше|ниже|больше|меньше|дороже|дешевле) (?:(?:этой|полученной|рассчитанной) суммы|(?:этого|полученного|рассчитанного) (?:значения|результата|итога))(?=$|[\s,.!?])/gu)){
+  // Negating a strict comparison reverses its direction and includes equality.
+  const above=['более','выше','больше','дороже'].includes(m[2]!);
+  roles.push(m[1]?(above?'amountAtMost':'amountAtLeast'):(above?'amountAbove':'amountBelow'));
  }
  return roles;
 }
