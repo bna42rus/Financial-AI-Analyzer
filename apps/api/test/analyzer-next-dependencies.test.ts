@@ -435,15 +435,17 @@ test('read-only report isolation retains original scopes, zero values and sectio
 });
 
 test('partial read-report results exclude the failed adapter entry from the public result and saved dependencies',async()=>{
+ const conditions=[{field:'period',op:'set',expression:'с 1 сентября по 31 октября 2025 года'}];
  const raw=envelope('report',{steps:[
-  {key:'comparison',after:[],bindings:[],intent:envelope('read',{metric:'expenses',grouping:'none',comparison:'previous_same',conditions:[],options:{}})},
-  {key:'income',after:[],bindings:[],intent:envelope('read',{metric:'income',grouping:'none',comparison:'none',conditions:[],options:{}})},
+  {key:'comparison',after:[],bindings:[],intent:envelope('read',{metric:'expenses',grouping:'none',comparison:'previous_same',conditions,options:{}})},
+  {key:'income',after:[],bindings:[],intent:envelope('read',{metric:'income',grouping:'none',comparison:'none',conditions,options:{}})},
  ]});
- const e={...env,question:'Сравни расходы с предыдущим периодом, а доходы покажи отдельно.'};
+ const e={...env,question:'Сравни расходы с 1 сентября по 31 октября 2025 года с предыдущим периодом. Покажи доходы с 1 сентября по 31 октября 2025 года отдельно.'};
  const p=compileTask(emptyState(scope),e,raw).preparation;
  assert.equal(p.status,'ready',JSON.stringify(p));
  if(p.status!=='ready'||p.task.kind!=='read_report')assert.fail('read report');
- assert.equal(p.task.queries[0]?.query.filter.from,undefined);
+ assert.equal(p.task.queries[0]?.query.filter.from,'2025-09-01');
+ assert.equal(p.task.queries[0]?.query.filter.through,'2025-10-31');
  let batches=0;
  const journal:AssistantJournal={receipt:{fingerprint:'a'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}};
  const model:AssistantModel={bound:{modelVersion:'synthetic',inputTokens:131072,outputTokens:2400},async complete(call,before){
@@ -452,7 +454,13 @@ test('partial read-report results exclude the failed adapter entry from the publ
  }};
  const session=new PrototypeSession(scope);
  const reply=await executeNextTurn(session,e,()=>model,journal,async()=>{},async()=>assert.fail('separate read forbidden'),'allow',{
-  readReport:async queries=>{batches++;return queries.map((q,i)=>({answer:{registryVersion,mode:'ai',text:'Учебный отчёт',query:q.query,result:readResult(q,true)},dependencyIds:[rows[i]!.id]}));},
+  readReport:async queries=>{batches++;return queries.map((q,i)=>{
+   const complete=readResult(q,true);
+   if(i===0)assert.notEqual(complete.comparisonFilter,null);
+   // Simulate an unavailable comparison from an adapter after a valid dated request.
+   const result=i===0?{...complete,comparisonFilter:null}:complete;
+   return {answer:{registryVersion,mode:'ai',text:'Учебный отчёт',query:q.query,result},dependencyIds:[rows[i]!.id]};
+  });},
  });
  assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));
  if(reply.result.status!=='completed'||reply.result.outcome.kind!=='read_report')assert.fail('read report');
