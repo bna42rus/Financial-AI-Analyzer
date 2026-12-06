@@ -55,7 +55,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     const env={date:prepared.recovery.date,dataRevision:prepared.dataRevision,accessRevision:prepared.accessRevision,global:{revision:prepared.recovery.globalRevision},timezone:prepared.recovery.timezone??undefined};
     const evidence=buildGoalBudget(prepared.queries,out.results,env);
     const draft=prepared.goalBudget;
-    return {registryVersion,mode:'ai',text:[goalBudgetText(evidence,draft.values.incomeBasis==='gross'&&!draft.netIncome?undefined:disposableIncome(draft),draft.values.monthlyLivingRubles),draft.optimizationSelection?categoryExpenseOptimizationText(draft,evidence):expenseOptimizationText(draft,evidence),evidence.optimization?goalRecurringText(reportAnswers[0]?.analysis,reportAnswers.at(-1)?.analysis):''].filter(Boolean).join('\n\n')};
+    return {registryVersion,mode:'ai',text:[goalBudgetText(evidence,draft.values.incomeBasis==='gross'&&!draft.netIncome?undefined:disposableIncome(draft),draft.values.monthlyLivingRubles),draft.optimizationSelection?categoryExpenseOptimizationText(draft,evidence):expenseOptimizationText(draft,evidence),evidence.grossExpensesMinor!==undefined?goalRecurringText(reportAnswers[0]?.analysis,reportAnswers.at(-1)?.analysis):''].filter(Boolean).join('\n\n')};
    }
    const sections=reportAnswers.map((answer,i)=>readReportSection(answer,i+1));
    const operation=sourceQuestion&&ledgerReportDerivation(sourceQuestion),facts=sections.flatMap(sectionFacts);

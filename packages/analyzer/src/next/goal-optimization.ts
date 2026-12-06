@@ -175,13 +175,16 @@ export function goalRecurringText(income:AnalysisResult|undefined,expenses:Analy
  const regularIncome=income.recurring.filter(p=>p.regular&&p.count>=3&&BigInt(p.typicalMinor)>0n).slice(0,5);
  const regularExpenses=expenses.recurring.filter(p=>p.regular&&p.count>=3&&BigInt(p.typicalMinor)>0n);
  const subscriptions=regularExpenses.filter(p=>p.category==='subscriptions');
- const others=regularExpenses.filter(p=>p.category!=='subscriptions');
+ const utilities=regularExpenses.filter(p=>p.category==='utilities');
+ const others=regularExpenses.filter(p=>p.category!=='subscriptions'&&p.category!=='utilities');
  const describe=(p:typeof regularExpenses[number])=>p.merchant+' — '+p.count+' списаний, типичная сумма '+fmt(BigInt(p.typicalMinor))+(p.estimate?', оценка '+fmt(BigInt(p.estimate.monthlyMinor))+'/мес.':'');
  return [
   'Проверка регулярности поступлений и списаний',
   regularIncome.length?'Повторяющиеся поступления: '+regularIncome.map(p=>p.merchant+' — '+p.count+' поступлений, типичная сумма '+fmt(BigInt(p.typicalMinor))).join('; ')+'. Это наблюдение по операциям, не гарантия будущего дохода.':'Достаточных признаков регулярных поступлений в показанной выборке нет. Это не доказывает отсутствия зарплаты.',
   subscriptions.length?'Проверьте, нужны ли вам повторяющиеся подписки: '+subscriptions.slice(0,5).map(describe).join('; ')+'.':'Среди показанных устойчиво повторяющихся списаний не выявлено подтверждённых по категории кандидатов в подписки.',
+  utilities.length?'Повторяющиеся коммунальные платежи — кандидаты в обязательные расходы: '+utilities.slice(0,5).map(describe).join('; ')+'. Не включаю их автоматически в экономию.':'',
   others.length?'Другие повторяющиеся списания для проверки обязательств: '+others.slice(0,5).map(describe).join('; ')+'.':'',
+  expenses.maximum!==null&&BigInt(expenses.maximum)>0n?'Крупнейшее расходное списание: '+fmt(BigInt(expenses.maximum))+'. Стоит проверить его назначение и повторяемость; один размер платежа не доказывает, что расход разовый.':'',
   'Повторные покупки и платежи не обязательно являются подписками. Отмена, активность услуг и будущие суммы не подтверждены. Возможную экономию по получателям не складываю с экономией по категориям.'
  ].filter(Boolean).join('\n\n');
 }

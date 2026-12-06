@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {goalBudgetQueries,buildGoalBudget,goalBudgetText,asksGoalBudget,goalBudgetFresh} from '../src/next/goal-budget.ts';
+import {goalBudgetQueries,buildGoalBudget,goalBudgetText,goalBudgetQualityText,asksGoalBudget,goalBudgetFresh} from '../src/next/goal-budget.ts';
 import {emptyState,prepareTask,executeTask,finishTask} from '../src/next/tasks.ts';
 import type {Environment} from '../src/next/tasks.ts';
 import {intentVersion} from '../src/next/intent.ts';
@@ -10,10 +10,13 @@ const env={date:'2026-12-05',global:{revision:1,filter:{},touched:{}},dataRevisi
 test('historical budget uses three full months, net expenses plus principal, and no inferred coverage',()=>{
  const queries=goalBudgetQueries(env)!;
  assert.equal(queries[0]!.query.filter.from,'2026-09-01');assert.equal(queries[0]!.query.filter.through,'2026-11-30');
- const values:Record<string,string[]>={income:['20000000','20000000','20000000'],expenses:['7000000','9000000','8000000'],loan_principal:['1000000','1000000','1000000'],unresolved:['0','0','0'],other_transfers_out:['0','0','0'],cash_out:['0','0','0'],operation_count:['10','12','9']};
+ const values:Record<string,string[]>={income:['20000000','20000000','20000000'],expenses:['7000000','9000000','8000000'],loan_principal:['1000000','1000000','1000000'],unresolved:['0','0','0'],other_transfers_out:['0','0','0'],cash_out:['0','0','0'],operation_count:['10','12','9'],gross_expenses:['7500000','9200000','8300000']};
  const make=()=>queries.map(({query},i)=>{const v=values[query.metric]!,totals={[query.metric]:v.reduce((a,b)=>a+BigInt(b),0n).toString()};return {filter:query.filter,comparisonFilter:null,granularity:'month',totals,points:i===7?[{key:'a',label:'Продукты',values:{expenses:'10000000'}}]:v.map((n,j)=>({key:['2026-09-01','2026-10-01','2026-11-01'][j],values:{[query.metric]:n}}))} as unknown as WidgetResult;});
  const evidence=buildGoalBudget(queries,make(),env);assert.equal(evidence.averageOutflowMinor,'9000000');assert.equal(evidence.maximumOutflowMinor,'10000000');assert.equal(evidence.minimumRemainingMinor,'10000000');assert.equal(evidence.eligible,true);
+ assert.equal(queries.length,9);assert.equal(queries[0]!.query.options?.purpose,'recurring');assert.equal(queries.at(-1)!.query.metric,'gross_expenses');assert.equal(evidence.grossExpensesMinor,'25000000');assert.equal(evidence.expenseReductionsMinor,'1000000');
+ const quality=goalBudgetQualityText(evidence);assert.match(quality,/3 из 3 месяцев с операциями, всего 31/);assert.match(quality,/не доказывает полноту выписок/);assert.match(quality,/Медианный месяц по расходам/);assert.match(quality,/не доказательство/);
  assert.match(goalBudgetText(evidence,'200000'),/используй рассчитанный бюджет/);assert.equal(goalBudgetFresh(evidence,{...env,dataRevision:'d2'}),false);
+ values.gross_expenses=['1','1','1'];assert.throws(()=>buildGoalBudget(queries,make(),env),/TASK_GOAL_BUDGET_RESULT_INVALID/);values.gross_expenses=['7500000','9200000','8300000'];
  values.unresolved=['0','100','0'];assert.equal(buildGoalBudget(queries,make(),env).eligible,false);
  values.unresolved=['0','0','0'];values.operation_count=['0','12','9'];assert.equal(buildGoalBudget(queries,make(),env).eligible,false);
  assert.equal(goalBudgetQueries({...env,global:{...env.global,filter:{search:'test'}}}),null);
@@ -29,7 +32,7 @@ test('confirmed historical budget applies only to the same current goal and revi
  const reading={...base,requestId:id(202),question:'Проанализируй мои расходы'};
  const p=prepareTask(opened.state,reading,goal(answer(opened.state)));
  if(p.status!=='ready'||p.task.kind!=='read_report')assert.fail('read');
- const values:Record<string,string[]>={income:['20000000','20000000','20000000'],expenses:['7000000','9000000','8000000'],loan_principal:['1000000','1000000','1000000'],unresolved:['0','0','0'],other_transfers_out:['0','0','0'],cash_out:['0','0','0'],operation_count:['10','12','9']};
+ const values:Record<string,string[]>={income:['20000000','20000000','20000000'],expenses:['7000000','9000000','8000000'],loan_principal:['1000000','1000000','1000000'],unresolved:['0','0','0'],other_transfers_out:['0','0','0'],cash_out:['0','0','0'],operation_count:['10','12','9'],gross_expenses:['7500000','9200000','8300000']};
  const results=p.task.queries.map(({query},i)=>{const v=values[query.metric]!,totals={[query.metric]:v.reduce((a,b)=>a+BigInt(b),0n).toString()};return {filter:query.filter,comparisonFilter:null,granularity:'month',totals,points:i===7?[{key:'a',label:'Продукты',values:{expenses:'10000000'}}]:v.map((n,j)=>({key:['2026-09-01','2026-10-01','2026-11-01'][j],values:{[query.metric]:n}}))} as unknown as WidgetResult;});
  const done=finishTask(p.state,reading,p.task,{kind:'read_report',results}).state;
  assert.equal(done.history.at(-1)?.requestId,reading.requestId);
