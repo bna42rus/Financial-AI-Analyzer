@@ -413,7 +413,18 @@ test('mixed theory and exact calculation use the shared graph, including an expl
   const input:ProviderInput={version:workflowPrototypeVersion,question:q,date:e.date,context:taskProjection(emptyState(scope))};
   for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
    const call=build(input);
-   assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:proof.intent},call.schema),q+' / '+build.name+' / '+JSON.stringify((call.schema as any).anyOf?.[0]?.properties?.intent?.anyOf?.map((x:any)=>x.properties?.action?.enum)));
+   // As in parseIntent, validate the bounded graph frame and each child
+   // separately; embedding calculator edits exceeds the legacy depth cap.
+   const schema=structuredClone(call.schema) as any;
+   const graph=schema.anyOf[0].properties.intent.anyOf.find((x:any)=>x.properties.action.enum[0]==='report');
+   assert.ok(graph,q+' / '+build.name);
+   const child=graph.properties.parameters.properties.steps.items.properties.intent;
+   graph.properties.parameters.properties.steps.items.properties.intent={type:'null'};
+   assert.equal(proof.intent.action,'report');
+   if(proof.intent.action!=='report')assert.fail('report');
+   const frame={...proof.intent,parameters:{steps:proof.intent.parameters.steps.map(step=>({...step,intent:null}))}};
+   assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:frame},schema),q+' / '+build.name+' / frame');
+   for(const step of proof.intent.parameters.steps)assert.doesNotThrow(()=>assertClosedSchema(step.intent,child),q+' / '+build.name+' / '+step.key);
   }
  }
  for(const q of ['Что такое капитализация? Посчитай 25% от 1000 рублей. Удали операции.',
