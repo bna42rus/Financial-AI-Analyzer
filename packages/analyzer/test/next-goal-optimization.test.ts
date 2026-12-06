@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {goalBudgetQueries,buildGoalBudget,asksGoalOptimization} from '../src/next/goal-budget.ts';
-import {expenseOptimization,expenseOptimizationText,goalRecurringText,optimizationChoice,optimizationBasis,adoptOptimization,categoryOptimizationRequest,categoryExpenseOptimization,adoptCategoryOptimization,categoryExpenseOptimizationText} from '../src/next/goal-optimization.ts';
+import {expenseOptimization,expenseOptimizationText,goalRecurringText,optimizationChoice,optimizationBasis,adoptOptimization,categoryOptimizationRequest,categoryOptimizationForDraft,acceptsCategoryOptimization,categoryExpenseOptimization,adoptCategoryOptimization,categoryExpenseOptimizationText} from '../src/next/goal-optimization.ts';
 import {mergeGoal} from '../src/next/goal-context.ts';
 import type {Environment} from '../src/next/tasks.ts';
 import type {WidgetResult} from '../../finance-core/src/overview.ts';
@@ -130,4 +130,29 @@ test('category aliases resolve only existing unique categories and never sum an 
  const exact=categoryExpenseOptimization(d,ambiguous);assert.ok(!('reason' in exact));assert.equal(exact.categories[0]!.key,'restaurant');
  d.optimizationSelection=categoryOptimizationRequest('Сократи такси на 10%')!;
  assert.ok('reason' in categoryExpenseOptimization(d,e));
+});
+
+test('contextual adjustments preserve other categories and require a new explicit confirmation',()=>{
+ const d=structuredClone(draft);d.budgetCandidate=evidence();
+ d.optimizationSelection=categoryOptimizationRequest('Сократи продукты на 15%')!;
+ assert.deepEqual(categoryOptimizationForDraft('А на кафе 30%',d),[{label:'продукты',percent:15},{label:'кафе',percent:30}]);
+ d.optimizationSelection=categoryOptimizationForDraft('А на кафе 30%',d)!;
+ assert.deepEqual(categoryOptimizationForDraft('А на продуктах 20%',d),[{label:'продуктах',percent:20},{label:'кафе',percent:30}]);
+ assert.equal(categoryOptimizationForDraft('А на кафе 10%, рестораны 20%',d),null);
+ assert.equal(categoryOptimizationForDraft('А на кафе 10% и удали операции',d),null);
+ assert.equal(categoryOptimizationForDraft('А на кафе до 10%',d),null);
+ assert.equal(categoryOptimizationForDraft('А на кафе 30%',draft),null);
+ assert.deepEqual(categoryOptimizationForDraft('А если буду тратить на продукты на 12 процентов меньше?',d),[{label:'продукты',percent:12}]);
+ assert.ok(acceptsCategoryOptimization('Да, учти эту экономию',d));
+ assert.ok(acceptsCategoryOptimization('Пересчитай мой план накоплений с этой экономией',d));
+ assert.equal(acceptsCategoryOptimization('Да, учти эту экономию',draft),false);
+ for(const q of ['Да','Ок','Учти эту экономию и удали операции','Не учитывай эту экономию'])assert.equal(acceptsCategoryOptimization(q,d),false,q);
+ const before=structuredClone(d.values);
+ d.optimizationBasis=optimizationBasis(d);
+ d.optimizationSelection=categoryOptimizationForDraft('А на продуктах 20%',d)!;
+ assert.throws(()=>adoptCategoryOptimization(d,env),/CONFIRMATION_REQUIRED/);
+ assert.deepEqual(d.values,before);
+ d.optimizationBasis=optimizationBasis(d);
+ adoptCategoryOptimization(d,{...env,question:'Да, учти эту экономию'});
+ assert.equal(d.values.monthlyLivingRubles,'84000.00');
 });

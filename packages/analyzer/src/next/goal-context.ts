@@ -8,7 +8,7 @@ import {asksGoalBudget,acceptsGoalBudget,genericBudgetDelegation,asksGoalOptimiz
 import type {GoalBudgetEvidence} from './goal-budget.ts';
 import {relatedRequest} from './goal-related.ts';
 import type {RelatedStage} from './goal-related.ts';
-import {optimizationChoice,categoryOptimizationRequest,acceptsCategoryOptimization} from './goal-optimization.ts';
+import {optimizationChoice,categoryOptimizationForDraft,acceptsCategoryOptimization} from './goal-optimization.ts';
 import type {CategoryReduction} from './goal-optimization.ts';
 import {goalMarketRequest} from './goal-market.ts';
 export const moneyFields=['targetRubles','initialRubles','priceRubles','monthlyIncomeRubles','monthlyLivingRubles'] as const;
@@ -223,7 +223,7 @@ export function goalPlan(draft:GoalDraft):GoalPlan{
 }
 export function goalLocalEdits(question:string,draft:GoalDraft):GoalParameters|null{
  const q=foldSource(question),facts=goalEvidence(question);
- if(relatedRequest(question,draft)||optimizationChoice(question)!==null||categoryOptimizationRequest(question)||acceptsCategoryOptimization(question)||goalMarketRequest(question,draft))return {purpose:null,edits:[]};
+ if(relatedRequest(question,draft)||optimizationChoice(question)!==null||categoryOptimizationForDraft(question,draft)||acceptsCategoryOptimization(question,draft)||goalMarketRequest(question,draft))return {purpose:null,edits:[]};
  if(q===foldSource(draft.opening)||asksGoalBudget(question)&&(!genericBudgetDelegation(question)||(draft.questionFields??goalMissing(draft)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))||asksGoalOptimization(question)||acceptsGoalBudget(question)||termsCandidate(question)||draft.ambiguousTerms&&termsChoice(question)||netIncomeAnswer(question))return {purpose:null,edits:[]};
  if(!facts.length){
   const missing=goalMissing(draft);

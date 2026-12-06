@@ -2595,14 +2595,16 @@ test('R11 goal optimization uses three observed months and recurring payments to
  assert.equal(choose.json().result.status,'completed',choose.body);assert.match(choose.json().answer.text,/Сценарий сокращения выбранных вами категорий/);
  const savedChoice=await saved(b);if(savedChoice.pending?.draft.kind!=='goal')assert.fail('goal');
  assert.equal(savedChoice.pending.draft.values.monthlyLivingRubles,'100000.00');
- const change=await run({...b,id:randomUUID(),text:'А если буду тратить на продукты на 15 процентов меньше?'});
+ const add=await run({...b,id:randomUUID(),text:'А на кафе 10%'});
+ assert.equal(add.json().result.status,'waiting',add.body);assert.match(add.json().answer.text,/Еда вне дома/);
+ const change=await run({...b,id:randomUUID(),text:'А на продуктах 15%'});
  assert.equal(change.json().result.status,'waiting',change.body);assert.match(change.json().answer.text,/условная экономия 75 ₽/);
  const changed=await saved(b);assert.equal(changed.history.length,savedChoice.history.length);
  assert.equal(changed.pending?.draft.kind,'goal');
- const custom={...b,id:randomUUID(),text:'Примени выбранный сценарий экономии'},accepted=await run(custom);
- assert.equal(accepted.json().result.status,'completed',accepted.body);assert.equal(accepted.json().answer.calculation.input.monthlyAdditionRubles,'100075.00');
+ const custom={...b,id:randomUUID(),text:'Да, учти эту экономию'},accepted=await run(custom);
+ assert.equal(accepted.json().result.status,'completed',accepted.body);assert.equal(accepted.json().answer.calculation.input.monthlyAdditionRubles,'102075.00');
  const last=(await saved(b)).history.at(-1);assert.ok(last?.kind==='calculation'&&last.goal);
- assert.deepEqual(last.goal.budgetSource?.optimizationCategories,[{label:'Продукты',percent:15}]);
+ assert.deepEqual(last.goal.budgetSource?.optimizationCategories,[{label:'Продукты',percent:15},{label:'Еда вне дома',percent:10}]);
  assert.equal((await run(custom)).json().result.replayed,true);assert.equal(calls,used);
 
 });

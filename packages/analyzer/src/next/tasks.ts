@@ -44,7 +44,7 @@ import {asksGoalBudget,acceptsGoalBudget,goalBudgetQueries,buildGoalBudget,goalB
 import type {GoalDraft,GoalExecution} from './goal-context.ts';
 import {relatedRequest,updateRelated,relatedPlan,rememberRelated} from './goal-related.ts';
 import type {GoalRelated} from './goal-related.ts';
-import {optimizationChoice,optimizationBasis,adoptOptimization,categoryOptimizationRequest,acceptsCategoryOptimization,adoptCategoryOptimization,categoryExpenseOptimizationText} from './goal-optimization.ts';
+import {optimizationChoice,optimizationBasis,adoptOptimization,categoryOptimizationForDraft,acceptsCategoryOptimization,adoptCategoryOptimization,categoryExpenseOptimizationText} from './goal-optimization.ts';
 import {goalMarketRequest,goalMarketSelection,applyGoalMarket} from './goal-market.ts';
 import type {MarketRateSelection} from './goal-market.ts';
 import {familyRuleMissing} from './goal-mortgage.ts';
@@ -402,8 +402,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(intent.binding.mode==='answer'&&(!prior||state.pending?.handle!==intent.binding.clarification||intent.binding.option!==null))fail('TASK_CLARIFICATION_REFERENCE_INVALID');
   if(!prior&&(intent.binding.mode!=='new'||!goalRequestSignal(env.question)))fail('TASK_GOAL_SCOPE_UNRESOLVED');
   const choice=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?optimizationChoice(env.question):null;
-  const custom=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?categoryOptimizationRequest(env.question):null;
-  const customAccept=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length&&acceptsCategoryOptimization(env.question);
+  const custom=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?categoryOptimizationForDraft(env.question,prior):null;
+  const customAccept=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length&&acceptsCategoryOptimization(env.question,prior);
   const related=prior&&intent.parameters.purpose===null&&!intent.parameters.edits.length?relatedRequest(env.question,prior):null;
   let draft:GoalDraft;
   try{draft=related||choice!==null||custom||customAccept?clone(prior!):mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}

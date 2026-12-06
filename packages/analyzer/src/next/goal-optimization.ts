@@ -7,7 +7,7 @@ import type {GoalBudgetEvidence} from './goal-budget.ts';
 import type {Environment} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
 import type {AnalysisResult} from '../analysis.ts';
-import {categoryNameMatches,reductionBasisPoints} from './goal-optimization-language.ts';
+import {categoryOptimizationRequest,categoryNameMatches,reductionBasisPoints} from './goal-optimization-language.ts';
 import type {CategoryReduction} from './goal-optimization-language.ts';
 export {categoryOptimizationRequest} from './goal-optimization-language.ts';
 export type {CategoryReduction} from './goal-optimization-language.ts';
@@ -18,7 +18,38 @@ export function optimizationChoice(question:string):10|20|null{
  const match=/^(?:выбираю|прими|примите|применяй|примени|примените|используй|используйте) (?:вариант|сценарий) экономии (10|20)\s*%[.!?]*$/u.exec(foldSource(question));
  return match?Number(match[1]) as 10|20:null;
 }
-export function acceptsCategoryOptimization(question:string){return /^(?:примени|примените|используй|используйте|выбираю) (?:выбранный|рассчитанный) сценарий экономии[.!?]*$/u.test(foldSource(question));}
+/** The same parser is used by proof-first routing and the task compiler.
+ * Contextual edits are offered as a fresh preview, not as consent to apply. */
+export function categoryOptimizationForDraft(question:string,draft:GoalDraft):CategoryReduction[]|null{
+ const explicit=categoryOptimizationRequest(question);
+ const q=foldSource(question).replace(/[.!?]+$/u,'');
+ const existing=draft.optimizationSelection;
+ if(!existing?.length)return explicit;
+ const prefix=/^(?:а(?: теперь)?|тогда|теперь|добавь(?:те)?|еще)\s+(?!если(?:\s|$)|что(?:\s|$)|можно(?:\s|$))(.+)$/u.exec(q);
+ if(!prefix)return explicit;
+ const rest=prefix[1]!,changes=categoryOptimizationRequest(rest)??categoryOptimizationRequest('сократи '+rest);
+ if(!changes)return explicit;
+ const o=draft.budgetCandidate?.optimization;
+ const observed=[...(o?.allRecurring??[]),...(o?.allObserved??[])];
+ const key=(label:string)=>{const matches=categoryNameMatches(label,observed);return matches.length===1?matches[0]!.key:null;};
+ const merged=structuredClone(existing);
+ const edited=new Set<string>();
+ for(const change of changes){
+  const k=key(change.label),identity=k===null?'label:'+change.label:'id:'+k;
+  if(edited.has(identity))return null;
+  edited.add(identity);
+  const hits=merged.flatMap((entry,i)=>entry.label===change.label||k!==null&&key(entry.label)===k?[i]:[]);
+  if(hits.length>1)return null;
+  if(hits.length===1)merged[hits[0]!]=change;else merged.push(change);
+  if(merged.length>5)return null;
+ }
+ return merged;
+}
+export function acceptsCategoryOptimization(question:string,draft?:GoalDraft){
+ const q=foldSource(question).replace(/[.!?]+$/u,'');
+ if(/^(?:примени|примените|используй|используйте|выбираю) (?:выбранный|рассчитанный) сценарий экономии$/u.test(q))return true;
+ return !!draft?.optimizationSelection?.length&&/^(?:(?:да|хорошо|ок|окей)[, ]+)?(?:(?:примени(?:те)?|применяй(?:те)?|учти(?:те)?|используй(?:те)?|возьми(?:те)?) (?:эту экономию|этот сценарий экономии|этот вариант экономии|эти сокращения)(?: в (?:мой )?план(?: накоплений)?)?|пересчитай(?:те)? (?:мой )?план(?: накоплений)? с этой экономией)$/u.test(q);
+}
 export function optimizationBasis(draft:GoalDraft){
  const v=draft.values;
  return JSON.stringify([v.targetRubles,v.initialRubles,v.monthlyIncomeRubles,v.incomeBasis,draft.netIncome?.amountRubles,v.monthlyLivingRubles,v.months,v.annualRatePercent,!!draft.ambiguousTerms,draft.budgetSource?.optimizationPercent,draft.budgetSource?.optimizationCategories,draft.optimizationSelection]);
@@ -102,7 +133,7 @@ export function categoryExpenseOptimizationText(draft:GoalDraft,e:GoalBudgetEvid
  const result=categoryExpenseOptimization(draft,e);
  if('reason' in result)return 'Сценарий по выбранным категориям не рассчитан. '+result.reason+' Исходный бюджет не изменён.';
  const amount=(s:OptimizationAmounts)=>{const a=BigInt(s.availableMinor);return 'бюджет '+fmt(BigInt(s.budgetMinor))+'/мес., '+(a<0n?'дефицит '+fmt(-a)+'/мес.':'остаток '+fmt(a)+'/мес.')+(s.months===null?'':', срок накопления '+s.months+' мес.')+(s.deadlineShortfallMinor===null?'':', недостаёт для срока '+fmt(BigInt(s.deadlineShortfallMinor))+'/мес.')+'.';};
- return ['Сценарий сокращения выбранных вами категорий.',...result.categories.map(c=>c.label+': осторожная база '+fmt(BigInt(c.observedMinimumMinor))+'/мес., снижение на '+c.percent+'%, условная экономия '+fmt(BigInt(c.savingMinor))+'/мес.'),'Без изменений: '+amount(result.base),'С выбранными сокращениями: экономия '+fmt(BigInt(result.scenario.savingMinor))+'/мес., '+amount(result.scenario),'Это условный план, не гарантированная экономия: подтвердите, что категории входят в ваш бюджет и сокращение выполнимо без нарушения обязательств. Тело кредита не сокращается этим сценарием. Ни операции, ни исходный бюджет не изменены. Чтобы применить только к плану накоплений, напишите «примени выбранный сценарий экономии».'].join('\n\n');
+ return ['Сценарий сокращения выбранных вами категорий.',...result.categories.map(c=>c.label+': осторожная база '+fmt(BigInt(c.observedMinimumMinor))+'/мес., снижение на '+c.percent+'%, условная экономия '+fmt(BigInt(c.savingMinor))+'/мес.'),'Без изменений: '+amount(result.base),'С выбранными сокращениями: экономия '+fmt(BigInt(result.scenario.savingMinor))+'/мес., '+amount(result.scenario),'Это условный план, не гарантированная экономия: подтвердите, что категории входят в ваш бюджет и сокращение выполнимо без нарушения обязательств. Тело кредита не сокращается этим сценарием. Ни операции, ни исходный бюджет не изменены. Чтобы применить только к плану накоплений, скажите, например, «учти эту экономию». Можно также изменить отдельный процент или добавить категорию.'].join('\n\n');
 }
 export function adoptCategoryOptimization(draft:GoalDraft,env:Environment){
  const candidate=draft.budgetCandidate;
