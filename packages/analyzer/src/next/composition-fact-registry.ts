@@ -67,3 +67,10 @@ export const standaloneInvestmentFacts:Partial<Record<GeneralCalculatorKind,Reco
  ru_deposit_tax:{tax:m(7,'Оценочный прирост НДФЛ с процентного дохода'),net_result:m(8,'Учитываемые проценты после оценочного налога'),tax_base:m(4,'Расчётная налоговая база по процентам')},
 };
 export const standaloneInvestmentFactKeys=[...new Set(Object.values(standaloneInvestmentFacts).flatMap(f=>Object.keys(f)))];
+
+/** New diagnostic facts: keep preceding inventory stable for paid receipts. */
+export const investmentDiagnosticFacts:Partial<Record<GeneralCalculatorKind,Record<string,D>>>={
+ ru_securities_tax:{tax_base:m(1,'Документированная база ценных бумаг'),tax:m(4,'Оценочный прирост налога')},
+ bond_risk:{principal:m(1,'Базовая чистая стоимость позиции'),ending:m(2,'Чистая стоимость стресс-сценария'),shortfall:m(3,'Потеря стоимости при заданном падении'),payout:m(4,'Условное возмещение при дефолте')},
+};
+export const investmentDiagnosticFactKeys=[...new Set(Object.values(investmentDiagnosticFacts).flatMap(f=>Object.keys(f)))];

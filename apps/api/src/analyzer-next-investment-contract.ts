@@ -1,3 +1,4 @@
+import {investmentDiagnosticFacts,investmentDiagnosticFactKeys} from '../../../packages/analyzer/src/next/composition-fact-registry.ts';
 import {standaloneInvestmentFacts,standaloneInvestmentFactKeys} from '../../../packages/analyzer/src/next/composition-fact-registry.ts';
 import {dependentCompositionSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {educationCompositionClauses} from '../../../packages/analyzer/src/next/education-composition.ts';
@@ -91,4 +92,35 @@ export function historicalDepositTaxContract(call:CompletionInput):CompletionInp
  // Keep the earlier prompt verbatim for fingerprint reconstruction above
  // this layer, but remove contradictory year scope in the current call.
  return changed?{...call,schema,prompt:call.prompt.replace('Сервер имеет подтверждённую историческую версию за 2025 год; другой год не подменяй 2025.','Сервер имеет проверенные версии за 2023, 2024 и 2025 годы; не переноси правила на незавершённый или иной год.').replace('otherAggregateBaseRubles — прочая уже определённая база п.6 ст.210, не зарплата и не выручка.','otherAggregateBaseRubles — прочая уже определённая соответствующая налоговая база по правилам заданного года (для 2025 года п.6 ст.210, без зарплаты). Не используй валовые доходы или выручку вместо налоговой базы.')+'\nДля 2023 и 2024 годов применяется порог 5 млн ₽; для 2025 года — 2,4 млн ₽ у резидента, 15% у нерезидента. appliedDeductionRubles — только явно подтверждённая применимая к процентам сумма вычетов за 2023–2024 годы. Не рассчитывай право на вычет из суммы расходов и не применяй его к процентам 2025 года.'}:call;
+}
+
+export function investmentDiagnosticContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ const q=foldSource(input.question),pending=input.context.pending,active=input.context.tasks.find(t=>t.handle===input.context.active),saved=pending?.calculator??(active?.kind==='calculation'?active.calculator:undefined);
+ const kinds=new Set<string>();
+ if(pending&&!explicitNewCompositionTask(q)){
+  if(saved&&Object.hasOwn(investmentDiagnosticFacts,saved))kinds.add(saved);else return call;
+ }else{
+  if(/налог|ндфл/u.test(q)&&/ценн\p{L}* бумаг|облигац|акци|брокер/u.test(q))kinds.add('ru_securities_tax');
+  if(/облигац/u.test(q)&&/риск|ликвидност|дефолт|спред|стакан|глубин|стресс/u.test(q))kinds.add('bond_risk');
+  if(saved&&Object.hasOwn(investmentDiagnosticFacts,saved))kinds.add(saved);
+ }
+ if(!kinds.size)return call;
+ const schema=structuredClone(call.schema) as any,financial=schema.anyOf?.[0]?.properties?.intent;
+ if(!financial?.anyOf||financial.anyOf.some((a:any)=>a.properties?.action?.enum?.[0]==='goal'))return call;
+ const action=(a:any)=>a.properties?.action?.enum?.[0],extension=structuredClone(standaloneInvestmentRuntimeIntentSchema) as any;
+ extension.properties.parameters.anyOf=extension.properties.parameters.anyOf.filter((b:any)=>kinds.has(b.properties.calculator.enum[0]));
+ const branches=extension.properties.parameters.anyOf;
+ const add=(actions:any[])=>{
+  const calculate=actions.find(a=>action(a)==='calculate');
+  if(calculate?.properties?.parameters?.anyOf)calculate.properties.parameters.anyOf.push(...branches.filter((b:any)=>!calculate.properties.parameters.anyOf.some((c:any)=>c.properties.calculator.enum[0]===b.properties.calculator.enum[0])).map((b:any)=>structuredClone(b)));
+  else actions.push(structuredClone(extension));
+ };
+ const step=financial.anyOf.find((a:any)=>action(a)==='report')?.properties?.parameters?.properties?.steps?.items?.properties;
+ if(Array.isArray(step?.intent?.anyOf)){
+  add(step.intent.anyOf);const fact=step?.bindings?.items?.properties?.fact;
+  if(Array.isArray(fact?.enum))fact.enum=[...new Set([...fact.enum,...investmentDiagnosticFactKeys])];
+ }
+ if(!dependentCompositionSignal(input.question)&&!educationCompositionClauses(input.question))add(financial.anyOf);
+ else if(!step?.intent?.anyOf)return call;
+ return {...call,schema,prompt:call.prompt+'\nru_securities_tax: резидент РФ, исторический 2025 или предварительный 2026, только обычная база ценных бумаг п.6 ст.210 без дивидендов и особых статусов. securitiesTaxBase mode=confirmed_base с явно названной подтверждённой baseRubles либо documented_components с отдельно подтверждёнными incomeRubles, eligibleExpensesRubles, eligibleCarryoverLossRubles, eligibleDeductionRubles одной совместимой категории. Не выводи признанные расходы/льготы/налоговую базу из оборота. otherAggregateBaseRubles — прочая соответствующая база без этой суммы, зарплаты, дивидендов. withheldRubles только явно относящееся к этой базе удержание. bond_risk: количество, оставшийся номинал, базовая чистая цена, явно заданный процент падения цены и отдельный процент возмещения при дефолте. quoteSnapshot и rating — только предоставленные пользователем факты с датой, не актуальные данные из памяти. Не угадывай bid/ask, объёмы, рейтинг, вероятность дефолта, не объединяй сценарии. Никаких обещаний доходности или покупки; сервер вычислит показатели и ограничения. Ключи фактов для связей: ru_securities_tax tax_base, tax; bond_risk principal, ending, shortfall, payout. Не превращай чистую стоимость в доступный банковский остаток.'};
 }

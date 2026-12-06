@@ -117,6 +117,27 @@ function bondCouponSchedule(value:string){
  const amountRubles=money(parts[3]!),dayRule=parts[4]==='по дню'?'anchor':parts[4]==='конец месяца'?'end_of_month':null;
  return firstDate&&lastDate&&interval&&amountRubles!==null&&dayRule?{firstDate,lastDate,interval:Number(interval[1]),intervalUnit:interval[2]!.startsWith('месяц')?'months':'days',dayRule,amountRubles}:null;
 }
+function documentedSecuritiesBase(value:string){
+ const parts=value.split(/\s*\/\s*/u);
+ if(parts.length!==4)return null;
+ const [incomeRubles,eligibleExpensesRubles,eligibleCarryoverLossRubles,eligibleDeductionRubles]=parts.map(money);
+ return incomeRubles!==null&&eligibleExpensesRubles!==null&&eligibleCarryoverLossRubles!==null&&eligibleDeductionRubles!==null?{mode:'documented_components',incomeRubles,eligibleExpensesRubles,eligibleCarryoverLossRubles,eligibleDeductionRubles}:null;
+}
+function confirmedSecuritiesBase(value:string){const baseRubles=money(value);return baseRubles===null?null:{mode:'confirmed_base',baseRubles};}
+function bondSnapshot(value:string){
+ const parts=value.split(/\s*\/\s*/u);
+ if(parts.length!==6)return null;
+ const asOf=day(parts[0]!),none=(v:string)=>v==='нет данных'||v==='неизвестно';
+ const rate=(v:string)=>none(v)?null:localLoanRate(v),num=(v:string)=>/^\d{1,10}(?: (?:шт\.?|бумаг))?$/u.test(v)?Number(v.split(' ')[0]):null;
+ const bidPercent=rate(parts[1]!),askPercent=rate(parts[2]!),bidQuantity=none(parts[3]!)?null:num(parts[3]!),averageDailyQuantity=none(parts[4]!)?null:num(parts[4]!),averageDays=/^\d{1,3} (?:день|дня|дней)$/u.test(parts[5]!)?Number(parts[5]!.split(' ')[0]):null;
+ if(!asOf||averageDays===null||[bidPercent,askPercent,bidQuantity,averageDailyQuantity].some((v,i)=>v===null&&!none(parts[i+1]!)))return null;
+ return {asOf,bidPercent,askPercent,bidQuantity,averageDailyQuantity,averageDays};
+}
+function bondRating(value:string){
+ const parts=value.split(/\s*\/\s*/u);if(parts.length!==3)return null;
+ const agency=({акра:'acra','эксперт ра':'expert_ra',нкр:'nkr',нра:'nra',другое:'other'} as Record<string,string>)[parts[0]!],asOf=day(parts[2]!);
+ return agency&&asOf&&/^[a-z0-9а-я+(). -]{1,24}$/u.test(parts[1]!)?{agency,grade:parts[1]!,asOf}:null;
+}
 function bondEvents(value:string){
  if(value==='нет'||value==='без выплат')return [];
  return list(value,part=>{
@@ -226,6 +247,16 @@ const calculators:readonly Calculator[]=[
  {kind:'ru_deposit_tax',names:['ндфл с процентов по вкладам','налог с процентов по вкладам','налог на вклады'],fields:[
   ['taxYear','налоговый год',v=>/^20\d{2}$/u.test(v)?Number(v):null],['residency','статус',v=>v==='резидент рф'||v==='налоговый резидент рф'?'resident':v==='нерезидент рф'||v==='налоговый нерезидент рф'?'nonresident':null],
   ['eligibleInterestRubles','учитываемые проценты по всем банкам',money],['eligibleCarryoverRubles','применимый остаток превышения',money],['otherAggregateBaseRubles','прочая налоговая база по пункту 6 статьи 210',money],['otherAggregateBaseRubles','прочая соответствующая налоговая база',money],['appliedDeductionRubles','подтвержденный применимый вычет',money]
+ ]},
+ {kind:'ru_securities_tax',names:['ндфл с ценных бумаг','налог с ценных бумаг','налог по операциям с ценными бумагами'],fields:[
+  ['taxYear','налоговый год',v=>/^20\d{2}$/u.test(v)?Number(v):null],['residency','статус',v=>v==='резидент рф'||v==='налоговый резидент рф'?'resident':null],
+  ['securitiesTaxBase','подтвержденная база',confirmedSecuritiesBase],['securitiesTaxBase','документированный состав базы',documentedSecuritiesBase],
+  ['otherAggregateBaseRubles','прочая налоговая база по пункту 6 статьи 210',money],['withheldRubles','удержано по этой базе',money]
+ ]},
+ {kind:'bond_risk',names:['риск облигаций','ликвидность облигаций','стресс сценарий облигаций'],fields:[
+  ['quantity','количество',v=>/^\d{1,8}(?: (?:шт\.?|бумаг|облигаций))?$/u.test(v)?Number(v.split(' ')[0]):null],['nominalRubles','оставшийся номинал',money],
+  ['referencePricePercent','базовая чистая цена',localLoanRate],['priceDropPercent','падение цены',localLoanRate],['recoveryPercent','возмещение при дефолте',localLoanRate],
+  ['quoteSnapshot','снимок котировок',bondSnapshot],['rating','рейтинг',bondRating]
  ]},
  {kind:'bond_cashflow',names:['облигации','расчет облигаций','денежные потоки облигаций'],fields:[
   ['quantity','количество',v=>/^\d{1,8}(?: (?:шт\.?|бумаг|облигаций))?$/u.test(v)?Number(v.split(' ')[0]):null],

@@ -64,7 +64,8 @@ test('historical deposit tax uses the year-specific exemption, marginal aggregat
  const non=result({...input,residency:'nonresident',otherAggregateBaseRubles:'2350000'});assert.equal(non.metrics[6]!.value,'1350000');
  const carry=result({...input,eligibleCarryoverRubles:'100000'});assert.equal(carry.metrics[2]!.value,'9000000');assert.equal(carry.metrics[6]!.value,'0');
  assert.throws(()=>calculateFinancial({...input,taxYear:2026}),/CALCULATOR_TAX_YEAR_UNVERIFIED/);
- assert.throws(()=>calculateFinancial({...input,taxYear:2022}),/CALCULATOR_TAX_YEAR_UNVERIFIED/);
+ assert.throws(()=>calculateFinancial({...input,taxYear:2027}),/CALCULATOR_TAX_YEAR_UNVERIFIED/);
+ assert.throws(()=>calculateFinancial({...input,taxYear:2022}),/CALCULATOR_INPUT_INVALID/);
  assert.match(a.assumptions.join(' '),/https:\/\/www\.nalog\.gov\.ru/);
  assert.match(a.assumptions.join(' '),/не зарплата/);
 });
@@ -101,4 +102,25 @@ test('historical deposit tax versions preserve distinct allowances, prior progre
  const c=result({...input,taxYear:2024,appliedDeductionRubles:'50000'});assert.equal(c.metrics[3]!.value,'4000000');assert.equal(c.metrics[6]!.value,'520000');
  assert.throws(()=>result({...input,taxYear:2025,appliedDeductionRubles:'50000'}),/CALCULATOR_INPUT_INVALID/);
  assert.match(a.assumptions.join(' '),/не заданы и не учтены/);
+});
+
+test('securities tax calculates from confirmed base or documented homogeneous components without taxing sale turnover',()=>{
+ const input={kind:'ru_securities_tax',taxYear:2025,residency:'resident',securitiesTaxBase:{mode:'documented_components',incomeRubles:'1000000',eligibleExpensesRubles:'800000',eligibleCarryoverLossRubles:'50000',eligibleDeductionRubles:'20000'},otherAggregateBaseRubles:'2350000',withheldRubles:'12000'};
+ const r=result(input);assert.equal(r.metrics[0]!.value,'13000000');assert.equal(r.metrics[1]!.value,'5000000');assert.equal(r.metrics[2]!.value,'8000000');assert.equal(r.metrics[3]!.value,'1850000');assert.equal(r.metrics.at(-1)!.value,'650000');
+ const c=result({...input,securitiesTaxBase:{mode:'confirmed_base',baseRubles:'130000'}});assert.deepEqual(c.metrics.slice(0,6),r.metrics.slice(0,6));
+ const p=result({...input,taxYear:2026});assert.match(p.assumptions.join(' '),/предварительная оценка/);
+ assert.throws(()=>result({...input,residency:'nonresident'}),/CALCULATOR_INPUT_INVALID/);
+ assert.throws(()=>result({...input,taxYear:2027}),/CALCULATOR_TAX_YEAR_UNVERIFIED/);
+ const loss=result({...input,securitiesTaxBase:{...input.securitiesTaxBase,eligibleExpensesRubles:'1100000'}});assert.equal(loss.metrics[0]!.value,'0');assert.equal(loss.metrics[3]!.value,'0');
+});
+test('bond liquidity indicators and independent stress outcomes use the provided quote only',()=>{
+ const input={kind:'bond_risk',quantity:100,nominalRubles:'1000',referencePricePercent:'100',priceDropPercent:'20',recoveryPercent:'30',quoteSnapshot:{asOf:'2026-12-01',bidPercent:'98',askPercent:'102',bidQuantity:40,averageDailyQuantity:200,averageDays:20},rating:{agency:'acra',grade:'AA(RU)',asOf:'2026-11-01'}};
+ const r=result(input);
+ assert.deepEqual(r.metrics.slice(0,5).map(x=>x.value),['10000000','8000000','2000000','3000000','7000000']);
+ assert.equal(r.metrics[5]!.value,'400');assert.equal(r.metrics[7]!.value,'40');assert.equal(r.metrics[8]!.value,'4000');assert.equal(r.metrics[9]!.value,'3920000');assert.equal(r.metrics[10]!.value,'5000');
+ assert.match(r.assumptions.join(' '),/не получены с биржи/);
+ assert.throws(()=>result({...input,quoteSnapshot:{...input.quoteSnapshot,bidPercent:'103'}}),/CALCULATOR_INPUT_INVALID/);
+ assert.throws(()=>result({...input,quoteSnapshot:{...input.quoteSnapshot,bidPercent:null}}),/CALCULATOR_INPUT_INVALID/);
+ const {quoteSnapshot,rating,...noSnapshot}=input;
+ const stress=result(noSnapshot);assert.equal(stress.metrics.length,5);assert.match(stress.assumptions.join(' '),/ликвидность не оценивается/);
 });
