@@ -59,6 +59,7 @@ jobs:
         suite:
           - analyzer-next-http
           - analyzer-next-store
+          - obligations
           - import-ingestion
           - classification-integration
           - analyzer-assistant-integration

@@ -1,5 +1,6 @@
 import {lazy,Suspense} from 'react';
 import type {ReportResult} from '../../../packages/analyzer/src/report';
+import type {RecurringFlow} from '../../../packages/analyzer/src/recurring-flows';
 import type {OperationsFilter} from '../../../packages/finance-core/src/operations';
 import type {FinanceState} from './finance-client';
 import {metricNames} from '../../../packages/finance-core/src/overview';
@@ -13,7 +14,7 @@ import {formatMoney} from './demo/overview';
 import base from './App.module.css';
 import styles from './ServerAnalyzer.module.css';
 const Chart=lazy(()=>import('./OverviewChart'));
-export function AnalyzerReport({id,value,state,onOpen,showCharts=true}:{showCharts?:boolean;id:string;value:ReportResult;state:FinanceState;onOpen:(filter:OperationsFilter,name:string)=>void}){
+export function AnalyzerReport({id,value,state,onOpen,onConfirmFlow,showCharts=true}:{showCharts?:boolean;id:string;value:ReportResult;state:FinanceState;onOpen:(filter:OperationsFilter,name:string)=>void;onConfirmFlow?:(flow:RecurringFlow)=>void}){
  const loans=value.sections.flatMap(s=>s.calculation?.kind==='loan'?[{label:s.label,value:s.calculation}]:[]);
  const comparable=loans.length>1&&loans.every(s=>s.value.principalMinor===loans[0]!.value.principalMinor);
  const sorted=[...loans].sort((a,b)=>BigInt(a.value.interestMinor)<BigInt(b.value.interestMinor)?-1:BigInt(a.value.interestMinor)>BigInt(b.value.interestMinor)?1:0);
@@ -44,7 +45,7 @@ export function AnalyzerReport({id,value,state,onOpen,showCharts=true}:{showChar
    {s.calculation&&<CalculatorDetails value={s.calculation} showChart={showCharts}/>}
    {s.sources&&<><p>{s.sources.sources.flatMap(s=>s.facts.filter(f=>!['Номинал','Курс в рублях за номинал'].includes(f.label)).map(f=>f.label+' — '+f.value)).join('; ')}</p><FinancialSourcesDetails value={s.sources}/></>}
    {s.derived&&<><p className={styles.derivedValue}>{s.derived.display}</p><details><summary>Как рассчитано</summary>{s.derivation&&<p>{s.derivation.left} {({sum:'+',difference:'−',multiply:'×',divide:'÷',ratio:'÷',percentage:'×'} as Record<string,string>)[s.derivation.operation]} {s.derivation.right}{s.derivation.operation==='ratio'?' × 100%':''} = {s.derived.display}.</p>}<p>Использованы проверенные результаты предыдущих шагов и явно заданные параметры. Округление до ближайшей копейки; проценты — до сотой доли.</p></details></>}
-   {a&&q&&r&&<><p className={styles.derivedValue}>{a.analysis?.value===null?'Нет данных':countMetric(q.metric)?a.analysis?.value??r.totals[q.metric]??'0':formatMoney(a.analysis?.value??r.totals[q.metric]??'0')}</p>{a.analysis&&<AnalyzerAnalysis value={a.analysis} onOpen={onOpen}/>} {showCharts&&a.widget&&r.chart!=='table'&&q.grouping!=='none'&&r.points.length>1&&<Suspense fallback={<p role="status">Загружаем график…</p>}><Chart widget={a.widget} result={r} onPoint={p=>onOpen(p.filter,p.label)}/></Suspense>}{q.grouping!=='none'&&<AnalyzerAnswerRows id={id} section={s.index} query={q} result={r} onOpen={onOpen}/>}<details><summary>Как рассчитано</summary><p>{metricNames[q.metric]}. {r.analysis}</p><FilterContext filter={r.filter} state={state}/><p>На основе {r.operationCount} операций · {a.accountCount??0} счетов. {a.computedAt?'Рассчитано '+new Date(a.computedAt).toLocaleString('ru-RU'):''}</p></details><button type="button" className={base.linkButton} onClick={()=>onOpen({...r.filter,metric:q.metric},s.label)}>Открыть в Операциях</button></>}
+   {a&&q&&r&&<><p className={styles.derivedValue}>{a.analysis?.value===null?'Нет данных':countMetric(q.metric)?a.analysis?.value??r.totals[q.metric]??'0':formatMoney(a.analysis?.value??r.totals[q.metric]??'0')}</p>{a.analysis&&<AnalyzerAnalysis value={a.analysis} onOpen={onOpen} onConfirmFlow={onConfirmFlow}/>} {showCharts&&a.widget&&r.chart!=='table'&&q.grouping!=='none'&&r.points.length>1&&<Suspense fallback={<p role="status">Загружаем график…</p>}><Chart widget={a.widget} result={r} onPoint={p=>onOpen(p.filter,p.label)}/></Suspense>}{q.grouping!=='none'&&<AnalyzerAnswerRows id={id} section={s.index} query={q} result={r} onOpen={onOpen}/>}<details><summary>Как рассчитано</summary><p>{metricNames[q.metric]}. {r.analysis}</p><FilterContext filter={r.filter} state={state}/><p>На основе {r.operationCount} операций · {a.accountCount??0} счетов. {a.computedAt?'Рассчитано '+new Date(a.computedAt).toLocaleString('ru-RU'):''}</p></details><button type="button" className={base.linkButton} onClick={()=>onOpen({...r.filter,metric:q.metric},s.label)}>Открыть в Операциях</button></>}
   </section>;})}
  </section>;
 }

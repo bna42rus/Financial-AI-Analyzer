@@ -1,9 +1,10 @@
 import type {AnalysisResult} from '../../../packages/analyzer/src/analysis';
+import type {RecurringFlow} from '../../../packages/analyzer/src/recurring-flows';
 import type {OperationsFilter} from '../../../packages/finance-core/src/operations';
 import {formatMoney} from './demo/overview';
 import styles from './ServerAnalyzer.module.css';
 import base from './App.module.css';
-export function AnalyzerAnalysis({value,onOpen}:{value:AnalysisResult;onOpen:(filter:OperationsFilter,name:string)=>void}){
+export function AnalyzerAnalysis({value,onOpen,onConfirmFlow}:{value:AnalysisResult;onOpen:(filter:OperationsFilter,name:string)=>void;onConfirmFlow?:(flow:RecurringFlow)=>void}){
  const strictSavings=value.savings?.some(entry=>entry.strictSavingMinor!==undefined);
  const change=(n:string)=>(BigInt(n)>0n?'+':'')+(value.unit==='money'?formatMoney(n):n);
  return <section className={styles.analysis} aria-label="Пояснения к расчёту">
@@ -18,7 +19,7 @@ export function AnalyzerAnalysis({value,onOpen}:{value:AnalysisResult;onOpen:(fi
   {value.recurringFlows&&<><h3>Повторяющиеся финансовые потоки</h3>
    {!value.recurringFlows.flows.length?<p>Недостаточно повторяющихся наблюдений.</p>:<div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Повторяющиеся финансовые потоки">
     <table><thead><tr><th>Получатель и категория</th><th>Наблюдений</th><th>Интервал</th><th>Суммы</th><th>Месячный ориентир</th><th>Следующая дата (условно)</th></tr></thead><tbody>
-     {value.recurringFlows.flows.map((r,i)=><tr key={i}><td>{r.label}<small> · {r.categoryLabel} · {({salary_candidate:'кандидат в зарплатный поток',income_candidate:'поступления',subscription_candidate:'кандидат в подписку',utility_candidate:'коммунальные платежи',debt_candidate:'кредитные/страховые списания',expense_candidate:'прочие списания'})[r.kind]}</small></td>
+     {value.recurringFlows.flows.map((r,i)=><tr key={i}><td>{r.label}<small> · {r.categoryLabel} · {({salary_candidate:'кандидат в зарплатный поток',income_candidate:'поступления',subscription_candidate:'кандидат в подписку',utility_candidate:'коммунальные платежи',debt_candidate:'кредитные/страховые списания',expense_candidate:'прочие списания'})[r.kind]}</small>{onConfirmFlow&&<div><button type="button" className={base.linkButton} onClick={()=>onConfirmFlow(r)}>Проверить и добавить в план</button></div>}</td>
       <td>{r.count}</td><td>{({weekly:'Еженедельно',fixed_days:'Фиксированный интервал',monthly:'Ежемесячно',twice_monthly:'Дважды в месяц',quarterly:'Ежеквартально',annual:'Ежегодно',annual_candidate:'Две годовые отметки',irregular:'Не подтверждён'})[r.cadence]}{r.status==='overdue_or_stale'&&<small> · ожидаемый интервал истёк</small>}{r.sameAmountCloseDates&&<small> · близкие одинаковые суммы, проверьте</small>}</td>
       <td>{formatMoney(r.minimumMinor)} — {formatMoney(r.maximumMinor)}{r.increase&&<small> · рост {formatMoney(r.increase.previousMinor)} → {formatMoney(r.increase.lastMinor)}</small>}</td>
       <td>{r.monthlyEstimateMinor!==undefined?formatMoney(r.monthlyEstimateMinor):r.observedMonthlyMinimumMinor!==undefined&&r.observedMonthlyMaximumMinor!==undefined?formatMoney(r.observedMonthlyMinimumMinor)+' — '+formatMoney(r.observedMonthlyMaximumMinor)+' (наблюдения)':'—'}</td>
