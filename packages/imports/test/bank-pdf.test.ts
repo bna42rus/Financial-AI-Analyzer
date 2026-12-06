@@ -7,6 +7,7 @@ import {readLocalPdf} from '../src/pdf-reader.ts';
 import type {LocalPdfEngine} from '../src/pdf-reader.ts';
 import {createLocalPreparation} from '../src/local.ts';
 import {validatePreparedBatch} from '../src/contract.ts';
+import {declaredStatementPeriod,reconcilesStatementRows,statementPeriodVersion} from '../src/statement-period.ts';
 const account='00000000000000000001';
 const item=(text:string,x:number,y:number):TextItem=>({text,x,y,width:text.length*4});
 import {syntheticLayout} from './synthetic-layout.ts';
@@ -96,4 +97,34 @@ test('abort closes pending extraction and prevents returning raw or prepared row
 test('Sber processing-date continuation with a clock is not a new rejected transaction',async()=>{
  const layout=syntheticLayout('sber');layout[0]!.find(i=>i.x===100&&i.y===639)!.text='14:10';layout[0]!.find(i=>i.x===100&&i.y===589)!.text='18:20';
  const file=(await prepare('sber',layout)).files[0]!;assert.equal(file.rowsFound,2);assert.equal(file.rows.length,2);assert.deepEqual(file.issues,[]);assert.deepEqual(file.rows.map(r=>r.amountMinor),['-1001','1001']);
+});
+
+test('only explicit header periods survive preparation, negotiated metadata has no raw text',async()=>{
+ const layout=syntheticLayout('tbank');
+ layout[0]!.push(item('Период выписки (по дате операции): с 01.09.2026 по 30.09.2026',50,739),item('Количество операций: 2',50,726));
+ const f=parse('tbank',layout),expected={version:statementPeriodVersion,from:'2026-09-01',through:'2026-09-30',basis:'operation',declaredRows:2};
+ assert.deepEqual(f.statementPeriod,expected);
+ assert.equal(parse('tbank').statementPeriod,undefined);
+ assert.equal((await prepare('tbank',layout)).files[0]!.statementPeriod,undefined);
+ const session=await createLocalPreparation({contextId:randomUUID(),generation:randomUUID(),keyVersion:randomUUID(),key:Buffer.alloc(32,17).toString('base64url'),expiresAt:new Date(Date.now()+60000).toISOString(),normalizers:['strict-source/3'],statementPeriodVersion},undefined,'bank-pdf/1');
+ try{
+  const batch=await session.prepare(randomUUID(),[f]),prepared=batch.files[0]!;
+  assert.deepEqual(prepared.statementPeriod,expected);assert.ok(reconcilesStatementRows(prepared.statementPeriod!,2,prepared.rows,0));
+  assert.equal(JSON.stringify(batch).includes('Период выписки'),false);
+  assert.equal(JSON.stringify(batch).includes(account),false);
+  const bad=structuredClone(batch);Object.assign(bad.files[0]!.statementPeriod!,{rawText:'Private'});assert.throws(()=>validatePreparedBatch(bad),/INVALID_IMPORT_PAYLOAD/);
+  assert.equal(reconcilesStatementRows({...expected,basis:'unspecified'},2,prepared.rows,0),false);
+  assert.equal(reconcilesStatementRows({...expected,declaredRows:3},2,prepared.rows,0),false);
+  assert.equal(reconcilesStatementRows({...expected,from:'2026-09-02'},2,prepared.rows,0),false);
+  assert.equal(reconcilesStatementRows(expected,2,prepared.rows.slice(1),1),false);
+  const other=structuredClone(prepared.rows);other[1]!.account.hmac='a'.repeat(64);assert.equal(reconcilesStatementRows(expected,2,other,0),false);
+ }finally{session.dispose();}
+});
+test('ambiguous, reversed, impossible and absent statement periods cannot be inferred from dates',()=>{
+ for(const header of [
+ ['01.09.2026','30.09.2026'],['Период выписки: с 30.09.2026 по 01.09.2026'],['Период выписки: с 30.02.2026 по 01.09.2026'],
+ ['Период выписки: с 01.09.2026 по 30.09.2026','Период выписки: с 01.10.2026 по 30.10.2026'],
+ ['Период выписки: с 01.09.2026 по 30.09.2026','Количество операций: 2','Всего операций: 3']
+ ])assert.equal(declaredStatementPeriod(header),undefined);
+ assert.deepEqual(declaredStatementPeriod(['Период выписки: с 01.09.2026 по 30.09.2026']),{version:statementPeriodVersion,from:'2026-09-01',through:'2026-09-30',basis:'unspecified',declaredRows:null});
 });

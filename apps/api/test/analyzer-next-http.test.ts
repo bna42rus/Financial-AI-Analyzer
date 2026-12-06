@@ -2517,10 +2517,10 @@ test('R11 goal budget diagnosis reads historical facts without replacing the ope
  const before=await saved(b);const used=calls;
  const req={...b,id:randomUUID(),text:'Проанализируй мои расходы'},reply=await run(req);
  assert.equal(reply.statusCode,200,reply.body);assert.equal(reply.json().result.status,'completed',reply.body);
- assert.match(reply.json().answer.text,/Диагностика по сохранённым операциям/);assert.match(reply.json().answer.text,/полнота импорта не подтверждаются/);assert.match(reply.json().answer.text,/Наблюдаемое покрытие/);assert.match(reply.json().answer.text,/Проверка регулярности поступлений и списаний/);assert.match(reply.json().answer.text,/Расходные списания до возвратов и возмещений/);
+ assert.match(reply.json().answer.text,/Диагностика по сохранённым операциям/);assert.match(reply.json().answer.text,/полнота импорта не подтверждаются/);assert.match(reply.json().answer.text,/Наблюдаемое покрытие/);assert.match(reply.json().answer.text,/Покрытие по периодам выписок/);assert.match(reply.json().answer.text,/Проверка регулярности поступлений и списаний/);assert.match(reply.json().answer.text,/Расходные списания до возвратов и возмещений/);
  const after=await saved(b);if(after.pending?.draft.kind!=='goal'||before.pending?.draft.kind!=='goal')assert.fail('goal');
  assert.deepEqual(after.pending.draft.values,before.pending.draft.values);assert.ok(after.pending.draft.budgetCandidate);
- assert.equal(after.pending.draft.budgetCandidate.months.length,3);assert.equal(after.history.at(-1)?.requestId,req.id);assert.equal(calls,used);
+ assert.equal(after.pending.draft.budgetCandidate.months.length,3);assert.ok(after.pending.draft.budgetCandidate.statementCoverage);assert.ok(after.pending.draft.budgetCandidate.statementCoverage.accounts.every(a=>a.coveredDays===0));assert.equal(after.history.at(-1)?.requestId,req.id);assert.equal(calls,used);
  const candidate=after.pending.draft.budgetCandidate;
  if(!candidate.eligible){
   const declined=await run({...b,id:randomUUID(),text:'Используй рассчитанный бюджет'});

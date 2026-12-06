@@ -15,6 +15,8 @@ import {descriptionSourceSanitizer,localSourceSanitizer} from '../../../packages
 import {localBankAdapter,parseBankTable,csvTable} from '../../../packages/imports/src/bank-table.ts';
 import {parseBankPdf,pdfParserVersions} from '../../../packages/imports/src/bank-pdf.ts';
 import {syntheticLayout} from '../../../packages/imports/test/synthetic-layout.ts';
+import {readStatementCoverage} from '../src/import-statement-coverage.ts';
+import {operationsDataset} from '../src/operations.ts';
 import type {Config} from '../src/types.ts';
 let pg:Awaited<ReturnType<typeof postgresFixture>>,server:Awaited<ReturnType<typeof createServer>>,control:Awaited<ReturnType<typeof createServer>>,fc:Config,cookie:string;
 const password='Synthetic import password 123!',account='00000000000000000001';
@@ -636,4 +638,28 @@ test('transfer proposals require distinct operations and future assignment follo
  assert.equal(view.operations.find((o:any)=>o.date.date==='2026-09-06').classification.counterparty.ruleId,ruleId);
  await command({kind:'delete_rule',id:ruleId});
  assert.equal((await state()).counterparties[0].autoRuleId,null);
+});
+
+test('R11 declared statement coverage survives ingestion but not cancellation; other tenant and legacy rows cannot prove coverage',async()=>{
+ const ctx=await context();assert.equal(ctx.statementPeriodVersion,'statement-period/1');
+ const make=async(from:string,through:string,date:string,ref:string,declaredRows=1)=>{
+  const local=await createLocalPreparation(await context());
+  try{return await local.prepare(randomUUID(),[{fileId:randomUUID(),bank:'tbank',bytes:new TextEncoder().encode('Synthetic '+ref),rows:[row({operationDate:{precision:'day',date},bankReference:ref})],statementPeriod:{version:'statement-period/1',from,through,basis:'operation',declaredRows}}]);}finally{local.dispose();}
+ };
+ const range={from:'2026-09-01',through:'2026-09-30'};
+ const coverage=(user='first')=>within(user,async db=>readStatementCoverage(db,user,await operationsDataset(db,user),range));
+ const first=await make('2026-09-01','2026-09-20','2026-09-05','Ref-first');
+ await accept(first);assert.equal((await coverage()).accounts.some(a=>a.coveredDays>0),false);
+ await drain(first.batchId);
+ const second=await make('2026-09-18','2026-09-30','2026-09-25','Ref-second');
+ await accept(second);await drain(second.batchId);
+ const before=await coverage();assert.equal(before.accounts.length,1);assert.equal(before.accounts[0]!.coveredDays,30);assert.equal(before.accounts[0]!.overlapDays,3);
+ assert.equal((await coverage('second')).accounts.some(a=>a.coveredDays>0),false);
+ const mismatched=await make('2026-09-21','2026-09-30','2026-09-27','Ref-mismatch',2);
+ await accept(mismatched);await drain(mismatched.batchId);
+ const legacy=await batch([row({operationDate:{precision:'day',date:'2026-09-28'},bankReference:'Ref-legacy'})],'Synthetic legacy');
+ await accept(legacy);await drain(legacy.batchId);
+ const stored=(await pg.owner.query("SELECT statement_rows_reconciled AS ok FROM finance.ingestion_file WHERE user_id='first' AND id=$1",[mismatched.files[0]!.fileId])).rows[0];assert.equal(stored.ok,false);
+ await command({kind:'cancel_import',batchId:second.batchId});
+ const after=await coverage();assert.equal(after.accounts[0]!.coveredDays,20);assert.deepEqual(after.accounts[0]!.uncovered,[{from:'2026-09-21',through:'2026-09-30'}]);assert.equal(after.accounts[0]!.declaredFiles,2);
 });

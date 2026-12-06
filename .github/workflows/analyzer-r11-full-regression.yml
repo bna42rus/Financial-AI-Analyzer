@@ -40,6 +40,9 @@ jobs:
       - name: Full API check
         if: ${{ !cancelled() }}
         run: pnpm run check:api
+      - name: Web typecheck (local import contract)
+        if: ${{ !cancelled() }}
+        run: pnpm run check:web
       - name: Catalog and diagnostic checks
         if: ${{ !cancelled() }}
         run: |
@@ -56,6 +59,7 @@ jobs:
         suite:
           - analyzer-next-http
           - analyzer-next-store
+          - import-ingestion
           - classification-integration
           - analyzer-assistant-integration
           - security
