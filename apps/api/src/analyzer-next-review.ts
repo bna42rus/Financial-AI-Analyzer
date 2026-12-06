@@ -35,7 +35,7 @@ function publicFields(raw:unknown):unknown{
 /** Historical rows and candidate diagnostics stay server-side; only the
  * agreed amount/period and whether a proposal is available are needed. */
 function reviewGoal(draft:import('../../../packages/analyzer/src/next/goal-context.ts').GoalDraft){
- const {budgetCandidate,budgetSource,optimizationBasis,relatedScenarios,...rest}=draft;
+ const {budgetCandidate,budgetSource,optimizationBasis,relatedScenarios,relatedDrafts,...rest}=draft;
  return {...rest,...(budgetCandidate?{budgetCandidateAvailable:budgetCandidate.eligible}:{}),...(budgetSource?{budgetSource:{from:budgetSource.from,through:budgetSource.through,amountRubles:budgetSource.amountRubles}}:{})};
 }
 function effect(preparation:Preparation):unknown{

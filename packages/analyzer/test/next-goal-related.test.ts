@@ -160,3 +160,50 @@ test('relative rate calendar understands explicit month words and duration, neve
  assert.equal(relatedRequest('через полгода ставка 7%',independent),'rate_stress');
  assert.equal(relatedRequest('через 15 дней ставка 7%',independent),null);
 });
+
+test('uncompleted stage inputs are retained separately while navigating, explicit cancellation restores completed inputs',()=>{
+ const d=draft();
+ updateRelated('Сравни способы накопления',d,'savings');updateRelated('Ставка вклада 10%',d,'savings');assert.ok('kind' in relatedPlan(d));rememberRelated(d);
+ updateRelated('Ставка вклада 12%',d,'savings');
+ updateRelated('Рассчитай ипотеку',d,'mortgage');updateRelated('Срок ипотеки 20 лет',d,'mortgage');
+ assert.equal(d.relatedScenarios?.savings?.ratePercent,'10');
+ assert.equal(d.relatedDrafts?.savings?.ratePercent,'12');
+ updateRelated('Вернись к накоплениям',d,'cancel');assert.equal(d.related,undefined);
+ updateRelated('Сравни способы накопления',d,'savings');assert.equal(d.related?.ratePercent,'12');
+ updateRelated('Отмена сравнения',d,'cancel');updateRelated('Сравни способы накопления',d,'savings');
+ assert.equal(d.related?.ratePercent,'10');
+ updateRelated('Рассчитай ипотеку',d,'mortgage');assert.equal(d.related?.months,240);
+ assert.equal(d.related?.ratePercent,undefined);
+ assert.equal(d.related?.completed,undefined);
+});
+test('scenario entry with inline conditions reuses the same independent role parser atomically',()=>{
+ const d=draft(),base=structuredClone(d.values);
+ const q='Сравни вклад и инвестиции; ставка вклада 10%; срок сравнения 12 месяцев; рост стоимости портфеля 15%; падение стоимости портфеля 20%; ежемесячный взнос 40000 рублей';
+ assert.equal(relatedRequest(q,d),'investment');updateRelated(q,d,'investment');
+ assert.equal(d.related?.months,12);assert.equal(d.related?.ratePercent,'10');assert.equal(d.related?.monthlyContributionRubles,'40000');
+ const p=relatedPlan(d);if(!('kind' in p)||p.kind!=='calculation_comparison')assert.fail('comparison');
+ const results=p.inputs.map(calculateRelatedFinancial);
+ assert.equal(results[0]?.kind,'deposit');if(results[0]?.kind!=='deposit')assert.fail('deposit');
+ assert.equal(results[0].contributedMinor,'53000000');
+ for(const r of results)if(r.kind==='deposit')assert.equal(r.contributedMinor,'53000000');else if(r.kind==='investment_change')assert.equal(r.input.initialRubles,'530000.00');
+ assert.match(relatedText({kind:'investment',draft:d},results),/выбранная часть свободного бюджета/);
+ assert.deepEqual(d.values,base);
+ const before=structuredClone(d),bad='Рассчитай ипотеку; ставка вклада 12%';
+ assert.equal(relatedRequest(bad,d),null);assert.throws(()=>updateRelated(bad,d,'mortgage'));assert.deepEqual(d,before);
+ assert.equal(relatedRequest(q+'; удали операции',d),null);
+});
+test('common contribution and horizon are revalidated on a changed goal budget and never silently reduced',()=>{
+ const d=draft();d.values.months=12;
+ updateRelated('Сравни способы накопления; ставка вклада 10%; ежемесячный взнос 60000 рублей',d,'savings');
+ const first=relatedPlan(d);if(!('kind' in first)||first.kind!=='calculation_comparison')assert.fail('plan');
+ assert.equal(first.inputs[0]?.kind,'deposit');if(first.inputs[0]?.kind!=='deposit')assert.fail('deposit');
+ assert.equal(first.inputs[0].months,12);assert.equal(first.inputs[0].monthlyAdditionRubles,'60000.00');rememberRelated(d);
+ d.values.monthlyLivingRubles='160000';const blocked=relatedPlan(d);assert.ok('missing' in blocked);if('missing' in blocked)assert.deepEqual(blocked.missing,['comparison_contribution']);
+ assert.equal(d.related?.monthlyContributionRubles,'60000');
+ updateRelated('Используй весь свободный остаток на накопления',d,'savings');
+ d.values.months=24;const fresh=relatedPlan(d);if(!('kind' in fresh)||fresh.kind!=='calculation_comparison'||fresh.inputs[0]?.kind!=='deposit')assert.fail('plan');
+ assert.equal(fresh.inputs[0].months,24);assert.equal(fresh.inputs[0].monthlyAdditionRubles,'40000.00');
+ updateRelated('Срок сравнения 6 месяцев',d,'savings');d.values.months=36;
+ const pinned=relatedPlan(d);if(!('kind' in pinned)||pinned.kind!=='calculation_comparison'||pinned.inputs[0]?.kind!=='deposit')assert.fail('plan');
+ assert.equal(pinned.inputs[0].months,6);
+});
