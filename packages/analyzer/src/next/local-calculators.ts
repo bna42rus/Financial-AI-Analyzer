@@ -563,8 +563,11 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
  if(active.result.input.kind==='cashflow_calendar'){
   const cancel=/^отмени в плане поток «([^»]+)»$/u.exec(phrase);
   if(cancel){
-   const entries=active.result.input.entries,kept=entries.filter(e=>foldSource(e.label)!==cancel[1]);
-   if(entries.length-kept.length===1)return calculation('cashflow_calendar',{entries:kept},quote,{mode:'continue',conditions:'pin'});
+   const input=active.result.input,entries=input.entries.filter(e=>foldSource(e.label)===cancel[1]);
+   if(entries.length===1&&!input.amendments){
+    const amendments=[{op:'cancel',label:entries[0]!.label,kind:entries[0]!.kind,from:input.asOf,through:input.through}];
+    try{parseCalculatorInput({...input,amendments});return calculation('cashflow_calendar',{amendments},quote,{mode:'continue',conditions:'pin'});}catch{return null;}
+   }
    return null;
   }
  }

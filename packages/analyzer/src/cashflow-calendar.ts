@@ -6,14 +6,19 @@ const closed=(properties:Record<string,unknown>,required=Object.keys(properties)
 const en=(values:readonly string[])=>({type:'string',enum:values});
 const amount={type:'string',minLength:1,maxLength:40,pattern:'^(0|[1-9][0-9]*)([.,][0-9]{1,2})?$'};
 const date={type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'};
+const kinds=['income','mandatory','discretionary','savings'] as const;
+const certainties=['confirmed','conditional'] as const;
+const amendmentSchema=closed({op:en(['cancel','change','add']),label:{type:'string',minLength:1,maxLength:80},kind:en(kinds),from:date,through:date,date,amountRubles:amount,remainingPercent:amount,certainty:en(certainties)},['op','label','kind']);
 export const cashflowCalendarSchema=closed({
  kind:en(['cashflow_calendar']),initialRubles:amount,asOf:date,through:date,reserveRubles:amount,planCoverage:en(['declared_complete','partial']),
- entries:{type:'array',maxItems:120,items:closed({label:{type:'string',minLength:1,maxLength:80},kind:en(['income','mandatory','discretionary','savings']),certainty:en(['confirmed','conditional']),amountRubles:amount,firstDate:date,repeat:en(['once','days','months']),interval:{type:'integer',minimum:1,maximum:366},endDate:date,dayRule:en(['anchor','end_of_month'])},['label','kind','certainty','amountRubles','firstDate','repeat'])}
-});
+ entries:{type:'array',maxItems:120,items:closed({label:{type:'string',minLength:1,maxLength:80},kind:en(['income','mandatory','discretionary','savings']),certainty:en(['confirmed','conditional']),amountRubles:amount,firstDate:date,repeat:en(['once','days','months']),interval:{type:'integer',minimum:1,maximum:366},endDate:date,dayRule:en(['anchor','end_of_month'])},['label','kind','certainty','amountRubles','firstDate','repeat'])},
+ amendments:{type:'array',minItems:1,maxItems:120,items:amendmentSchema}
+},['kind','initialRubles','asOf','through','reserveRubles','planCoverage','entries']);
 export type CalendarEntry={label:string;kind:'income'|'mandatory'|'discretionary'|'savings';certainty:'confirmed'|'conditional';amountRubles:string;firstDate:string;repeat:'once'|'days'|'months';interval?:number;endDate?:string;dayRule?:'anchor'|'end_of_month'};
-export type CashflowCalendarInput={kind:'cashflow_calendar';initialRubles:string;asOf:string;through:string;reserveRubles:string;planCoverage:'declared_complete'|'partial';entries:CalendarEntry[]};
+export type CalendarAmendment={op:'cancel'|'change'|'add';label:string;kind:CalendarEntry['kind'];from?:string;through?:string;date?:string;amountRubles?:string;remainingPercent?:string;certainty?:CalendarEntry['certainty']};
+export type CashflowCalendarInput={kind:'cashflow_calendar';initialRubles:string;asOf:string;through:string;reserveRubles:string;planCoverage:'declared_complete'|'partial';entries:CalendarEntry[];amendments?:CalendarAmendment[]};
 export type CashflowCalendarRow={date:string;confirmedIncomeMinor:string;conditionalIncomeMinor:string;mandatoryMinor:string;discretionaryMinor:string;savingsMinor:string;closingMinor:string;conservativeClosingMinor:string;minimumIntradayMinor:string;conservativeMinimumIntradayMinor:string};
-export type CashflowCalendarDetails={version:'cashflow-calendar/1';rows:CashflowCalendarRow[];firstShortageDate:string|null;firstReserveBreachDate:string|null;conservativeFirstShortageDate:string|null;conservativeFirstReserveBreachDate:string|null;conditionalFreeMinor:string|null;expandedEntries:number};
+export type CashflowCalendarDetails={version:'cashflow-calendar/1';rows:CashflowCalendarRow[];firstShortageDate:string|null;firstReserveBreachDate:string|null;conservativeFirstShortageDate:string|null;conservativeFirstReserveBreachDate:string|null;conditionalFreeMinor:string|null;expandedEntries:number;amendments?:{affectedEvents:number;addedEvents:number;cancelledEvents:number;baselineClosingMinor:string;baselineStressClosingMinor:string;baselineRequiredOpeningMinor:string;requiredOpeningMinor:string;closingDeltaMinor:string;stressClosingDeltaMinor:string;requiredOpeningDeltaMinor:string}};
 const fail=():never=>{throw new TypeError('CALCULATOR_INPUT_INVALID');};
 const dayMs=86400000;
 function index(s:string){dateFact({precision:'day',date:s});const n=Date.parse(s+'T00:00:00Z')/dayMs;if(!Number.isSafeInteger(n))return fail();return n;}
@@ -30,12 +35,57 @@ function recurringDay(first:string,offset:number,rule:'anchor'|'end_of_month'){
 }
 type ExpandedDay={confirmed:bigint;conditional:bigint;mandatory:bigint;discretionary:bigint;savings:bigint};
 const empty=():ExpandedDay=>({confirmed:0n,conditional:0n,mandatory:0n,discretionary:0n,savings:0n});
+type Occurrence={label:string;kind:CalendarEntry['kind'];certainty:CalendarEntry['certainty'];date:string;amount:bigint};
+const occurrenceKey=(e:Occurrence)=>JSON.stringify([folded(e.label),e.kind==='income'?'income':'outflow',e.date]);
+function validLabel(label:string){return !!folded(label)&&!/[^ \p{L}\p{N}\p{P}\p{S}]/u.test(label);}
+function aggregate(events:readonly Occurrence[]){
+ const days=new Map<string,ExpandedDay>(),seen=new Set<string>();
+ if(events.length>4000)return fail();
+ for(const e of events){
+  const key=occurrenceKey(e);if(seen.has(key))return fail();seen.add(key);
+  const v=days.get(e.date)??empty();
+  if(e.kind==='income')v[e.certainty==='confirmed'?'confirmed':'conditional']+=e.amount;
+  else v[e.kind]+=e.amount;
+  days.set(e.date,v);
+ }
+ return days;
+}
+function amend(original:Occurrence[],input:CashflowCalendarInput,money:(v:string)=>string){
+ const a=index(input.asOf),b=index(input.through),updates=new Map<number,Occurrence|null>(),added:Occurrence[]=[];
+ const inRange=(s:string)=>{const n=index(s);if(n<a||n>b)return fail();return n;};
+ for(const m of input.amendments??[]){
+  if(!validLabel(m.label))return fail();
+  const amount=m.amountRubles===undefined?undefined:BigInt(money(m.amountRubles));
+  if(amount!==undefined&&amount<=0n)return fail();
+  if(m.op==='add'){
+   if(m.from!==undefined||m.through!==undefined||m.remainingPercent!==undefined||m.date===undefined||amount===undefined||m.certainty===undefined)return fail();
+   inRange(m.date);added.push({label:m.label,kind:m.kind,certainty:m.certainty,date:m.date,amount});continue;
+  }
+  if(m.from===undefined||m.through===undefined)return fail();
+  const from=inRange(m.from),through=inRange(m.through);if(through<from)return fail();
+  const selected=original.map((e,i)=>({e,i})).filter(({e})=>folded(e.label)===folded(m.label)&&e.kind===m.kind&&e.date>=m.from!&&e.date<=m.through!);
+  if(!selected.length||selected.some(({i})=>updates.has(i)))return fail();
+  if(m.op==='cancel'){
+   if(m.date!==undefined||amount!==undefined||m.remainingPercent!==undefined||m.certainty!==undefined)return fail();
+   for(const {i} of selected)updates.set(i,null);continue;
+  }
+  if(m.date===undefined&&amount===undefined&&m.remainingPercent===undefined&&m.certainty===undefined||amount!==undefined&&m.remainingPercent!==undefined)return fail();
+  if(m.date!==undefined){inRange(m.date);if(selected.length!==1)return fail();}
+  const remaining=m.remainingPercent===undefined?undefined:BigInt(money(m.remainingPercent));
+  if(remaining!==undefined&&remaining>10000n)return fail();
+  for(const {e,i} of selected){
+   const nextAmount=amount??(remaining===undefined?e.amount:(e.amount*remaining+5000n)/10000n);
+   updates.set(i,nextAmount===0n?null:{...e,date:m.date??e.date,amount:nextAmount,certainty:m.certainty??e.certainty});
+  }
+ }
+ const events=original.flatMap((e,i)=>{const next=updates.has(i)?updates.get(i):e;return next?[next]:[];}).concat(added);
+ return {events,affectedEvents:updates.size,addedEvents:added.length,cancelledEvents:[...updates.values()].filter(e=>e===null).length};
+}
 function expand(input:CashflowCalendarInput,money:(v:string)=>string){
  const a=index(input.asOf),b=index(input.through);
  if(b<a||b-a+1>1096)return fail();
  const initial=BigInt(money(input.initialRubles)),reserve=BigInt(money(input.reserveRubles));
- const days=new Map<string,ExpandedDay>(),seen=new Set<string>();
- let expanded=0;
+ const original:Occurrence[]=[];
  for(const entry of input.entries){
   const first=index(entry.firstDate),amount=BigInt(money(entry.amountRubles)),label=folded(entry.label);
   if(!label||/[^\p{L}\p{N}\p{P}\p{S} ]/u.test(entry.label)||amount<=0n||first<a||first>b)return fail();
@@ -55,16 +105,12 @@ function expand(input:CashflowCalendarInput,money:(v:string)=>string){
    const date=entry.repeat==='months'?recurringDay(entry.firstDate,n*entry.interval!,entry.dayRule!):
     entry.repeat==='days'?iso(first+n*entry.interval!):entry.firstDate;
    if(!date||index(date)>end)break;
-   const key=JSON.stringify([label,entry.kind==='income'?'income':'outflow',date]);
-   if(seen.has(key)||++expanded>4000)return fail();seen.add(key);
-   const v=days.get(date)??empty();
-   if(entry.kind==='income')v[entry.certainty==='confirmed'?'confirmed':'conditional']+=amount;
-   else v[entry.kind]+=amount;
-   days.set(date,v);
+   if(original.length>=4000)return fail();original.push({label:entry.label,kind:entry.kind,certainty:entry.certainty,date,amount});
    if(entry.repeat==='once')break;
   }
  }
- return {initial,reserve,days,expanded};
+ const baseline=aggregate(original),changes=amend(original,input,money);
+ return {initial,reserve,days:input.amendments?aggregate(changes.events):baseline,baseline,expanded:changes.events.length,changes};
 }
 export function parseCashflowCalendar(raw:unknown,money:(v:string)=>string):CashflowCalendarInput{
  try{assertClosedSchema(raw,cashflowCalendarSchema);}catch{return fail();}
@@ -73,7 +119,7 @@ export function parseCashflowCalendar(raw:unknown,money:(v:string)=>string):Cash
  return input;
 }
 export function calculateCashflowCalendar(input:CashflowCalendarInput,money:(v:string)=>string):ScenarioResult{
- const {initial,reserve,days,expanded}=expand(input,money);
+ const {initial,reserve,days,expanded,baseline,changes}=expand(input,money);
  let balance=initial,conservative=initial,lowest=initial,stressLowest=initial,endOfDayLowest=initial;
  let firstShortageDate:string|null=null,firstReserveBreachDate:string|null=initial<reserve?input.asOf:null,
   conservativeFirstShortageDate:string|null=null,conservativeFirstReserveBreachDate:string|null=initial<reserve?input.asOf:null;
@@ -119,5 +165,23 @@ export function calculateCashflowCalendar(input:CashflowCalendarInput,money:(v:s
   conservativeFirstReserveBreachDate?'Первое нарушение защищённого резерва без условных доходов: '+conservativeFirstReserveBreachDate+'.':'В консервативном сценарии заданный резерв не нарушается.',
   free===null?'Полнота плана не заявлена. Свободные средства не рассчитаны; неизвестные платежи не подменены нулём.':'Условное изъятие рассчитывается только в начале заданного плана при его заявленной полноте. Это не подтверждённая сумма на банковском счёте и не рекомендация совершить платёж. Неучтённые обязательства меняют результат.'
  ];
+ if(input.amendments){
+  let originalBalance=initial,originalStress=initial,originalMinimum=initial;
+  for(const date of [...baseline.keys()].sort()){
+   const v=baseline.get(date)!,out=v.mandatory+v.discretionary+v.savings;
+   originalMinimum=min(originalMinimum,originalStress-out);
+   originalBalance+=v.confirmed+v.conditional-out;originalStress+=v.confirmed-out;
+  }
+  const required=max(0n,initial+reserve-stressLowest),before=max(0n,initial+reserve-originalMinimum);
+  result.calendar.amendments={affectedEvents:changes.affectedEvents,addedEvents:changes.addedEvents,cancelledEvents:changes.cancelledEvents,baselineClosingMinor:String(originalBalance),baselineStressClosingMinor:String(originalStress),baselineRequiredOpeningMinor:String(before),requiredOpeningMinor:String(required),closingDeltaMinor:String(balance-originalBalance),stressClosingDeltaMinor:String(conservative-originalStress),requiredOpeningDeltaMinor:String(required-before)};
+  metric('Исходный итог без изменений (все доходы)',originalBalance);
+  metric('Изменение итогового остатка',balance-originalBalance);
+  metric('Исходный итог без условных доходов',originalStress);
+  metric('Изменение итога без условных доходов',conservative-originalStress);
+  metric('Минимальная начальная сумма для резерва без условных доходов, исходный план',before);
+  metric('Минимальная начальная сумма для резерва без условных доходов, изменённый план',required);
+  metric('Изменение необходимой начальной суммы',required-before);
+  result.assumptions.push('Изменения применены к исходным событиям одновременно. Перенос не изменяет остальные повторы, потеря дохода на 100% отменяет выбранные поступления. Сценарий не меняет реальные договоры и платежи. Минимальная начальная сумма рассчитана только для указанных потоков и резерва; при неполном плане это не полноценная финансовая подушка.');
+ }
  return result;
 }

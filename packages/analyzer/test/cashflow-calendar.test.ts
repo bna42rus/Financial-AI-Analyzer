@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {calculateFinancial,parseCalculatorInput} from '../src/calculators.ts';
-import type {CashflowCalendarInput,CalendarEntry} from '../src/cashflow-calendar.ts';
+import type {CashflowCalendarInput,CalendarEntry,CalendarAmendment} from '../src/cashflow-calendar.ts';
 const entry=(label:string,kind:CalendarEntry['kind'],amountRubles:string,firstDate:string,certainty:CalendarEntry['certainty']='confirmed'):CalendarEntry=>({label,kind,amountRubles,firstDate,certainty,repeat:'once'});
 const base:CashflowCalendarInput={kind:'cashflow_calendar',initialRubles:'500',asOf:'2026-12-01',through:'2026-12-31',reserveRubles:'100',planCoverage:'declared_complete',entries:[]};
 function result(input:CashflowCalendarInput){const r=calculateFinancial(input);assert.ok('metrics'in r&&r.calendar);return r;}
@@ -30,5 +30,39 @@ test('reject ambiguous repeats, impossible dates, duplicate same-day streams and
  const a=entry('Rent','mandatory','10','2026-12-01');
  for(const patch of [{entries:[a,{...a,label:'rent',kind:'discretionary'}]},{entries:[{...a,interval:1}]},{entries:[{...a,repeat:'months',interval:1,endDate:'2026-12-31',dayRule:'end_of_month'}]},{entries:[{...a,firstDate:'2026-11-30'}]},{entries:[{...a,firstDate:'2026-02-30'}]},{entries:[{...a,amountRubles:'0'}]},{through:'2032-01-01'}]){
   assert.throws(()=>parseCalculatorInput({...base,...patch}));
+ }
+});
+
+test('amend original calendar by occurrence and range; compare original with income loss, extra cost, moved and changed payment',()=>{
+ const entries:CalendarEntry[]=[
+  {...entry('salary','income','1000','2026-12-05'),repeat:'days',interval:10,endDate:'2026-12-25'},
+  {...entry('rent','mandatory','300','2026-12-03'),repeat:'days',interval:10,endDate:'2026-12-23'},
+  entry('bonus','income','100','2026-12-20','conditional')];
+ const amendments:CalendarAmendment[]=[
+  {op:'change',label:'SALARY',kind:'income',from:'2026-12-15',through:'2026-12-31',remainingPercent:'50'},
+  {op:'change',label:'rent',kind:'mandatory',from:'2026-12-03',through:'2026-12-03',date:'2026-12-06',amountRubles:'400'},
+  {op:'cancel',label:'rent',kind:'mandatory',from:'2026-12-23',through:'2026-12-23'},
+  {op:'add',label:'repair',kind:'mandatory',date:'2026-12-02',amountRubles:'700',certainty:'confirmed'}];
+ const input={...base,entries,amendments},before=structuredClone(input),r=result(input);
+ assert.deepEqual(input,before);
+ assert.equal(r.calendar!.expandedEntries,7);
+ assert.deepEqual(r.calendar!.amendments,{affectedEvents:4,addedEvents:1,cancelledEvents:1,baselineClosingMinor:'270000',baselineStressClosingMinor:'260000',baselineRequiredOpeningMinor:'40000',requiredOpeningMinor:'80000',closingDeltaMinor:'-150000',stressClosingDeltaMinor:'-150000',requiredOpeningDeltaMinor:'40000'});
+ assert.equal(r.calendar!.firstShortageDate,'2026-12-02');
+ assert.equal(r.calendar!.rows.find(x=>x.date==='2026-12-06')?.mandatoryMinor,'40000');
+ assert.equal(r.calendar!.rows.find(x=>x.date==='2026-12-15')?.confirmedIncomeMinor,'50000');
+ assert.equal(r.calendar!.rows.find(x=>x.date==='2026-12-23'),undefined);
+});
+test('partial calendar never exposes conditional free funds after amendment; zero percent and per-event rounding',()=>{
+ const entries=[entry('salary','income','0.03','2026-12-02'),entry('bonus','income','1000','2026-12-03')];
+ const amendments:CalendarAmendment[]=[{op:'change',label:'salary',kind:'income',from:'2026-12-02',through:'2026-12-02',remainingPercent:'50'},{op:'change',label:'bonus',kind:'income',from:'2026-12-03',through:'2026-12-03',remainingPercent:'0'}];
+ const r=result({...base,entries,amendments,planCoverage:'partial'});
+ assert.equal(r.calendar!.rows.find(x=>x.date==='2026-12-02')?.confirmedIncomeMinor,'2');
+ assert.equal(r.calendar!.conditionalFreeMinor,null);assert.equal(r.calendar!.amendments?.cancelledEvents,1);
+});
+test('reject unknown or conflicting amendments, ambiguous move, collision and out-of-horizon changes',()=>{
+ const entries:CalendarEntry[]=[{...entry('rent','mandatory','100','2026-12-03'),repeat:'days',interval:10,endDate:'2026-12-23'}];
+ const change:CalendarAmendment={op:'change',label:'rent',kind:'mandatory',from:'2026-12-03',through:'2026-12-03',amountRubles:'50'};
+ for(const amendments of [[{...change,label:'other'}],[{...change,kind:'income'}],[change,{...change,amountRubles:'60'}],[{...change,through:'2026-12-23',date:'2026-12-06'}],[{...change,date:'2026-12-13'}],[{...change,date:'2027-01-01'}],[{...change,remainingPercent:'50'}],[{...change,amountRubles:'0'}],[{...change,op:'cancel'}],[{op:'add',label:'rent',kind:'discretionary',date:'2026-12-13',amountRubles:'10',certainty:'confirmed'}]]){
+  assert.throws(()=>parseCalculatorInput({...base,entries,amendments}));
  }
 });
