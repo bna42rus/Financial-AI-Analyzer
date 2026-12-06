@@ -1,6 +1,7 @@
 import {scenarioSchemas,parseScenarioInput,calculateScenario} from './scenario-calculators.ts';
 import type {ScenarioInput,ScenarioResult} from './scenario-calculators.ts';
 import {assertClosedSchema} from './closed-schema.ts';
+import {cashflowCalendarSchema,parseCashflowCalendar,calculateCashflowCalendar} from './cashflow-calendar.ts';
 import {parseInvestmentTrajectory,calculateInvestmentTrajectory} from './planning-calculators.ts';
 import {standaloneInvestmentSchemas,standaloneInvestmentRuntimeSchemas,standaloneInvestmentKinds,parseStandaloneInvestment,calculateStandaloneInvestment} from './standalone-investments.ts';
 
@@ -31,7 +32,8 @@ const capabilitiesFor=(schemas:typeof calculatorSchema.anyOf)=>schemas.map(schem
 export const legacyCalculatorCapabilities=capabilitiesFor(calculatorSchema.anyOf);
 export const standaloneInvestmentCapabilities=capabilitiesFor(standaloneInvestmentSchemas);
 export const standaloneInvestmentRuntimeCapabilities=capabilitiesFor(standaloneInvestmentRuntimeSchemas);
-export const calculatorCapabilities=[...legacyCalculatorCapabilities,...standaloneInvestmentRuntimeCapabilities];
+export const cashflowCalendarCapabilities=capabilitiesFor([cashflowCalendarSchema]);
+export const calculatorCapabilities=[...legacyCalculatorCapabilities,...standaloneInvestmentRuntimeCapabilities,...cashflowCalendarCapabilities];
 export type LoanInput={kind:'loan';principalRubles:string;annualRatePercent:string;months:number;payment:'annuity'|'differentiated';prepayments?:{month:number;amountRubles:string;strategy:'reduce_term'|'reduce_payment'}[];rateChanges?:{month:number;annualRatePercent:string}[]};
 export type BasicCalculatorInput=LoanInput|{kind:'deposit';principalRubles:string;annualRatePercent:string;months:number;capitalization:boolean;monthlyAdditionRubles?:string;rateChanges?:{month:number;annualRatePercent:string}[]}|{kind:'real_return';netReturnPercent:string;inflationPercent:string};
 export const defaultDepositMonthlyAdditionRubles='0';
@@ -62,6 +64,7 @@ const signedPercent=(s:string)=>{const n=(s.startsWith('-')?-1n:1n)*hundredths(s
 export function parseCalculatorInput(raw:unknown):CalculatorInput{return parseCalculatorInputInternal(raw);}
 export function parseRelatedCalculatorInput(raw:unknown):CalculatorInput{return parseCalculatorInputInternal(raw,{relatedDepositSchedule:true});}
 function parseCalculatorInputInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorInput{
+ if(raw!==null&&typeof raw==='object'&&(raw as {kind?:string}).kind==='cashflow_calendar')return parseCashflowCalendar(raw,calculatorRublesMinor);
  if(raw!==null&&typeof raw==='object'&&(standaloneInvestmentKinds as readonly string[]).includes(String((raw as {kind?:string}).kind)))return parseStandaloneInvestment(raw,calculatorRublesMinor);
  if(options?.relatedDepositSchedule===true&&raw!==null&&typeof raw==='object'&&(raw as {kind?:string}).kind==='investment_change'&&Object.hasOwn(raw,'trajectory'))return parseInvestmentTrajectory(raw,calculatorRublesMinor);
  const scheduled=options?.relatedDepositSchedule===true&&raw!==null&&typeof raw==='object'&&(raw as {kind?:string}).kind==='deposit'&&Object.hasOwn(raw,'rateChanges');
@@ -121,6 +124,7 @@ export function calculateFinancial(raw:unknown):CalculatorResult{return calculat
 export function calculateRelatedFinancial(raw:unknown):CalculatorResult{return calculateFinancialInternal(raw,{relatedDepositSchedule:true});}
 function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorResult{
  const parsed=parseCalculatorInputInternal(raw,options);
+ if(parsed.kind==='cashflow_calendar')return calculateCashflowCalendar(parsed,calculatorRublesMinor);
  if(parsed.kind==='bond_cashflow'||parsed.kind==='portfolio_cashflow'||parsed.kind==='ru_deposit_tax'||parsed.kind==='bond_risk'||parsed.kind==='ru_securities_tax')return calculateStandaloneInvestment(parsed,calculatorRublesMinor);
  if(parsed.kind==='investment_change'&&parsed.trajectory)return calculateInvestmentTrajectory(parsed,calculatorRublesMinor);
  if(!['loan','deposit','real_return'].includes(parsed.kind))return calculateScenario(parsed as ScenarioInput,{money:calculatorRublesMinor,payment:annuity,calculate:input=>calculateFinancial(input) as BasicCalculatorResult});

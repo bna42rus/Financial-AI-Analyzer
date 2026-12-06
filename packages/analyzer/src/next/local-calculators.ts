@@ -14,6 +14,8 @@ import {explicitlyWithoutDepositContributions,requiredCalculatorFields} from './
 import {scalarClarificationEdits} from './clarification-scalars.ts';
 import {preservesCompositionClarification} from './clarification-guard.ts';
 
+import type {CalendarEntry} from '../cashflow-calendar.ts';
+
 type Values=Record<string,unknown>;
 type Parse=(literal:string)=>unknown;
 type Field=readonly [key:string,label:string,parse:Parse];
@@ -81,6 +83,26 @@ function rateChanges(value:string){
   const month=Number(match[1]),rate=localLoanRate(match[2]!);
   return month>=1&&month<=600&&rate!==null?{month,annualRatePercent:rate}:null;
  },60);
+}
+function calendarEntries(value:string):CalendarEntry[]|null{
+ if(value==='нет'||value==='нет событий')return [];
+ return list(value,part=>{
+  const [label,role,status,first,amount,repetition,...extra]=part.split(/\s*\|\s*/u);
+  if(!label||label.length>80||!role||!status||!first||!amount||extra.length)return null;
+  const kind=({доход:'income',обязательный:'mandatory',необязательный:'discretionary',накопления:'savings'} as Record<string,CalendarEntry['kind']>)[role];
+  const certainty=status==='подтверждено'?'confirmed':status==='условно'?'conditional':null;
+  const firstDate=day(first),amountRubles=money(amount);
+  if(!kind||!certainty||!firstDate||!amountRubles||amountRubles==='0')return null;
+  const base={label,kind,certainty,firstDate,amountRubles} as const;
+  if(repetition==='разово')return {...base,repeat:'once'};
+  if(!repetition)return null;
+  const m=/^каждые? (\d{1,3}) (день|дня|дней|месяц|месяца|месяцев) до (\d{4}-\d{2}-\d{2})(?: (по дню|конец месяца))?$/u.exec(repetition);
+  if(!m)return null;
+  const interval=Number(m[1]),endDate=day(m[3]!);
+  if(!endDate||interval<1||interval>366)return null;
+  if(m[2]!.startsWith('месяц'))return m[4]?{...base,repeat:'months',interval,endDate,dayRule:m[4]==='по дню'?'anchor':'end_of_month'}:null;
+  return m[4]?null:{...base,repeat:'days',interval,endDate};
+ },120);
 }
 const annual:Field=['annualRatePercent','ставка',localLoanRate];
 const term:Field=['months','срок',months];
@@ -233,6 +255,7 @@ const calculators:readonly Calculator[]=[
  {kind:'debt_strategies',names:['очередность погашения долгов'],fields:[
   ['monthlyBudgetRubles','бюджет на месяц',money],['debts','долги',debts],
  ]},
+ {kind:'cashflow_calendar',names:['календарь денежных потоков','план денежных потоков','календарь обязательств'],fields:[initial,['asOf','начиная с',day],['through','по дату',day],['reserveRubles','резерв',money],['planCoverage','полнота плана',v=>v==='все события указаны'?'declared_complete':v==='частичный'?'partial':null],['entries','события',calendarEntries]]},
  {kind:'cash_schedule',names:['кассовый план','платежный календарь','обязательные платежи по известным датам'],fields:[
   initial,['asOf','начиная с',day],['through','по дату',day],['events','события',cashEvents],
  ]},
@@ -536,6 +559,14 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   if(amount!==null)return calculation('deposit',{monthlyAdditionRubles:amount},quote,{mode:'continue',conditions:'pin'});
   const capitalization=depositCapitalization(phrase);
   if(capitalization!==null)return calculation('deposit',{capitalization},quote,{mode:'continue',conditions:'pin'});
+ }
+ if(active.result.input.kind==='cashflow_calendar'){
+  const cancel=/^отмени в плане поток «([^»]+)»$/u.exec(phrase);
+  if(cancel){
+   const entries=active.result.input.entries,kept=entries.filter(e=>foldSource(e.label)!==cancel[1]);
+   if(entries.length-kept.length===1)return calculation('cashflow_calendar',{entries:kept},quote,{mode:'continue',conditions:'pin'});
+   return null;
+  }
  }
  if(active.result.input.kind==='cash_schedule'){
   if(/^(?:сколько нужно держать на счете с учетом ближайших обязательств|в какие дни может не хватить денег на известные платежи)$/u.test(phrase))

@@ -74,3 +74,7 @@ export const investmentDiagnosticFacts:Partial<Record<GeneralCalculatorKind,Reco
  bond_risk:{principal:m(1,'Базовая чистая стоимость позиции'),ending:m(2,'Чистая стоимость стресс-сценария'),shortfall:m(3,'Потеря стоимости при заданном падении'),payout:m(4,'Условное возмещение при дефолте')},
 };
 export const investmentDiagnosticFactKeys=[...new Set(Object.values(investmentDiagnosticFacts).flatMap(f=>Object.keys(f)))];
+
+/** Calendar facts remain hypothetical; no "available balance" or monthly flow binding. */
+export const cashflowCalendarFacts:Partial<Record<GeneralCalculatorKind,Record<string,D>>>={cashflow_calendar:{ending:m(1,'Итог заданного плана'),shortfall:m(3,'Дополнительные средства для сохранения резерва в стресс-сценарии','goal'),reserve:m(6,'Защищённый резерв по заданному плану','reserve')}};
+export const cashflowCalendarFactKeys=['ending','shortfall','reserve'];

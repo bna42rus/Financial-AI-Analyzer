@@ -1,4 +1,5 @@
 import {bankOfferContract} from './analyzer-next-bank-contract.ts';
+import {cashflowCalendarContract} from './analyzer-next-cashflow-contract.ts';
 import {standaloneInvestmentContract,standaloneInvestmentGraphContract,bondCalendarContract,historicalDepositTaxContract,investmentDiagnosticContract} from './analyzer-next-investment-contract.ts';
 /** DeepSeek interpretation profile for isolated synthetic Staging. */
 import {setTimeout as delay} from 'node:timers/promises';
@@ -46,7 +47,9 @@ export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(historicalTax))return historicalTax;
  const diagnostic=investmentDiagnosticContract(historicalTax,projected);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(diagnostic))return diagnostic;
- return bankOfferContract(diagnostic,projected);
+ const bank=bankOfferContract(diagnostic,projected);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(bank))return bank;
+ return cashflowCalendarContract(bank,projected);
 }
 
 /** Keep the complete previous role and fingerprint search for paid receipts. */

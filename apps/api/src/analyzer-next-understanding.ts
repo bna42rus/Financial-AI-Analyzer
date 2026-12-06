@@ -1,4 +1,5 @@
 import {bankOfferContract} from './analyzer-next-bank-contract.ts';
+import {cashflowCalendarContract} from './analyzer-next-cashflow-contract.ts';
 import {standaloneInvestmentContract,standaloneInvestmentGraphContract,bondCalendarContract,historicalDepositTaxContract,investmentDiagnosticContract} from './analyzer-next-investment-contract.ts';
 import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema,ledgerSubjectSchemas} from '../../../packages/analyzer/src/next/intent.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
@@ -46,7 +47,9 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(historicalTax))return historicalTax;
  const diagnostic=investmentDiagnosticContract(historicalTax,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(diagnostic))return diagnostic;
- return bankOfferContract(diagnostic,input);
+ const bank=bankOfferContract(diagnostic,input);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(bank))return bank;
+ return cashflowCalendarContract(bank,input);
 }
 
 /** R11 prior contract, retained verbatim for historical fingerprints. */
