@@ -574,6 +574,10 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         ("SELECT to_regprocedure('control.analyzer_diagnostics(integer,boolean)') IS NOT NULL", '0060_analyzer_diagnostics.sql'),
         ("SELECT to_regprocedure('commerce.analyzer_project_admission(text,timestamp with time zone,timestamp with time zone)') IS NOT NULL", '0061_analyzer_dispatch_ownership.sql'),
         ("SELECT to_regprocedure('control.analyzer_diagnostic_dispatch_version()') IS NOT NULL", '0062_analyzer_diagnostic_dispatch_state.sql'),
+        ("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='finance' AND table_name='ingestion_file' AND column_name='statement_from')", '0063_import_statement_period.sql'),
+        ("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='finance' AND table_name='ingestion_file' AND column_name='statement_account_id')", '0064_import_statement_period_v2.sql'),
+        ("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='finance' AND table_name='ingestion_file' AND column_name='statement_totals_status')", '0065_import_statement_totals.sql'),
+        ("SELECT to_regclass('finance.obligation') IS NOT NULL", '0066_obligations.sql'),
     ):
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')
