@@ -158,7 +158,10 @@ test('R11-06 typed clarification consumes one owned field and retains independen
  const unit=localCalculatorClarification('6 месяцев',state);
  if(unit?.action!=='calculate')assert.fail('unique duration role');
  assert.deepEqual(unit.parameters.edits,[{field:'months',op:'set',value:6,quote:'6 месяцев'}]);
- for(const text of ['6','на полгода','с капитализацией и сравни с кредитом'])
+ const spoken=localCalculatorClarification('на полгода',state);
+ if(spoken?.action!=='calculate')assert.fail('unique spoken duration');
+ assert.deepEqual(spoken.parameters.edits,[{field:'months',op:'set',value:6,quote:'на полгода'}]);
+ for(const text of ['6','на полгода или год','на полгода и сравни с кредитом','с капитализацией и сравни с кредитом'])
   assert.equal(localCalculatorClarification(text,state),null);
  const term=localCalculatorClarification('Срок: 6 месяцев.',state);
  if(term?.action!=='calculate')assert.fail('explicit field');
