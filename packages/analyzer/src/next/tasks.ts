@@ -70,7 +70,8 @@ type Draft=ReadDraft|{kind:'loan';input:LoanDraft;unresolvedFields?:string[]}|Ca
 type Base={handle:string;requestId:string;dataRevision:string};
 export type ReadTask=Base&{kind:'read';node:TaskNode;result:WidgetResult};
 export type LoanTask=Base&{kind:'loan';input:LoanDraft;results:LoanResult[];unresolvedFields?:string[];comparison?:Extract<Outcome,{kind:'loan_comparison'}>;goal?:GoalDraft};
-export type CalculationTask=Base&CalculationDraft&{result:GeneralCalculatorResult;goal?:GoalDraft};
+export type ObligationSourceSnapshot={revision:string;dependencyIds:string[]};
+export type CalculationTask=Base&CalculationDraft&{result:GeneralCalculatorResult;goal?:GoalDraft;obligationSource?:ObligationSourceSnapshot};
 export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';request:BudgetTaskRequest})|(Base&{kind:'proposal'})|
  (Base&{kind:'deposit_comparison';scenarios:string[]})|(Base&{kind:'calculation_comparison';scenarios:string[];goal?:GoalDraft})|
  (Base&{kind:'read_report';count:number;parts?:ReportRead[];globalRevision?:number;partial?:true})|
@@ -385,6 +386,7 @@ function prepareLoan(state:State,env:Environment,intent:Extract<Intent,{action:'
  return start(state,env,{kind:'loan',input,inputs},intent.presentation,parent);
 }
 function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{action:'calculate'}>,previous:StoredTask|null):Preparation{
+ if(previous?.kind==='calculation'&&previous.obligationSource&&previous.obligationSource.revision!==env.dataRevision)fail('TASK_RESULT_STALE');
  if(!state.pending&&intent.binding.mode==='continue'&&intent.binding.conditions==='pin'&&intent.parameters.calculator==='deposit'&&!intent.parameters.edits.length&&
     previous?.kind==='calculation'&&previous.result.kind==='deposit'&&!previous.unresolvedFields?.length&&asksForCapitalizationComparison(env.question)){
   const input=previous.result.input;

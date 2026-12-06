@@ -9,7 +9,7 @@ import {stableJSON} from './finance-history.ts';
 
 type ResetIntent={kind:'reset_financial';keepCategories:boolean;keepRules:boolean;keepInterface:boolean;keepCounterparties?:boolean;keepBudgets?:boolean;keepAccounts?:boolean;keepCredits?:boolean};
 type State={generation:string;revision:string;key_version:string;interface_epoch:string;loan_mode:string;config_revision:string};
-const tables=['category_binding','transaction','source_observation','component','link','account','observation_account','account_alias','counterparty','observation_counterparty','counterparty_alias','category','rule','action','ingestion_context','ingestion_batch','ingestion_file','ingestion_row','ingestion_account','duplicate_candidate','operations_view','overview_view','budget','obligation','analyzer_chat','analyzer_message'] as const;
+const tables=['category_binding','transaction','source_observation','component','link','account','observation_account','account_alias','counterparty','observation_counterparty','counterparty_alias','category','rule','action','ingestion_context','ingestion_batch','ingestion_file','ingestion_row','ingestion_account','duplicate_candidate','operations_view','overview_view','budget','obligation','obligation_settlement','analyzer_chat','analyzer_message'] as const;
 type Snapshot={counts:Record<string,number>;fingerprints:Record<string,string>;state:State;rulesNeedSetup:number;removeAccounts?:string[]};
 function parse(input:unknown):ResetIntent {
  const optional=['keepCounterparties','keepBudgets','keepAccounts','keepCredits'];

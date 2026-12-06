@@ -93,6 +93,33 @@ for(const mobile of [false,true])test('obligations panel: observed candidate, co
   assert.equal((await stored()).rowCount,1);
   await panel.getByRole('button',{name:'Удалить запись',exact:true}).click();
   await expect(panel).toContainText('Нет сохранённых потоков.');assert.equal((await stored()).rowCount,0);
+  await panel.getByRole('button',{name:'Добавить поток',exact:true}).click();
+  await editor.getByLabel('Название',{exact:true}).fill('Историческая подписка');
+  await editor.getByLabel('Вид',{exact:true}).selectOption('mandatory');
+  await editor.getByLabel('Уверенность',{exact:true}).selectOption('confirmed');
+  await editor.getByLabel('Сумма, ₽',{exact:true}).fill('150');
+  await editor.getByLabel('Первая дата',{exact:true}).fill('2026-11-10');
+  await editor.getByLabel('Периодичность',{exact:true}).selectOption('once');
+  await editor.getByRole('button',{name:'Подтвердить и сохранить',exact:true}).click();
+  await expect(editor).toHaveCount(0);
+  await panel.getByRole('button',{name:'Сверить с фактом',exact:true}).click();
+  const reconcile=panel.getByRole('region',{name:'Сверка обязательства'});
+  await reconcile.getByLabel('Начало сверки',{exact:true}).fill('2026-11-01');
+  await reconcile.getByLabel('Конец сверки',{exact:true}).fill('2026-11-30');
+  await reconcile.getByRole('button',{name:'Показать план и факт',exact:true}).click();
+  await expect(reconcile.getByRole('region',{name:'Плановые и фактические платежи'})).toContainText('Нет подтверждённой оплаты');
+  await reconcile.getByRole('button',{name:'Найти операцию',exact:true}).click();
+  const candidates=reconcile.getByRole('region',{name:'Кандидаты платежей'});
+  await candidates.getByRole('row').filter({hasText:'2026-11-10'}).getByRole('button',{name:'Выбрать',exact:true}).click();
+  assert.equal((await pg.owner.query("SELECT count(*)::int AS n FROM finance.obligation_settlement WHERE user_id='operator'")).rows[0].n,0);
+  await reconcile.getByRole('button',{name:'Подтвердить оплату',exact:true}).click();
+  await expect(reconcile.getByRole('region',{name:'Плановые и фактические платежи'})).toContainText('Частично');
+  assert.equal((await pg.owner.query("SELECT count(*)::int AS n FROM finance.obligation_settlement WHERE user_id='operator'")).rows[0].n,1);
+  await reconcile.getByRole('button',{name:'Отменить связь',exact:true}).click();
+  await reconcile.getByRole('button',{name:'Подтвердить отмену связи',exact:true}).click();
+  await expect(reconcile.getByRole('region',{name:'Плановые и фактические платежи'})).toContainText('Нет подтверждённой оплаты');
+  assert.equal((await pg.owner.query("SELECT count(*)::int AS n FROM finance.obligation_settlement WHERE user_id='operator'")).rows[0].n,0);
+
   assert.equal((await pg.owner.query("SELECT count(*)::int AS n FROM finance.transaction WHERE user_id='operator'")).rows[0].n,3);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.deepEqual(errors,[]);
  }finally{await context.close();await browser.close();}

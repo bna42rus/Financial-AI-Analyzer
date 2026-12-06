@@ -25,3 +25,17 @@ test('no disabled, duplicate, or inferred money inputs; selected rows outside pe
  assert.throws(()=>calculateObligationPlan({...p,initialRubles:undefined},[row]));
  assert.throws(()=>calculateObligationPlan({...p,through:'2035-01-01'},[row]));
 });
+
+test('confirmed actuals: split payments, overpayment, early and late, no double count or stale application',()=>{
+ const row={id:'rent',revision:'0',enabled:true,entry:{...rent,firstDate:'2024-01-31',endDate:'2024-04-30'}};
+ const actuals=[{id:'early',obligationId:'rent',dueDate:'2024-02-29',actualDate:'2024-01-30',amountMinor:'4000',valid:true},{id:'paid',obligationId:'rent',dueDate:'2024-02-29',actualDate:'2024-02-29',amountMinor:'7000',valid:true},{id:'late',obligationId:'rent',dueDate:'2024-01-31',actualDate:'2024-02-02',amountMinor:'10000',valid:true},{id:'partial',obligationId:'rent',dueDate:'2024-03-31',actualDate:'2024-03-01',amountMinor:'3000',valid:true},{id:'stale',obligationId:'rent',dueDate:'2024-04-30',actualDate:'2024-04-01',amountMinor:'10000',valid:false}];
+ const plan=calculateObligationPlan({initialRubles:'1000',reserveRubles:'0',asOf:'2024-02-01',through:'2024-04-30',planCoverage:'partial'},[row],actuals);
+ const r=plan.result;if(!('metrics'in r)||!r.calendar)assert.fail('calendar');
+ assert.equal(r.calendar.rows.find(x=>x.date==='2024-02-29')?.mandatoryMinor,'7000');
+ assert.equal(r.calendar.rows.find(x=>x.date==='2024-02-02')?.mandatoryMinor,'10000');
+ assert.equal(r.calendar.rows.find(x=>x.date==='2024-03-01')?.mandatoryMinor,'3000');
+ assert.equal(r.calendar.rows.find(x=>x.date==='2024-03-31')?.mandatoryMinor,'7000');
+ assert.equal(r.calendar.rows.find(x=>x.date==='2024-04-30')?.mandatoryMinor,'10000');
+ assert.deepEqual(plan.settlementSummary,{linkedOperations:4,reflectedBeforeOpening:1,actualWithinWindow:3,staleLinks:1,dependencyIds:['early','paid','late','partial']});
+ assert.throws(()=>calculateObligationPlan({initialRubles:'1000',reserveRubles:'0',asOf:'2024-02-01',through:'2024-04-30',planCoverage:'partial'},[row],[actuals[0]!,actuals[0]!]));
+});

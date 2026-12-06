@@ -41,6 +41,8 @@ import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 import type {AssistantModel,AssistantJournal,NextModelRoute} from './assistant-workflow.ts';
 import {resolveLedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
 import type {LedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
+import {obligationDialogRequest} from './analyzer-obligation-dialog.ts';
+import type {ObligationDialogResult} from './analyzer-obligation-dialog.ts';
 
 // Interpret explicit instructions about this turn outside quoted labels.
 // Keep the original question for source evidence and the durable request.
@@ -81,7 +83,7 @@ function keepCompositionRead(entry:ReadExecution):boolean{
 type GraphRun=Parameters<import('../../../packages/analyzer/src/next/tasks.ts').GraphReadSnapshot>[0];
 export type NextDiagnosticCode='bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{strong?:()=>AssistantModel;weakReady?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{strong?:()=>AssistantModel;weakReady?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>}){
   const routeStarted=performance.now();
   const deadline=additional?.deadline??routeStarted+nextModelDeadlineMs;
   const recordRoutingTime=()=>additional?.observe?.('route',performance.now()-routeStarted);
@@ -89,6 +91,14 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const localText=localOnly??env.question;
   const dependent=dependentCompositionSignal(localText);
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
+  const obligationRequest=!hasRoute&&additional?.obligations?obligationDialogRequest(localText):null;
+  const savedObligations=obligationRequest?await additional!.obligations!(obligationRequest):null;
+  if(savedObligations?.kind==='information'){
+   recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
+   const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
+   const result:TurnResult=savedObligations.clarification?{...base,status:'ambiguous',code:'MEANING_UNCLEAR'}:{...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
+   const answer:Answer={registryVersion,mode:savedObligations.clarification?'clarification':'deterministic',text:savedObligations.text};return {result,answer,dependencyIds:savedObligations.dependencyIds};
+  }
   if(!hasRoute&&!dependent&&needsDailyDepositTerms(localText)){
    recordRoutingTime();
    await authorize();
@@ -155,7 +165,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const composed=state&&!pendingComposition&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
   const directLocal=goalLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
-  const local=!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined;
+  const local=savedObligations?.kind==='calculation'?savedObligations.intent:!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined;
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();
@@ -345,12 +355,23 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const before=previous?.result.totals[metric],after=result.outcome.result.totals[metric];
    if(before!==undefined&&after!==undefined)answer.text+=' '+(before===after?'Итог совпадает с предыдущей сводкой.':'Итог отличается от сохранённой сводки.');
   }
+  let obligationDependencies:string[]|undefined;
+  if(result.status==='completed'&&result.outcome.kind==='calculation'&&result.outcome.result.input.kind==='cashflow_calendar'){
+   const prior=prepared?.parent?state?.history.find(task=>task.handle===prepared!.parent):undefined;
+   if(savedObligations?.kind==='calculation'){
+    answer.text=savedObligations.text+' '+answer.text;obligationDependencies=savedObligations.dependencyIds;
+   }else if(prior?.kind==='calculation'&&prior.obligationSource){
+    obligationDependencies=prior.obligationSource.dependencyIds;
+    answer.text='Продолжение сохранённого сценария обязательств; реестр и банковские операции не изменены. '+answer.text;
+   }
+   if(obligationDependencies!==undefined)session.rememberObligationSource(env.requestId,{revision:env.dataRevision,dependencyIds:obligationDependencies});
+  }
   if(prepared)answer.presentation=prepared.presentation;
   if(local&&answer.mode==='ai')answer.mode='deterministic';
   const recordedUnderstands=journal.receipt.route&&journal.receipt.calls.filter(call=>call.phase==='understand').length;
   const unavailable=result.status==='completed'&&result.outcome.kind==='read_report'?new Set(result.outcome.unavailable?.map(entry=>entry.index)):undefined;
   return {result:local?{...result,understandingCalls:0}:recordedUnderstands&&!result.replayed?
    {...result,understandingCalls:recordedUnderstands}:result,answer,
-   dependencyIds:result.status==='completed'&&report?report.flatMap((entry,i)=>unavailable?.has(i+1)?[]:entry.dependencyIds??[]):read?.dependencyIds??budgets?.dependencyIds??proposalDependencies,
+   dependencyIds:obligationDependencies??(result.status==='completed'&&report?report.flatMap((entry,i)=>unavailable?.has(i+1)?[]:entry.dependencyIds??[]):read?.dependencyIds??budgets?.dependencyIds??proposalDependencies),
    localClarification:clarification!==null};
 }

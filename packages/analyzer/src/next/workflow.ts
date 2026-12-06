@@ -89,6 +89,12 @@ export class PrototypeSession {
   session.state=clone(state);return session;
  }
  snapshot():State{return clone(this.state);}
+ /** Server-only provenance for a successfully committed registry calculation. */
+ rememberObligationSource(requestId:string,source:import('./tasks.ts').ObligationSourceSnapshot){
+  const task=this.state.history.at(-1);
+  if(this.state.running||task?.kind!=='calculation'||task.requestId!==requestId||task.calculator!=='cashflow_calendar'||task.dataRevision!==source.revision)fail('TASK_RESULT_STALE');
+  task.obligationSource=clone(source);
+ }
  /** Called only by the authorized, serialized server turn. Does not touch calculation context. */
  rememberEducation(context?:State['education']){
   if(this.state.running!==null)fail('TASK_CHECKPOINT_BUSY');

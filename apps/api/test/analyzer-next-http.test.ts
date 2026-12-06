@@ -2989,3 +2989,32 @@ test('R11 source-versioned deposit tax is computed and corrected without using a
  const unknown=await send(params.replace('налоговый год 2025','налоговый год 2026'));assert.equal(unknown.json().result.status,'waiting',unknown.body);assert.match(unknown.json().answer.text,/2025/);
  const restored=await send('Налоговый год: 2025');assert.equal(restored.json().result.status,'completed',restored.body);assert.equal(restored.json().answer.calculation.metrics[6].value,'1250000');assert.equal(calls,used);
 });
+
+test('R11 saved obligations: local dialog, exact selection, authenticated actuals, continuation and stale source',async()=>{
+ const id=randomUUID(),other=randomUUID(),entry={label:'Аренда',kind:'mandatory',certainty:'confirmed',amountRubles:'200',firstDate:'2026-09-10',repeat:'months',interval:1,endDate:'2027-12-10',dayRule:'anchor'};
+ for(const [oid,e] of [[id,entry],[other,{...entry,label:'Другое',amountRubles:'900'}]] as const){
+  const r=await request('/finance/obligations-change',{kind:'save',generation,id:oid,revision:null,enabled:true,entry:e});assert.equal(r.statusCode,200,r.body);
+ }
+ const dueDate='2026-09-10';
+ const candidates=await request('/finance/obligations',{kind:'reconcile',generation,selection:[{id,revision:'0'}],asOf:'2026-09-01',through:'2026-09-30',dueDate});
+ assert.equal(candidates.statusCode,200,candidates.body);
+ const candidate=candidates.json().candidates[0];assert.ok(candidate);
+ const linked=await request('/finance/obligations-change',{kind:'match',generation,id,revision:'0',dueDate,operationId:candidate.id,fingerprint:candidate.fingerprint});assert.equal(linked.statusCode,200,linked.body);
+ const req={...await body(),text:'Рассчитай календарь по сохранённым обязательствам «Аренда» с 2026-09-01 по 2026-09-30, начальный остаток 1000 ₽, резерв 100 ₽, с учётом фактических платежей'};
+ const reply=await run(req);assert.equal(reply.statusCode,200,reply.body);
+ assert.equal(reply.json().result.status,'completed',reply.body);assert.equal(reply.json().result.understandingCalls,0);assert.equal(calls,0);
+ const calculation=reply.json().answer.calculation;assert.equal(calculation.input.kind,'cashflow_calendar');assert.deepEqual(calculation.input.entries.map((e:any)=>e.label),['Аренда']);
+ assert.equal(calculation.calendar.rows.find((r:any)=>r.date==='2026-09-02').mandatoryMinor,'12345');
+ assert.equal(calculation.calendar.rows.find((r:any)=>r.date==='2026-09-10').mandatoryMinor,'7655');
+ assert.equal((await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',['first',req.id])).rows[0].transaction_id,candidate.id);
+ const state=await saved(req),last=state.history.at(-1);assert.ok(last?.kind==='calculation'&&last.obligationSource);
+ const follow={...req,id:randomUUID(),text:'Отмени в плане поток «Аренда»'};
+ const continued=await run(follow);assert.equal(continued.statusCode,200,continued.body);assert.equal(continued.json().result.status,'completed',continued.body);
+ assert.equal((await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',['first',follow.id])).rows[0].transaction_id,candidate.id);
+ const listed=await run({...req,id:randomUUID(),text:'Покажи сохранённые обязательства'});assert.equal(listed.statusCode,200,listed.body);assert.match(listed.json().answer.text,/Аренда/u);assert.match(listed.json().answer.text,/Другое/u);
+ const reconciled=await run({...req,id:randomUUID(),text:'Сверь сохранённые обязательства «Аренда» с фактом с 2026-09-01 по 2026-09-30'});assert.equal(reconciled.statusCode,200,reconciled.body);assert.match(reconciled.json().answer.text,/123,45/u);assert.doesNotMatch(reconciled.json().answer.text,/Другое/u);
+ const changed=await request('/finance/obligations-change',{kind:'save',generation,id,revision:'0',enabled:true,entry:{...entry,amountRubles:'250'}});assert.equal(changed.statusCode,200,changed.body);
+ const stale=await run({...follow,id:randomUUID()});assert.equal(stale.statusCode,200,stale.body);assert.equal(stale.json().result.status,'failed');assert.equal(stale.json().result.code,'TASK_RESULT_STALE');assert.equal(calls,0);
+ const fresh=await run({...req,id:randomUUID()});assert.equal(fresh.statusCode,200,fresh.body);assert.equal(fresh.json().result.status,'completed',fresh.body);assert.equal(fresh.json().answer.calculation.input.entries[0].amountRubles,'250');
+ assert.match(fresh.json().answer.text,/Устаревшие связи/u);assert.equal(calls,0);
+});

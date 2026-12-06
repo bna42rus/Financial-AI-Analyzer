@@ -4,6 +4,8 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import {postgresFixture} from './postgres.ts';
 import {createServer} from '../src/server.ts';
 import {hashPassword,token} from '../src/crypto.ts';
+import {prepareFinance,financeView,importEpoch,acceptAccount} from '../src/finance.ts';
+import {syntheticOperations} from './operations-fixture.ts';
 import type {Config} from '../src/types.ts';
 
 let pg:Awaited<ReturnType<typeof postgresFixture>>,server:Awaited<ReturnType<typeof createServer>>,config:Config;
@@ -52,4 +54,34 @@ test('authenticated registry lifecycle, isolation, stale selection and reset are
  assert.equal(preview.statusCode,200,preview.body);assert.equal(preview.json().impact.details.counts.obligations,1);
  const reset=await post('/finance/commit',{actionId,confirmReset:true});assert.equal(reset.statusCode,200,reset.body);
  assert.equal((await read()).json().entries.length,0);assert.equal((await change(save)).statusCode,409);
+});
+
+test('settlement requires current owned operation, supports partial amounts and invalidates after schedule edit',async()=>{
+ const b=(await read()).json(),generation=b.generation,id=randomUUID(),account=randomUUID();
+ const entry={label:'Сверка',kind:'mandatory',certainty:'confirmed',amountRubles:'100',firstDate:'2024-02-29',repeat:'once'};
+ const saved=await change({kind:'save',generation,id,revision:null,enabled:true,entry});assert.equal(saved.statusCode,200,saved.body);
+ const db=await pg.finance.connect();let ids:string[]=[];try{
+  await db.query('BEGIN');await prepareFinance(db,first);await acceptAccount(db,first,importEpoch(await financeView(db,first)),{id:account,bankId:'tbank',systemName:'Synthetic reconciliation account',type:'bank_account'});
+  const view=await financeView(db,first),category=view.categories.find(c=>c.name==='Продукты'&&!c.parentId)!.id;
+  ids=await syntheticOperations(db,first,2,account,category,'Synthetic service',{date:'2024-02-28',amountMinor:'-6000'});await db.query('COMMIT');
+ }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+ const query={kind:'reconcile',generation,selection:[{id,revision:'0'}],asOf:'2024-02-01',through:'2024-02-29',dueDate:'2024-02-29'};
+ let response=await read(query);assert.equal(response.statusCode,200,response.body);let report=response.json();assert.equal(report.rows[0].status,'unmatched');assert.equal(report.candidates.length,2);
+ const candidate=report.candidates[0],match={kind:'match',generation,id,revision:'0',dueDate:'2024-02-29',operationId:candidate.id,fingerprint:candidate.fingerprint};
+ assert.equal((await change({...match,fingerprint:'0'.repeat(64)})).statusCode,409);
+ assert.equal((await change({...match,operationId:randomUUID()})).statusCode,409);
+ response=await change(match);assert.equal(response.statusCode,200,response.body);assert.equal((await change(match)).statusCode,200);
+ report=(await read(query)).json();assert.equal(report.rows[0].status,'partial');assert.equal(report.rows[0].remainingMinor,'4000');assert.equal(report.candidates.length,1);
+ const next=report.candidates[0];assert.equal((await change({...match,operationId:next.id,fingerprint:next.fingerprint})).statusCode,200);
+ report=(await read(query)).json();assert.equal(report.rows[0].status,'overpaid');assert.equal(report.rows[0].deltaMinor,'2000');
+ const plan={kind:'plan',generation,selection:[{id,revision:'0'}],asOf:'2024-02-29',through:'2024-02-29',initialRubles:'500',reserveRubles:'0',planCoverage:'partial',useSettlements:true};
+ response=await read(plan);assert.equal(response.statusCode,200,response.body);assert.equal(response.json().result.calendar.expandedEntries,0);assert.equal(response.json().settlementSummary.reflectedBeforeOpening,2);
+ response=await change({kind:'save',generation,id,revision:'0',enabled:true,entry:{...entry,amountRubles:'150'}});assert.equal(response.statusCode,200,response.body);
+ report=(await read({...query,selection:[{id,revision:'1'}]})).json();assert.equal(report.rows[0].status,'unmatched');assert.equal(report.rows[0].staleCount,2);
+ assert.equal((await read({...plan,selection:[{id,revision:'1'}],planCoverage:'declared_complete'})).statusCode,409);
+ assert.equal((await change({kind:'unlink',generation,id,revision:'1',dueDate:match.dueDate,operationId:candidate.id})).statusCode,200);
+ assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.transaction WHERE user_id=$1 AND id=ANY($2::uuid[])',[first,ids])).rows[0].n,2);
+ assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.obligation_settlement WHERE user_id=$1',[first])).rows[0].n,1);
+ assert.equal((await change({kind:'delete',generation,id,revision:'1'})).statusCode,200);
+ assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM finance.obligation_settlement WHERE user_id=$1',[first])).rows[0].n,0);
 });
