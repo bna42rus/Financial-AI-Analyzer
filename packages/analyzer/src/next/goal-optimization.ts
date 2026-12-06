@@ -7,27 +7,16 @@ import type {GoalBudgetEvidence} from './goal-budget.ts';
 import type {Environment} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
 import type {AnalysisResult} from '../analysis.ts';
+import {categoryNameMatches,reductionBasisPoints} from './goal-optimization-language.ts';
+import type {CategoryReduction} from './goal-optimization-language.ts';
+export {categoryOptimizationRequest} from './goal-optimization-language.ts';
+export type {CategoryReduction} from './goal-optimization-language.ts';
 const m=(s:string)=>BigInt(calculatorRublesMinor(s));
 const rub=(n:bigint)=>(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');
 const fmt=(n:bigint)=>{const a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+(a%100n?','+(a%100n).toString().padStart(2,'0'):'')+' ₽';};
 export function optimizationChoice(question:string):10|20|null{
  const match=/^(?:выбираю|прими|примите|применяй|примени|примените|используй|используйте) (?:вариант|сценарий) экономии (10|20)\s*%[.!?]*$/u.exec(foldSource(question));
  return match?Number(match[1]) as 10|20:null;
-}
-export type CategoryReduction={label:string;percent:number};
-export function categoryOptimizationRequest(question:string):CategoryReduction[]|null{
- const q=foldSource(question).replace(/[.!?]+$/u,'');
- const clauses=q.split(/\s*;\s*/u);
- if(!clauses.length||clauses.length>5)return null;
- const selection:CategoryReduction[]=[];
- for(const [i,clause] of clauses.entries()){
-  const m=/^(?:(?:сократи|сократите|уменьши|уменьшите|рассчитай сокращение|рассчитайте сокращение) )?(?:расходы по категории|категорию|категории|расходы на категорию) (?:"([^"]{1,100})"|([\p{L}\p{N} -]{1,100})) на (\d{1,3})\s*%$/u.exec(clause);
-  if(!m||i===0&&!/^(?:сократи|сократите|уменьши|уменьшите|рассчитай сокращение|рассчитайте сокращение) /u.test(clause))return null;
-  const label=(m[1]??m[2]!).trim(),percent=Number(m[3]);
-  if(!label||percent<1||percent>100||selection.some(v=>v.label===label))return null;
-  selection.push({label,percent});
- }
- return selection;
 }
 export function acceptsCategoryOptimization(question:string){return /^(?:примени|примените|используй|используйте|выбираю) (?:выбранный|рассчитанный) сценарий экономии[.!?]*$/u.test(foldSource(question));}
 export function optimizationBasis(draft:GoalDraft){
@@ -96,10 +85,11 @@ export function categoryExpenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence
  const categories:Array<CategoryReduction&{key:string;observedMinimumMinor:string;savingMinor:string}>=[];
  let basis=0n,saving=0n;
  for(const requested of selection){
-  const found=o.allRecurring.filter(c=>foldSource(c.label)===requested.label);
-  const allMatches=found.length+(o.allObserved??[]).filter(c=>foldSource(c.label)===requested.label).length;
-  if(found.length!==1||allMatches!==1||categories.some(c=>c.key===found[0]!.key))return {reason:'Категория «'+requested.label+'» не определена однозначно либо не имеет положительных расходов во всех трёх месяцах. Не буду считать отсутствующие наблюдения нулём или гарантированной экономией.'};
-  const item=found[0]!,minimum=BigInt(item.minimumMinor),reduction=minimum*BigInt(requested.percent)/100n;
+  const matches=categoryNameMatches(requested.label,[...o.allRecurring,...o.allObserved??[]]);
+  if(matches.length>1)return {reason:'Для «'+requested.label+'» подходят несколько категорий: '+matches.map(c=>'«'+c.label+'»').join(', ')+'. Укажите точное название нужной категории и процент.'};
+  const item=matches.length===1?o.allRecurring.find(c=>c.key===matches[0]!.key):undefined;
+  if(!item||categories.some(c=>c.key===item.key))return {reason:'Категория «'+requested.label+'» не определена однозначно, повторяется либо не имеет положительных расходов во всех трёх месяцах. Не буду считать отсутствующие наблюдения нулём или гарантированной экономией.'};
+  const minimum=BigInt(item.minimumMinor),reduction=minimum*reductionBasisPoints(requested.percent)/10000n;
   basis+=minimum;saving+=reduction;
   categories.push({label:item.label,percent:requested.percent,key:item.key,observedMinimumMinor:item.minimumMinor,savingMinor:reduction.toString()});
  }

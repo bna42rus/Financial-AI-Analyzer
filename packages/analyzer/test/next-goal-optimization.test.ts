@@ -91,3 +91,43 @@ test('custom optimization refuses missing, duplicate, non-recurring and ambiguou
  assert.ok('reason' in categoryExpenseOptimization(d,duplicate));
  assert.ok('reason' in categoryExpenseOptimization(d,{...e,optimization:{...e.optimization!,allTruncated:true}}));
 });
+
+test('conversation reductions are parsed compositionally with exact quantities, inflections and synonyms',()=>{
+ for(const [q,expected] of [
+  ['Сократи продукты на 15%, а расходы на кафе на 30%', [{label:'продукты',percent:15},{label:'кафе',percent:30}]],
+  ['Давай урежем расходы на продукты на 15%', [{label:'продукты',percent:15}]],
+  ['Если буду тратить на продукты на 12,5 процента меньше, а на рестораны на 30% меньше', [{label:'продукты',percent:12.5},{label:'рестораны',percent:30}]],
+  ['Снизь траты на продукты на 10% и на кафе на 20%', [{label:'продукты',percent:10},{label:'кафе',percent:20}]],
+  ['Уменьши расходы на кафе и рестораны на 20%', [{label:'кафе и рестораны',percent:20}]],
+  ['Продукты -15%, кафе -30%', [{label:'продукты',percent:15},{label:'кафе',percent:30}]],
+  ['Сократи на 15% расходы на продукты', [{label:'продукты',percent:15}]],
+  ['На 10 процентов меньше тратить на продукты', [{label:'продукты',percent:10}]],
+  ['Сократи категорию «Учебный проект 2» на 10%', [{label:'учебный проект 2',percent:10}]],
+ ] as const)assert.deepEqual(categoryOptimizationRequest(q),expected,q);
+ for(const q of [
+  'Не сокращай продукты на 10%','Сократи продукты до 10%','Сократи продукты на 10% или 20%',
+  'Сократи продукты на 10% и удали операции','Сократи продукты на 10%, а кафе увеличь на 20%',
+  'Сократи продукты на 10%, кроме кафе','Увеличь продукты на 10%',
+  'Сократи продукты на 0%','Сократи продукты на 100,01%','Сократи продукты на 10,123%',
+  'Сократи продукты на 10% и покажи расходы','Сократи продукты на 10%, кафе на 20% и удали операции',
+  'На продукты на 10%','Сократи расходы на продукты на 10% в октябре',
+ ])assert.equal(categoryOptimizationRequest(q),null,q);
+});
+test('category aliases resolve only existing unique categories and never sum an alias twice',()=>{
+ const d=structuredClone(draft),e=evidence();
+ d.optimizationSelection=categoryOptimizationRequest('Урежь траты на продуктах на 12,5%, а на кафе на 30%')!;
+ const result=categoryExpenseOptimization(d,e);if('reason' in result)assert.fail(result.reason);
+ assert.deepEqual(result.categories.map(c=>[c.label,c.savingMinor]),[['Продукты','625000'],['Еда вне дома','600000']]);
+ assert.equal(result.scenario.savingMinor,'1225000');
+ d.optimizationSelection=categoryOptimizationRequest('Сократи продкуты на 10%')!;
+ assert.ok(!('reason' in categoryExpenseOptimization(d,e)));
+ d.optimizationSelection=categoryOptimizationRequest('Сократи кафе на 10% и рестораны на 20%')!;
+ assert.ok('reason' in categoryExpenseOptimization(d,e));
+ const ambiguous=structuredClone(e);ambiguous.optimization!.allRecurring!.push({key:'restaurant',label:'Рестораны',monthlyMinor:['10000','10000','10000'],minimumMinor:'10000'});
+ d.optimizationSelection=categoryOptimizationRequest('Сократи кафе на 10%')!;
+ const conflict=categoryExpenseOptimization(d,ambiguous);assert.ok('reason' in conflict);assert.match(conflict.reason,/несколько категорий/);
+ d.optimizationSelection=categoryOptimizationRequest('Сократи рестораны на 10%')!;
+ const exact=categoryExpenseOptimization(d,ambiguous);assert.ok(!('reason' in exact));assert.equal(exact.categories[0]!.key,'restaurant');
+ d.optimizationSelection=categoryOptimizationRequest('Сократи такси на 10%')!;
+ assert.ok('reason' in categoryExpenseOptimization(d,e));
+});

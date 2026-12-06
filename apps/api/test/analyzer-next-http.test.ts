@@ -2591,11 +2591,11 @@ test('R11 goal optimization uses three observed months and recurring payments to
  // Explicit new baseline permits a separate, arbitrary category scenario.
  const reset=await run({...b,id:randomUUID(),text:'Теперь на жизнь 100000 рублей'});
  assert.equal(reset.json().result.status,'completed',reset.body);
- const choose=await run({...b,id:randomUUID(),text:'Сократи категорию «Продукты» на 10%'});
+ const choose=await run({...b,id:randomUUID(),text:'Давай сократим расходы на продукты на 10%'});
  assert.equal(choose.json().result.status,'completed',choose.body);assert.match(choose.json().answer.text,/Сценарий сокращения выбранных вами категорий/);
  const savedChoice=await saved(b);if(savedChoice.pending?.draft.kind!=='goal')assert.fail('goal');
  assert.equal(savedChoice.pending.draft.values.monthlyLivingRubles,'100000.00');
- const change=await run({...b,id:randomUUID(),text:'Сократи категорию «Продукты» на 15%'});
+ const change=await run({...b,id:randomUUID(),text:'А если буду тратить на продукты на 15 процентов меньше?'});
  assert.equal(change.json().result.status,'waiting',change.body);assert.match(change.json().answer.text,/условная экономия 75 ₽/);
  const changed=await saved(b);assert.equal(changed.history.length,savedChoice.history.length);
  assert.equal(changed.pending?.draft.kind,'goal');
