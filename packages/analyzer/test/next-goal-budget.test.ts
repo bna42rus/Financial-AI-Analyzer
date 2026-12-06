@@ -6,6 +6,7 @@ import type {Environment} from '../src/next/tasks.ts';
 import {intentVersion} from '../src/next/intent.ts';
 import {id,scope,catalog} from './fixtures/next-finances.ts';
 import type {WidgetResult} from '../../finance-core/src/overview.ts';
+import {statementCoverage} from '../../finance-core/src/statement-coverage.ts';
 const env={date:'2026-12-05',global:{revision:1,filter:{},touched:{}},dataRevision:'d1',accessRevision:'a1',timezone:'Europe/Moscow'} as Environment;
 test('historical budget uses three full months, net expenses plus principal, and no inferred coverage',()=>{
  const queries=goalBudgetQueries(env)!;
@@ -13,6 +14,18 @@ test('historical budget uses three full months, net expenses plus principal, and
  const values:Record<string,string[]>={income:['20000000','20000000','20000000'],expenses:['7000000','9000000','8000000'],loan_principal:['1000000','1000000','1000000'],unresolved:['0','0','0'],other_transfers_out:['0','0','0'],cash_out:['0','0','0'],operation_count:['10','12','9'],gross_expenses:['7500000','9200000','8300000']};
  const make=()=>queries.map(({query},i)=>{const v=values[query.metric]!,totals={[query.metric]:v.reduce((a,b)=>a+BigInt(b),0n).toString()};return {filter:query.filter,comparisonFilter:null,granularity:'month',totals,points:i===7?[{key:'a',label:'Продукты',values:{expenses:'10000000'}}]:v.map((n,j)=>({key:['2026-09-01','2026-10-01','2026-11-01'][j],values:{[query.metric]:n}}))} as unknown as WidgetResult;});
  const evidence=buildGoalBudget(queries,make(),env);assert.equal(evidence.averageOutflowMinor,'9000000');assert.equal(evidence.maximumOutflowMinor,'10000000');assert.equal(evidence.minimumRemainingMinor,'10000000');assert.equal(evidence.eligible,true);
+ assert.equal(evidence.coverageAssessment?.status,'unverified');
+ assert.ok(evidence.monthlyCoverage?.every(a=>a.status==='unverified'));
+ const range={from:'2026-09-01',through:'2026-11-30'};
+ const results=make();
+ results[0]!.statementCoverage=statementCoverage(range,[{id:'a',name:'Счёт'}],[{accountId:'a',fileId:'f',from:'2026-09-01',through:'2026-10-31',reconciled:true}]);
+ const partial=buildGoalBudget(queries,results,env);
+ assert.equal(partial.coverageAssessment?.status,'partial');
+ assert.deepEqual(partial.monthlyCoverage?.map(a=>a.status),['reconciled','reconciled','unverified']);
+ assert.match(goalBudgetText(partial,'200000'),/без подтверждения полного бюджета/);
+ assert.equal(partial.eligible,true); // Explicit conditional user approval, not full coverage.
+ results[0]!.statementCoverage.accounts[0]!.coveredDays=91;
+ assert.throws(()=>buildGoalBudget(queries,results,env),/TASK_GOAL_BUDGET_RESULT_INVALID/);
  assert.equal(queries.length,9);assert.equal(queries[0]!.query.options?.purpose,'recurring');assert.equal(queries.at(-1)!.query.metric,'gross_expenses');assert.equal(evidence.grossExpensesMinor,'25000000');assert.equal(evidence.expenseReductionsMinor,'1000000');
  const quality=goalBudgetQualityText(evidence);assert.match(quality,/3 из 3 месяцев с операциями, всего 31/);assert.match(quality,/не доказывает полноту выписок/);assert.match(quality,/Медианный месяц по расходам/);assert.match(quality,/не доказательство/);
  assert.match(goalBudgetText(evidence,'200000'),/используй рассчитанный бюджет/);assert.equal(goalBudgetFresh(evidence,{...env,dataRevision:'d2'}),false);

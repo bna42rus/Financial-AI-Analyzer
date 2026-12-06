@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {statementCoverage,statementCoverageText} from '../src/statement-coverage.ts';
+import {statementCoverage,statementCoverageText,assessStatementCoverage} from '../src/statement-coverage.ts';
 const range={from:'2026-09-01',through:'2026-09-30'},accounts=[{id:'a',name:'Первый счёт'},{id:'b',name:'Второй счёт'}];
 test('coverage unions overlapping and adjacent periods without double counting; gaps remain explicit',()=>{
  const r=statementCoverage(range,accounts,[
@@ -18,4 +18,26 @@ test('limited evidence, duplicate files and reversed periods cannot prove covera
  assert.equal(statementCoverage(range,accounts,[{...range,accountId:'a',fileId:'1',reconciled:true}],true).accounts[0]!.coveredDays,0);
  assert.throws(()=>statementCoverage(range,accounts,[{...range,accountId:'a',fileId:'1',reconciled:true},{...range,accountId:'a',fileId:'1',reconciled:true}]),/DUPLICATE/);
  assert.throws(()=>statementCoverage({from:'2026-09-30',through:'2026-09-01'},accounts,[]),/INVALID_COVERAGE_SCOPE/);
+});
+
+test('coverage assessment separates unknown, partial and internally reconciled periods, including subwindows',()=>{
+ const a={...range,accountId:'a',fileId:'1',reconciled:true};
+ const b={accountId:'b',fileId:'2',from:'2026-09-11',through:'2026-09-30',reconciled:true};
+ const evidence=statementCoverage(range,accounts,[a,b]);
+ assert.equal(assessStatementCoverage(undefined,range).status,'unverified');
+ assert.equal(assessStatementCoverage(statementCoverage(range,accounts,[]),range).status,'unverified');
+ assert.deepEqual(assessStatementCoverage(evidence,range),{...range,status:'partial',knownAccounts:2,reconciledAccounts:1,coveredAccountDays:50,requiredAccountDays:60});
+ assert.equal(assessStatementCoverage(evidence,{from:'2026-09-11',through:'2026-09-30'}).status,'reconciled');
+ assert.equal(assessStatementCoverage(evidence,{from:'2026-09-01',through:'2026-09-10'}).coveredAccountDays,10);
+ assert.equal(assessStatementCoverage(statementCoverage(range,accounts,[a,b],true),range).status,'unverified');
+});
+test('inconsistent aggregate coverage and forged complete intervals fail closed',()=>{
+ const e=statementCoverage(range,accounts,[{...range,accountId:'a',fileId:'1',reconciled:true}]);
+ const reject=(patch:typeof e)=>assert.throws(()=>assessStatementCoverage(patch,range),/INVALID_COVERAGE_EVIDENCE/);
+ reject({...e,days:29});reject({...e,limited:true});
+ reject({...e,accounts:[e.accounts[0]!,e.accounts[0]!]});
+ reject({...e,accounts:[{...e.accounts[0]!,coveredDays:29}]});
+ reject({...e,accounts:[{...e.accounts[0]!,reconciledFiles:0}]});
+ reject({...e,accounts:[{...e.accounts[1]!,uncovered:[{from:'2026-09-01',through:'2026-09-15'},{from:'2026-09-15',through:'2026-09-30'}]}]});
+ assert.throws(()=>assessStatementCoverage(e,{from:'2026-08-31',through:'2026-09-30'}),/INVALID_COVERAGE_EVIDENCE/);
 });

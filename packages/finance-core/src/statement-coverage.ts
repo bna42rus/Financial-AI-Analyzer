@@ -45,3 +45,44 @@ export function statementCoverageText(c:StatementCoverage){
  c.accounts.length>12?'Показаны первые 12 счетов.':'',
  'Сверка подтверждает только заявленные даты и сохранённые строки файла, а не подлинность выписки, отсутствие других счетов или всех расходов. Пропуски не означают нулевые расходы.'].filter(Boolean).join('\n');
 }
+
+/** Coverage is evidence of reconciled declared intervals on known accounts,
+ * not of bank authenticity or household completeness. Keep this distinction
+ * even if every known account covers the requested dates. */
+export type StatementCoverageStatus='unverified'|'partial'|'reconciled';
+export type StatementCoverageAssessment=DayRange&{status:StatementCoverageStatus;knownAccounts:number;reconciledAccounts:number;coveredAccountDays:number;requiredAccountDays:number};
+const invalid=():never=>{throw new TypeError('INVALID_COVERAGE_EVIDENCE');};
+export function assessStatementCoverage(c:StatementCoverage|undefined,range:DayRange):StatementCoverageAssessment{
+ const from=index(range.from),through=index(range.through),days=through-from+1;
+ if(days<1||days>366)return invalid();
+ const unknown={...range,status:'unverified' as const,knownAccounts:0,reconciledAccounts:0,coveredAccountDays:0,requiredAccountDays:0};
+ if(!c)return unknown;
+ const start=index(c.from),end=index(c.through);
+ if(c.version!=='statement-coverage/1'||c.days!==end-start+1||c.days<1||c.days>366||from<start||through>end||typeof c.limited!=='boolean'||!Array.isArray(c.accounts)||c.accounts.length>100)return invalid();
+ const ids=new Set<string>();
+ let coveredAccountDays=0,reconciledAccounts=0;
+ const count=(n:number,max:number)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
+ for(const a of c.accounts){
+  if(typeof a.accountId!=='string'||!a.accountId||ids.has(a.accountId)||typeof a.label!=='string'||!count(a.declaredFiles,1000)||!count(a.reconciledFiles,a.declaredFiles)||!count(a.coveredDays,c.days)||!count(a.overlapDays,a.coveredDays)||!Array.isArray(a.uncovered)||a.uncovered.length>c.days||a.coveredDays>0&&a.reconciledFiles===0||a.overlapDays>0&&a.reconciledFiles<2)return invalid();
+  ids.add(a.accountId);
+  let missing=0,missingInWindow=0,previous=start-2;
+  for(const gap of a.uncovered){
+   const left=index(gap.from),right=index(gap.through);
+   if(left>right||left<start||right>end||left<=previous+1)return invalid();
+   previous=right;missing+=right-left+1;
+   missingInWindow+=Math.max(0,Math.min(right,through)-Math.max(left,from)+1);
+  }
+  if(a.coveredDays!==c.days-missing||c.limited&&(a.coveredDays!==0||a.declaredFiles!==0||a.reconciledFiles!==0)||a.reconciledFiles>0&&a.coveredDays===0)return invalid();
+  const covered=days-missingInWindow;
+  coveredAccountDays+=covered;
+  if(covered===days)reconciledAccounts++;
+ }
+ const knownAccounts=c.accounts.length,requiredAccountDays=knownAccounts*days;
+ const status:StatementCoverageStatus=c.limited||!knownAccounts||!coveredAccountDays?'unverified':coveredAccountDays===requiredAccountDays?'reconciled':'partial';
+ return {...range,status,knownAccounts,reconciledAccounts,coveredAccountDays,requiredAccountDays};
+}
+export function statementCoverageAssessmentText(a:StatementCoverageAssessment){
+ if(a.status==='reconciled')return 'Заявленные интервалы сверены по всем '+a.knownAccounts+' известным счетам; это не подтверждает полноту личных финансов.';
+ if(a.status==='partial')return 'Заявленное покрытие частичное: '+a.coveredAccountDays+' из '+a.requiredAccountDays+' счёто-дней; полностью сверено '+a.reconciledAccounts+' из '+a.knownAccounts+' известных счетов.';
+ return 'Покрытие заявленными сверенными интервалами не подтверждено.';
+}
