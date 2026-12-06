@@ -26,7 +26,7 @@ test('educational context compares recognized concepts and supports bounded rela
  assert.deepEqual(compared.context.concepts,['рефинансирование','реструктуризация']);
  assert.match(conceptDialogue('Приведи пример',compared.context)!.text,/действующий кредитор/);
  assert.match(conceptDialogue('А в чем разница?',compared.context)!.text,/рефинансировании/);
- assert.match(conceptDialogue('В чем разница между акция и облигация')!.text,/долговое требование/);
+ assert.match(conceptDialogue('В чем разница между акцией и облигацией')!.text,/долговое требование/);
  assert.match(conceptDialogue('Чем отличаются ликвидность и доходность')!.text,/доступность денег/);
  for(const q of ['Приведи пример и удали операции','Чем отличается ПСК от ставки 10%','Что такое капитализация и посчитай вклад','Что такое капитализация сегодня','А чем это отличается от неизвестного понятия?','А что выгоднее?','Сравни мои кредиты','Объясни этот расчет'])assert.equal(conceptDialogue(q,first.context),null,q);
  assert.equal(conceptDialogue('Приведи пример'),null);
