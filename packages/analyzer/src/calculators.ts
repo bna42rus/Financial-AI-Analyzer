@@ -2,7 +2,7 @@ import {scenarioSchemas,parseScenarioInput,calculateScenario} from './scenario-c
 import type {ScenarioInput,ScenarioResult} from './scenario-calculators.ts';
 import {assertClosedSchema} from './closed-schema.ts';
 import {parseInvestmentTrajectory,calculateInvestmentTrajectory} from './planning-calculators.ts';
-import {standaloneInvestmentSchemas,standaloneInvestmentKinds,parseStandaloneInvestment,calculateStandaloneInvestment} from './standalone-investments.ts';
+import {standaloneInvestmentSchemas,standaloneInvestmentRuntimeSchemas,standaloneInvestmentKinds,parseStandaloneInvestment,calculateStandaloneInvestment} from './standalone-investments.ts';
 
 export const calculatorVersion='cashneuro-calculator/1';
 const closed=(properties:Record<string,unknown>,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
@@ -30,7 +30,8 @@ const capabilitiesFor=(schemas:typeof calculatorSchema.anyOf)=>schemas.map(schem
 }));
 export const legacyCalculatorCapabilities=capabilitiesFor(calculatorSchema.anyOf);
 export const standaloneInvestmentCapabilities=capabilitiesFor(standaloneInvestmentSchemas);
-export const calculatorCapabilities=[...legacyCalculatorCapabilities,...standaloneInvestmentCapabilities];
+export const standaloneInvestmentRuntimeCapabilities=capabilitiesFor(standaloneInvestmentRuntimeSchemas);
+export const calculatorCapabilities=[...legacyCalculatorCapabilities,...standaloneInvestmentRuntimeCapabilities];
 export type LoanInput={kind:'loan';principalRubles:string;annualRatePercent:string;months:number;payment:'annuity'|'differentiated';prepayments?:{month:number;amountRubles:string;strategy:'reduce_term'|'reduce_payment'}[];rateChanges?:{month:number;annualRatePercent:string}[]};
 export type BasicCalculatorInput=LoanInput|{kind:'deposit';principalRubles:string;annualRatePercent:string;months:number;capitalization:boolean;monthlyAdditionRubles?:string;rateChanges?:{month:number;annualRatePercent:string}[]}|{kind:'real_return';netReturnPercent:string;inflationPercent:string};
 export const defaultDepositMonthlyAdditionRubles='0';

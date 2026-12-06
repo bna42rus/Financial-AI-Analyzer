@@ -4,7 +4,7 @@
 import {budgetViews,budgetReadSchema} from '../budget-read.ts';
 import type {BudgetTaskRequest} from '../budget-read.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
-import {legacyCalculatorCapabilities,standaloneInvestmentCapabilities} from '../calculators.ts';
+import {legacyCalculatorCapabilities,standaloneInvestmentCapabilities,standaloneInvestmentRuntimeCapabilities} from '../calculators.ts';
 import type {CalculatorInput} from '../calculators.ts';
 import {assistantChangeSchema} from '../assistant-changes.ts';
 import {localChangeSchema} from './change.ts';
@@ -80,6 +80,7 @@ export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[]}>;
 const envelope = (action:string, parameters:unknown) => closed({version:en([intentVersion]), action:en([action]), binding:bindingSchema, parameters, presentation:presentationSchema});
 export const goalIntentSchema=envelope('goal',goalParametersSchema);
 export const standaloneInvestmentIntentSchema=envelope('calculate',standaloneInvestmentCalculationSchema);
+export const standaloneInvestmentRuntimeIntentSchema=envelope('calculate',calculatorEdits(standaloneInvestmentRuntimeCapabilities));
 export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,view:en(budgetViews)}});
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
 export const sourceIntentSchema=envelope('source',financialSourceSchema);
@@ -136,8 +137,8 @@ export function parseIntent(raw:unknown):Intent {
         if(step && typeof step==='object') (step as Record<string,unknown>).intent=null;
       assertClosedSchema(frame,reportSchema({type:'null'}));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
-        assertClosedSchema(step.intent,{anyOf:[...simpleSchemas,standaloneInvestmentIntentSchema]});
-    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema)]});
+        assertClosedSchema(step.intent,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema]});
+    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema)]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
   if(intent.action!=='report') {checkSimple(intent); return intent;}

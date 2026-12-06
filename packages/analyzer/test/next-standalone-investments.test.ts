@@ -68,3 +68,27 @@ test('historical deposit tax uses the year-specific exemption, marginal aggregat
  assert.match(a.assumptions.join(' '),/https:\/\/www\.nalog\.gov\.ru/);
  assert.match(a.assumptions.join(' '),/не зарплата/);
 });
+
+test('fixed coupon schedules use anchored calendar dates, day intervals and no overlapping payments',()=>{
+ const input={...bond,coupons:[],couponSchedule:{firstDate:'2025-07-01',lastDate:'2026-01-01',interval:6,intervalUnit:'months' as const,dayRule:'anchor' as const,amountRubles:'50'}};
+ const a=result(input);assert.equal(a.metrics[3]!.value,'100000');
+ assert.deepEqual(a.days?.map(d=>d.date),['2025-01-01','2025-07-01','2026-01-01']);
+ const eom={...input,exitDate:'2025-05-31',redemptions:[],couponSchedule:{firstDate:'2025-01-31',lastDate:'2025-05-31',interval:1,intervalUnit:'months' as const,dayRule:'end_of_month' as const,amountRubles:'10'}};
+ assert.deepEqual(result(eom).days?.map(d=>d.date),['2025-01-01','2025-01-31','2025-02-28','2025-03-31','2025-04-30','2025-05-31']);
+ const days={...input,exitDate:'2025-04-01',redemptions:[],couponSchedule:{firstDate:'2025-01-31',lastDate:'2025-04-01',interval:30,intervalUnit:'days' as const,dayRule:'anchor' as const,amountRubles:'10'}};
+ assert.deepEqual(result(days).days?.map(d=>d.date),['2025-01-01','2025-01-31','2025-03-02','2025-04-01']);
+ assert.throws(()=>result({...input,coupons:[{date:'2025-07-01',amountRubles:'50'}]}),/CALCULATOR_INPUT_INVALID/);
+ assert.throws(()=>result({...input,couponSchedule:{...input.couponSchedule,lastDate:'2026-01-02'}}),/CALCULATOR_INPUT_INVALID/);
+});
+test('unique ACT/365 XIRR uses actual cashflow dates, rejects no-return and nonconventional cases',async()=>{
+ const {annualizedBondYield}=await import('../src/bond-calendar.ts');
+ const flow=(date:string,amountMinor:string)=>({date,amountMinor});
+ assert.deepEqual(annualizedBondYield([flow('2025-01-01','-100000'),flow('2026-01-01','110000')]),{basisPoints:'1000'});
+ assert.deepEqual(annualizedBondYield([flow('2025-01-01','-100000'),flow('2026-01-01','80000')]),{basisPoints:'-2000'});
+ assert.deepEqual(annualizedBondYield([flow('2024-01-01','-100000'),flow('2024-12-31','110000'),flow('2025-12-31','0')]),{basisPoints:'1000'});
+ assert.deepEqual(annualizedBondYield([flow('2025-01-01','-100000'),flow('2026-01-01','0')]),{unavailable:'no_payout'});
+ assert.deepEqual(annualizedBondYield([flow('2025-01-01','-100000'),flow('2025-07-01','200000'),flow('2026-01-01','-10000')]),{unavailable:'nonconventional'});
+ const r=result({...bond,quantity:1,nominalRubles:'1000',purchasePricePercent:'100',purchaseAccruedRubles:'0',exitKind:'redemption',exitPricePercent:'100',exitAccruedRubles:'0',entryFeesRubles:'0',exitFeesRubles:'0',coupons:[{date:'2026-01-01',amountRubles:'100'}],redemptions:[],couponTaxPercent:'10',capitalTaxPercent:'0',depositComparison:undefined});
+ assert.equal(r.metrics.find(m=>m.label.startsWith('Расчётная годовая доходность к погашению'))?.value,'1000');
+ assert.equal(r.metrics.find(m=>m.label.startsWith('Годовая XIRR'))?.value,'900');
+});

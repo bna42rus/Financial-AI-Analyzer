@@ -5,6 +5,8 @@ import type {InvestmentCashflow} from './investment-cashflow.ts';
 import type {ScenarioResult} from './scenario-calculators.ts';
 import {depositTaxRule,calculateDepositTax} from './deposit-tax-rules.ts';
 import type {DepositTaxInput} from './deposit-tax-rules.ts';
+import {expandCouponSchedule,annualizedBondYield} from './bond-calendar.ts';
+import type {CouponSchedule} from './bond-calendar.ts';
 
 const closed=(properties:Record<string,unknown>,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
 const en=(v:readonly string[])=>({type:'string',enum:v});
@@ -25,8 +27,11 @@ export const bondCashflowSchema=closed({
 export const standaloneCashflowSchema=closed({kind:en(['portfolio_cashflow']),initialRubles:amount,changePercent:signed,feesRubles:amount,months:month,monthlyAdditionRubles:amount,annualFeePercent:amount,cashflow:investmentCashflowSchema});
 export const depositTaxSchema=closed({kind:en(['ru_deposit_tax']),taxYear:{type:'integer',minimum:2023,maximum:2100},residency:en(['resident','nonresident']),eligibleInterestRubles:amount,eligibleCarryoverRubles:amount,otherAggregateBaseRubles:amount});
 export const standaloneInvestmentSchemas=[bondCashflowSchema,standaloneCashflowSchema,depositTaxSchema];
+// Preserve legacy wire for previously received model receipts.
+export const bondCashflowExtendedSchema=closed({...bondCashflowSchema.properties,couponSchedule:closed({firstDate:date,lastDate:date,interval:{type:'integer',minimum:1,maximum:366},intervalUnit:en(['days','months']),dayRule:en(['anchor','end_of_month']),amountRubles:amount})},bondCashflowSchema.required);
+export const standaloneInvestmentRuntimeSchemas=[bondCashflowExtendedSchema,standaloneCashflowSchema,depositTaxSchema];
 type Payment={date:string;amountRubles:string};
-export type BondCashflowInput={kind:'bond_cashflow';quantity:number;nominalRubles:string;purchaseDate:string;exitDate:string;purchasePricePercent:string;purchaseAccruedRubles:string;exitKind:'sale'|'redemption';exitPricePercent:string;exitAccruedRubles:string;entryFeesRubles:string;exitFeesRubles:string;coupons:Payment[];redemptions:Payment[];couponTaxPercent:string|null;capitalTaxPercent:string|null;depositComparison?:{annualRatePercent:string;feesRubles:string;taxPercent:string|null}};
+export type BondCashflowInput={kind:'bond_cashflow';quantity:number;nominalRubles:string;purchaseDate:string;exitDate:string;purchasePricePercent:string;purchaseAccruedRubles:string;exitKind:'sale'|'redemption';exitPricePercent:string;exitAccruedRubles:string;entryFeesRubles:string;exitFeesRubles:string;coupons:Payment[];couponSchedule?:CouponSchedule;redemptions:Payment[];couponTaxPercent:string|null;capitalTaxPercent:string|null;depositComparison?:{annualRatePercent:string;feesRubles:string;taxPercent:string|null}};
 export type PortfolioCashflowInput={kind:'portfolio_cashflow';initialRubles:string;changePercent:string;feesRubles:string;months:number;monthlyAdditionRubles:string;annualFeePercent:string;cashflow:InvestmentCashflow};
 export type StandaloneInvestmentInput=BondCashflowInput|PortfolioCashflowInput|DepositTaxInput;
 export const standaloneInvestmentKinds=['bond_cashflow','portfolio_cashflow','ru_deposit_tax'] as const;
@@ -45,7 +50,9 @@ function bondTerms(input:BondCashflowInput,parseMoney:(v:string)=>string){
  const entryFee=money(input.entryFeesRubles),exitFee=money(input.exitFeesRubles);
  const couponTax=input.couponTaxPercent===null?null:percent(input.couponTaxPercent),capitalTax=input.capitalTaxPercent===null?null:percent(input.capitalTaxPercent);
  const events=new Map<string,{coupon:bigint;principal:bigint}>();
- for(const [key,items] of [['coupon',input.coupons],['principal',input.redemptions]] as const){
+ const coupons=[...input.coupons,...(input.couponSchedule?expandCouponSchedule(input.couponSchedule,input.purchaseDate,input.exitDate,parseMoney):[])];
+ if(coupons.length>600)fail();
+ for(const [key,items] of [['coupon',coupons],['principal',input.redemptions]] as const){
   const seen=new Set<string>();
   for(const e of items){
    const when=day(e.date),amount=money(e.amountRubles);
@@ -64,7 +71,7 @@ function bondTerms(input:BondCashflowInput,parseMoney:(v:string)=>string){
  return {money,days,quantity,nominal,amortized,cleanCost,dirtyCost,initialCost,entryFee,exitFee,couponTax,capitalTax,events,exitGross,exitClean};
 }
 export function parseStandaloneInvestment(raw:unknown,money:(v:string)=>string):StandaloneInvestmentInput{
- try{assertClosedSchema(raw,{anyOf:standaloneInvestmentSchemas});}catch{fail();}
+ try{assertClosedSchema(raw,{anyOf:standaloneInvestmentRuntimeSchemas});}catch{fail();}
  const input=structuredClone(raw) as StandaloneInvestmentInput;
  if(input.kind==='bond_cashflow'){bondTerms(input,money);return input;}
  if(input.kind==='ru_deposit_tax'){
@@ -78,8 +85,8 @@ function portfolioInput(input:PortfolioCashflowInput){
  const {initialRubles,changePercent,feesRubles,months,monthlyAdditionRubles,annualFeePercent,cashflow}=input;
  return {kind:'investment_change' as const,initialRubles,changePercent,feesRubles,trajectory:{months,monthlyAdditionRubles,annualFeePercent,cashflow}};
 }
-/** All money in exact minor units. Annualized money-weighted yield is
- * intentionally omitted: no claim about exchange YTM, reinvestment or IRR. */
+/** All amounts in exact minor units; annualized yield is a separately
+ * bounded numerical root over the verified scenario cashflows. */
 export function calculateStandaloneInvestment(raw:unknown,money:(v:string)=>string):ScenarioResult{
  const input=parseStandaloneInvestment(raw,money);
  if(input.kind==='ru_deposit_tax')return calculateDepositTax(input,money);
@@ -90,10 +97,12 @@ export function calculateStandaloneInvestment(raw:unknown,money:(v:string)=>stri
  const t=bondTerms(input,money),{quantity:q,events}=t;
  let grossCoupons=0n,couponTax=0n,amortized=0n,cash=-t.initialCost;
  const days:NonNullable<ScenarioResult['days']>=[{date:input.purchaseDate,amountMinor:cash.toString(),closingMinor:cash.toString()}];
+ const grossFlows=[{date:input.purchaseDate,amountMinor:(-t.dirtyCost).toString()}];
  for(const [date,e] of [...events.entries()].sort(([a],[b])=>a.localeCompare(b))){
   const coupon=e.coupon*q,principal=e.principal*q,tax=t.couponTax===null?0n:rounded(coupon*t.couponTax,10000n);
   grossCoupons+=coupon;couponTax+=tax;amortized+=principal;
   const flow=coupon-tax+principal;cash+=flow;
+  grossFlows.push({date,amountMinor:(coupon+principal).toString()});
   days.push({date,amountMinor:flow.toString(),closingMinor:cash.toString()});
  }
  // This explicitly hypothetical basis is NOT a jurisdiction's tax rule.
@@ -103,6 +112,9 @@ export function calculateStandaloneInvestment(raw:unknown,money:(v:string)=>stri
  const last=days.at(-1)!;
  if(last.date===input.exitDate){last.amountMinor=(BigInt(last.amountMinor)+finalFlow).toString();last.closingMinor=cash.toString();}
  else days.push({date:input.exitDate,amountMinor:finalFlow.toString(),closingMinor:cash.toString()});
+ const grossLast=grossFlows.at(-1)!;
+ if(grossLast.date===input.exitDate)grossLast.amountMinor=(BigInt(grossLast.amountMinor)+t.exitGross).toString();
+ else grossFlows.push({date:input.exitDate,amountMinor:t.exitGross.toString()});
  const finalCash=t.initialCost+cash;
  const metrics:ScenarioResult['metrics']=[];
  const metric=(label:string,value:bigint,unit:'money'|'count'|'percent'='money')=>metrics.push({label,value:value.toString(),unit});
@@ -136,5 +148,15 @@ export function calculateStandaloneInvestment(raw:unknown,money:(v:string)=>stri
   const omitted=[d.taxPercent,input.couponTaxPercent,input.capitalTaxPercent].filter(rate=>rate===null).length;
   if(omitted!==0&&omitted!==3)assumptions.push('Налоги учтены несимметрично: разница не является полным сравнением чистой доходности.');
  }
+ // Append rather than reorder the stable metric indexes already used by
+ // composition and persisted answers.
+ const gross=annualizedBondYield(grossFlows),net=annualizedBondYield(days);
+ const describe=(r:ReturnType<typeof annualizedBondYield>)=>'unavailable'in r?(r.unavailable==='no_payout'?'нет положительных выплат':r.unavailable==='nonconventional'?'после покупки есть отрицательный денежный поток, единственность корня не доказана':'доходность вне числового диапазона модели'):'';
+ if('basisPoints'in gross)metric(input.exitKind==='redemption'?'Расчётная годовая доходность к погашению до комиссий и налогов':'Годовая доходность сценария продажи до комиссий и налогов',BigInt(gross.basisPoints),'percent');
+ else assumptions.push('Годовая доходность до комиссий и налогов не рассчитана: '+describe(gross)+'.');
+ if('basisPoints'in net)metric('Годовая XIRR после заданных удержаний',BigInt(net.basisPoints),'percent');
+ else assumptions.push('XIRR не рассчитана: '+describe(net)+'.');
+ assumptions.push('XIRR: единственный корень дисконтированных денежных потоков по ACT/365, округление до 0,01 процентного пункта. Доходность к погашению — расчёт по указанному полному графику, не официальная биржевая YTM; для продажи это сценарная доходность владения. Не гарантирует доходность или возможность реинвестировать по этой ставке.');
+ if(input.couponSchedule)assumptions.push('Периодический график купонов развёрнут от первой до последней явно заданной даты, с выбранным календарным правилом; включены только даты после покупки и не позднее выхода. Суммы фиксированы на бумагу, а не прогноз плавающего купона; принадлежность выплат в дату расчёта сделки определяется условиями сценария.');
  return {version:'cashneuro-scenario/1',kind:input.kind,input,title:'Денежные потоки облигаций по заданным условиям',metrics,rows:[],days,assumptions};
 }

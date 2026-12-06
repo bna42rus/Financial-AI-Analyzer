@@ -110,6 +110,13 @@ function debts(value:string){
  },12);
  return parsed&&parsed.length>=2?parsed:null;
 }
+function bondCouponSchedule(value:string){
+ const parts=value.split(/\s*\/\s*/u);
+ if(parts.length!==5)return null;
+ const firstDate=day(parts[0]!),lastDate=day(parts[1]!),interval=/^(\d{1,3}) (день|дня|дней|месяц|месяца|месяцев)$/u.exec(parts[2]!);
+ const amountRubles=money(parts[3]!),dayRule=parts[4]==='по дню'?'anchor':parts[4]==='конец месяца'?'end_of_month':null;
+ return firstDate&&lastDate&&interval&&amountRubles!==null&&dayRule?{firstDate,lastDate,interval:Number(interval[1]),intervalUnit:interval[2]!.startsWith('месяц')?'months':'days',dayRule,amountRubles}:null;
+}
 function bondEvents(value:string){
  if(value==='нет'||value==='без выплат')return [];
  return list(value,part=>{
@@ -226,7 +233,7 @@ const calculators:readonly Calculator[]=[
   ['purchasePricePercent','чистая цена покупки',localLoanRate],['purchaseAccruedRubles','нкд при покупке',money],
   ['exitKind','выход',v=>v==='продажа'?'sale':v==='погашение'?'redemption':null],['exitPricePercent','чистая цена выхода',localLoanRate],['exitAccruedRubles','нкд при выходе',money],
   ['entryFeesRubles','комиссия покупки',money],['exitFeesRubles','комиссия выхода',money],
-  ['coupons','купоны на бумагу',bondEvents],['redemptions','амортизация на бумагу',bondEvents],
+  ['coupons','купоны на бумагу',bondEvents],['couponSchedule','купонный график',bondCouponSchedule],['redemptions','амортизация на бумагу',bondEvents],
   ['couponTaxPercent','условный налог с купонов',nullableTax],['capitalTaxPercent','условный налог с результата',nullableTax],
   ['depositComparison','сравниваемый вклад',bondDepositComparison]
  ]},

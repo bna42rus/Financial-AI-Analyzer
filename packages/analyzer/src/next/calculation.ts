@@ -34,6 +34,9 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
   const rounding=/(?:^|[.!?] )(?:(?:итог|налог) )?округл(?:и|ите|ить|яй) до (копейки|копеек|рубля|рублей)(?=[.!?]|$)/u.exec(source);
   if(rounding&&source.match(/округл/gu)?.length===1)draft.input.rounding=rounding[1]!.startsWith('копе')?'kopeck':'ruble';
  }
+ // Explicit periodic schedule provides the coupon plan; an empty list
+ // means no additional irregular payments, not an assumption of no coupons.
+ if(draft.calculator==='bond_cashflow'&&draft.input.couponSchedule!==undefined&&draft.input.coupons===undefined)draft.input.coupons=[];
  const missing=requiredCalculatorFields(draft.calculator).filter(field=>draft.input[field]===undefined);
  if(missing.length)return {draft,missing,input:null};
  try{

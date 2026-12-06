@@ -1,4 +1,4 @@
-import {standaloneInvestmentContract,standaloneInvestmentGraphContract} from './analyzer-next-investment-contract.ts';
+import {standaloneInvestmentContract,standaloneInvestmentGraphContract,bondCalendarContract} from './analyzer-next-investment-contract.ts';
 import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema,ledgerSubjectSchemas} from '../../../packages/analyzer/src/next/intent.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import type {CallReceipt,CompletionInput} from './assistant-workflow.ts';
@@ -37,7 +37,9 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(education))return education;
  const investment=standaloneInvestmentContract(education,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(investment))return investment;
- return standaloneInvestmentGraphContract(investment,input);
+ const graph=standaloneInvestmentGraphContract(investment,input);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(graph))return graph;
+ return bondCalendarContract(graph);
 }
 
 /** R11 prior contract, retained verbatim for historical fingerprints. */

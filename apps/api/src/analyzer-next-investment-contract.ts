@@ -1,7 +1,7 @@
 import {standaloneInvestmentFacts,standaloneInvestmentFactKeys} from '../../../packages/analyzer/src/next/composition-fact-registry.ts';
 import {dependentCompositionSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {educationCompositionClauses} from '../../../packages/analyzer/src/next/education-composition.ts';
-import {standaloneInvestmentIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
+import {standaloneInvestmentIntentSchema,standaloneInvestmentRuntimeIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {CompletionInput} from './assistant-workflow.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
@@ -53,4 +53,23 @@ export function standaloneInvestmentGraphContract(call:CompletionInput,input:Pro
  if(dependentCompositionSignal(input.question)||educationCompositionClauses(input.question))financial.anyOf=financial.anyOf.filter((a:any)=>action(a)==='report'||action(a)==='clarify');
  const inventory=Object.entries(standaloneInvestmentFacts).map(([kind,descriptors])=>kind+': '+Object.keys(descriptors).join(', ')).join('; ');
  return {...call,schema,prompt:call.prompt+'\nВ составном отчёте разрешены самостоятельные инвестиционные и налоговые калькуляторы как дочерние calculate/new. Допустимые ключи результатов: '+inventory+'. Не путай сумму выплаты при выходе с итогом всех выплат, налогооблагаемую базу с налогом, сценарный итог с фактическим доступным капиталом. Связь задаётся только при явном выборе результата; не выдумывай значение и не теряй остальные разделы.'};
+}
+
+/** Add calendar capability only after reconstructing the legacy graph and
+ * its fingerprint. Replace the matching calculator branch at each level. */
+export function bondCalendarContract(call:CompletionInput):CompletionInput{
+ const schema=structuredClone(call.schema) as any;
+ const branch=(standaloneInvestmentRuntimeIntentSchema as any).properties.parameters.anyOf.find((b:any)=>b.properties.calculator.enum[0]==='bond_cashflow');
+ let changed=false;
+ const visit=(node:any)=>{
+  if(!node||typeof node!=='object')return;
+  if(Array.isArray(node)){for(const child of node)visit(child);return;}
+  if(Array.isArray(node.anyOf)){
+   const index=node.anyOf.findIndex((b:any)=>b.properties?.calculator?.enum?.[0]==='bond_cashflow');
+   if(index>=0){node.anyOf[index]=structuredClone(branch);changed=true;}
+  }
+  for(const value of Object.values(node))visit(value);
+ };
+ visit(schema);
+ return changed?{...call,schema,prompt:call.prompt+'\nДля фиксированных периодических купонов bond_cashflow передай couponSchedule={firstDate,lastDate,interval,intervalUnit:days/months,dayRule:anchor/end_of_month,amountRubles}. Даты и правило должны быть явно известны; lastDate — дата последнего купона, не произвольный предел. Не перечисляй выдуманные будущие даты. coupons содержит только дополнительные явно заданные разовые выплаты. Если график единственный, сервер не требует отдельный пустой массив coupons. Не считай ставку плавающего купона постоянной. YTM/XIRR вычислит сервер по подтверждённому сценарию.'}:call;
 }
