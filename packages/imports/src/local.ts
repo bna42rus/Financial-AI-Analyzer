@@ -8,11 +8,13 @@ import {parsePersistedMinor} from '../../finance-core/src/money.ts';
 import {aliasKinds,banks,MAX_FILES,MAX_ROWS,parseContext,validatePreparedBatch,versions} from './contract.ts';
 import type {AliasKind,Bank,Context,IssueCode,PreparedBatch,PreparedFile,PreparedRow,ProcessingVersions} from './contract.ts';
 import {adapterVersions} from './contract.ts';
+import {parseStatementPeriod,statementPeriodVersion} from './statement-period.ts';
+import type {StatementPeriod} from './statement-period.ts';
 
-export type LocalContext=Context&{key:string;expiresAt:string;sourceProfiles?:readonly string[];normalizers?:readonly string[]};
+export type LocalContext=Context&{key:string;expiresAt:string;sourceProfiles?:readonly string[];normalizers?:readonly string[];statementPeriodVersion?:string};
 /** Adapter extraction only. Raw text, names and extra columns are never copied. Structured codes need an explicit sanitizer profile. */
 export type ExtractedRow={operationDate:unknown;postedDate?:unknown;amountMinor:unknown;currency:unknown;direction:unknown;account:{kind:AliasKind;value:unknown};bankReference?:unknown;[localOnly:string]:unknown};
-export type ExtractedFile={fileId:string;bank:Bank;bytes:Uint8Array;rows:ExtractedRow[];error?:'LOCAL_READ_FAILED';[localOnly:string]:unknown};
+export type ExtractedFile={fileId:string;bank:Bank;bytes:Uint8Array;rows:ExtractedRow[];statementPeriod?:StatementPeriod;error?:'LOCAL_READ_FAILED';[localOnly:string]:unknown};
 export class LocalPreparationError extends Error{readonly code:string;constructor(code:string){super(code);this.code=code;}}
 class RowFailure extends Error{readonly code:IssueCode;constructor(code:IssueCode){super(code);this.code=code;}}
 function canonicalIdentifier(kind:AliasKind|'bank_reference',input:unknown):string{
@@ -97,6 +99,9 @@ export async function createLocalPreparation(input:LocalContext,signal?:AbortSig
      }
      result.rows.push({ordinal,operationDate,postedDate,amountMinor,currency:'RUB',direction:direction as PreparedRow['direction'],account,bankRefHmac,...(counterpartyEvidence?{counterpartyEvidence}:{}),...(transferAccounts.length?{transferAccounts}:{}),...(sanitizer!=='text-free/1'?{safeSource}:{}),...((sanitizer===sourceSanitizer||sanitizer===localSourceSanitizer||hasBankDescription(sanitizer))?{descriptionHmac}:{}),...(adapter===localBankAdapter?{parser:row.parser as PreparedRow['parser']}:{})});
     }catch(error){if(!(error instanceof RowFailure))throw error;result.issues.push({ordinal,code:error.code});}
+   }
+   if(!file.error&&input.statementPeriodVersion===statementPeriodVersion&&file.statementPeriod&&!file.rows.some(r=>typeof r.parser==='string'&&r.parser.includes('-ocr/'))){
+    try{result.statementPeriod=parseStatementPeriod(file.statementPeriod);}catch{/* Unusable metadata must not block importing valid operations. */}
    }
    prepared.push(result);
   }

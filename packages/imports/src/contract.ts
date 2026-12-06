@@ -6,6 +6,8 @@ import type {SafeSource} from './safe-source.ts';
 import {dateFact,object,uuid} from '../../finance-core/src/model.ts';
 import type {BankDate} from '../../finance-core/src/model.ts';
 import {parsePersistedMinor} from '../../finance-core/src/money.ts';
+import {parseStatementPeriod} from './statement-period.ts';
+import type {StatementPeriod} from './statement-period.ts';
 
 /** A deliberately text-free first preparation profile, not a bank parser. */
 export const versions=Object.freeze({pipeline:'local-prepare/1',normalizer:'strict-source/1',sanitizer:'text-free/1',hmac:'namespaced-hmac/1',adapter:'source-adapter/1'} as const);
@@ -21,7 +23,7 @@ export type IssueCode=typeof issueCodes[number];
 export type RowIssue={ordinal:number;code:IssueCode};
 export type Context={contextId:string;generation:string;keyVersion:string};
 export type PreparedRow={ordinal:number;operationDate:BankDate;postedDate:BankDate|null;amountMinor:string;currency:'RUB';direction:'debit'|'credit'|'unknown';account:{kind:AliasKind;hmac:string};bankRefHmac:string|null;safeSource?:SafeSource|null;descriptionHmac?:string|null;counterpartyEvidence?:CounterpartyEvidence;transferAccounts?:{bank:Bank;kind:AliasKind;hmac:string}[];parser?:typeof localParserVersions[number]};
-export type PreparedFile={fileId:string;fileHmac:string;bank:Bank;rowsFound:number;status:'prepared'|'blocked';error:'LOCAL_READ_FAILED'|null;rows:PreparedRow[];issues:RowIssue[]};
+export type PreparedFile={fileId:string;fileHmac:string;bank:Bank;rowsFound:number;status:'prepared'|'blocked';error:'LOCAL_READ_FAILED'|null;rows:PreparedRow[];issues:RowIssue[];statementPeriod?:StatementPeriod};
 export type PreparedBatch={schemaVersion:1;versions:ProcessingVersions;context:Context;batchId:string;files:PreparedFile[]};
 // Development contract guards; these do not promise supported bank file/device limits.
 export const MAX_FILES=10,MAX_ROWS=1000;
@@ -66,12 +68,12 @@ export function validatePreparedBatch(input:unknown){
  if(!Array.isArray(r.files)||r.files.length<1||r.files.length>MAX_FILES)throw new ImportContractError();
  const fileIds=new Set<string>();let totalRows=0;
  const files=r.files.map(value=>{
-  const f=closed(value,['fileId','fileHmac','bank','rowsFound','status','error','rows','issues']),fileId=id(f.fileId),rowsFound=count(f.rowsFound);
-  if(fileIds.has(fileId)||!hmacValue(f.fileHmac)||!banks.includes(f.bank as Bank)||!Array.isArray(f.rows)||!Array.isArray(f.issues))throw new ImportContractError();
+  const f=allowed(value,['fileId','fileHmac','bank','rowsFound','status','error','rows','issues','statementPeriod']),fileId=id(f.fileId),rowsFound=count(f.rowsFound);
+  if(['fileId','fileHmac','bank','rowsFound','status','error','rows','issues'].some(k=>!Object.hasOwn(f,k))||fileIds.has(fileId)||!hmacValue(f.fileHmac)||!banks.includes(f.bank as Bank)||!Array.isArray(f.rows)||!Array.isArray(f.issues))throw new ImportContractError();
   fileIds.add(fileId);totalRows+=rowsFound;if(totalRows>MAX_ROWS)throw new ImportContractError();
   if(f.status==='blocked'){
-   if(f.error!=='LOCAL_READ_FAILED'||f.rows.length||f.issues.length)throw new ImportContractError();
-   return {fileId,fileHmac:f.fileHmac,bank:f.bank as Bank,rowsFound,status:'blocked' as const,error:'LOCAL_READ_FAILED' as const,rows:[],issues:[]};
+   if(f.error!=='LOCAL_READ_FAILED'||f.rows.length||f.issues.length||f.statementPeriod!==undefined)throw new ImportContractError();
+   return {fileId,fileHmac:f.fileHmac,bank:f.bank as Bank,rowsFound,status:'blocked' as const,error:'LOCAL_READ_FAILED' as const,rows:[],issues:[]} as PreparedFile;
   }
   if(f.status!=='prepared'||f.error!==null||rowsFound!==f.rows.length+f.issues.length||structured&&f.bank==='other')throw new ImportContractError();
   const seen=new Set<number>(),issues:RowIssue[]=[],rows:PreparedRow[]=[];
@@ -99,7 +101,9 @@ export function validatePreparedBatch(input:unknown){
    try{rows.push(parseRow(item,v.sanitizer as ProcessingVersions['sanitizer'],local));}catch(error){if(!(error instanceof InvalidRow))throw error;issues.push({ordinal:n,code:error.code});}
   }
   rows.sort((a,b)=>a.ordinal-b.ordinal);issues.sort((a,b)=>a.ordinal-b.ordinal);
-  return {fileId,fileHmac:f.fileHmac,bank:f.bank as Bank,rowsFound,status:'prepared' as const,error:null,rows,issues};
+  let statementPeriod:StatementPeriod|undefined;
+  if(f.statementPeriod!==undefined){try{if(f.bank==='other'||rows.some(row=>row.parser?.includes('-ocr/')))throw new Error();statementPeriod=parseStatementPeriod(f.statementPeriod);}catch{throw new ImportContractError();}}
+  return {fileId,fileHmac:f.fileHmac,bank:f.bank as Bank,rowsFound,status:'prepared' as const,error:null,rows,issues,...(statementPeriod?{statementPeriod}:{})};
  });
  const reportFiles=files.map(f=>({fileId:f.fileId,status:f.status,error:f.error,rowsFound:f.rowsFound,validRows:f.rows.length,rowsNotPrepared:f.rowsFound-f.rows.length,issues:f.issues}));
  const report={schemaVersion:1 as const,batchId,stage:'validation_only' as const,files:reportFiles,counts:{files:files.length,blockedFiles:files.filter(f=>f.status==='blocked').length,rowsFound:totalRows,validRows:files.reduce((n,f)=>n+f.rows.length,0),rowsNotPrepared:files.reduce((n,f)=>n+f.rowsFound-f.rows.length,0)}};

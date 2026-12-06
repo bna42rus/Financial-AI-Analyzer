@@ -4,6 +4,7 @@ import {parsePersistedMinor} from '../../finance-core/src/money.ts';
 import type {BankDate} from '../../finance-core/src/model.ts';
 import type {Bank} from './contract.ts';
 import type {ExtractedRow,ExtractedFile} from './local.ts';
+import {declaredStatementPeriod} from './statement-period.ts';
 
 /** Raw layout is device-only. Do not serialize it into diagnostics or server requests. */
 export type TextItem={text:string;x:number;y:number;width:number};
@@ -104,6 +105,8 @@ export function parseBankPdf(fileId:string,bytes:Uint8Array,layout:PdfLayout):Ex
  if(/выписка/.test(intro)&&/сбербанк/.test(intro))matches.push('sber');
  if(matches.length!==1)throw new BankPdfError(matches.length?'AMBIGUOUS_FORMAT':'UNKNOWN_FORMAT');
  const bank=matches[0]!,alias=account(bank,first),rows:ExtractedRow[]=[];
+ const tableStart=first.findIndex(l=>/дата операции|дата и время.*сумма/.test(norm(l.text)));
+ const statementPeriod=tableStart>=0?declaredStatementPeriod(first.slice(0,tableStart).map(l=>l.text)):undefined;
  const declaredRub=/валюта\s*:?\s*российский рубль/.test(intro);
  const ozonMoscow=/дата и время операции.{0,50}московскому/.test(all);
  let seenHeader=false,continuation:Columns|null=null;
@@ -145,5 +148,5 @@ export function parseBankPdf(fileId:string,bytes:Uint8Array,layout:PdfLayout):Ex
   continuation=c;
  }
  if(!seenHeader)throw new BankPdfError('UNSUPPORTED_LAYOUT');
- return {fileId,bank,bytes,rows};
+ return {fileId,bank,bytes,rows,...(statementPeriod?{statementPeriod}:{})};
 }

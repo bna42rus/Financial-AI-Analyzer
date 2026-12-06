@@ -5,6 +5,7 @@ import {extractSafeSource,localSourceSanitizer} from './safe-source.ts';
 import type {ExtractedFile,ExtractedRow} from './local.ts';
 import type {Bank} from './contract.ts';
 
+import {declaredStatementPeriod} from './statement-period.ts';
 export const localBankAdapter='bank-local/1' as const;
 export const localParserVersions=['sber-card-pdf/4','tbank-movement-pdf/3','ozon-movement-pdf/3','sber-card-pdf/3','tbank-movement-pdf/2','ozon-movement-pdf/2','sber-card-pdf/2','tbank-table/1','ozon-table/1','sber-table/1','tbank-ocr/1','ozon-ocr/1','sber-ocr/1'] as const;
 const norm=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();
@@ -80,5 +81,6 @@ export function parseBankTable(fileId:string,bytes:Uint8Array,table:string[][]):
   }
   row.localMcc=r[idx(['mcc','код mcc'])];row.localBankCategory=r[idx(['категория','категория банка'])];row.localMerchant=r[idx(['магазин','название магазина','торговая точка'])];row.localDescription=r[description];row.safeSource=extractSafeSource(row.localDescription,row.amountMinor,localSourceSanitizer);return row;
  });
- return {fileId,bank,bytes,rows};
+ const statementPeriod=declaredStatementPeriod(table.slice(0,h).filter(r=>r.length===2).map(r=>r[0]+': '+r[1]));
+ return {fileId,bank,bytes,rows,...(statementPeriod?{statementPeriod}:{})};
 }
