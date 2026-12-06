@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {calculateWidget,parseWidget} from '../../../packages/finance-core/src/overview.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
-import {compileTask,emptyState,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import {compileTask,emptyState,taskProjection,executeTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Environment,ReportRead,CompositionSection,CompositionResult} from '../../../packages/analyzer/src/next/tasks.ts';
 import {supportsCompositionBinding,resolveBoundCompositionInput} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 import {calculateFinancial} from '../../../packages/analyzer/src/calculators.ts';
@@ -212,7 +212,11 @@ test('explicit dependent principal is calculated from a confirmed read and can f
   assert.equal(compileTask(emptyState(scope),e,wrong).preparation.status,'unsupported');
  }
  const empty=await run({scenario:{env:e,raw},empty:true});
- assert.equal(empty.reply.result.status,'completed');assert.equal(empty.reply.answer.report?.sections[1]?.error?.code,'TASK_COMPOSITION_FACT_UNAVAILABLE');
+ assert.equal(empty.reply.result.status,'completed');
+ // A verified zero total is available, but a loan cannot have zero principal.
+ assert.equal(empty.reply.answer.report?.sections[1]?.error?.code,'TASK_COMPOSITION_VALUE_INVALID');
+ assert.equal(empty.reply.answer.report?.sections[2]?.error?.code,'TASK_COMPOSITION_DEPENDENCY_FAILED');
+ assert.ok(empty.reply.answer.report?.facts.some(f=>f.ref==='s1.total'&&f.value==='0'));
 });
 
 test('graph failures propagate transitively only along declared bindings, preserving an unrelated calculation',async()=>{
@@ -227,4 +231,20 @@ test('graph failures propagate transitively only along declared bindings, preser
  assert.ok(r.facts.some(f=>f.ref==='s4.metric2'&&f.value==='10000'));
  assert.match(reply.answer.text,/Выполнена часть задачи/);
  const stored=session.snapshot().history.at(-1);assert.ok(stored?.kind==='composed_report'&&stored.partial);
+});
+
+test('authorization, snapshot and unknown executor failures remain atomic rather than section errors',async()=>{
+ const p=compileTask(emptyState(scope),chain,chained).preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('report');
+ const prepared=p.task;
+ for(const code of ['TASK_ACCESS_DENIED','TASK_RESULT_STALE','TASK_SUPERSEDED','UNEXPECTED_INTERNAL_FAILURE']){
+  let guards=0;
+  await assert.rejects(()=>executeTask(prepared,{guard:async()=>{if(++guards===3)throw new TypeError(code);},read:async()=>assert.fail('separate read'),
+   readReport:async queries=>queries.map(q=>readResult(q,true))}),{message:code});
+ }
+ for(const code of ['TASK_ACCESS_DENIED','TASK_RESULT_STALE','UNEXPECTED_INTERNAL_FAILURE']){
+  await assert.rejects(()=>executeTask(prepared,{guard:async()=>{},read:async()=>assert.fail('separate read'),
+   readReport:async()=>{throw new TypeError(code);}}),{message:code});
+ }
+ await assert.rejects(()=>executeTask(prepared,{guard:async()=>{},read:async()=>assert.fail('separate read'),readReport:async()=>[]}),{message:'TASK_RESULT_KIND_MISMATCH'});
 });
