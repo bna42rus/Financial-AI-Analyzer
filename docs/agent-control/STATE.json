@@ -1,15 +1,24 @@
 {
   "version": 1,
   "enabled": true,
-  "sequence": 3,
-  "phase": "AUDIT_REPORTED",
+  "sequence": 4,
+  "phase": "AUDIT_RUNNING",
   "taskId": "R11-BUDGET-RECURRING-AUDIT",
   "taskFile": "CURRENT_TASK.md",
   "codeBranch": "feature/analyzer-r11-independent-composition-20261205",
   "codeHead": "41fdd2efd0e4f3448a6d47d7f846d2b97765f814",
   "blockBase": "5abef90212062bda1b6a39257e8853fea8de2891",
-  "attempt": 0,
-  "lease": null,
+  "attempt": 1,
+  "lease": {
+    "role": "AUDITOR",
+    "mode": "READ_ONLY",
+    "sliceId": "A1",
+    "token": "R11-BUDGET-RECURRING-AUDIT-4-2026-12-06T17:18:45.161Z",
+    "executorTaskId": "6b15898aa9dc8191983a28ba8e94fbb4",
+    "baseCodeHead": "41fdd2efd0e4f3448a6d47d7f846d2b97765f814",
+    "acquiredAt": "2026-12-06T17:18:45.161Z",
+    "expiresAt": "2026-12-06T19:18:45.161Z"
+  },
   "ci": {
     "sha": "41fdd2efd0e4f3448a6d47d7f846d2b97765f814",
     "full": {
@@ -21,12 +30,13 @@
       "conclusion": "success"
     }
   },
-  "audit": {
-    "sha": "41fdd2efd0e4f3448a6d47d7f846d2b97765f814",
-    "verdict": "BLOCKED",
-    "reportFile": "docs/agent-control/history/3-auditor-R11-BUDGET-RECURRING-AUDIT-report.md",
-    "findingsCount": 0
-  },
+  "audit": null,
   "lastAccepted": null,
-  "blockedReason": null
+  "blockedReason": null,
+  "coordinationMode": "DOT",
+  "auditProgress": {
+    "codeHead": "41fdd2efd0e4f3448a6d47d7f846d2b97765f814",
+    "planFile": "AUDIT_QUEUE.json",
+    "completed": []
+  }
 }

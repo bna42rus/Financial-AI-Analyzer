@@ -1,0 +1,59 @@
+{
+  "taskId": "R11-BUDGET-RECURRING-AUDIT",
+  "codeHead": "41fdd2efd0e4f3448a6d47d7f846d2b97765f814",
+  "blockBase": "5abef90212062bda1b6a39257e8853fea8de2891",
+  "slices": [
+    {
+      "id": "A1",
+      "title": "Одна формула стресс-бюджета",
+      "paths": [
+        "packages/analyzer/src/next/goal-budget.ts",
+        "packages/analyzer/src/budget-evaluation.ts",
+        "packages/analyzer/test/next-goal-budget.test.ts",
+        "packages/analyzer/test/budget-forecast-quality.test.ts"
+      ],
+      "accept": "Найди фактическую формулу стресс-бюджета и её тест. Независимо посчитай нормальный и один граничный пример с исходными числами, промежуточными шагами, единицами и ожидаемым результатом. Покажи, как код обрабатывает резерв и не учитывает его дважды; если это в другом месте, дай ссылку. Не просто перескажи assert. Приведи строки исходников и тестов."
+    },
+    {
+      "id": "A2",
+      "title": "Регулярность и ложные совпадения",
+      "paths": [
+        "packages/analyzer/src/recurring-flows.ts",
+        "packages/analyzer/src/analysis.ts",
+        "packages/analyzer/test/recurring-flows.test.ts"
+      ],
+      "accept": "Проверить разделение счёта/контрагента/категории, знак, роль, возвраты и части операций; ложное совпадение дат, квартальные/годовые/двукратные выплаты, пропуски и давность. Привести независимые числовые/календарные примеры и отрицательные тесты."
+    },
+    {
+      "id": "A3",
+      "title": "Покрытие, границы данных и доступ",
+      "paths": [
+        "packages/analyzer/src/budget-read.ts",
+        "packages/analyzer/src/budget-evaluation.ts",
+        "apps/api/src/analyzer-budget-read.ts",
+        "apps/api/test/analyzer-next-http.test.ts"
+      ],
+      "accept": "Проверить заявление о полноте, границы периодов, источник прогноза, изоляцию владельцев/RLS, чтения и отсутствие подмены прогноза обязательством; дать проверяемые негативные случаи и оценку дополнительного чтения."
+    },
+    {
+      "id": "A4",
+      "title": "Интерфейс, сохранение результатов и CI",
+      "paths": [
+        "apps/api/src/analyzer-next-presenter.ts",
+        "apps/web/src/AnalyzerAnalysis.tsx",
+        "apps/web/src/AnalyzerReport.tsx",
+        "packages/analyzer/src/next/goal-optimization.ts",
+        "apps/api/test/analyzer-next-http.test.ts"
+      ],
+      "accept": "Сверить старые результаты, совместимость и отображение, сохраняемые условия, тесты. Проверить реальные логи обоих workflow для точного SHA. Описать, что нельзя подтвердить по офлайн-данным."
+    },
+    {
+      "id": "FINAL",
+      "title": "Независимое итоговое заключение",
+      "paths": [
+        "docs/agent-control/history/"
+      ],
+      "accept": "Прочитать все опубликованные промежуточные отчёты для того же taskId, blockBase и codeHead, сверить покрытие CURRENT_TASK.md, устранить противоречия и вернуть независимый PASS/REPAIR/BLOCKED. Не считать непроверенное успешным; перечислить все замечания и имеющиеся ограничения."
+    }
+  ]
+}
