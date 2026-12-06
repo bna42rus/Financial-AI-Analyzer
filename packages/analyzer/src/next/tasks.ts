@@ -37,6 +37,8 @@ import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-s
 import {reportFollowUp} from './report-followup.ts';
 import {compositionReference,dependentCompositionSignal,explicitNewCompositionTask,independentReportClauses} from './independent-composition.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,supportsCompositionBinding,supportsLoanCompositionBinding} from './composition-bindings.ts';
+import {compositionDomainError,compositionErrorCodes} from './composition-errors.ts';
+import type {CompositionErrorCode} from './composition-errors.ts';
 import {localLoanGroupPlan} from './loan-group.ts';
 import {preservesClarification,preservesCompositionClarification} from './clarification-guard.ts';
 import {goalRequestSignal,goalMissing,goalPlan,goalProjection,mergeGoal,disposableIncome,goalLocalEdits} from './goal-context.ts';
@@ -67,7 +69,7 @@ export type CalculationTask=Base&CalculationDraft&{result:GeneralCalculatorResul
 export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';request:BudgetTaskRequest})|(Base&{kind:'proposal'})|
  (Base&{kind:'deposit_comparison';scenarios:string[]})|(Base&{kind:'calculation_comparison';scenarios:string[];goal?:GoalDraft})|
  (Base&{kind:'read_report';count:number;parts?:ReportRead[];globalRevision?:number})|
- (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][]});
+ (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][];partial?:true});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
   lastSource?:{requestId:string;request:FinancialSourceRequest};education?:import('./concept-dialogue.ts').EducationContext};
@@ -93,6 +95,7 @@ export type CompositionDraft={kind:'composed_report';version:'cashneuro-composit
  presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string};
 export type CompositionQuestion={step:number;count:number}&({calculator:BoundCalculationSection['calculator']|'loan'}|{action:'read'});
 export type CompositionResult={key:string}&(
+ {kind:'error';code:CompositionErrorCode}|
  {kind:'read';result:WidgetResult}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]}|
  {kind:'bound_calculation';result:GeneralCalculatorResult;facts:Fact[]}|{kind:'bound_loan';result:LoanResult;facts:Fact[]});
 export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
@@ -767,34 +770,39 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
   // Compute hypothetical values before private reads. No tool is allowed
   // to mutate financial data in this report. All reads share the usual
   // guarded readReport snapshot, then the whole result is guarded again.
-  const calculations=task.sections.map(section=>section.kind==='calculation'?
-   {key:section.key,kind:'calculation' as const,result:calculateFinancial(section.input) as GeneralCalculatorResult}:
-   section.kind==='loan'?{key:section.key,kind:'loan' as const,results:section.inputs.map(input=>calculateFinancial(input) as LoanResult)}:null);
   const reads=queries.length?await services.readReport!(clone(queries)):[];
   if(reads.length!==queries.length)fail('TASK_RESULT_KIND_MISMATCH');
   let readIndex=0;
   const sections:CompositionResult[]=[];
-  // All reads are independent and already share a guarded snapshot.
-  // Subsequent calculations consume only preceding typed facts, in order.
-  if(task.sections.some(section=>section.kind==='bound_calculation'||section.kind==='bound_loan'))await services.guard(clone(task));
+  // The graph is topologically ordered by the compiler. Every node has its
+  // own result; only explicitly bound dependents inherit a domain failure.
+  await services.guard(clone(task));
   for(const [index,section] of task.sections.entries()){
    if(section.kind==='read'){sections.push({key:section.key,kind:'read',result:clone(reads[readIndex++]!)});continue;}
-   if(section.kind!=='bound_calculation'&&section.kind!=='bound_loan'){sections.push(calculations[index]!);continue;}
+   if((section.kind==='bound_calculation'||section.kind==='bound_loan')&&section.bindings.some(binding=>sections.some(result=>result.key===binding.step&&result.kind==='error'))){
+    sections.push({key:section.key,kind:'error',code:'TASK_COMPOSITION_DEPENDENCY_FAILED'});continue;
+   }
    try{
+    if(section.kind==='calculation'){
+     sections.push({key:section.key,kind:'calculation',result:calculateFinancial(section.input) as GeneralCalculatorResult});continue;
+    }
+    if(section.kind==='loan'){
+     sections.push({key:section.key,kind:'loan',results:section.inputs.map(input=>calculateFinancial(input) as LoanResult)});continue;
+    }
     if(section.kind==='bound_loan'){
      const resolved=resolveBoundLoanInput(section,task.sections.slice(0,index),sections);
-     const result=calculateFinancial(resolved.input) as LoanResult;
-     sections.push({key:section.key,kind:'bound_loan',result,facts:resolved.facts});
-     continue;
+     sections.push({key:section.key,kind:'bound_loan',result:calculateFinancial(resolved.input) as LoanResult,facts:resolved.facts});continue;
     }
     const resolved=resolveBoundCompositionInput(section,task.sections.slice(0,index),sections);
-    const result=calculateFinancial(resolved.input) as GeneralCalculatorResult;
-    sections.push({key:section.key,kind:'bound_calculation',result,facts:resolved.facts});
+    sections.push({key:section.key,kind:'bound_calculation',result:calculateFinancial(resolved.input) as GeneralCalculatorResult,facts:resolved.facts});
    }catch(error){
-    if(error instanceof TypeError)fail(error.message==='TASK_COMPOSITION_FACT_UNAVAILABLE'?error.message:'TASK_COMPOSITION_VALUE_INVALID');
-    throw error;
+    const code=compositionDomainError(error);
+    if(!code)throw error;
+    sections.push({key:section.key,kind:'error',code});
    }
   }
+  // An all-error report is not a successful task.
+  if(sections.every(section=>section.kind==='error'))fail(sections[0]!.kind==='error'?sections[0]!.code:'TASK_RESULT_KIND_MISMATCH');
   await services.guard(clone(task));
   return {kind:'composed_report',sections:clone(sections)};
  }
@@ -895,8 +903,9 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
   stored={...common,kind:'read',node:clone(task.node),result:clone(outcome.result)};
  }else if(task.kind==='read_report'&&outcome.kind==='read_report')stored={...common,kind:'read_report',count:task.queries.length,parts:clone(task.queries),globalRevision:env.global.revision};
  else if(task.kind==='composed_report'&&outcome.kind==='composed_report'){
-  if(outcome.sections.length!==task.sections.length||outcome.sections.some((section,index)=>section.key!==task.sections[index]?.key||section.kind!==task.sections[index]?.kind))fail('TASK_RESULT_KIND_MISMATCH');
-  stored={...common,kind:'composed_report',count:task.sections.length,...(task.sections.length>=2&&task.sections.every(section=>section.kind==='loan')?{loanGroups:task.sections.map(section=>clone((section as Extract<CompositionSection,{kind:'loan'}>).inputs))}:{})};
+  if(outcome.sections.length!==task.sections.length||outcome.sections.every(section=>section.kind==='error')||outcome.sections.some((section,index)=>section.key!==task.sections[index]?.key||(section.kind==='error'?task.sections[index]?.kind==='read'||!compositionErrorCodes.includes(section.code):section.kind!==task.sections[index]?.kind)))fail('TASK_RESULT_KIND_MISMATCH');
+  const partial=outcome.sections.some(section=>section.kind==='error');
+  stored={...common,kind:'composed_report',count:task.sections.length,...(partial?{partial:true as const}:task.sections.length>=2&&task.sections.every(section=>section.kind==='loan')?{loanGroups:task.sections.map(section=>clone((section as Extract<CompositionSection,{kind:'loan'}>).inputs))}:{})};
  }
  else if(task.kind==='budgets'&&outcome.kind==='budgets')stored={...common,kind:'budgets',request:clone(task.request)};
  else if(task.kind==='proposal'&&outcome.kind==='proposal')stored={...common,kind:'proposal'};
@@ -928,7 +937,7 @@ export function taskProjection(state:State){
  const pendingProjection:{handle:string;kind:Draft['kind'];missing:string[];calculator?:CalculationDraft['calculator']|'loan';composition?:CompositionQuestion;goal?:ReturnType<typeof goalProjection>}|null=
   pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='goal'?{goal:goalProjection(pending.draft)}:pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:composition?{...(composition.section.kind==='pending_read'?{}:{calculator:composition.section.calculator}),composition:compositionQuestion(composition)}:{})}:null;
  return {active:state.active,pending:pendingProjection,tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
-  task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count}:
+  task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count,...(task.partial?{partial:true as const}:{})}:
   task.kind==='proposal'||task.kind==='read_report'?{handle:task.handle,kind:task.kind}:
   task.kind==='deposit_comparison'||task.kind==='calculation_comparison'?{handle:task.handle,kind:task.kind,scenarios:[...task.scenarios],...(task.kind==='calculation_comparison'&&task.goal?{goal:goalProjection(task.goal)}:{})}:
   task.kind==='budgets'?{handle:task.handle,kind:task.kind,view:task.request.view,date:task.request.date,named:!!task.request.names}:

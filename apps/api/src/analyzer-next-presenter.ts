@@ -7,6 +7,7 @@ import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {deriveReportFact,factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
 import type {Fact,ReportSection} from '../../../packages/analyzer/src/report.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput} from '../../../packages/analyzer/src/next/composition-bindings.ts';
+import {compositionErrorCodes,compositionErrorText} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import {weekdayLabel} from '../../../packages/analyzer/src/next/weekdays.ts';
 import {asksForLoanOverpaymentDifference} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {calculatorText,uniformPrepaymentStrategy} from '../../../packages/analyzer/src/calculators.ts';
@@ -83,9 +84,18 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    if((reportAnswers?.length??0)!==expectedReads)throw new TypeError('NEXT_RESULT_INVALID');
    const sections:ReportSection[]=[],boundFacts:Fact[]=[],narrative:NonNullable<Answer['report']>['narrative']=[];
    let readIndex=0;
+   const displayIndexes:number[]=[];
    for(const [i,result] of out.sections.entries()){
     const expected=prepared.sections[i]!;
-    if(result.key!==expected.key||result.kind!==expected.kind)throw new TypeError('NEXT_RESULT_INVALID');
+    if(result.key!==expected.key)throw new TypeError('NEXT_RESULT_INVALID');
+    displayIndexes.push(sections.length+1);
+    if(result.kind==='error'){
+     if(expected.kind==='read'||!compositionErrorCodes.includes(result.code))throw new TypeError('NEXT_RESULT_INVALID');
+     const dependencyFailed=(expected.kind==='bound_calculation'||expected.kind==='bound_loan')&&expected.bindings.some(binding=>out.sections.slice(0,i).some(part=>part.key===binding.step&&part.kind==='error'));
+     if(dependencyFailed!==(result.code==='TASK_COMPOSITION_DEPENDENCY_FAILED'))throw new TypeError('NEXT_RESULT_INVALID');
+     sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · не рассчитан',error:{code:result.code,text:compositionErrorText(result.code)}});continue;
+    }
+    if(result.kind!==expected.kind)throw new TypeError('NEXT_RESULT_INVALID');
     if(result.kind==='read'){
      const answer=reportAnswers?.[readIndex++];
      if(expected.kind!=='read'||!answer?.query||!isDeepStrictEqual(answer.query,expected.query)||!isDeepStrictEqual(answer.result,result.result))
@@ -101,8 +111,9 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      for(const [j,fact]of result.facts.entries()){
       const binding=expected.bindings[j]!;
       const sourceIndex=prepared.sections.findIndex(section=>section.key===binding.step)+1;
-      boundFacts.push(fact);
-      narrative.push({kind:'explanation',text:'Расчёт '+(i+1)+' использует раздел '+sourceIndex+': '+fact.label+' — '+fact.display+(fact.periodMonths===1?' в месяц':'')+'.'});
+      const displayIndex=displayIndexes[sourceIndex-1]!;
+      boundFacts.push({...fact,ref:fact.ref.replace(/^s\d+\./u,'s'+displayIndex+'.')});
+      narrative.push({kind:'explanation',text:'Расчёт '+displayIndexes[i]+' использует раздел '+displayIndex+': '+fact.label+' — '+fact.display+(fact.periodMonths===1?' в месяц':'')+'.'});
      }
      sections.push({index:sections.length+1,label:'Расчёт '+(i+1)+' по предыдущим результатам',calculation:structuredClone(result.result)});
     }else{
@@ -119,7 +130,9 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    }
    if(boundFacts.some(fact=>fact.ref.endsWith('.monthly_average')))
     narrative.push({kind:'limitation',text:'Среднемесячная сумма рассчитана по сохранённым операциям за полные месяцы; полнота импортированных данных не подтверждается этим расчётом.'});
-   return {registryVersion,mode:'ai',text:boundFacts.length?'Расчёты выполнены с использованием проверенных результатов предыдущих разделов.':'Независимые части задачи рассчитаны отдельно.',report:{version:'cashneuro-report/1',sections,facts,narrative}};
+   const failed=out.sections.filter(section=>section.kind==='error').length;
+   if(failed===out.sections.length)throw new TypeError('NEXT_RESULT_INVALID');
+   return {registryVersion,mode:'ai',text:failed?'Выполнена часть задачи: '+(out.sections.length-failed)+' из '+out.sections.length+' разделов. Недоступные результаты не подставлены в зависимые расчёты; ниже указаны причины.':boundFacts.length?'Расчёты выполнены с использованием проверенных результатов предыдущих разделов.':'Независимые части задачи рассчитаны отдельно.',report:{version:'cashneuro-report/1',sections,facts,narrative}};
   }
   if(out.kind==='source'){
    if(out.application){

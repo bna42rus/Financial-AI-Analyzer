@@ -122,11 +122,13 @@ test('real ledger total becomes monthly flow, then reserve, then a second derive
  assert.deepEqual(reply.dependencyIds,rows.map(r=>r.id));
  assert.equal(session.snapshot().history.at(-1)?.kind,'composed_report');
 });
-test('failed review, empty flow coverage and explicit no-AI do not publish partial success',async()=>{
+test('failed review and no-AI block execution; missing facts preserve only successful sections',async()=>{
  const rejected=await run({accept:false});assert.equal(rejected.reply.result.status,'failed');assert.equal(rejected.batches,0);
- const empty=await run({empty:true});assert.equal(empty.reply.result.status,'failed');assert.ok(!empty.reply.answer.report);
- if(empty.reply.result.status==='failed')assert.equal(empty.reply.result.code,'TASK_COMPOSITION_FACT_UNAVAILABLE');
- assert.equal(empty.session.snapshot().history.length,0);
+ const empty=await run({empty:true});assert.equal(empty.reply.result.status,'completed');
+ assert.equal(empty.reply.answer.report?.sections[1]?.error?.code,'TASK_COMPOSITION_FACT_UNAVAILABLE');
+ assert.ok(empty.reply.answer.report?.sections[0]?.answer);
+ assert.ok(!empty.reply.answer.report?.facts.some(f=>f.ref.startsWith('s2.')));
+ const stored=empty.session.snapshot().history.at(-1);assert.ok(stored?.kind==='composed_report'&&stored.partial);
  const noAI=await run({noAI:true});assert.equal(noAI.reply.result.status,'unsupported');assert.equal(noAI.sends,0);assert.equal(noAI.batches,0);
 });
 
@@ -210,5 +212,19 @@ test('explicit dependent principal is calculated from a confirmed read and can f
   assert.equal(compileTask(emptyState(scope),e,wrong).preparation.status,'unsupported');
  }
  const empty=await run({scenario:{env:e,raw},empty:true});
- assert.equal(empty.reply.result.status,'failed');assert.ok(!empty.reply.answer.report);
+ assert.equal(empty.reply.result.status,'completed');assert.equal(empty.reply.answer.report?.sections[1]?.error?.code,'TASK_COMPOSITION_FACT_UNAVAILABLE');
+});
+
+test('graph failures propagate transitively only along declared bindings, preserving an unrelated calculation',async()=>{
+ const raw=structuredClone(chained);
+ (raw.parameters as any).steps.push({key:'independent',after:[],bindings:[],intent:envelope('calculate',{calculator:'percentage',edits:[edit('baseRubles','1000','1000 рублей'),edit('percent','10','10%')]})});
+ const e={...chain,question:chain.question+' Отдельно посчитай 10% от 1000 рублей.'};
+ const {reply,session,batches}=await run({scenario:{env:e,raw},empty:true});
+ assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));assert.equal(batches,1);
+ const r=reply.answer.report!;
+ assert.deepEqual(r.sections.map(s=>s.error?.code??s.calculation?.kind??'read'),['read','TASK_COMPOSITION_FACT_UNAVAILABLE','TASK_COMPOSITION_DEPENDENCY_FAILED','percentage']);
+ assert.equal(r.facts.filter(f=>/^s[23]\./u.test(f.ref)).length,0);
+ assert.ok(r.facts.some(f=>f.ref==='s4.metric2'&&f.value==='10000'));
+ assert.match(reply.answer.text,/Выполнена часть задачи/);
+ const stored=session.snapshot().history.at(-1);assert.ok(stored?.kind==='composed_report'&&stored.partial);
 });
