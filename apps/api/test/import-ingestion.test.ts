@@ -693,3 +693,29 @@ test('R11 v2 empty statement links existing tenant account, rechecks contradicto
  await command({kind:'cancel_import',batchId:e.batchId});assert.equal((await cover()).accounts[0]!.coveredDays,0);
  await command({kind:'cancel_import',batchId:posted.batchId});assert.equal((await cover('posted')).accounts[0]!.coveredDays,0);
 });
+
+test('R11 statement totals reconcile separate turnover, create balanced empty account and revoke conflicting evidence',async()=>{
+ const ctx=await context();assert.equal(ctx.statementTotalsVersion,'statement-totals/1');
+ const make=async(identifier:string,ref:string,rows:ExtractedRow[],closingMinor:string,creditMinor:string,debitMinor:string)=>{
+  const local=await createLocalPreparation(await context());
+  try{return await local.prepare(randomUUID(),[{fileId:randomUUID(),bank:'tbank',bytes:new TextEncoder().encode('Synthetic totals '+ref),rows,statementAccount:{kind:'bank_account',value:identifier},statementPeriod:{version:'statement-period/2',from:'2026-09-01',through:'2026-09-30',basis:'operation',declaredRows:rows.length},statementTotals:{version:'statement-totals/1',status:'declared',openingMinor:'100000',closingMinor,creditMinor,debitMinor}}]);}finally{local.dispose();}
+ };
+ const range={from:'2026-09-01',through:'2026-09-30'},cover=()=>within('first',async db=>readStatementCoverage(db,'first',await operationsDataset(db,'first'),range));
+ const empty=await make(account,'empty',[],'100000','0','0');
+ const report=await accept(empty);assert.equal(report.newAccountIds.length,1);assert.equal((await counts()).transaction,0);
+ assert.equal((await cover()).accounts[0]!.coveredDays,0);await drain(empty.batchId);
+ assert.equal((await cover()).accounts[0]!.coveredDays,30);
+ const same=await accept(empty);assert.deepEqual(same.newAccountIds,report.newAccountIds);
+ const repeat=await make(account,'repeat',[],'100000','0','0');await accept(repeat);await drain(repeat.batchId);assert.equal((await counts()).account,1);
+ const rows=[row({amountMinor:'15000',direction:'credit',bankReference:'Total-credit'}),row({amountMinor:'-10000',direction:'debit',bankReference:'Total-debit',operationDate:{precision:'day',date:'2026-09-02'}})];
+ const wrong=await make(account,'wrong',rows,'105000','16000','11000');await accept(wrong);await drain(wrong.batchId);
+ assert.equal((await counts()).transaction,2);assert.equal((await cover()).accounts[0]!.coveredDays,0);
+ const right=await make(account,'right',rows,'105000','15000','10000');await accept(right);await drain(right.batchId);
+ assert.equal((await cover()).accounts[0]!.coveredDays,30);
+ const extra=await batch([row({operationDate:{precision:'day',date:'2026-09-15'},bankReference:'Unreported-extra'})],'Extra');await accept(extra);await drain(extra.batchId);
+ assert.equal((await cover()).accounts[0]!.coveredDays,0);
+ await command({kind:'cancel_import',batchId:extra.batchId});assert.equal((await cover()).accounts[0]!.coveredDays,30);
+ await command({kind:'cancel_import',batchId:right.batchId});assert.equal((await cover()).accounts[0]!.coveredDays,0);
+ const cancelled=(await pg.owner.query('SELECT statement_totals_status,statement_opening_minor,statement_closing_minor,statement_credit_minor,statement_debit_minor FROM finance.ingestion_file WHERE user_id=$1 AND id=$2',['first',right.files[0]!.fileId])).rows[0];assert.ok(Object.values(cancelled).every(v=>v===null));
+ assert.equal((await within('second',async db=>readStatementCoverage(db,'second',await operationsDataset(db,'second'),range))).accounts.length,0);
+});

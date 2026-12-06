@@ -21,8 +21,9 @@ import {prepareFinance,loadFinance,withPreparedImport} from './finance.ts';
 import {canonicalAccount} from './finance-structure.ts';
 import {stableJSON} from './finance-history.ts';
 import {HttpError} from './types.ts';
-import {merchantSourceStorageAvailable,statementPeriodStorageAvailable,statementPeriodV2StorageAvailable} from './import-profiles.ts';
+import {merchantSourceStorageAvailable,statementPeriodStorageAvailable,statementPeriodV2StorageAvailable,statementTotalsStorageAvailable} from './import-profiles.ts';
 import {reconcilesStatementRows,statementPeriodVersion2} from '../../../packages/imports/src/statement-period.ts';
+import {reconcilesStatementTotals} from '../../../packages/imports/src/statement-totals.ts';
 
 export const IMPORT_CHUNK=50;
 const bankNames:Record<Bank,string>={tbank:'Т-Банк',ozon:'Ozon Банк',sber:'Сбербанк',other:'Другой банк'};
@@ -39,6 +40,8 @@ export async function acceptImport(db:PoolClient,userId:string,input:unknown){
   if(batch.files.some(f=>f.statementPeriod)&&!await statementPeriodStorageAvailable(db))throw new HttpError(503,'IMPORT_SOURCE_PROFILE_UNAVAILABLE');
   const extended=batch.files.some(f=>f.statementPeriod?.version===statementPeriodVersion2);
   if(extended&&!await statementPeriodV2StorageAvailable(db))throw new HttpError(503,'IMPORT_SOURCE_PROFILE_UNAVAILABLE');
+  const totalsSupported=batch.files.some(f=>f.statementTotals);
+  if(totalsSupported&&!await statementTotalsStorageAvailable(db))throw new HttpError(503,'IMPORT_SOURCE_PROFILE_UNAVAILABLE');
   const digest=createHash('sha256').update(stableJSON({...batch,context:{generation:context.generation,keyVersion:context.keyVersion}})).digest('hex');
   const previous=(await db.query('SELECT request_digest FROM finance.ingestion_batch WHERE user_id=$1 AND id=$2',[userId,batch.batchId])).rows[0];
   if(previous){if(previous.request_digest!==digest)throw new HttpError(409,'IMPORT_BATCH_REUSED');return importReport(db,userId,batch.batchId);}
@@ -49,18 +52,33 @@ export async function acceptImport(db:PoolClient,userId:string,input:unknown){
    for(const [position,file] of batch.files.entries()){
     await db.query('INSERT INTO finance.ingestion_file(user_id,id,batch_id,position,bank,file_hmac,rows_found,blocked,error) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[userId,file.fileId,batch.batchId,position+1,file.bank,file.fileHmac,file.rowsFound,file.status==='blocked',file.error]);
     if(file.statementPeriod){const period=file.statementPeriod;
-     // Empty statements may attest only to an existing, unmerged account
-     // reached through the same tenant-scoped pseudonym as ordinary rows.
-     // A new/ambiguous alias does not create an account or prove coverage.
+     // Empty statements may bind an existing account. A previously unknown
+     // account is created only for an explicitly balanced zero-row statement,
+     // through the normal authorized import transaction. No fake transaction.
      let linked:string|null=null;
      if(file.statementAccount){
       const a=file.statementAccount;
       const match=(await db.query<{id:string}>('SELECT b.id FROM finance.account_alias a JOIN finance.account b ON (b.user_id,b.id)=(a.user_id,a.account_id) WHERE a.user_id=$1 AND a.alias_type=$2 AND a.alias_hmac=$3 AND b.bank_id=$4 AND b.merged_into_id IS NULL',[userId,a.kind,a.hmac,file.bank])).rows;
       if(match.length===1)linked=match[0]!.id;
+      else if(file.statementTotals?.status==='declared'&&reconcilesStatementTotals(file.statementTotals,[])&&reconcilesStatementRows(period,file.rowsFound,file.rows,file.issues.length,a)){
+       const conflict=(await db.query('SELECT 1 FROM finance.account_alias WHERE user_id=$1 AND alias_type=$2 AND alias_hmac=$3',[userId,a.kind,a.hmac])).rowCount;
+       if(!conflict){
+        linked=randomUUID();
+        const n=Number((await db.query('SELECT count(*)::int AS n FROM finance.account WHERE user_id=$1 AND bank_id=$2',[userId,file.bank])).rows[0].n);
+        const name=bankNames[file.bank]+' · Счёт '+(n+1);
+        await db.query("INSERT INTO finance.account(user_id,id,bank_id,system_name,display_name,account_type) VALUES($1,$2,$3,$4,$4,'other')",[userId,linked,file.bank,name]);
+        await db.query('INSERT INTO finance.account_alias(user_id,id,account_id,alias_type,alias_hmac) VALUES($1,$2,$3,$4,$5)',[userId,randomUUID(),linked,a.kind,a.hmac]);
+        await db.query('INSERT INTO finance.ingestion_account(user_id,id,batch_id,account_id) VALUES($1,$2,$3,$4)',[userId,randomUUID(),batch.batchId,linked]);
+        await db.query('UPDATE finance.workspace SET bank_events_repaired=false WHERE user_id=$1',[userId]);
+       }
+      }
      }
-     const reconciled=reconcilesStatementRows(period,file.rowsFound,file.rows,file.issues.length,linked?file.statementAccount:undefined);
+     const t=file.statementTotals,totalsReconciled=t?reconcilesStatementTotals(t,file.rows):null;
+     const reconciled=reconcilesStatementRows(period,file.rowsFound,file.rows,file.issues.length,linked?file.statementAccount:undefined)&&totalsReconciled!==false;
      await db.query('UPDATE finance.ingestion_file SET statement_from=$3,statement_through=$4,statement_basis=$5,statement_declared_rows=$6,statement_rows_reconciled=$7'+(extended?',statement_account_id=$8':'')+' WHERE user_id=$1 AND id=$2',
       [userId,file.fileId,period.from,period.through,period.basis,period.declaredRows,reconciled,...(extended?[linked]:[])]);
+     if(t)await db.query('UPDATE finance.ingestion_file SET statement_totals_status=$3,statement_opening_minor=$4,statement_closing_minor=$5,statement_credit_minor=$6,statement_debit_minor=$7 WHERE user_id=$1 AND id=$2',
+      [userId,file.fileId,t.status==='unusable'?'unusable':totalsReconciled?'reconciled':'mismatch',...(t.status==='declared'?[t.openingMinor,t.closingMinor,t.creditMinor,t.debitMinor]:[null,null,null,null])]);
     }
     for(const row of file.rows)await db.query("INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,payload) VALUES($1,$2,$3,$4,'pending',$5)",[userId,randomUUID(),file.fileId,row.ordinal,JSON.stringify(row)]);
     for(const issue of file.issues)await db.query("INSERT INTO finance.ingestion_row(user_id,id,file_id,ordinal,status,issue) VALUES($1,$2,$3,$4,'issue',$5)",[userId,randomUUID(),file.fileId,issue.ordinal,issue.code]);

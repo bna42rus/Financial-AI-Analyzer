@@ -5,6 +5,7 @@ import type {BankDate} from '../../finance-core/src/model.ts';
 import type {Bank} from './contract.ts';
 import type {ExtractedRow,ExtractedFile} from './local.ts';
 import {declaredStatementPeriod} from './statement-period.ts';
+import {declaredStatementTotals} from './statement-totals.ts';
 
 /** Raw layout is device-only. Do not serialize it into diagnostics or server requests. */
 export type TextItem={text:string;x:number;y:number;width:number};
@@ -148,5 +149,6 @@ export function parseBankPdf(fileId:string,bytes:Uint8Array,layout:PdfLayout):Ex
   continuation=c;
  }
  if(!seenHeader)throw new BankPdfError('UNSUPPORTED_LAYOUT');
- return {fileId,bank,bytes,rows,...(statementPeriod?{statementPeriod}:{}),...(statementPeriod?.declaredRows===0&&rows.length===0?{statementAccount:alias}:{})};
+ const statementTotals=statementPeriod?declaredStatementTotals(first.slice(0,tableStart).map(l=>l.text)):undefined;
+ return {fileId,bank,bytes,rows,...(statementPeriod?{statementPeriod}:{}),...(statementTotals?{statementTotals}:{}),...(statementPeriod?.declaredRows===0&&rows.length===0?{statementAccount:alias}:{})};
 }

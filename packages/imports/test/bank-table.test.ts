@@ -6,6 +6,7 @@ import {localSourceSanitizer,extractSafeSource,parseSafeSource,sourceFields} fro
 import {createLocalPreparation} from '../src/local.ts';
 import {validatePreparedBatch} from '../src/contract.ts';
 import {reconcilesStatementRows,statementPeriodVersion,statementPeriodVersion2} from '../src/statement-period.ts';
+import {declaredStatementTotals,reconcilesStatementTotals,statementTotalsVersion} from '../src/statement-totals.ts';
 
 const text='Банк;Т-Банк\nНомер счета;00000000000000000001\nДата операции;Сумма операции;Валюта;Описание;Дата обработки\n01.09.2026;-10.01;RUB;Покупка OZON Private-Terminal;02.09.2026\n2026-09-02;20,5;RUB;Возврат покупки OZON;';
 const parse=(s=text)=>parseBankTable(randomUUID(),new TextEncoder().encode(s),csvTable(s));
@@ -90,4 +91,27 @@ test('v2 empty and posted statements preserve explicit identity and date basis w
   const forged=structuredClone(b);forged.files[1]!.statementAccount=e.statementAccount;assert.throws(()=>validatePreparedBatch(forged),/INVALID_IMPORT_PAYLOAD/);
   assert.equal((await prepare(empty)).files[0]!.statementPeriod,undefined);
  }finally{session.dispose();}
+});
+
+test('statement totals are exact, directionally reconciled, currency-scoped and negotiated independently',async()=>{
+ const labels=['Входящий остаток: 1 000,00 RUB','Исходящий остаток: 1 050,00 RUB','Всего поступлений: 150,00 RUB','Всего списаний: 100,00 RUB'];
+ const t=declaredStatementTotals(labels)!;
+ assert.deepEqual(t,{version:statementTotalsVersion,status:'declared',openingMinor:'100000',closingMinor:'105000',creditMinor:'15000',debitMinor:'10000'});
+ assert.ok(reconcilesStatementTotals(t,[{amountMinor:'15000'},{amountMinor:'-10000'}]));
+ assert.equal(reconcilesStatementTotals(t,[{amountMinor:'5000'}]),false);
+ assert.equal(reconcilesStatementTotals(t,[{amountMinor:'16000'},{amountMinor:'-11000'}]),false);
+ for(const lines of [labels.slice(0,3),[...labels,labels[0]!],labels.map(x=>x.replace('RUB','USD')),[...labels,'Валюта счета: USD'],labels.map(x=>x.replace('RUB',''))]){
+  const t=declaredStatementTotals(lines);assert.equal(t?.status,'unusable');assert.equal(reconcilesStatementTotals(t!,[]),false);
+ }
+ assert.equal(declaredStatementTotals(['Дата договора: 01.01.2026']),undefined);
+ const csv='Банк;Т-Банк\nНомер счета;00000000000000000001\nПериод выписки (по дате операции);с 01.09.2026 по 30.09.2026\nКоличество операций;2\n'+labels.map(l=>l.replace(': ',';')).join('\n')+'\nДата операции;Сумма операции;Валюта;Описание\n01.09.2026;150;RUB;Пополнение\n02.09.2026;-100;RUB;Покупка';
+ const f=parse(csv);
+ assert.deepEqual(f.statementTotals,t);
+ const session=await createLocalPreparation({contextId:randomUUID(),generation:randomUUID(),keyVersion:randomUUID(),key:Buffer.alloc(32,17).toString('base64url'),expiresAt:new Date(Date.now()+60000).toISOString(),statementPeriodVersion,statementTotalsVersion},undefined,localBankAdapter,localSourceSanitizer);
+ try{
+  const b=await session.prepare(randomUUID(),[f]);assert.deepEqual(b.files[0]!.statementTotals,t);assert.equal(JSON.stringify(b).includes('Входящий остаток'),false);
+  const bad=structuredClone(b);Object.assign(bad.files[0]!.statementTotals!,{raw:'private'});assert.throws(()=>validatePreparedBatch(bad),/INVALID_IMPORT_PAYLOAD/);
+  const negative=structuredClone(b);Object.assign(negative.files[0]!.statementTotals!,{debitMinor:'-100'});assert.throws(()=>validatePreparedBatch(negative),/INVALID_IMPORT_PAYLOAD/);
+ }finally{session.dispose();}
+ assert.equal((await prepare(f)).files[0]!.statementTotals,undefined);
 });

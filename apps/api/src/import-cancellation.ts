@@ -10,6 +10,7 @@ import {loadFinance} from './finance.ts';
 import {canonicalAccount} from './finance-structure.ts';
 import type {StructuralUndo} from './finance-structure.ts';
 import {HttpError} from './types.ts';
+import {statementTotalsStorageAvailable,statementPeriodV2StorageAvailable} from './import-profiles.ts';
 
 export type CancelImportIntent={kind:'cancel_import';id:string;batchId:string;fileId?:string};
 export function parseCancelImport(value:unknown):CancelImportIntent{
@@ -48,7 +49,8 @@ export async function cancelImport(db:PoolClient,userId:string,intent:CancelImpo
  if(emptyAliases.length){await db.query('DELETE FROM finance.component WHERE user_id=$1 AND finance.canonical_operation(user_id,transaction_id)=ANY($2::uuid[])',[userId,emptyAliases]);await db.query("UPDATE finance.transaction SET corrections='{}',semantics=$3,comment='',analytics_override='default',decomposition=false,review_reasons='[]',revision=revision+1 WHERE user_id=$1 AND id=ANY($2::uuid[])",[userId,emptyAliases,JSON.stringify(initialSemantics('other'))]);}
  // FK cascade removes observations, source bindings, fingerprints and staged fragments.
  await db.query('DELETE FROM finance.ingestion_row WHERE user_id=$1 AND file_id=ANY($2::uuid[])',[userId,fileIds]);
- await db.query('UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp() WHERE user_id=$1 AND id=ANY($2::uuid[])',[userId,fileIds]);
+ const totals=await statementTotalsStorageAvailable(db),periodV2=await statementPeriodV2StorageAvailable(db);
+ await db.query('UPDATE finance.ingestion_file SET file_hmac=NULL,cancelled_at=clock_timestamp()'+(periodV2?',statement_account_id=NULL,statement_rows_reconciled=false':'')+(totals?',statement_totals_status=NULL,statement_opening_minor=NULL,statement_closing_minor=NULL,statement_credit_minor=NULL,statement_debit_minor=NULL':'')+' WHERE user_id=$1 AND id=ANY($2::uuid[])',[userId,fileIds]);
  // Inactive IDs also must not retain bank classification copied by an earlier
  // merge from a now-cancelled source. Keep explicit manual decisions only.
  const archived=(await db.query(`SELECT t.id,t.semantics,o.source_kind,o.merchant_text,o.amount_minor,o.description,o.versions,CASE WHEN o.versions->>'counterpartyEvidence' IS DISTINCT FROM 'counterparty-identity/1' THEN b.counterparty_id END AS counterparty_id FROM finance.transaction t JOIN finance.source_observation o ON (o.user_id,o.id)=(t.user_id,t.source_observation_id) LEFT JOIN finance.observation_counterparty b ON (b.user_id,b.observation_id)=(o.user_id,o.id) WHERE t.user_id=$1 AND t.merged_into_id=ANY($2::uuid[])`,[userId,[...shared]])).rows;

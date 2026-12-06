@@ -20,3 +20,8 @@ export async function statementPeriodV2StorageAvailable(db:PoolClient):Promise<b
  const r=await db.query<{supported:boolean}>("SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('finance.ingestion_file') AND conname='ingestion_statement_period_v2') AS supported");
  return r.rows[0]?.supported===true;
 }
+
+export async function statementTotalsStorageAvailable(db:PoolClient):Promise<boolean>{
+ const r=await db.query<{supported:boolean}>("SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('finance.ingestion_file') AND conname='ingestion_statement_totals') AS supported");
+ return r.rows[0]?.supported===true;
+}

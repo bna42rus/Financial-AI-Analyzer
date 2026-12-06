@@ -10,11 +10,13 @@ import type {AliasKind,Bank,Context,IssueCode,PreparedBatch,PreparedFile,Prepare
 import {adapterVersions} from './contract.ts';
 import {parseStatementPeriod,statementPeriodVersion,statementPeriodVersion2} from './statement-period.ts';
 import type {StatementPeriod} from './statement-period.ts';
+import {parseStatementTotals,statementTotalsVersion} from './statement-totals.ts';
+import type {StatementTotals} from './statement-totals.ts';
 
-export type LocalContext=Context&{key:string;expiresAt:string;sourceProfiles?:readonly string[];normalizers?:readonly string[];statementPeriodVersion?:string;statementPeriodVersions?:readonly string[]};
+export type LocalContext=Context&{key:string;expiresAt:string;sourceProfiles?:readonly string[];normalizers?:readonly string[];statementPeriodVersion?:string;statementPeriodVersions?:readonly string[];statementTotalsVersion?:string};
 /** Adapter extraction only. Raw text, names and extra columns are never copied. Structured codes need an explicit sanitizer profile. */
 export type ExtractedRow={operationDate:unknown;postedDate?:unknown;amountMinor:unknown;currency:unknown;direction:unknown;account:{kind:AliasKind;value:unknown};bankReference?:unknown;[localOnly:string]:unknown};
-export type ExtractedFile={fileId:string;bank:Bank;bytes:Uint8Array;rows:ExtractedRow[];statementPeriod?:StatementPeriod;statementAccount?:ExtractedRow['account'];error?:'LOCAL_READ_FAILED';[localOnly:string]:unknown};
+export type ExtractedFile={fileId:string;bank:Bank;bytes:Uint8Array;rows:ExtractedRow[];statementPeriod?:StatementPeriod;statementAccount?:ExtractedRow['account'];statementTotals?:StatementTotals;error?:'LOCAL_READ_FAILED';[localOnly:string]:unknown};
 export class LocalPreparationError extends Error{readonly code:string;constructor(code:string){super(code);this.code=code;}}
 class RowFailure extends Error{readonly code:IssueCode;constructor(code:IssueCode){super(code);this.code=code;}}
 function canonicalIdentifier(kind:AliasKind|'bank_reference',input:unknown):string{
@@ -110,6 +112,9 @@ export async function createLocalPreparation(input:LocalContext,signal?:AbortSig
        result.statementAccount={kind:a.kind,hmac:await identifier(file.bank,a.kind,a.value)};
       }
       result.statementPeriod=period;
+      if(input.statementTotalsVersion===statementTotalsVersion&&file.statementTotals){
+       try{result.statementTotals=parseStatementTotals(file.statementTotals);}catch{result.statementTotals={version:statementTotalsVersion,status:'unusable'};}
+      }
      }
     }catch(error){if(error instanceof LocalPreparationError)throw error;/* Unusable metadata must not block importing valid operations. */}
    }
