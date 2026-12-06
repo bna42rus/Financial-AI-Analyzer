@@ -120,3 +120,25 @@ test('zero opening capital shifts deposit events by one but not the goal horizon
  assert.equal(r.input.annualRatePercent,'6');assert.equal(r.input.months,3);
  assert.deepEqual(r.rows.map(x=>x.annualRateBps),[600,600,300]);assert.equal(r.contributedMinor,'40000000');
 });
+
+test('annual portfolio comparison compounds actual invested capital and deducts recurring and exit fees separately',()=>{
+ const d=draft(),before=structuredClone(d.values);
+ updateRelated('Сравни вклад и инвестиции',d,'investment');
+ updateRelated('Ставка вклада 10%, срок сравнения 12 месяцев, оптимистичная годовая доходность портфеля 12%, негативная годовая доходность портфеля -12%, годовая комиссия за управление 1,2%, комиссия при выходе 1000 рублей',d,'investment');
+ const p=relatedPlan(d);if(!('kind' in p)||p.kind!=='calculation_comparison')assert.fail('comparison');
+ const results=p.inputs.map(calculateRelatedFinancial),positive=results[2]!,negative=results[3]!;
+ if(positive.kind!=='investment_change'||negative.kind!=='investment_change'||!('metrics' in positive)||!('metrics' in negative))assert.fail('portfolio');
+ const model=(sign:bigint)=>{let b=5000000n,fees=0n;for(let i=0;i<12;i++){b+=sign*(b+50n)/100n;const fee=(b+500n)/1000n;b-=fee;fees+=fee;b+=10000000n;}return {net:b-100000n,fees};};
+ // Independent recurrence: 1% monthly return and 0.1% monthly management fee.
+ assert.equal(positive.metrics[4]!.value,model(1n).net.toString());
+ assert.equal(negative.metrics[4]!.value,model(-1n).net.toString());
+ assert.equal(positive.metrics[6]!.value,model(1n).fees.toString());
+ assert.equal(positive.metrics[0]!.value,'125000000');
+ assert.equal(negative.rows.length,12);assert.match(relatedText({kind:'investment',draft:d},results),/капиталу на начало месяца/);
+ assert.throws(()=>parseCalculatorInput(positive.input),/CALCULATOR_INPUT_INVALID/);
+ assert.deepEqual(d.values,before);
+ assert.equal(relatedRequest('негативная годовая доходность портфеля 12%',d),null);
+ assert.equal(relatedRequest('рост стоимости портфеля 15%, негативная годовая доходность портфеля -12%',d),null);
+ updateRelated('Рост стоимости портфеля 15%',d,'investment');assert.equal(d.related?.lossPercent,undefined);assert.equal(d.related?.investmentAnnualFeePercent,undefined);
+ assert.ok('missing' in relatedPlan(d));
+});

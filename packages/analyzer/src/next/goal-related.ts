@@ -14,7 +14,7 @@ import {scalarValue} from './clarification-scalars.ts';
 import {familyProfileClause,familyRuleMissing,isMilitary,isSubsidizedSplit,combinedLoanInputs,loanScheduleTotals,nisEvidenceText} from './goal-mortgage.ts';
 import type {FamilyProfile,NISEvidence} from './goal-mortgage.ts';
 export type RelatedKind='savings'|'mortgage'|'rate_stress'|'investment'|'income_stress';
-export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;rateSource?:GoalMarketEvidence;familyProfile?:FamilyProfile;familyRuleRequested?:true;familyCapRubles?:string;combinedSubsidizedRubles?:string;combinedMarketRatePercent?:string;nisMonthlyRubles?:string;nisSource?:NISEvidence;postSubsidyRatePercent?:string;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;depositRateChanges?:{month:number;annualRatePercent:string}[];gainPercent?:string;lossPercent?:string;investmentFeesRubles?:string;incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;downPaymentFromGoal?:true;completed?:true};
+export type RelatedStage={kind:RelatedKind;mortgageProgram?:MortgageProgram;ratePercent?:string;rateSource?:GoalMarketEvidence;familyProfile?:FamilyProfile;familyRuleRequested?:true;familyCapRubles?:string;combinedSubsidizedRubles?:string;combinedMarketRatePercent?:string;nisMonthlyRubles?:string;nisSource?:NISEvidence;postSubsidyRatePercent?:string;months?:number;downPaymentRubles?:string;housingCostsRubles?:string;alternateRatePercent?:string;depositRateChanges?:{month:number;annualRatePercent:string}[];gainPercent?:string;lossPercent?:string;investmentMode?:'terminal'|'annual';investmentAnnualFeePercent?:string;investmentFeesRubles?:string;incomeDropPercent?:string;reserveRubles?:string;derivedMonths?:true;downPaymentFromGoal?:true;completed?:true};
 export type GoalRelated={kind:RelatedKind;draft:GoalDraft};
 type Plan={missing:string[];message:string}|{kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[]}|{kind:'loan';inputs:LoanInput[];input:Partial<Omit<LoanInput,'kind'|'payment'>>};
 const m=(s:string)=>BigInt(calculatorRublesMinor(s));
@@ -74,13 +74,22 @@ function relatedEdits(q:string,stage:RelatedStage):Partial<RelatedStage>|null{
    if(alt){const val=scalarValue('annualRatePercent',alt[1]!,true);if(typeof val!=='string'||edits.alternateRatePercent!==undefined||edits.depositRateChanges!==undefined)return null;edits.alternateRatePercent=val;continue;}
   }
   if(stage.kind==='investment'){
+   const annual=/^(?:годовая доходность (?:портфеля|инвестиций) (?:в )?(оптимистичном|негативном|позитивном|пессимистичном) сценарии|(?:оптимистичная|позитивная) годовая доходность (портфеля|инвестиций)|(?:пессимистичная|негативная) годовая доходность (портфеля|инвестиций))\s*[:=]?\s*([+-]?\d+(?:[.,]\d{1,2})?)\s*%$/u.exec(clause);
+   if(annual){
+    const positive=!!annual[2]||annual[1]==='оптимистичном'||annual[1]==='позитивном',field=positive?'gainPercent':'lossPercent',raw=annual[4]!;
+    if(positive&&raw.startsWith('-')||!positive&&!raw.startsWith('-')&&Number(raw.replace(',','.'))!==0||edits[field]!==undefined||edits.investmentMode==='terminal')return null;
+    const value=scalarValue('annualRatePercent',raw.replace(/^[+-]/u,'')+'%',true);if(typeof value!=='string'||m(value)>10000n)return null;
+    edits[field]=value;edits.investmentMode='annual';continue;
+   }
+   const management=/^(?:годовая комиссия за управление|годовая комиссия инвестиций|комиссия за управление)\s*[:=]?\s*(\d+(?:[.,]\d{1,2})?\s*%)$/u.exec(clause);
+   if(management){const val=scalarValue('annualRatePercent',management[1]!,true);if(typeof val!=='string'||m(val)>10000n||edits.investmentAnnualFeePercent!==undefined||edits.investmentMode==='terminal')return null;edits.investmentMode='annual';edits.investmentAnnualFeePercent=val;continue;}
    const shock=/^(рост|падение) стоимости портфеля\s*[:=]?\s*(\d+(?:[.,]\d{1,2})?\s*%)$/u.exec(clause);
    if(shock){
     const val=scalarValue('annualRatePercent',shock[2]!,true),field=shock[1]==='рост'?'gainPercent':'lossPercent';
-    if(typeof val!=='string'||edits[field]!==undefined||m(val)>10000n)return null;
-    edits[field]=val;continue;
+    if(typeof val!=='string'||edits[field]!==undefined||m(val)>10000n||edits.investmentMode==='annual')return null;
+    edits[field]=val;edits.investmentMode='terminal';continue;
    }
-   const fees=/^(?:издержки инвестиций|комиссии инвестиций)\s*[:=]?\s*(.+)$/u.exec(clause);
+   const fees=/^(?:издержки инвестиций|комиссии инвестиций|комиссия при выходе)\s*[:=]?\s*(.+)$/u.exec(clause);
    if(fees){const val=scalarValue('principalRubles',fees[1]!,true);if(typeof val!=='string'||edits.investmentFeesRubles!==undefined)return null;edits.investmentFeesRubles=val;continue;}
   }
   const rate=/^(?:(?:условная )?(?:годовая ставка|ставка|доходность)(?: (?:ипотеки|вклада|накоплений|по ипотеке|по вкладу))?\s*[:=]?\s*)?(\d+(?:[.,]\d{1,2})?\s*%)$/u.exec(clause);
@@ -173,6 +182,9 @@ export function updateRelated(question:string,draft:GoalDraft,kind:RelatedKind|'
   delete stage.alternateRatePercent;
  }
  if(edits.alternateRatePercent!==undefined)delete stage.depositRateChanges;
+ if(edits.investmentMode!==undefined&&edits.investmentMode!==(stage.investmentMode??'terminal')){
+  delete stage.gainPercent;delete stage.lossPercent;delete stage.investmentAnnualFeePercent;
+ }
  Object.assign(stage,edits);
  if(edits.ratePercent!==undefined){delete stage.rateSource;delete stage.familyCapRubles;delete stage.familyRuleRequested;}
  if(edits.nisMonthlyRubles!==undefined)delete stage.nisSource;
@@ -207,7 +219,7 @@ export function relatedPlan(draft:GoalDraft):Plan{
   if(s.kind==='rate_stress'&&s.alternateRatePercent===undefined&&!s.depositRateChanges?.length)missing.push('alternate_rate');
   if(s.kind==='investment'&&s.gainPercent===undefined)missing.push('investment_gain');
   if(s.kind==='investment'&&s.lossPercent===undefined)missing.push('investment_loss');
-  if(missing.length)return wait(missing,'Для сравнения накоплений нужны: '+missing.map(f=>({targetRubles:'сумма цели',initialRubles:'уже накопленная сумма',goal_net_income:'доход на руки',monthlyLivingRubles:'бюджет на жизнь и обязательства',comparison_rate:'условная годовая ставка вклада (например, «ставка вклада 10%»)',alternate_rate:'другая условная ставка (например, «альтернативная ставка 5%») или изменение по сроку («с 7 месяца ставка вклада 5%»)',investment_gain:'условный рост стоимости всего портфеля к концу периода (например, «рост стоимости портфеля 15%»)',investment_loss:'условное падение стоимости всего портфеля к концу периода (например, «падение стоимости портфеля 20%»)'})[f]??f).join(', ')+'. Текущие банковские ставки пока не получаю автоматически.');
+  if(missing.length)return wait(missing,'Для сравнения накоплений нужны: '+missing.map(f=>({targetRubles:'сумма цели',initialRubles:'уже накопленная сумма',goal_net_income:'доход на руки',monthlyLivingRubles:'бюджет на жизнь и обязательства',comparison_rate:'условная годовая ставка вклада (например, «ставка вклада 10%»)',alternate_rate:'другая условная ставка (например, «альтернативная ставка 5%») или изменение по сроку («с 7 месяца ставка вклада 5%»)',investment_gain:s.investmentMode==='annual'?'положительная условная годовая доходность («оптимистичная годовая доходность портфеля 12%»)':'условный рост портфеля за весь период или годовая доходность («оптимистичная годовая доходность портфеля 12%»)',investment_loss:s.investmentMode==='annual'?'отрицательная условная годовая доходность («негативная годовая доходность портфеля -12%»)':'условное падение портфеля за весь период или годовой негативный сценарий («негативная годовая доходность портфеля -12%»)'})[f]??f).join(', ')+'. Если ставка вклада неизвестна, можно запросить опубликованный рыночный ориентир.');
   const available=m(income!)-m(v.monthlyLivingRubles!);
   if(available<=0n)return wait(['goal_budget_choice'],'Свободных денег для регулярного пополнения нет. Сначала нужно изменить условия бюджета.');
   if(m(v.initialRubles!)>=m(v.targetRubles!))return wait(['goal_target_choice'],'По указанным условиям целевая сумма уже накоплена; для нового сравнения уточните цель.');
@@ -250,8 +262,8 @@ export function relatedPlan(draft:GoalDraft):Plan{
    // annualized investment yield, timing, coupon or market forecast implied.
    const cost=initial+available*BigInt(horizon);
    for(const [label,changePercent]of [['Портфель: рост',s.gainPercent!],['Портфель: падение',m(s.lossPercent!)===0n?'0':'-'+s.lossPercent!]] as const){
-    const input={kind:'investment_change' as const,initialRubles:rub(cost),changePercent,feesRubles:s.investmentFeesRubles??'0'};
-    parseCalculatorInput(input);inputs.push(input);scenarios.push(label);
+    const input={kind:'investment_change' as const,initialRubles:s.investmentMode==='annual'?rub(initial):rub(cost),changePercent,feesRubles:s.investmentFeesRubles??'0',...(s.investmentMode==='annual'?{trajectory:{months:horizon,monthlyAdditionRubles:rub(available),annualFeePercent:s.investmentAnnualFeePercent??'0'}}:{})};
+    parseRelatedCalculatorInput(input);inputs.push(input);scenarios.push(label);
    }
   }
   // Record actual common horizon separately from the bank placement duration.
@@ -322,13 +334,13 @@ function relatedTextCore(related:GoalRelated,results:CalculatorResult[]){
    }
    if(r.kind!=='investment_change'||!('metrics' in r)||r.input.kind!=='investment_change')throw new TypeError('TASK_RESULT_KIND_MISMATCH');
    const end=BigInt(r.metrics[4]!.value);
-   return (i===2?'Рост портфеля':'Падение портфеля')+' ('+r.input.changePercent+'% за весь период): итог после заданных издержек '+fmt(end)+', результат '+fmt(BigInt(r.metrics[5]!.value))+
+   return (i===2?'Рост портфеля':'Падение портфеля')+' ('+r.input.changePercent+(r.input.trajectory?'% годовых условно':'% за весь период')+'): итог после заданных издержек '+fmt(end)+', результат '+fmt(BigInt(r.metrics[5]!.value))+
     (end>=target?', цель достигнута на конец горизонта':', до цели не хватает '+fmt(target-end))+'.';
   });
   const intro='Сравнение на общем горизонте '+s.months+' мес. с одинаковыми собственными взносами. '+(!d.netIncome&&v.incomeBasis!=='net'?'Предполагается, что указанный доход — на руки. ':'');
   const limits=related.kind==='rate_stress'?
    (s.depositRateChanges?.length?'Ставка меняется по заданным месяцам до начисления процентов, остаток и пополнения сохраняются. Это условная траектория реинвестирования, а не прогноз ставок. ':'Обе ставки условны и постоянны на весь горизонт. Это чувствительность к ставке, а не прогноз её изменения по датам. ')+'Налоги, комиссии, ограничения пополнения и досрочного снятия не включены.':
-   'Для портфеля применено заданное изменение стоимости ко всей внесённой сумме в конце горизонта. Это стресс-сценарий, не годовая доходность и не модель динамики цен, купонов или ежемесячных доходов. '+(s.investmentFeesRubles===undefined?'Издержки портфеля условно равны нулю. ':'Издержки портфеля учтены по заданной сумме. ')+'Налоги не включены. Возможен убыток; вероятность этих вариантов не оценена. Ликвидность и пригодность конкретного инструмента требуют отдельных условий.';
+   (s.investmentMode==='annual'?'В инвестиционной траектории условная годовая номинальная доходность / 12 применяется только к капиталу на начало месяца. Результат реинвестируется, затем удерживается комиссия за управление '+(s.investmentAnnualFeePercent??'0')+'% годовых / 12, потом поступает взнос. Разовая комиссия вычитается при выходе. Не прогноз и не оценка вероятности убытка. Налоги и инфляция не включены. ':'Для портфеля применено заданное изменение стоимости ко всей внесённой сумме в конце горизонта. Это стресс-сценарий, не годовая доходность и не модель динамики цен, купонов или ежемесячных доходов. '+(s.investmentFeesRubles===undefined?'Издержки портфеля условно равны нулю. ':'Издержки портфеля учтены по заданной сумме. ')+'Налоги не включены. Возможен убыток; вероятность этих вариантов не оценена. Ликвидность и пригодность конкретного инструмента требуют отдельных условий.');
   return intro+'\n\n'+lines.join('\n\n')+'\n\n'+limits+' Исходная цель и бюджет сохранены.'+(v.priceRubles!==undefined?' Можно перейти к ипотечному сценарию.':'');
  }
  if(related.kind==='savings'){

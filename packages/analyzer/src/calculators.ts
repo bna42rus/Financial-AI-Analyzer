@@ -1,6 +1,7 @@
 import {scenarioSchemas,parseScenarioInput,calculateScenario} from './scenario-calculators.ts';
 import type {ScenarioInput,ScenarioResult} from './scenario-calculators.ts';
 import {assertClosedSchema} from './closed-schema.ts';
+import {parseInvestmentTrajectory,calculateInvestmentTrajectory} from './planning-calculators.ts';
 
 export const calculatorVersion='cashneuro-calculator/1';
 const closed=(properties:Record<string,unknown>,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
@@ -56,6 +57,7 @@ const signedPercent=(s:string)=>{const n=(s.startsWith('-')?-1n:1n)*hundredths(s
 export function parseCalculatorInput(raw:unknown):CalculatorInput{return parseCalculatorInputInternal(raw);}
 export function parseRelatedCalculatorInput(raw:unknown):CalculatorInput{return parseCalculatorInputInternal(raw,{relatedDepositSchedule:true});}
 function parseCalculatorInputInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorInput{
+ if(options?.relatedDepositSchedule===true&&raw!==null&&typeof raw==='object'&&(raw as {kind?:string}).kind==='investment_change'&&Object.hasOwn(raw,'trajectory'))return parseInvestmentTrajectory(raw,calculatorRublesMinor);
  const scheduled=options?.relatedDepositSchedule===true&&raw!==null&&typeof raw==='object'&&(raw as {kind?:string}).kind==='deposit'&&Object.hasOwn(raw,'rateChanges');
  try{assertClosedSchema(raw,scheduled?relatedDepositSchema:calculatorSchema);}catch{fail();}
  if(!['loan','deposit','real_return'].includes((raw as {kind:string}).kind)){const v=parseScenarioInput(raw);for(const [key,value]of Object.entries(v))if(typeof value==='string'&&key!=='kind'){if(key==='changePercent')signedPercent(value);else if(/RatePercent$|^percent$/u.test(key))rate(value);else if(/Rubles$/u.test(key))amount(value);}return v;}
@@ -113,6 +115,7 @@ export function calculateFinancial(raw:unknown):CalculatorResult{return calculat
 export function calculateRelatedFinancial(raw:unknown):CalculatorResult{return calculateFinancialInternal(raw,{relatedDepositSchedule:true});}
 function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorResult{
  const parsed=parseCalculatorInputInternal(raw,options);
+ if(parsed.kind==='investment_change'&&parsed.trajectory)return calculateInvestmentTrajectory(parsed,calculatorRublesMinor);
  if(!['loan','deposit','real_return'].includes(parsed.kind))return calculateScenario(parsed as ScenarioInput,{money:calculatorRublesMinor,payment:annuity,calculate:input=>calculateFinancial(input) as BasicCalculatorResult});
  const input=parsed as BasicCalculatorInput;
  if(input.kind==='real_return'){
