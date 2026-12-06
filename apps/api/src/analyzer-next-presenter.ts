@@ -184,10 +184,13 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    const risk=out.result.items.filter(item=>BigInt(item.projection?.overMinor??'0')>0n);
    const estimated=out.result.items.some(item=>item.projection);
    const text=view==='forecast'&&risk.length?'При текущем темпе превышение возможно по бюджетам: '+risk.map(b=>b.name).join(', ')+'.':
-    view==='forecast'&&estimated?'В бюджетах с рассчитанной оценкой превышение при текущем темпе не ожидается.':
+    view==='forecast'&&estimated?'При сохранении наблюдаемого темпа расчёт не показывает превышения; это не подтверждает, что лимита точно хватит.':
     view==='forecast'?'Для оценки нужны активный лимит и операции за прошедшие дни периода.':
     view==='exceeded'&&!out.result.items.length?'По этим условиям превышенных бюджетов нет.':'Расчёт по сохранённым бюджетам.';
-   return {registryVersion,mode:'ai',text,report:{version:'cashneuro-report/1',sections:[section],facts:sectionFacts(section),narrative:[]}};
+   const quality=out.result.items.filter(i=>i.scenarioQuality),uncertain=quality.filter(i=>i.scenarioQuality!.status!=='reconciled'),historical=quality.filter(i=>i.scenarioQuality!.historical);
+   const extra=[uncertain.length?'Неполное или неизвестное покрытие: '+uncertain.map(i=>i.name).slice(0,12).join(', ')+'. Ориентиры не являются подтверждённым свободным остатком.':'',
+    ...historical.slice(0,8).map(i=>{const h=i.scenarioQuality!.historical!;const money=(v:string)=>{const n=BigInt(v);return (n/100n).toLocaleString('ru-RU')+','+(n%100n).toString().padStart(2,'0')+' ₽';};return i.name+': исторический стресс-сценарий '+money(h.stressMinor)+(BigInt(h.overMinor)>0n?', превышение '+money(h.overMinor):', в пределах заданного лимита')+'.';})].filter(Boolean).join('\n\n');
+   return {registryVersion,mode:'ai',text:[text,extra].filter(Boolean).join('\n\n'),report:{version:'cashneuro-report/1',sections:[section],facts:sectionFacts(section),narrative:[]}};
   }
   if(out.kind==='deposit_comparison'){
    if(prepared?.kind!=='deposit_comparison')throw new TypeError('NEXT_RESULT_INVALID');

@@ -172,6 +172,19 @@ export function expenseOptimizationText(draft:GoalDraft,e:GoalBudgetEvidence){
  * unconfirmed income or combine merchant-level and category-level savings. */
 export function goalRecurringText(income:AnalysisResult|undefined,expenses:AnalysisResult|undefined){
  if(!income||!expenses||!income.recurring||!expenses.recurring)return '';
+ if(income.recurringFlows&&expenses.recurringFlows){
+  const kinds={salary_candidate:'кандидат в зарплатный поток',income_candidate:'поступления',subscription_candidate:'кандидат в подписку',utility_candidate:'коммунальные платежи',debt_candidate:'кредитные/страховые списания',expense_candidate:'прочие списания'};
+  const cadences={weekly:'еженедельно',fixed_days:'фиксированный интервал',monthly:'ежемесячно',twice_monthly:'дважды в месяц',quarterly:'ежеквартально',annual:'ежегодно',annual_candidate:'две годовые отметки',irregular:'нерегулярно/недостаточно наблюдений'};
+  const describe=(f:NonNullable<AnalysisResult['recurringFlows']>['flows'][number])=>f.label+' ('+f.categoryLabel+'; '+kinds[f.kind]+'): '+cadences[f.cadence]+', '+f.count+' операций, диапазон '+fmt(BigInt(f.minimumMinor))+' — '+fmt(BigInt(f.maximumMinor))+(f.observedMonthlyMinimumMinor!==undefined&&f.observedMonthlyMaximumMinor!==undefined?', наблюдаемый месячный диапазон '+fmt(BigInt(f.observedMonthlyMinimumMinor))+' — '+fmt(BigInt(f.observedMonthlyMaximumMinor)):'')+(f.monthlyEstimateMinor!==undefined?', условный месячный ориентир '+fmt(BigInt(f.monthlyEstimateMinor)):'')+(f.nextDate?', условная следующая дата '+f.nextDate:'')+(f.status==='overdue_or_stale'?', ожидаемый интервал уже истёк':'');
+  const incoming=income.recurringFlows.flows.filter(f=>f.status==='observed_pattern'),outgoing=expenses.recurringFlows.flows.filter(f=>f.status==='observed_pattern');
+  const irregular=[...income.recurringFlows.flows,...expenses.recurringFlows.flows].filter(f=>f.status!=='observed_pattern');
+  return ['Проверка регулярности поступлений и списаний',
+   incoming.length?'Наблюдаемые регулярные поступления: '+incoming.slice(0,5).map(describe).join('; ')+'.':'Достаточных признаков регулярных поступлений нет; это не доказывает отсутствия зарплаты.',
+   outgoing.length?'Наблюдаемые регулярные списания: '+outgoing.slice(0,8).map(describe).join('; ')+'.':'Достаточных признаков регулярных списаний нет.',
+   irregular.length?'Нестабильные или устаревшие наблюдения: '+irregular.slice(0,5).map(describe).join('; ')+'. Не включены в прогноз обязательств.':'',
+   income.recurringFlows.limited||expenses.recurringFlows.limited?'Выборка потоков ограничена; полный перечень не подтверждён.':'',
+   'Неопределённые получатели, возможные дубли и операции без надёжной даты исключены из распознавания регулярности. Повторяемость и категория не доказывают обязательность, действующую подписку или гарантированный доход. Не складываю эти ориентиры с уже учтённым бюджетом и не вычитаю их повторно.'].filter(Boolean).join('\n\n');
+ }
  const regularIncome=income.recurring.filter(p=>p.regular&&p.count>=3&&BigInt(p.typicalMinor)>0n).slice(0,5);
  const regularExpenses=expenses.recurring.filter(p=>p.regular&&p.count>=3&&BigInt(p.typicalMinor)>0n);
  const subscriptions=regularExpenses.filter(p=>p.category==='subscriptions');

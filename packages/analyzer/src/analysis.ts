@@ -6,6 +6,8 @@ import {metricAmount,metricMatches} from '../../finance-core/src/metrics.ts';
 import type {Metric} from '../../finance-core/src/metrics.ts';
 import type {Query} from './registry.ts';
 import type {WidgetResult} from '../../finance-core/src/overview.ts';
+import {detectRecurringFlows} from './recurring-flows.ts';
+import type {FlowKind,FlowObservation,RecurringFlowEvidence} from './recurring-flows.ts';
 const closed=(properties:Record<string,unknown>,required:string[]=[])=>({type:'object',additionalProperties:false,properties,required});
 const enumeration=(values:readonly string[])=>({type:'string',enum:values});
 export const analysisOptionsSchema=closed({
@@ -26,7 +28,7 @@ export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
 export type GroupChange={label:string;difference:string;filter:Query['filter']};
 type RecurringEstimate={monthlyMinor:string;yearlyMinor:string};
 type RecurringPayment={merchant:string;count:number;totalMinor:string;typicalMinor:string;firstDate:string;lastDate:string;intervalDays:number|null;regular:boolean;filter:Query['filter'];estimate?:RecurringEstimate;nextDate?:string;increase?:{previousMinor:string;lastMinor:string};sameAmountCloseDates?:[string,string];category?:'utilities'|'subscriptions'};
-export type AnalysisResult={version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter'];operationCount?:number;strictSavingMinor?:string}[];recurring?:RecurringPayment[];recurringEstimate?:RecurringEstimate&{count:number}};
+export type AnalysisResult={version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter'];operationCount?:number;strictSavingMinor?:string}[];recurring?:RecurringPayment[];recurringEstimate?:RecurringEstimate&{count:number};recurringFlows?:RecurringFlowEvidence};
 const rounded=(n:bigint,d:bigint)=>n<0n?-((-n+d/2n)/d):(n+d/2n)/d;
 const median=(a:bigint[])=>a.length%2?a[(a.length-1)/2]!:rounded(a[a.length/2-1]!+a[a.length/2]!,2n);
 const calendarMonthIndex=(date:string)=>Number(date.slice(0,4))*12+Number(date.slice(5,7));
@@ -99,6 +101,44 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
    const name=category.name.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').trim();
    if(['коммунальные услуги','коммунальные платежи','жкх','жку'].includes(name))categoryTypes.set(category.id,'utilities');
    if(['подписки и цифровые сервисы','прочие подписки','подписки'].includes(name))categoryTypes.set(category.id,'subscriptions');
+  }
+  // Distinct classified streams, not a single bucket for all purchases at
+  // a merchant. Keep legacy recurring list for old clients/drill-downs.
+  if(asOf&&(metric==='income'||metric==='gross_expenses')){
+   const names=new Map(catalog.categories.map(c=>[c.id,c.name]));
+   const parties=new Map(catalog.counterparties.map(c=>[c.id,c.name]));
+   const fold=(s:string)=>s.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').trim();
+   const observations:FlowObservation[]=[];
+   let unidentifiedCount=0,ambiguousCount=0,unusableDateCount=0;
+   for(const o of qualifying){
+    const d=options.dateBasis==='posted'?o.postedDate:o.date;
+    if(!d||d.precision==='instant'&&typeof d.sourceOffsetMinutes!=='number'){unusableDateCount++;continue;}
+    const counterparty=o.classification.counterparty.value,merchant=o.classification.merchant.value.trim();
+    const label=counterparty&&parties.get(counterparty)||merchant;
+    const identity=counterparty?'party:'+counterparty:merchant?'merchant:'+fold(merchant):null;
+    if(!identity||!label){unidentifiedCount++;continue;}
+    if(o.reviewReasons.includes('possible_duplicate')){ambiguousCount++;continue;}
+    const parts=o.parts.filter(p=>operationPartMatches(p,o,filter)&&(p.included||filter.includeExcluded)&&metricMatches(metric,p,o));
+    const groups=new Map<string,{categoryId:string|null;categoryLabel:string;kind:FlowKind;amount:bigint}>();
+    for(const p of parts){
+     const n=metricAmount(metric,p,o);
+     // A refund/reversal or negative income cannot prove a positive repeating
+     // stream. An income reversal makes the operation ambiguous instead.
+     if(n<=0n)continue;
+     const id=p.subcategoryId??p.categoryId,categoryLabel=id?names.get(id)??'Без категории':'Без категории';
+     const parent=p.categoryId?fold(names.get(p.categoryId)??''):'',category=fold(categoryLabel);
+     const type=categoryTypes.get(id??'')??categoryTypes.get(p.categoryId??'');
+     const kind:FlowKind=metric==='income'?([parent,category].includes('зарплата')?'salary_candidate':'income_candidate'):
+      type==='subscriptions'?'subscription_candidate':type==='utilities'?'utility_candidate':
+      o.classification.kind.value==='loan_payment'||o.classification.kind.value==='insurance'?'debt_candidate':'expense_candidate';
+     const key=JSON.stringify([id,kind]),current=groups.get(key)??{categoryId:id,categoryLabel,kind,amount:0n};
+     current.amount+=n;groups.set(key,current);
+    }
+    if(parts.some(p=>metricAmount(metric,p,o)<=0n)){ambiguousCount++;continue;}
+    for(const g of groups.values())observations.push({accountId:o.accountId,identity,label,categoryId:g.categoryId,categoryLabel:g.categoryLabel,kind:g.kind,date:operationDay(d),amountMinor:String(g.amount),operationId:o.id});
+   }
+   answer.recurringFlows=detectRecurringFlows(observations,asOf,{unidentifiedCount,ambiguousCount,unusableDateCount});
+   answer.notes.push('Отдельные повторяющиеся потоки учитывают счёт, контрагента/получателя и категорию. Зарплата, подписки и коммунальные платежи — наблюдаемые кандидаты, а не подтверждённые будущие обязательства. Просроченный ожидаемый платёж не переносится автоматически. Двух годовых наблюдений недостаточно для прогноза сезонности.');
   }
   const groups=new Map<string,OperationRow[]>();for(const o of qualifying){const key=o.classification.merchant.value.trim();if(!key)continue;const a=groups.get(key)??[];a.push(o);groups.set(key,a);}
   answer.recurring=[...groups].filter(([,a])=>a.length>=2).map(([merchant,a]):RecurringPayment=>{
