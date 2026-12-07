@@ -27,6 +27,11 @@ export type Services={
  observe?:(stage:'prepare'|'execute',ms:number)=>void;
  tools:Parameters<typeof executeTask>[1];
 };
+type CoreServices=Omit<Services,'review'>;
+/** Server-proven intents still pass the parser, compiler, local proof gate
+ * and all authorization/commit fences. No provider context is necessary. */
+export type LocalServices=CoreServices&{reviewLocal:(reply:Understanding,compiled:CompiledTask|null)=>Promise<boolean>};
+type TurnSource={kind:'model';provider:Provider;review:Services['review']}|{kind:'local';intent:Intent;reviewLocal:LocalServices['reviewLocal']};
 type WithoutState<T>=T extends unknown?Omit<T,'state'>:never;
 type Terminal=WithoutState<Extract<Preparation,{status:'waiting'|'explanation'|'unsupported'}>>;
 type TurnBody=
@@ -100,13 +105,19 @@ export class PrototypeSession {
   if(this.state.running!==null)fail('TASK_CHECKPOINT_BUSY');
   if(context)this.state.education=clone(context);else delete this.state.education;
  }
- private current(env:Environment,services:Services):Environment{
+ private current(env:Environment,services:CoreServices):Environment{
   const current=clone(services.current());
   if(!sameScope(this.state.scope,env.scope)||!sameScope(env.scope,current.scope))fail('TASK_SCOPE_MISMATCH');
   if(!current.accessRevision||!current.dataRevision)fail('TASK_ENV_INVALID');
   return {...env,...current};
  }
  async run(rawEnv:Environment,provider:Provider,services:Services):Promise<TurnResult>{
+  return this.runSource(rawEnv,{kind:'model',provider,review:services.review},services);
+ }
+ async runLocal(rawEnv:Environment,intent:Intent,services:LocalServices):Promise<TurnResult>{
+  return this.runSource(rawEnv,{kind:'local',intent:clone(intent),reviewLocal:services.reviewLocal},services);
+ }
+ private async runSource(rawEnv:Environment,source:TurnSource,services:CoreServices):Promise<TurnResult>{
   const env=clone(rawEnv);let key:string;
   const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
   try{
@@ -133,11 +144,11 @@ export class PrototypeSession {
   const ticket=++this.sequence;
   // Defer execution until the single-flight slot exists, even for synchronous
   // adapters or reentrant test providers. All results, including errors, settle.
-  const promise=Promise.resolve().then(()=>this.process(env,provider,services,ticket));
+  const promise=Promise.resolve().then(()=>this.process(env,source,services,ticket));
   this.requests.set(env.requestId,{fingerprint:key,accessRevision:env.accessRevision,promise});
   return clone(await promise);
  }
- private async process(env:Environment,provider:Provider,services:Services,ticket:number):Promise<TurnResult>{
+ private async process(env:Environment,source:TurnSource,services:CoreServices,ticket:number):Promise<TurnResult>{
   let calls=0,phase='ACCESS_DENIED',task:Prepared|null=null,asOf=env.dataRevision;
   const result=(body:TurnBody):TurnResult=>
    ({...body,replayed:false,understandingCalls:calls,asOfRevision:asOf,historical:false});
@@ -146,9 +157,12 @@ export class PrototypeSession {
    await services.authorize(initialAccess);
    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});
    if(initialAccess.accessRevision!==env.accessRevision||this.current(env,services).accessRevision!==env.accessRevision)fail('TASK_RESULT_STALE');
-   const input:ProviderInput={version:workflowPrototypeVersion,question:env.question,date:env.date,context:taskProjection(this.state,env.question)};
-   phase='PROVIDER_FAILED';calls++;
-   const raw=await provider.understand(clone(input));
+   let input:ProviderInput|undefined,raw:unknown;
+   if(source.kind==='model'){
+    input={version:workflowPrototypeVersion,question:env.question,date:env.date,context:taskProjection(this.state,env.question)};
+    phase='PROVIDER_FAILED';calls++;
+    raw=await source.provider.understand(clone(input));
+   }else raw={relevance:'financial',intent:source.intent};
    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});
    phase='PROVIDER_REPLY_INVALID';const reply=parseUnderstanding(raw,this.state,env.question);
    phase='PREPARATION_FAILED';
@@ -170,7 +184,9 @@ export class PrototypeSession {
     return result({status:'ambiguous',code:error.code});
    }finally{services.observe?.('prepare',performance.now()-prepareStarted);}
    phase='SEMANTIC_REVIEW_FAILED';
-   if(!await services.review(clone(input),clone(reply),clone(compiled)))return result({status:'failed',code:'SEMANTIC_REVIEW_REJECTED'});
+   const accepted=source.kind==='model'?await source.review(clone(input!),clone(reply),clone(compiled)):
+    await source.reviewLocal(clone(reply),clone(compiled));
+   if(!accepted)return result({status:'failed',code:'SEMANTIC_REVIEW_REJECTED'});
    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});
    phase='ACCESS_DENIED';await services.authorize(this.current(env,services));
    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});
