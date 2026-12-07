@@ -217,7 +217,7 @@ function previousNextReviewCall(input:ProviderInput,reply:Understanding,state:St
  if(payload.effect.kind==='composed_report'){
   const ordinary= {...call,prompt:call.prompt+
   '\nВ составном отчёте effect.sections расположены в исходном порядке самостоятельных просьб. Сверь каждую секцию с её отдельной исходной фразой: все действия, условия, числа, даты, фильтры, требуемые варианты и представление должны быть покрыты. Reject при потерянной зависимости, общей существенной оговорке, лишнем шаге или переносе условия из другой части. Не считай две фразы одной задачи двумя независимыми задачами. Никаких изменений данных.'};
-  if(stored?.fingerprint===nextCallFingerprint(ordinary))return ordinary;
+  if(stored&&stored.fingerprint===nextCallFingerprint(ordinary))return ordinary;
   const sections=(payload.effect as {sections?:{kind:string}[]}).sections;
   return sections?.some(section=>section.kind==='bound_calculation')?{...ordinary,prompt:ordinary.prompt+
    '\nДля bound_calculation проверь связь каждого field со смыслом указанного более раннего step и fact, а не только наличие поля. input содержит только явно заданные параметры; вычисляемый связанный параметр появится после чтения. monthly_average — сумма за полные завершённые месяцы, делённая на их число, а не средняя операция. Проверь требуемый период, вид расходов/доходов, сохранённые фильтры, исходную доступную сумму и сроки; не считай исторические расходы остатком. Reject при замене зависимости числовым предположением, пропуске цели или неверном источнике. Не требуй от candidate заранее вычислить связанную сумму.'}:ordinary;
