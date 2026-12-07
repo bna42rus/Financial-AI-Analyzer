@@ -172,3 +172,18 @@ test('transient replay never returns a cached financial result under a different
  assert.equal(replay.status,'failed');if(replay.status==='failed')assert.equal(replay.code,'ACCESS_DENIED');
  assert.ok(!('outcome'in replay));assert.equal(h.calls,1);assert.equal(h.reads,1);assert.deepEqual(h.session.snapshot(),before);
 });
+
+test('access revision change during understanding prevents execution under another replay identity',async()=>{
+ const h=harness(),gate=deferred<unknown>(),started=deferred<void>();
+ h.reply=async()=>{started.resolve();return gate.promise;};
+ const env=h.env('октябрь 2025'),before=h.session.snapshot();
+ const pending=h.session.run(env,h.provider,h.services);await started.promise;
+ h.context.accessRevision='a2';
+ gate.resolve(financial(read('октябрь 2025')));
+ const original=await pending;assert.equal(original.status,'failed');
+ if(original.status==='failed')assert.equal(original.code,'TASK_RESULT_STALE');
+ assert.equal(h.reads,0);assert.deepEqual(h.session.snapshot(),before);
+ const replay=await h.session.run({...env,accessRevision:'a2'},h.provider,h.services);
+ assert.equal(replay.status,'failed');if(replay.status==='failed')assert.equal(replay.code,'ACCESS_DENIED');
+ assert.equal(h.calls,1);assert.equal(h.reads,0);
+});
