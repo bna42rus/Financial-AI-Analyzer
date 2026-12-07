@@ -104,6 +104,23 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
     // Bind both completed replies and resumable claims to the original
     // access epoch before returning private data or taking a new lease.
     if(old.expected?.accessRevision!==now.accessRevision)fail('AI_STATE_CHANGED');
+    if(old.state==='completed'){
+     // Check the authoritative message and committed journal inside the
+     // authorized transaction. Never resurrect a removed message from a
+     // duplicate private copy, or trust a partial/inconsistent commit.
+     const message=(await db.query('SELECT chat_id,question,answer,request FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,body.id])).rows[0];
+     const run=(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0];
+     const originalFingerprint=createHash('sha256').update(nextStoreVersion+'\0'+stableJSON(old.request)).digest('hex');
+     if(!message||message.chat_id!==body.chatId||message.question!==body.text||!isDeepStrictEqual(message.request,body)||
+       !old.reply||old.reply.id!==body.id||!isDeepStrictEqual(message.answer,old.reply.answer)||run?.workflow!==nextStoreVersion)
+      fail('AI_STATE_CHANGED');
+     const committed=checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:run.receipt},originalFingerprint);
+     const saved=committed.result as unknown as (NextReply&{timings?:NextTimings})|undefined;
+     const seal=committed.conversation as unknown as {version?:string;mac?:string}|undefined;
+     if(!saved||!seal||seal.version!==nextCheckpointVersion||typeof seal.mac!=='string'||!/^[a-f0-9]{64}$/.test(seal.mac)||!validNextReceiptRoute(committed))fail('AI_STATE_CHANGED');
+     const {timings:_timings,...reply}=saved!;
+     if(!isDeepStrictEqual(reply,old.reply))fail('AI_STATE_CHANGED');
+    }
     if(old.state==='pending'){
      if(old.leaseActive)fail('AI_REQUEST_IN_PROGRESS');
      await db.query('UPDATE finance.analyzer_task_request SET execution_token=$3,execution_until=clock_timestamp()+make_interval(secs=>$4) WHERE user_id=$1 AND id=$2',[userId,body.id,token,dispatchLimits.holdSeconds]);
@@ -158,9 +175,36 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
   };
   const admittedStrong=provider.strongForNextRequest?.(email);
   const emptyForStrong=(db:PoolClient)=>provider.environment==='test'||syntheticStrongWorkspace(db,userId);
-  const initial=await within(async db=>{await guard(db);return {strong:admittedStrong&&await emptyForStrong(db)?admittedStrong:undefined,checkpoint:await savedContext(db),catalog:await yandexCatalog(db,userId,true),run:(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0]};});
-  if(initial.run&&initial.run.workflow!==nextStoreVersion)fail('AI_CHAT_PROTOCOL_CHANGED');
-  const receipt:RunReceipt=initial.run?checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:initial.run.receipt},fingerprint):{fingerprint,calls:[]};
+  const initial=await within(async db=>{
+   await guard(db);
+   const run=(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0];
+   if(run&&run.workflow!==nextStoreVersion)fail('AI_CHAT_PROTOCOL_CHANGED');
+   const recovered:RunReceipt=run?checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:run.receipt},fingerprint):{fingerprint,calls:[]};
+   // A reusable response is evidence only when its matching commercial
+   // row and immutable reservation record agree on the reported usage.
+   // Unknown/sent slots may have been settled by a former owner, but
+   // remain non-replayable without the actual recorded response.
+   const rows=(await db.query(`SELECT r.step,r.fingerprint,r.provider,r.state,r.usage_state,r.input_tokens,r.output_tokens,r.model_version,
+      c.state AS cost_state,c.quoted_model_version,c.quoted_input_tokens,c.quoted_output_tokens,
+      c.reported_input_tokens,c.reported_output_tokens,c.reported_model_version
+    FROM commerce.analyzer_request r LEFT JOIN commerce.ai_cost_reservation c USING(user_id,request_id,step)
+    WHERE r.user_id=$1 AND r.request_id=$2 ORDER BY r.step`,[userId,body.id])).rows;
+   if(rows.length!==recovered.calls.length)fail('AI_COST_RECONCILIATION_REQUIRED');
+   for(const [index,call] of recovered.calls.entries()){
+    const row=rows[index];
+    if(!row||row.step!==assistantCallStep(index)||row.fingerprint!==fingerprint||row.provider!=='cashneuro-analyzer-next/1'||!row.cost_state)fail('AI_COST_RECONCILIATION_REQUIRED');
+    if(call.usage){
+     const u=call.usage;
+     if(row.cost_state!=='settled'||row.usage_state!=='reported'||row.input_tokens!==u.inputTokens||row.output_tokens!==u.outputTokens||
+      row.model_version!==u.modelVersion||row.reported_input_tokens!==u.inputTokens||row.reported_output_tokens!==u.outputTokens||
+      row.reported_model_version!==u.modelVersion)fail('AI_COST_RECONCILIATION_REQUIRED');
+     if(call.state==='received'&&(row.state!=='received'||row.quoted_model_version!==u.modelVersion||
+       u.inputTokens>row.quoted_input_tokens||u.outputTokens>row.quoted_output_tokens))fail('AI_COST_RECONCILIATION_REQUIRED');
+    }
+   }
+   return {strong:admittedStrong&&await emptyForStrong(db)?admittedStrong:undefined,checkpoint:await savedContext(db),catalog:await yandexCatalog(db,userId,true),receipt:recovered};
+  });
+  const receipt=initial.receipt;
   const strong=initial.strong;
   const assertReceipt=()=>{
    if(!validNextReceiptRoute(receipt)||receipt.route&&!strong||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
@@ -256,6 +300,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    const reply:NextReply={id:body.id,answer,result,quota:await analyzerQuota(db,userId,true)};
    const completeReceipt={...receipt,result:{...reply,...(execution.timings?{timings:execution.timings}:{})},conversation:{version:nextCheckpointVersion,mac:checkpoint.mac}};
    if(Buffer.byteLength(JSON.stringify(completeReceipt))>2097152)fail('ASSISTANT_JOURNAL_TOO_LARGE');
+   checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:completeReceipt},fingerprint);
    await db.query('UPDATE finance.assistant_run SET receipt=$3 WHERE user_id=$1 AND request_id=$2',[userId,body.id,JSON.stringify(completeReceipt)]);
    await db.query("UPDATE finance.analyzer_task_request SET state='completed',reply=$3,execution_token=NULL,execution_until=NULL WHERE user_id=$1 AND id=$2 AND state='pending'",[userId,body.id,JSON.stringify(reply)]);
    await db.query('UPDATE finance.analyzer_chat SET modified_at=clock_timestamp() WHERE user_id=$1 AND id=$2',[userId,body.chatId]);
