@@ -47,7 +47,7 @@ export function revisionCalculatorInput(section:CompositionSection){
  return null;
 }
 export function savedGraphProjection(graph:SavedCompositionGraph,target?:number){
- return graph.sections.map((s,index)=>({key:s.key,section:index+1,kind:s.kind,calculator:sectionCalculator(s),...(s.kind==='read'?{metric:s.query.metric,grouping:s.query.grouping,period:{from:s.query.filter.from,through:s.query.filter.through}}:{}),boundFields:sectionBindings(s).map(b=>b.field),...(target===index&&s.kind!=='read'&&s.kind!=='explanation'&&!((s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource)?{input:revisionCalculatorInput(s)}:{}),...(graph.errors.find(e=>e.key===s.key)?{error:graph.errors.find(e=>e.key===s.key)!.code}:{}),...(s.kind==='loan'&&s.inputs.length>1?{variants:s.inputs.length}:{})}));
+ return graph.sections.map((s,index)=>({key:s.key,section:index+1,kind:s.kind,calculator:sectionCalculator(s),...(s.kind==='read'?{metric:s.query.metric,grouping:s.query.grouping,period:{from:s.query.filter.from,through:s.query.filter.through}}:{}),boundFields:sectionBindings(s).map(b=>b.field),dependsOn:[...new Set([...sectionBindings(s).map(b=>b.step),...(s.kind==='explanation'&&s.subject.kind==='section'?[s.subject.step]:[])])],...(target===index&&s.kind!=='read'&&s.kind!=='explanation'&&!((s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource)?{input:revisionCalculatorInput(s)}:{}),...(graph.errors.find(e=>e.key===s.key)?{error:graph.errors.find(e=>e.key===s.key)!.code}:{}),...(s.kind==='loan'&&s.inputs.length>1?{variants:s.inputs.length}:{})}));
 }
 export function affectedCompositionSections(sections:readonly CompositionSection[],keys:readonly string[]){
  const dirty=new Set(keys);

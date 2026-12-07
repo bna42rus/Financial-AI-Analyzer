@@ -630,7 +630,9 @@ test('saved graph correction restores exact source edges, recomputes descendants
  const revised=await executeNextTurn(restored,e,()=>assert.fail('model selected'),journal,async()=>{},async()=>assert.fail('separate read'),'allow',{
  readGraph:async(run,_version,onRead)=>run(async q=>{const result=readResult(q);onRead({answer:{registryVersion,mode:'deterministic',text:'Отчёт',query:q.query,result},dependencyIds:rows.map(r=>r.id)});return result;})});
  assert.equal(revised.result.status,'completed',JSON.stringify(revised.result));assert.equal(revised.result.understandingCalls,0);
- assert.equal(revised.answer.report?.sections[1]?.calculation?.metrics[0]?.value,'43200');assert.equal(revised.answer.report?.sections[2]?.calculation?.metrics[1]?.value,'10800');
+ const updatedReserve=revised.answer.report?.sections[1]?.calculation,updatedShare=revised.answer.report?.sections[2]?.calculation;
+ assert.ok(updatedReserve?.kind==='reserve'&&updatedShare?.kind==='percentage');
+ assert.equal(updatedReserve.metrics[0]?.value,'43200');assert.equal(updatedShare.metrics[1]?.value,'10800');
  assert.deepEqual(revised.answer.report?.sections[3]?.calculation,reply.answer.report?.sections[3]?.calculation);assert.deepEqual(revised.dependencyIds,rows.map(r=>r.id));
  assert.deepEqual(restored.snapshot().history[0],initial.history[0]);
  const corrected=restored.snapshot(),q='В разделе 2: запас 4 месяца',env2={...e,requestId:id(2098),question:q};
@@ -660,4 +662,28 @@ test('retry a partially failed graph refreshes the entire guarded snapshot, not 
  const result=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('read graph'),readGraph:async run=>run(async q=>readResult(q))});
  assert.ok(result.kind==='composed_report'&&result.sections.every(s=>s.kind!=='error'));
  assert.equal(finishTask(p.state,next,p.task,result).state.history.length,2);
+});
+
+test('multi-section correction is atomic, keeps unedited fields and exact read scope, and refuses quoted target swaps',async()=>{
+ const {session}=await run({chained:true}),state=session.snapshot();
+ const first='В разделе 1: период с 1 октября по 30 ноября 2025 года',second='В разделе 3: процент 50%',q=first+'; '+second;
+ const e={...chain,requestId:id(2111),question:q};
+ const revised={...envelope('report',{revision:'edit',steps:[
+  {key:'ledger',sourceQuote:first,after:[],bindings:[],intent:envelope('read',{metric:null,grouping:null,comparison:null,conditions:[{field:'period',op:'set',expression:'с 1 октября по 30 ноября 2025 года'}],options:{}})},
+  {key:'share',sourceQuote:second,after:[],bindings:[],intent:envelope('calculate',{calculator:'percentage',edits:[edit('percent','50','50%')]})}
+ ]}),binding:{mode:'continue',conditions:'pin'}};
+ const p=compileTask(state,e,revised).preparation;assert.ok(p.status==='ready'&&p.task.kind==='composed_report',JSON.stringify(p));
+ const [ledger,reserve,share]=p.task.sections;
+ assert.ok(ledger?.kind==='read'&&reserve?.kind==='bound_calculation'&&share?.kind==='bound_calculation');
+ assert.equal(ledger.query.filter.from,'2025-10-01');assert.equal(ledger.query.filter.through,'2025-11-30');
+ assert.deepEqual(ledger.query.filter.accountIds,[account]);assert.equal(reserve.input.reserveMonths,6);assert.equal(share.input.percent,'50');
+ assert.deepEqual(p.task.revisionInfo?.edited,[1,3]);assert.deepEqual(p.task.revisionInfo?.affected,[1,2,3]);
+ const {assertClosedSchema}=await import('../../../packages/analyzer/src/closed-schema.ts');
+ const input:ProviderInput={version:workflowPrototypeVersion,question:q,date:e.date,context:taskProjection(state,q)};
+ assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:revised},nextUnderstandingCall(input).schema));
+ const wrong=structuredClone(revised) as any;wrong.parameters.steps[0].sourceQuote=second;wrong.parameters.steps[1].sourceQuote=first;
+ assert.equal(compileTask(state,e,wrong).preparation.status,'unsupported');
+ const moved=structuredClone(revised) as any;moved.parameters.steps[1].intent.parameters.edits[0].quote='1 октября';
+ assert.equal(compileTask(state,e,moved).preparation.status,'unsupported');
+ assert.deepEqual(session.snapshot(),state);
 });

@@ -108,7 +108,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     }
     if(result.kind!==expected.kind)throw new TypeError('NEXT_RESULT_INVALID');
     if(result.kind==='explanation'){
-     sections.push({index:sections.length+1,label:'Пояснение '+(i+1)});
+     sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Пояснение'});
      narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+'. '+result.text});
     }else if(result.kind==='read'){
      const answer=reportAnswers?.[readIndex++];
@@ -121,9 +121,9 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
       const operator=binding.field==='amountAtLeast'?'≥':binding.field==='amountAtMost'?'≤':binding.field==='amountAbove'?'>':'<';
       narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+' использует абсолютную сумму операции '+operator+' '+fact.display+' из раздела '+displayIndex+'.'});
      }
-     sections.push(readReportSection(answer,sections.length+1));
+     const displayed=readReportSection(answer,sections.length+1);sections.push({...displayed,label:'Раздел '+(i+1)+' · '+displayed.label});
     }else if(result.kind==='calculation'){
-     sections.push({index:sections.length+1,label:'Расчёт '+(i+1),calculation:structuredClone(result.result)});
+     sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Расчёт',calculation:structuredClone(result.result)});
     }else if(result.kind==='bound_calculation'||result.kind==='bound_loan'){
      if(expected.kind!=='bound_calculation'&&expected.kind!=='bound_loan')throw new TypeError('NEXT_RESULT_INVALID');
      const resolved=expected.kind==='bound_loan'?resolveBoundLoanInput(expected,prepared.sections.slice(0,i),out.sections.slice(0,i)):
@@ -136,11 +136,11 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
       boundFacts.push({...fact,ref:fact.ref.replace(/^s\d+\./u,'s'+displayIndex+'.')});
       narrative.push({kind:'explanation',text:'Расчёт '+displayIndexes[i]+' использует раздел '+displayIndex+': '+fact.label+' — '+fact.display+(fact.periodMonths===1?' в месяц':'')+'.'});
      }
-     sections.push({index:sections.length+1,label:'Расчёт '+(i+1)+' по предыдущим результатам',calculation:structuredClone(result.result)});
+     sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Расчёт по предыдущим результатам',calculation:structuredClone(result.result)});
     }else{
      if(expected.kind!=='loan'||result.results.length!==expected.inputs.length)throw new TypeError('NEXT_RESULT_INVALID');
      for(const calculation of result.results)sections.push({index:sections.length+1,
-      label:'Кредит '+(i+1)+' · '+(calculation.input.payment==='annuity'?'Аннуитет':'Дифференцированный платёж'),calculation:structuredClone(calculation)});
+      label:'Раздел '+(i+1)+' · Кредит · '+(calculation.input.payment==='annuity'?'Аннуитет':'Дифференцированный платёж'),calculation:structuredClone(calculation)});
     }
    }
    const facts=sections.flatMap(sectionFacts);

@@ -374,7 +374,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
       sections[target.index]={...section,input:{...draft,payment:draft.payment}};
      }else{
       if(section.kind!=='loan')return unsupported();
-      sections[target.index]=missingLoanFields(draft).length?{key:section.key,kind:'pending_loan',calculator:'loan',input:draft,presentation:section.presentation}:{...section,inputs:loanInputs(draft)};
+      try{sections[target.index]=missingLoanFields(draft).length?{key:section.key,kind:'pending_loan',calculator:'loan',input:draft,presentation:section.presentation}:{...section,inputs:loanInputs(draft)};}catch(error){if(error instanceof TypeError)return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');throw error;}
      }
     }else{
      const resolved=calculatorDraft(change.parameters,quote,{kind:'calculation',calculator,input:clone(prior)});
@@ -391,7 +391,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
  const revisionInfo:CompositionRevisionInfo={mode:revision,edited:source.flatMap((s,i)=>edited.includes(s.key)?[i+1]:[]),affected:affectedCompositionSections(source,dirty),refreshed};
  const draft:CompositionDraft={kind:'composed_report',version:'cashneuro-composition-draft/1',sections,presentation:graph.presentation,date:env.date,timezone:env.timezone??null,generation:env.scope.generation,global:clone(env.global),dataRevision:env.dataRevision,accessRevision:env.accessRevision,parent:saved.handle,revisionInfo};
  if(!compositionBindingsValid(draft))return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
- return finishComposition(state,env,draft);
+ try{return finishComposition(state,env,draft);}catch(error){if(error instanceof PreparationError)throw error;if(error instanceof TypeError&&/^(?:CALCULATOR_|TASK_COMPOSITION_)/u.test(error.message))return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');throw error;}
 }
 
 function freezeTask<T>(value:T):T{

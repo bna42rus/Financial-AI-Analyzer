@@ -27,6 +27,7 @@ export function compositionRevisionContract(call:CompletionInput,input:ProviderI
    intent=structuredClone(source);
    intent.properties.parameters.anyOf=intent.properties.parameters.anyOf.filter((b:any)=>b.properties.calculator.enum[0]===s.calculator);
    for(const b of intent.properties.parameters.anyOf)b.properties.edits.items.anyOf=b.properties.edits.items.anyOf.filter((e:any)=>!s.boundFields.includes(e.properties.field.enum[0]));
+   intent.properties.parameters=intent.properties.parameters.anyOf[0];
   }else continue;
   intent.properties.binding=binding;intent.properties.presentation.properties.format.enum=['auto'];intent.properties.presentation.properties.detail.enum=['normal'];
   child.properties.intent=intent;variants.push(child);
@@ -34,6 +35,6 @@ export function compositionRevisionContract(call:CompletionInput,input:ProviderI
  if(!variants.length)return call;
  frame.properties.parameters.properties.steps.items={anyOf:variants};
  frame.properties.binding=target?.handle?{type:'object',additionalProperties:false,required:['mode','handle','conditions'],properties:{mode:{type:'string',enum:['reference']},handle:{type:'string',enum:[target.handle]},conditions:{type:'string',enum:['pin']}}}:{type:'object',additionalProperties:false,required:['mode','conditions'],properties:{mode:{type:'string',enum:['continue']},conditions:{type:'string',enum:['pin']}}};
- financial.anyOf=[frame];
+ schema.anyOf[0].properties.intent=frame;
  return {...call,schema,prompt:call.prompt+'\nПродолжение составного отчёта. Используй report с parameters.revision=edit и steps только для явно изменяемых разделов. key — ключ указанного номера из graph; sourceQuote — точная полная часть question со своим номером раздела. При одном шаге sourceQuote — весь question, при нескольких — все исходные слова в порядке без потерь. after и bindings пусты: старый граф и связи остаются на сервере. Для read используй только изменяемые условия, null для прежних metric/grouping/comparison, пустые options для сохранения. Для calculate выбери тот же calculator, edits только явно изменяемых параметров, точные цитаты. Не подставляй boundFields и не меняй значения независимых разделов. Если цель или новое значение неоднозначно — ambiguous. Не исполняй новую задачу вместо корректировки.'};
 }
