@@ -214,6 +214,7 @@ test('compatible calculator graph declares source coverage and preserves only co
  const early='При тех же условиях рассчитай досрочное закрытие вклада';
  const net='Рассчитайте чистый доход по вкладу на тех же условиях';
  assert.equal(compatibleSwitchRequest('С теми же условиями рассчитай расходы'),null);
+ for(const name of ['constructor','__proto__','toString'])assert.equal(compatibleSwitchRequest('С теми же условиями рассчитай '+name),null);
  assert.equal(compatibleSwitchRequest('А теперь рассчитай досрочное расторжение вклада с теми же условиями')?.target,'deposit_early_close');
  assert.equal(compatibleSwitchRequest('Сохрани общие условия и рассчитай срок накопления')?.target,'goal_term');
  assert.deepEqual(compatibleSwitchPlan(draft('deposit',terms),early)?.input,terms);

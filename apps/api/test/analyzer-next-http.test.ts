@@ -3131,9 +3131,11 @@ test('R11 compatible deposit closing and net/gross transitions use one guarded s
  assert.equal(early.json().result.status,'completed',early.body);
  const ei=early.json().answer.calculation.input;
  assert.equal(ei.kind,'deposit_early_close');assert.equal(ei.principalRubles,'100000');assert.equal(ei.months,12);assert.equal(ei.elapsedMonths,6);assert.equal(ei.earlyRatePercent,'0');assert.equal(ei.earlyCapitalization,false);
+ assert.equal(early.json().answer.calculation.metrics[4].value,'9990000');
  const net=await run({...b,id:randomUUID(),text:'Рассчитай чистый доход по вкладу с теми же условиями: комиссии 200 рублей, налог 300 рублей'});
  assert.equal(net.json().result.status,'completed',net.body);
  const ni=net.json().answer.calculation.input;assert.equal(ni.kind,'deposit_net');assert.equal(ni.monthlyAdditionRubles,'0');assert.equal(ni.feesRubles,'200');assert.equal(ni.taxRubles,'300');assert.equal(ni.elapsedMonths,undefined);
+ assert.equal(net.json().answer.calculation.metrics[3].value,'1218251');
  const gross=await run({...b,id:randomUUID(),text:'На тех же условиях рассчитай вклад до налогов и комиссий'});
  assert.equal(gross.json().result.status,'completed',gross.body);assert.equal(gross.json().answer.calculation.input.kind,'deposit');
  const withAdd={...await body(),text:'Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация ежемесячно; пополнение 1000 рублей'};
@@ -3141,6 +3143,7 @@ test('R11 compatible deposit closing and net/gross transitions use one guarded s
  const before=await saved(withAdd);
  const rejected=await run({...withAdd,id:randomUUID(),text:'На тех же условиях рассчитай досрочное закрытие вклада: прошло 6 месяцев, ставка при закрытии 0%, капитализация при закрытии нет, комиссии 100 рублей'});
  assert.equal(rejected.json().result.code,'TASK_CALCULATOR_SWITCH_CONFLICT',rejected.body);
+ assert.match(JSON.stringify(rejected.json().answer),/пополнени/iu);
  assert.deepEqual(await saved(withAdd),before);assert.equal(calls,used);
  assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
 });

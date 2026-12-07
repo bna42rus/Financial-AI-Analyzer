@@ -44,7 +44,8 @@ export function compatibleSwitchRequest(question:string){
  const suffix=/^(?:(?:а )?теперь[, ]+)?(?:посчитай(?:те)?|рассчитай(?:те)?)\s+([^:;]+?)\s+(?:с теми же условиями|при тех же условиях|на тех же условиях|сохраняя общие условия)(?:\s*:\s*(.+))?$/u.exec(q);
  const match=prefix??suffix;
  if(!match)return null;
- const target=targets[match[1]!.trim()];
+ const label=match[1]!.trim();
+ const target=Object.hasOwn(targets,label)?targets[label]:undefined;
  // Other financial tasks with pinned conditions still use their ordinary
  // report/semantic route. The compiler independently disallows incompatible
  // calculation continuation; this recognizer is not a universal task parser.
