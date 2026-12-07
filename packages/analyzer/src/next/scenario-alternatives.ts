@@ -6,8 +6,8 @@ import type {CalculatorInput} from '../calculators.ts';
 import {resolveScalarClarification} from './clarification-scalars.ts';
 import type {ScalarEdit} from './clarification-scalars.ts';
 import {foldSource} from './source-literals.ts';
-import {scenarioCriterionFromPhrase} from './fresh-scenarios.ts';
-import type {ScenarioCriterion} from './fresh-scenarios.ts';
+import {scenarioCriteriaFromPhrase} from './fresh-scenarios.ts';
+import type {ScenarioCriterionSelection} from './fresh-scenarios.ts';
 import {intentVersion} from './intent.ts';
 import type {Intent,SimpleIntent,CalculationParameters,Presentation} from './intent.ts';
 import type {State,StoredTask,CompositionSection} from './tasks.ts';
@@ -58,7 +58,7 @@ export function scenarioKey(input:CalculatorInput):string{
  return JSON.stringify(normalize(complete));
 }
 export type ScenarioRequest=
- {kind:'branch';bodies:string[]}|{kind:'revise';index:number|null;body:string}|{kind:'revise_many';changes:{index:number;body:string}[]}|{kind:'select';index:number;body:string}|{kind:'recent';count:number;criterion?:ScenarioCriterion}|{kind:'rank';criterion:ScenarioCriterion|null};
+ {kind:'branch';bodies:string[]}|{kind:'revise';index:number|null;body:string}|{kind:'revise_many';changes:{index:number;body:string}[]}|{kind:'select';index:number;body:string}|{kind:'recent';count:number;criterion?:ScenarioCriterionSelection}|{kind:'rank';criterion:ScenarioCriterionSelection|null};
 function ordinal(raw:string):number{
  const words:Record<string,number>={первый:1,второй:2,третий:3,четвертый:4,пятый:5,шестой:6,два:2,три:3,четыре:4,пять:5};
  return Object.hasOwn(words,raw)?words[raw]!:Number(raw);
@@ -88,10 +88,10 @@ export function scenarioRequest(question:string):ScenarioRequest|null{
  const select=/^(?:выбери(?:те)?|возьми(?:те)?|покажи(?:те)?|пересчитай(?:те)?)\s+(?:(?:(?:вариант|сценарий)\s+(\d+))|(?:(первый|второй|третий|четвертый|пятый|шестой)\s+(?:вариант|сценарий)))(?: отдельно)?(?:\s*:\s*(.+))?$/u.exec(q);
  if(select)return {kind:'select',index:q.length<=1000?ordinal(select[1]??select[2]!)-1:-1,body:select[3]??''};
  const ranking=/^сравни(?:те)? (?:эти |сохраненные )?(?:варианты|сценарии) (по [^:]+)$/u.exec(q);
- if(ranking)return {kind:'rank',criterion:scenarioCriterionFromPhrase(ranking[1]!)};
+ if(ranking)return {kind:'rank',criterion:scenarioCriteriaFromPhrase(ranking[1]!)};
  const recent=/^сравни(?:те)? (?:последние (два|три|четыре|пять|[2-5])|(два|три|четыре|пять|[2-5]) последних) (?:расчета|расчетов|сценария|сценариев)(?: (по [^:]+)| без выбора победителя)?$/u.exec(q);
  if(!recent)return null;
- const criterion=recent[3]?scenarioCriterionFromPhrase(recent[3]):null;
+ const criterion=recent[3]?scenarioCriteriaFromPhrase(recent[3]):null;
  if(recent[3]&&!criterion)return {kind:'rank',criterion:null};
  return {kind:'recent',count:ordinal(recent[1]??recent[2]!),...(criterion?{criterion}:{})};
 }
@@ -109,7 +109,7 @@ function change(input:CalculatorInput,body:string,quote:string):Change|null{
 function calculateIntent(input:CalculatorInput,edits:ScalarEdit[],handle:string|null):SimpleIntent{
  return {version:intentVersion,action:'calculate',binding:handle?{mode:'reference',handle,conditions:'pin'}:{mode:'new'},parameters:{calculator:input.kind,edits} as CalculationParameters,presentation};
 }
-type GroupPlan={kind:'group';inputs:CalculatorInput[];intent:Intent;parent:string|null;edited:number[];revision:boolean;criterion?:ScenarioCriterion};
+type GroupPlan={kind:'group';inputs:CalculatorInput[];intent:Intent;parent:string|null;edited:number[];revision:boolean;criterion?:ScenarioCriterionSelection};
 type SelectionPlan={kind:'selection';input:CalculatorInput;intent:Intent;parent:string};
 export type ScenarioPlan=GroupPlan|SelectionPlan|{kind:'conflict'};
 /** A local proof is rebuilt on compilation. No model is trusted to supply

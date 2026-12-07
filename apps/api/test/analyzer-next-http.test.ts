@@ -3234,3 +3234,28 @@ test('R11 fresh variants preserve incomplete plans, clarify exactly one field, a
  assert.match(JSON.stringify(revised.json().answer.report.narrative),/начисленные проценты до комиссий и налогов/);
  assert.equal(calls,0);
 });
+
+test('R11 unnumbered alternatives and multiple criteria work locally and keep their objective through revision',async()=>{
+ const b={...await body(),text:'Сравни новые варианты по итоговой сумме и начисленным процентам: Вклад 100000 рублей под 0% на 12 месяцев с капитализацией или Вклад 100000 рублей под 12% на 12 месяцев с капитализацией'};
+ const r=await run(b);assert.equal(r.json().result.status,'completed',r.body);
+ assert.match(JSON.stringify(r.json().answer.report.narrative),/итоговая номинальная сумма/);
+ assert.match(JSON.stringify(r.json().answer.report.narrative),/начисленные проценты до комиссий и налогов/);
+ assert.match(JSON.stringify(r.json().answer.report.narrative),/Вариант 1 уступает вариантам 2/);
+ const revised=await run({...b,id:randomUUID(),text:'Пересчитай вариант 2: ставка 6%'});assert.equal(revised.json().result.status,'completed',revised.body);
+ assert.match(JSON.stringify(revised.json().answer.report.narrative),/Парето-сравнение/);
+ assert.equal(calls,0);
+});
+test('R11 unnumbered semantic variants require independent review and complete exact coverage',async()=>{
+ const a='положу сто тысяч на год, процентов не будет, капитализация ежемесячная',c='отложу сто тысяч на год без новых взносов, ставка двенадцать процентов годовых';
+ const q='Сравни самостоятельные сценарии по итоговой сумме: '+a+' или '+c;
+ const child=(calculator:string,edits:unknown[])=>intent('calculate',{calculator,edits}).intent;
+ const candidate=intent('report',{steps:[
+  {key:'v1',sourceQuote:a,after:[],bindings:[],intent:child('deposit',[setLoan('principalRubles','100000','сто тысяч'),setLoan('months',12,'на год'),setLoan('annualRatePercent','0','процентов не будет'),setLoan('capitalization',true,'капитализация ежемесячная')])},
+  {key:'v2',sourceQuote:c,after:[],bindings:[],intent:child('savings_schedule',[setLoan('initialRubles','100000','сто тысяч'),setLoan('months',12,'на год'),setLoan('annualRatePercent','12','двенадцать процентов годовых'),setLoan('additions',[],'без новых взносов')])}
+ ]});
+ outputs=[candidate];const b={...await body(),text:q},r=await run(b);
+ assert.equal(r.json().result.status,'completed',r.body);assert.equal(calls,2);
+ assert.match(JSON.stringify(r.json().answer.report.narrative),/Лучшее значение по этому критерию: вариант 2/);
+ assert.equal(outgoing[0].context.tasks.length,0);
+ const state=await saved(b);assert.equal(state.history.at(-1)?.kind,'composed_report');
+});

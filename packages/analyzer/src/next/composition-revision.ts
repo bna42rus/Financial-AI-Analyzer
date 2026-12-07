@@ -11,7 +11,7 @@ import {analyzerLexicon} from './lexicon.ts';
 import {independentReportClauses,sourceQuotedClauses} from './independent-composition.ts';
 import {scalarClarificationEdits} from './clarification-scalars.ts';
 
-export type SavedCompositionGraph={sections:CompositionSection[];presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;accessRevision:string;errors:{key:string;code:CompositionErrorCode}[];alternatives?:true;scenarioCriterion?:import('./fresh-scenarios.ts').ScenarioCriterion};
+export type SavedCompositionGraph={sections:CompositionSection[];presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;accessRevision:string;errors:{key:string;code:CompositionErrorCode}[];alternatives?:true;scenarioCriterion?:import('./fresh-scenarios.ts').ScenarioCriterionSelection};
 export type CompositionRevisionInfo={mode:'edit'|'retry';edited:number[];affected:number[];refreshed:boolean};
 export const revisionPresentation={format:'auto',detail:'normal'} as const;
 const clean=(question:string)=>foldSource(question).replace(/^без ии[.!?;,:]\s*/u,'').replace(/[.!?]+$/u,'').trim();

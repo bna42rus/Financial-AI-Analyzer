@@ -8,8 +8,8 @@ import {localReportIntent} from '../src/next/local-report.ts';
 import {scenarioPlan,scenarioKey,scenarioRequest,savedScenarioInputs} from '../src/next/scenario-alternatives.ts';
 import {compatibleCalculationPairs,compatibleSwitchRequest,compatibleSwitchPlan,localCompatibleSwitch,validatesCompatibleSwitch,fullSwitchEvidence} from '../src/next/compatible-calculation.ts';
 import {calculatorCapabilities,calculateFinancial} from '../src/calculators.ts';
-import {freshScenarioRequest,localFreshScenarioIntent} from '../src/next/fresh-scenarios.ts';
-import {compareScenarioResults} from '../src/next/scenario-comparability.ts';
+import {freshScenarioRequest,localFreshScenarioIntent,freshScenarioCandidate,scenarioCriteriaFromPhrase} from '../src/next/fresh-scenarios.ts';
+import {compareScenarioResults,compareScenarioObjectives} from '../src/next/scenario-comparability.ts';
 
 import {id,scope,account,food,taxi,catalog,rows} from './fixtures/next-finances.ts';
 const envelope=(action:string,parameters:unknown,binding:unknown={mode:'new'},format='auto')=>({version:intentVersion,action,binding,parameters,presentation:{format,detail:'normal'}});
@@ -431,4 +431,47 @@ test('rank requests on heterogeneous saved inputs preserve the selected economic
   const c=compareScenarioResults(r.outcome.sections.map(s=>s.kind==='loan'?s.results[0]!:s.kind==='calculation'?s.result:null),'total_paid');
   assert.equal(c.kind,'ranked');if(c.kind==='ranked')assert.deepEqual(c.winners,[1,2]);
  }
+});
+
+test('unnumbered alternatives preserve exact source coverage; omitted conditions, partial boundaries and swapped spans fail',async()=>{
+ const h=harness(),q='Сравни новые варианты по итоговой сумме и начисленным процентам: Вклад 100000 рублей под 0% на 12 месяцев с капитализацией или Вклад 100000 рублей под 12% на 12 месяцев с капитализацией';
+ const p=localFreshScenarioIntent(h.state,q);assert.ok(p?.action==='report');
+ assert.deepEqual(scenarioCriteriaFromPhrase('по итоговой сумме и начисленным процентам'),['ending','gross_income']);
+ assert.equal(scenarioCriteriaFromPhrase('по сроку погашения и по неведомому критерию'),null);
+ assert.equal(scenarioCriteriaFromPhrase('по итоговой сумме и по итоговой сумме'),null);
+ const bad=structuredClone(p);bad.parameters.steps[1]!.sourceQuote='Вклад 100000 рублей под 12%';
+ assert.equal(freshScenarioCandidate(q,bad.parameters.steps),null);
+ assert.equal(h.prepare(q,bad).status,'unsupported');
+ const swapped=structuredClone(p);swapped.parameters.steps.reverse();
+ assert.equal(h.prepare(q,swapped).status,'unsupported');
+ const r=await h.turn(q,p);assert.equal(r.outcome?.kind,'composed_report');
+ const stored=h.state.history.at(-1)!;assert.equal(stored.kind,'composed_report');
+ if(stored.kind==='composed_report')assert.deepEqual(stored.graph?.scenarioCriterion,['ending','gross_income']);
+ const edit=scenarioPlan(h.state,'Пересчитай вариант 2: ставка 6%');assert.ok(edit?.kind==='group');assert.deepEqual(edit.criterion,['ending','gross_income']);
+});
+test('goal tradeoffs preserve both objectives; no weighting and no false overall winner',()=>{
+ const make=(months:number)=>calculateFinancial({kind:'savings_goal',targetRubles:'120000',initialRubles:'0',annualRatePercent:'0',months});
+ const a=make(12),b=make(24),c=calculateFinancial({kind:'savings_goal',targetRubles:'120000',initialRubles:'0',annualRatePercent:'12',months:24});
+ assert.equal(compareScenarioResults([a,b],'goal_months').kind,'incomparable');
+ const comparison=compareScenarioObjectives([a,b,c],['goal_months','goal_contribution']);
+ assert.deepEqual(comparison.frontier,[1,3]);assert.deepEqual(comparison.dominated,[{variant:2,by:[3]}]);
+ assert.equal(compareScenarioObjectives([a,b,null],['goal_months','goal_contribution']).frontier,null);
+ const other=calculateFinancial({kind:'savings_goal',targetRubles:'130000',initialRubles:'0',annualRatePercent:'0',months:24});
+ assert.equal(compareScenarioObjectives([a,other],['goal_months','goal_contribution']).frontier,null);
+});
+test('portfolio real result and conditional capital shortfall use verified paths, not probability',()=>{
+ const portfolio=(changePercent:string,inflationPercent?:string)=>calculateFinancial({kind:'portfolio_cashflow',initialRubles:'100000',changePercent,feesRubles:'0',months:12,monthlyAdditionRubles:'0',annualFeePercent:'0',cashflow:{instrument:'portfolio',taxRatePercent:'0',...(inflationPercent===undefined?{}:{inflationPercent})}});
+ const gain=portfolio('12','6'),loss=portfolio('-12','6');
+ const c=compareScenarioObjectives([gain,loss],['real_result','capital_shortfall']);
+ assert.deepEqual(c.frontier,[1]);
+ const risk=compareScenarioResults([gain,loss],'capital_shortfall');assert.equal(risk.kind,'ranked');if(risk.kind==='ranked'){assert.equal(risk.values[0],'0');assert.ok(BigInt(risk.values[1]!)>0n);}
+ assert.equal(compareScenarioObjectives([gain,portfolio('-12')],['real_result','capital_shortfall']).frontier,null);
+ assert.equal(compareScenarioObjectives([gain,portfolio('-12','5')],['real_result','capital_shortfall']).frontier,null);
+});
+test('loan compromise compares exact monthly payment including prepayments without equating different durations',()=>{
+ const a=calculateFinancial({kind:'loan',principalRubles:'120000',annualRatePercent:'12',months:12,payment:'annuity'});
+ const b=calculateFinancial({kind:'loan',principalRubles:'120000',annualRatePercent:'12',months:24,payment:'annuity'});
+ assert.equal(compareScenarioResults([a,b],'total_paid').kind,'incomparable');
+ const c=compareScenarioObjectives([a,b],['loan_months','peak_payment','total_paid']);assert.deepEqual(c.frontier,[1,2]);
+ assert.equal(compareScenarioObjectives([a,b],['loan_months','peak_payment','real_result']).frontier,null);
 });

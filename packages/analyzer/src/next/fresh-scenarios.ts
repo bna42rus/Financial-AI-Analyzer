@@ -10,29 +10,46 @@ import {localLoanIntent} from './local-loan.ts';
 import {intentVersion} from './intent.ts';
 import type {Intent,SimpleIntent,CalculationParameters} from './intent.ts';
 import type {State} from './tasks.ts';
-export const scenarioCriteria=['ending','net_result','gross_income','interest_cost','total_paid','goal_months','goal_contribution'] as const;
+export const scenarioCriteria=['ending','net_result','gross_income','interest_cost','total_paid','goal_months','goal_contribution','real_result','capital_shortfall','liquidity_gap','liquid_reserve','loan_months','peak_payment'] as const;
 export type ScenarioCriterion=typeof scenarioCriteria[number];
+// A single criterion retains its historical representation and fingerprints.
+export type ScenarioCriterionSelection=ScenarioCriterion|ScenarioCriterion[];
 const criterionWords:Record<string,ScenarioCriterion>={
  'по итоговой сумме':'ending','по чистому доходу':'net_result','по начисленным процентам':'gross_income',
  'по переплате':'interest_cost','по общей сумме выплат':'total_paid',
- 'по сроку достижения цели':'goal_months','по ежемесячному взносу':'goal_contribution'
+ 'по сроку достижения цели':'goal_months','по ежемесячному взносу':'goal_contribution',
+ 'по реальному финансовому результату':'real_result','по результату с учетом инфляции':'real_result',
+ 'по дефициту относительно взносов':'capital_shortfall','по максимальному дефициту капитала':'capital_shortfall',
+ 'по дефициту ликвидности':'liquidity_gap','по свободным средствам':'liquid_reserve',
+ 'по сроку погашения':'loan_months','по максимальному платежу':'peak_payment'
 };
 export function scenarioCriterionFromPhrase(phrase:string):ScenarioCriterion|null{
  const key=foldSource(phrase);return Object.hasOwn(criterionWords,key)?criterionWords[key]!:null;
 }
+export function scenarioCriteriaFromPhrase(phrase:string):ScenarioCriterionSelection|null{
+ const exact=scenarioCriterionFromPhrase(phrase);
+ if(exact)return exact;
+ const parts=foldSource(phrase).split(/\s*,\s*|\s+и\s+/u);
+ if(parts.length<2||parts.length>5)return null;
+ const parsed=parts.map(p=>scenarioCriterionFromPhrase(p.startsWith('по ')?p:'по '+p));
+ return parsed.every((p):p is ScenarioCriterion=>p!==null)&&new Set(parsed).size===parsed.length?parsed:null;
+}
+export function selectedScenarioCriteria(selection:ScenarioCriterionSelection):ScenarioCriterion[]{
+ return Array.isArray(selection)?[...selection]:[selection];
+}
 const header=/^(?:без ии[.!?;,:]\s*)?(?:сравни(?:те)?|рассчитай(?:те)?|посчитай(?:те)?)\s+(?:новые|самостоятельные)\s+(?:варианты|сценарии)(?:\s+(по [^:]+))?\s*:\s*/iu;
 export function freshScenarioSignal(question:string){
  const q=question.trim(),head=header.exec(q);
- if(!head)return false;
+ if(!head)return !!unlabelledScenarioFrame(q);
  // Keep the existing scalar branch grammar for unnumbered changes to a
  // current calculation. A self-contained fresh request has explicit spans.
- return /самостоятельные/iu.test(head[0])||!!head[1]||/^(?:общие условия\s*:|(?:вариант|сценарий)\s+\d+\s*:)/iu.test(q.slice(head[0].length));
+ return /самостоятельные/iu.test(head[0])||!!head[1]||/^(?:общие условия\s*:|(?:вариант|сценарий)\s+\d+\s*:)/iu.test(q.slice(head[0].length))||!!unlabelledScenarioFrame(q);
 }
-export type FreshScenarioRequest={parts:{quote:string;body:string}[];common?:string;criterion?:ScenarioCriterion};
+export type FreshScenarioRequest={parts:{quote:string;body:string}[];common?:string;criterion?:ScenarioCriterionSelection};
 export function freshScenarioRequest(question:string):FreshScenarioRequest|null{
  const q=question.trim(),head=header.exec(q);
  if(!head||q.length>2000)return null;
- const criterion=head[1]?scenarioCriterionFromPhrase(head[1]):undefined;
+ const criterion=head[1]?scenarioCriteriaFromPhrase(head[1]):undefined;
  if(head[1]&&!criterion)return null;
  let body=q.slice(head[0].length),common:string|undefined;
  const shared=/^общие условия\s*:\s*/iu.exec(body);
@@ -60,6 +77,57 @@ export function freshScenarioRequest(question:string):FreshScenarioRequest|null{
  if(common&&parts.length===5&&!sourceQuotedClauses('Общие условия: '+common+'; '+parts[0]!.quote,[{sourceQuote:'Общие условия: '+common},{sourceQuote:parts[0]!.quote}]))return null;
  return {parts,...(common?{common}:{}),...(criterion?{criterion}:{})};
 }
+/** Unnumbered alternatives are accepted as source spans, not inferred
+ * positions. A model may find the boundaries but cannot omit any condition.
+ * Restrict the new route to an explicit comparison affordance; generic
+ * historical reports and the existing scalar branch keep their own routes. */
+const freeHeader=/^(?:без ии[.!?;,:]\s*)?(?:(?:сравни(?:те)?|рассчитай(?:те)?|посчитай(?:те)?)\s+(?:(?:новые|самостоятельные)\s+(?:варианты|сценарии)|финансовые (?:решения|стратегии))|что выгоднее)(?:\s+(по [^:]+))?\s*:\s*/iu;
+export type ScenarioFrame={body:string;common?:string;criterion?:ScenarioCriterionSelection};
+export function unlabelledScenarioFrame(question:string):ScenarioFrame|null{
+ const q=question.trim(),head=freeHeader.exec(q);
+ if(!head||q.length>2000)return null;
+ const criterion=head[1]?scenarioCriteriaFromPhrase(head[1]):null;
+ if(head[1]&&!criterion)return null;
+ let body=q.slice(head[0].length),common:string|undefined;
+ // Unnumbered common conditions have an explicit boundary, never inferred
+ // from a money literal in one of the alternatives.
+ const shared=/^общие условия\s*:\s*(.+?);\s*(?:сравни|варианты|сценарии)\s*:\s*/iu.exec(body);
+ if(shared){
+  common=shared[1]!.trim();body=body.slice(shared[0].length);
+  if(!common||common.length>500||!sourceQuotedClauses('Общие условия: '+common+'; варианты',[{sourceQuote:'Общие условия: '+common},{sourceQuote:'варианты'}]))return null;
+ }
+ if(/^(?:общие условия\s*:|(?:вариант|сценарий)\s+\d+\s*:)/iu.test(body)||!body.trim())return null;
+ // Preserve "Сравни новые варианты: ставка 12%; ставка 15%" as the
+ // previous contextual command. Self-contained hypotheses need their own
+ // financial-tool language or an explicit independent/comparison header.
+ const tools=/(?:вклад|депозит|накоплен|кредит|ипотек|облигац|портфел|инвестици|резерв|ликвидност|рефинансирован|страхован|срок\s+погашения|долг|капитал|бюджет)/iu;
+ if(!/самостоятельные|финансовые|что выгоднее/iu.test(head[0])&&!criterion&&!tools.test(body))return null;
+ if(!/(?:;|\s(?:или|либо|против|и)\s|[.!?]\s)/iu.test(body))return null;
+ return {body,...(common?{common}:{}),...(criterion?{criterion}:{})};
+}
+export function freshScenarioCandidate(question:string,steps:readonly {sourceQuote?:string}[]):FreshScenarioRequest|null{
+ const labelled=freshScenarioRequest(question);
+ if(labelled)return labelled;
+ const frame=unlabelledScenarioFrame(question);
+ if(!frame)return null;
+ const quotes=sourceQuotedClauses(frame.body,steps,'alternatives');
+ return quotes?{parts:quotes.map(quote=>({quote,body:quote})),...(frame.common?{common:frame.common}:{}),...(frame.criterion?{criterion:frame.criterion}:{})}:null;
+}
+/** Try only exact complete local parses; any uncertain boundary is sent to
+ * the reviewed semantic contract. No approximate split is executed. */
+function localUnlabelledParts(state:State,question:string):FreshScenarioRequest|null{
+ const frame=unlabelledScenarioFrame(question);
+ if(!frame)return null;
+ // Try the existing explicit clause boundaries first, then disjunctions.
+ // sourceQuotedClauses also checks nesting, quoted names and exact coverage.
+ const candidates=[frame.body.split(/\s*;\s*/u),frame.body.split(/\s+(?:или|либо|против)\s+/iu)];
+ for(const clauses of candidates){
+  const parts=clauses.map(quote=>({quote:quote.trim(),body:quote.trim()}));
+  if(!sourceQuotedClauses(frame.body,parts.map(p=>({sourceQuote:p.quote})),'alternatives'))continue;
+  if(parts.every(p=>localFreshChild(state,p.body)))return {...frame,parts};
+ }
+ return null;
+}
 export function localFreshChild(state:State,body:string):Extract<SimpleIntent,{action:'calculate'}>|null{
  // No inherited state, financial operations or goals are available here.
  const isolated:State={...state,history:[],active:null,pending:null,running:null,failure:null};
@@ -67,7 +135,7 @@ export function localFreshChild(state:State,body:string):Extract<SimpleIntent,{a
  return child?.action==='calculate'&&child.binding.mode==='new'?child:null;
 }
 export function localFreshScenarioIntent(state:State,question:string):Intent|null{
- const req=freshScenarioRequest(question);
+ const req=freshScenarioRequest(question)??localUnlabelledParts(state,question);
  if(!req||state.pending||state.running)return null;
  const children=req.parts.map(p=>localFreshChild(state,p.body));
  if(children.some(c=>!c))return null;

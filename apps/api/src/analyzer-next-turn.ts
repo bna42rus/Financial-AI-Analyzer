@@ -1,4 +1,4 @@
-import {freshScenarioSignal,freshScenarioRequest,localFreshScenarioIntent} from '../../../packages/analyzer/src/next/fresh-scenarios.ts';
+import {freshScenarioSignal,freshScenarioRequest,unlabelledScenarioFrame,localFreshScenarioIntent} from '../../../packages/analyzer/src/next/fresh-scenarios.ts';
 import {scenarioPlan} from '../../../packages/analyzer/src/next/scenario-alternatives.ts';
 import {compatibleSwitchRequest,compatibleSwitchPlan,localCompatibleSwitch} from '../../../packages/analyzer/src/next/compatible-calculation.ts';
 import {scalarContextIntent,scalarContextResolution} from '../../../packages/analyzer/src/next/scalar-context.ts';
@@ -170,7 +170,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const fresh=!!state&&freshScenarioSignal(env.question);
   const freshLocal=state&&fresh?localFreshScenarioIntent(state,env.question):null;
   const scenario=state&&!fresh?scenarioPlan(state,env.question):null;
-  if(scenario?.kind==='conflict'||fresh&&(!freshScenarioRequest(env.question)||state?.pending||state?.running)){
+  if(scenario?.kind==='conflict'||fresh&&(!freshScenarioRequest(env.question)&&!unlabelledScenarioFrame(env.question)||state?.pending||state?.running)){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const result:TurnResult={status:'failed',code:'TASK_SCENARIO_ALTERNATIVE_CONFLICT',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    return {result,answer:presentNextResult(result,undefined)};

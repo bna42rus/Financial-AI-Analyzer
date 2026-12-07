@@ -75,7 +75,7 @@ function topLevelBoundaries(question:string):Set<number>|null{
  return quote||stack.length?null:result;
 }
 const separators=/^[\s,;.!?]+(?:(?:и(?:\s+затем)?|а\s+(?:затем|также)|затем|потом|после\s+этого)\s+)?$/iu;
-export function sourceQuotedClauses(question:string,steps:readonly {sourceQuote?:string}[]):string[]|null{
+export function sourceQuotedClauses(question:string,steps:readonly {sourceQuote?:string}[],mode:'composition'|'alternatives'='composition'):string[]|null{
  if(steps.length<2||steps.length>5||question.length>2000)return null;
  const boundaries=topLevelBoundaries(question);
  if(!boundaries)return null;
@@ -89,7 +89,8 @@ export function sourceQuotedClauses(question:string,steps:readonly {sourceQuote?
   const gap=question.slice(cursor,start);
   if(parts.length){
    // A decimal separator or punctuation inside a word is not a clause break.
-   if(!separators.test(gap)||!/\s/u.test(gap))return null;
+   const separator=mode==='alternatives'?/^(?:[\s,;.!?]*(?:или|либо|против|и)\s+|[\s]*[;.!?]\s+)$/iu:separators;
+   if(!separator.test(gap)||!/\s/u.test(gap))return null;
    if(/[\p{L}\p{N}]/u.test(question[cursor-1]??'')&&/^[.,]\s*$/u.test(gap)&&/^\d/u.test(q)&&/\d$/u.test(parts.at(-1)!))return null;
   }else if(!/^\s*$/u.test(gap))return null;
   parts.push(q);cursor=end;

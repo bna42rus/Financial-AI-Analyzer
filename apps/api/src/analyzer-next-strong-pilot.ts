@@ -1,4 +1,4 @@
-import {freshScenarioContract} from './analyzer-next-fresh-scenario-contract.ts';
+import {freshScenarioContract,unlabelledScenarioContract} from './analyzer-next-fresh-scenario-contract.ts';
 import {scalarContinuationContract} from './analyzer-next-scalar-contract.ts';
 import {compositionRevisionContract} from './analyzer-next-revision-contract.ts';
 import {sourceCompositionContract} from './analyzer-next-source-composition-contract.ts';
@@ -66,7 +66,9 @@ export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(revision))return revision;
  const scalar=scalarContinuationContract(revision,projected);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(scalar))return scalar;
- return freshScenarioContract(scalar,projected);
+ const fresh=freshScenarioContract(scalar,projected);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(fresh))return fresh;
+ return unlabelledScenarioContract(fresh,projected);
 }
 
 /** Keep the complete previous role and fingerprint search for paid receipts. */

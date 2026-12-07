@@ -1,4 +1,4 @@
-import {compareScenarioResults} from '../../../packages/analyzer/src/next/scenario-comparability.ts';
+import {compareScenarioResults,compareScenarioObjectives} from '../../../packages/analyzer/src/next/scenario-comparability.ts';
 import {ledgerReportDerivation} from '../../../packages/analyzer/src/next/local-report.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
@@ -156,12 +156,21 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    const failed=out.sections.filter(section=>section.kind==='error').length;
    if(failed===out.sections.length)throw new TypeError('NEXT_RESULT_INVALID');
    if(prepared.alternatives&&prepared.scenarioCriterion){
-    const comparison=compareScenarioResults(out.sections.map(s=>s.kind==='calculation'?s.result:s.kind==='loan'&&s.results.length===1?s.results[0]!:null),prepared.scenarioCriterion);
-    if(comparison.kind==='incomparable')narrative.push({kind:'limitation',text:comparison.reason});
-    else {
-     const display=(v:string)=>comparison.unit==='money'?factDisplay(v,'money'):v+' мес.';
-     narrative.push({kind:'conclusion',text:'Критерий: '+comparison.label+'. '+comparison.values.map((v,i)=>'Вариант '+(i+1)+' — '+display(v)).join('; ')+'. '+(comparison.winners.length===comparison.values.length?'Все варианты равны.':'Лучшее значение по этому критерию: '+comparison.winners.map(i=>'вариант '+i).join(', ')+'. Разница между крайними значениями — '+display(comparison.spread)+'.')});
-     narrative.push({kind:'limitation',text:comparison.limitation});
+    const results=out.sections.map(s=>s.kind==='calculation'?s.result:s.kind==='loan'&&s.results.length===1?s.results[0]!:null);
+    const selection=prepared.scenarioCriterion;
+    const multi=Array.isArray(selection)?compareScenarioObjectives(results,selection):null;
+    const comparisons=multi?multi.criteria.map(c=>c.comparison):[compareScenarioResults(results,selection as import('../../../packages/analyzer/src/next/fresh-scenarios.ts').ScenarioCriterion)];
+    for(const comparison of comparisons){
+     if(comparison.kind==='incomparable')narrative.push({kind:'limitation',text:comparison.reason});
+     else {
+      const display=(v:string)=>comparison.unit==='money'?factDisplay(v,'money'):v+' мес.';
+      narrative.push({kind:'conclusion',text:'Критерий: '+comparison.label+'. '+comparison.values.map((v,i)=>'Вариант '+(i+1)+' — '+display(v)).join('; ')+'. '+(comparison.winners.length===comparison.values.length?'Все варианты равны.':'Лучшее значение по этому критерию: '+comparison.winners.map(i=>'вариант '+i).join(', ')+'. Разница между крайними значениями — '+display(comparison.spread)+'.')});
+      narrative.push({kind:'limitation',text:comparison.limitation});
+     }
+    }
+    if(multi){
+     if(multi.frontier)narrative.push({kind:'conclusion',text:'Варианты без доказанного ухудшения по всем выбранным критериям: '+multi.frontier.join(', ')+'. '+(multi.dominated.length?multi.dominated.map(d=>'Вариант '+d.variant+' уступает вариантам '+d.by.join(', ')).join('; ')+'.':'Ни один вариант не доказанно хуже другого по совокупности критериев.')});
+     narrative.push({kind:'limitation',text:multi.limitation});
     }
    }
    return {registryVersion,mode:'ai',text:prepared.alternatives?(failed?'Рассчитано вариантов: '+(out.sections.length-failed)+' из '+out.sections.length+'. Недоступные варианты не заменены нулём.':'Все варианты рассчитаны по своим условиям.')+(prepared.scenarioCriterion?' Сопоставимость и результат по выбранному критерию указаны ниже.':' Общий победитель не определяется автоматически: сравните одинаковые показатели с учётом суммы, срока и условий.')+' Для продолжения укажите номер варианта.':failed?'Выполнена часть задачи: '+(out.sections.length-failed)+' из '+out.sections.length+' разделов. Недоступные результаты не подставлены в зависимые расчёты; ниже указаны причины.':boundFacts.length?'Расчёты выполнены с использованием проверенных результатов предыдущих разделов.':out.sections.some(section=>section.kind==='explanation')?'Расчёты и пояснения по запросу.':'Независимые части задачи рассчитаны отдельно.',report:{version:'cashneuro-report/1',sections,facts,narrative}};
