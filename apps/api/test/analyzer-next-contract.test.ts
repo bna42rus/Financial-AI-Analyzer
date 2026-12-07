@@ -5,7 +5,8 @@ import {workflowPrototypeVersion} from '../../../packages/analyzer/src/next/work
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {expandedUnderstandingCall,nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
-import {specializedUnderstanding,understandingFamily} from '../src/analyzer-next-contract.ts';
+import {specializedUnderstanding,understandingFamily,independentFreshModelInput} from '../src/analyzer-next-contract.ts';
+import {strongPilotUnderstanding} from '../src/analyzer-next-strong-pilot.ts';
 import {assistantWireBody} from '../src/assistant-transport.ts';
 import {nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
 
@@ -79,4 +80,20 @@ test('classification separates framing and conditions from additional actions',(
  const call=specializedUnderstanding(expandedUnderstandingCall(old),old,true);
  assert.notDeepEqual(call,nextUnderstandingCall(old));
  assert.deepEqual(nextUnderstandingCall(old,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
+});
+
+
+test('fresh boundary does not discard history when the wording can refer to a saved result',()=>{
+ const previous=input('Новый вопрос: расходы за тот же период');
+ previous.context.tasks.push({handle:'t1',kind:'read',metric:'expenses',grouping:'none',comparison:'none',period:{from:'2026-10-01',through:'2026-10-31'}});
+ previous.context.active='t1';
+ previous.context.pending={handle:'c1',kind:'calculation',calculator:'deposit',missing:['months']};
+ for(const question of ['Новый вопрос: расходы за тот же период','Новая тема: сопоставь кредит и сохранённый вклад.','Отдельная задача: расходы за период отчёта t1','Новый вопрос: покажи расходы за этот период','Новая задача: расходы за октябрь и сравни с прошлым расчётом.']){
+  const i={...previous,question},projected=independentFreshModelInput(i);
+  assert.deepEqual(projected.context.tasks,previous.context.tasks,question);
+  assert.equal(projected.context.active,null);assert.equal(projected.context.pending,null);
+  for(const build of [nextUnderstandingCall,strongPilotUnderstanding])assert.deepEqual((build(i).input as ProviderInput).context.tasks,previous.context.tasks,question);
+ }
+ const ordinary={...previous,question:'А за сентябрь?'};
+ assert.equal(independentFreshModelInput(ordinary),ordinary);
 });
