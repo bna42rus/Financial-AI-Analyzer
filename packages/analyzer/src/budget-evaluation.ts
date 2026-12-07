@@ -13,10 +13,12 @@ import type {DayRange,StatementCoverage,CalendarBasis} from '../../finance-core/
 type Dataset={state:OperationsCatalog&{generation:string;revision:string};operations:OperationRow[]};
 const day=(date:string)=>Date.parse(date+'T00:00:00Z')/86400000;
 
-function budgetScenario(budget:Budget,data:Dataset,actual:ReturnType<typeof calculateBudget>,date:string,view:BudgetView){
+function budgetScenario(budget:Budget,actual:ReturnType<typeof calculateBudget>,date:string,view:BudgetView){
  if(!budget.enabled||!actual.indicator||date<actual.period.from||date>actual.period.through)return {};
  if(view!=='forecast'&&view!=='weekly')return {};
- const observed=calculateBudget({...budget,definition:{...budget.definition,period:{kind:'fixed',from:actual.period.from,through:date}}},data.operations,data.state,date);
+ // The indicator, summary and dependency filter already share the
+ // same as-of cutoff. Do not query or count later operations again.
+ const observed=actual;
  const elapsedDays=day(date)-day(actual.period.from)+1;
  const periodDays=day(actual.period.through)-day(actual.period.from)+1;
  const used=BigInt(observed.indicator!.usedMinor);
@@ -46,15 +48,21 @@ export function evaluateBudgetRead(data:Dataset,all:Budget[],request:BudgetReadR
  for(const b of chosen){
   const today=calendarDay(now,b.definition.timezone),date=request.date??today;
   if(date>today)throw new TypeError('BUDGET_FUTURE_ACTUAL_REQUIRES_SCENARIO');
-  const result=calculateBudget(b,data.operations,data.state,date);
+  const period=budgetWindow(b.definition.period,date),asOfView=view==='forecast'||view==='weekly';
+  // Ordinary actual reports retain the full budget window. Forecasts and
+  // weekly estimates use only facts known through their requested date,
+  // even when the ledger now contains later transactions in that window.
+  const beforeStart=asOfView&&date<period.from;
+  const observedBudget=asOfView&&date>=period.from&&date<period.through?{...b,definition:{...b.definition,period:{kind:'fixed' as const,from:period.from,through:date}}}:b;
+  const result={...calculateBudget(observedBudget,beforeStart?[]:data.operations,data.state,date),period};
   if((request.overrunOnly||view==='exceeded')&&!result.indicator?.exceeded)continue;
-  for(const o of queryOperations(data.operations,data.state,{filter:result.filter,sort:'date',direction:'asc',group:'none'}).operations)dependencies.add(o.id);
+  if(!beforeStart)for(const o of queryOperations(data.operations,data.state,{filter:result.filter,sort:'date',direction:'asc',group:'none'}).operations)dependencies.add(o.id);
   const upcomingLimit=[...b.limits].filter(v=>v.from>result.period.from).sort((a,b)=>a.from.localeCompare(b.from))[0];
   items.push({id:b.id,name:b.name,enabled:b.enabled,dependencyStatus:b.dependencyStatus,basis:b.definition.basis,
-   ...(upcomingLimit?{upcomingLimit}:{}),...result,...budgetScenario(b,data,result,date,view)});
+   ...(upcomingLimit?{upcomingLimit}:{}),...result,...budgetScenario(b,result,date,view)});
  }
  const limitation=view==='forecast'?' Оценка учитывает сохранённые операции по указанную дату включительно и предполагает тот же средний темп до конца периода. Неполная история и разовые платежи могут изменить результат.':
-  view==='weekly'?' Недельный ориентир распределяет доступный остаток на дни после расчётной даты. Сумма округляется вниз.':' Показан факт из сохранённых операций.';
+  view==='weekly'?' Недельный ориентир учитывает операции по расчётную дату включительно и распределяет остаток лимита на последующие дни. Сумма округляется вниз; это не подтверждение доступного банковского остатка.':' Показан факт из сохранённых операций.';
  return {value:{version:'cashneuro-budget-read/1',generation:data.state.generation,revision:data.state.revision,...(view==='actual'?{}:{view}),items,
   notice:'Каждый бюджет использует свой период, часовой пояс и фильтры. Расходы пересекающихся бюджетов не складываются.'+limitation},
   dependencyIds:[...dependencies]};
@@ -92,6 +100,8 @@ export function budgetSeasonalWindows(budget:Budget,from:string):DayRange[]{
  return windows;
 }
 export function budgetForecastQuality(budget:Budget,data:Dataset,period:DayRange,asOf:string,view:BudgetView,readCoverage:(range:DayRange,basis:CalendarBasis)=>StatementCoverage|undefined,limitMinor:string):{quality:BudgetForecastQuality;dependencies:string[]}{
+ dateFact({precision:'day',date:asOf});dateFact({precision:'day',date:period.from});dateFact({precision:'day',date:period.through});
+ if(period.from>period.through||asOf<period.from)throw new TypeError('BUDGET_FORECAST_RANGE_INVALID');
  const through=asOf<period.through?asOf:period.through,range={from:period.from,through};
  const basis='operation' as const;
  const assess=(w:DayRange)=>{
