@@ -145,7 +145,7 @@ function uniqueAssignment(candidates:Candidate[][]):Candidate[]|null{
  visit(0);
  return visits<=2048&&solutions.length===1?solutions[0]!:null;
 }
-export type ScalarResolution={kind:'resolved';edits:ScalarEdit[]}|{kind:'conflict'|'unrecognized'};
+export type ScalarResolution={kind:'resolved';edits:ScalarEdit[]}|{kind:'conflict'}|{kind:'unrecognized'};
 /** Distinguish a fully understood but inconsistent reply from a reply that
  * needs semantic interpretation. A conflict is not permission to guess. */
 export function resolveScalarClarification(question:string,fields:readonly string[],missing:readonly string[],known?:Readonly<Record<string,unknown>>):ScalarResolution{

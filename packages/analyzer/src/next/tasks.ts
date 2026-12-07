@@ -238,6 +238,7 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
     intent.presentation.format!=='auto'||intent.presentation.detail!=='normal'||!intent.parameters.edits.length||
     intent.parameters.edits.some(edit=>edit.op!=='set'))
   return unsupported('TASK_COMPOSITION_CLARIFICATION_REQUIRED');
+ if(!preservesScalarContext(state,env.question,intent))return unsupported('TASK_COMPOSITION_CLARIFICATION_REQUIRED');
  const calculator=target.section.calculator;
  const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties??{}).filter(field=>field!=='kind');
  const bindings=target.section.kind==='pending_loan'?[]:target.section.bindings.map(binding=>binding.field);
@@ -562,7 +563,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(!resolved.input)return wait(state,env,resolved.draft,plan.parent,resolved.missing.includes('calculation_conditions')?'TASK_CALCULATION_CONDITION_CONFLICT':'TASK_INPUT_REQUIRED',resolved.missing);
   return start(state,env,{kind:'calculation',input:resolved.input},intent.presentation,plan.parent);
  }
- if(intent.action!=='explain'&&!preservesScalarContext(state,env.question,intent))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
+ if(open?.kind!=='composed_report'&&intent.action!=='explain'&&!preservesScalarContext(state,env.question,intent))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
  if(intent.action==='report'&&intent.parameters.revision)return prepareCompositionRevision(state,env,intent);
  if(!open&&selectedRevisionGraph(state,revisionReportHandle(env.question))&&reportRevisionSignal(env.question,true)&&intent.action!=='clarify')return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_REVISION_TARGET'};
  if(intent.action==='calculate'&&intent.parameters.calculator!=='loan'&&ambiguousLoanTreatment(env.question,open?.kind==='loan'))fail('TASK_LOAN_INTEREST_TREATMENT_REQUIRED');

@@ -1,9 +1,10 @@
+import {explicitNewCompositionTask} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import type {CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {compatibleSwitchRequest} from '../../../packages/analyzer/src/next/compatible-calculation.ts';
 export function scalarContinuationContract(call:CompletionInput,input:ProviderInput):CompletionInput{
  const request=compatibleSwitchRequest(input.question),pending=input.context.pending;
- if(!request&&!pending?.calculator&&pending?.kind!=='loan')return call;
+ if(explicitNewCompositionTask(input.question)||pending?.kind==='composed_report'||!request&&!pending?.calculator&&pending?.kind!=='loan')return call;
  if(request?.target){
   return {...call,prompt:call.prompt+'\nЯвный переход между совместимыми расчётами. calculator='+request.target+'. Используй '+(pending?'answer с context.pending.handle и option=null':'continue с conditions=pin')+'. Передавай только новые условия после двоеточия с дословной цитатой; общие значения сервер перенесёт из проверенного источника. Не переносить результаты, не заполнять пропущенные суммы и ставки. Если пользователь не задал новое поле, оставь его неизвестным.'};
  }

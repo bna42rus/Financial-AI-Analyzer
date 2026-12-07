@@ -25,7 +25,7 @@ export function scalarContext(state:State,question:string):Context|null{
   }
   if(draft.kind==='calculation'||section?.kind==='bound_calculation'){
    const source=draft.kind==='calculation'?draft:section;
-   if(!source)return null;
+   if(!source||source.kind==='pending_read')return null;
    const bound=section?.kind==='bound_calculation'?section.bindings.map(b=>b.field):[];
    if(source.input.registrySelection!==undefined)return null;
    return {calculator:source.calculator,input:source.input,fields:fields(source.calculator).filter(f=>!bound.includes(f)),missing:part?.missing??[...calculationMissing(source.calculator,source.input),...(draft.kind==='calculation'?draft.unresolvedFields??[]:[])],binding:{mode:'answer',clarification:pending.handle,option:null},pending:true};
