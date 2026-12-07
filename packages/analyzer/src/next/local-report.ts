@@ -10,7 +10,7 @@ import {comparisonPeriodOrder} from './comparison-periods.ts';
 import {weekend,workweek} from './weekdays.ts';
 import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
 import {reportFollowUp} from './report-followup.ts';
-import {explicitNewTaskBody} from './independent-composition.ts';
+import {explicitNewTaskBody,freshTaskParsingState} from './independent-composition.ts';
 import {readScopeWithoutPeriod} from './source-intent.ts';
 
 type ReadIntent=Extract<SimpleIntent,{action:'read'}>;
@@ -225,7 +225,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  const fresh=explicitNewTaskBody(env.question);
  if(fresh!==null){
   // Do not turn a new period-only request into a previous report follow-up.
-  const result=localReportIntent({...env,question:fresh},{...state,active:null,pending:null,running:null,failure:null,history:[]});
+  const result=localReportIntent({...env,question:fresh},freshTaskParsingState(state));
   return result?.binding.mode==='new'?result:null;
  }
  const phrase=foldSource(env.question).replace(/[?!.]+$/u,'').trimEnd()
