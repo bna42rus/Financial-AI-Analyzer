@@ -6,6 +6,7 @@ import type {CalculatorInput} from '../calculators.ts';
 import {resolveScalarClarification} from './clarification-scalars.ts';
 import type {ScalarEdit} from './clarification-scalars.ts';
 import {foldSource} from './source-literals.ts';
+import {scenarioCriterionFromPhrase} from './fresh-scenarios.ts';
 import type {ScenarioCriterion} from './fresh-scenarios.ts';
 import {intentVersion} from './intent.ts';
 import type {Intent,SimpleIntent,CalculationParameters,Presentation} from './intent.ts';
@@ -57,7 +58,7 @@ export function scenarioKey(input:CalculatorInput):string{
  return JSON.stringify(normalize(complete));
 }
 export type ScenarioRequest=
- {kind:'branch';bodies:string[]}|{kind:'revise';index:number|null;body:string}|{kind:'revise_many';changes:{index:number;body:string}[]}|{kind:'select';index:number;body:string}|{kind:'recent';count:number};
+ {kind:'branch';bodies:string[]}|{kind:'revise';index:number|null;body:string}|{kind:'revise_many';changes:{index:number;body:string}[]}|{kind:'select';index:number;body:string}|{kind:'recent';count:number;criterion?:ScenarioCriterion}|{kind:'rank';criterion:ScenarioCriterion|null};
 function ordinal(raw:string):number{
  const words:Record<string,number>={первый:1,второй:2,третий:3,четвертый:4,пятый:5,шестой:6,два:2,три:3,четыре:4,пять:5};
  return Object.hasOwn(words,raw)?words[raw]!:Number(raw);
@@ -86,8 +87,13 @@ export function scenarioRequest(question:string):ScenarioRequest|null{
  if(rev)return {kind:'revise',index:rev[1]?Number(rev[1])-1:null,body:q.length<=1000?rev[2]! :''};
  const select=/^(?:выбери(?:те)?|возьми(?:те)?|покажи(?:те)?|пересчитай(?:те)?)\s+(?:(?:(?:вариант|сценарий)\s+(\d+))|(?:(первый|второй|третий|четвертый|пятый|шестой)\s+(?:вариант|сценарий)))(?: отдельно)?(?:\s*:\s*(.+))?$/u.exec(q);
  if(select)return {kind:'select',index:q.length<=1000?ordinal(select[1]??select[2]!)-1:-1,body:select[3]??''};
- const recent=/^сравни(?:те)? (?:последние (два|три|четыре|пять|[2-5])|(два|три|четыре|пять|[2-5]) последних) (?:расчета|расчетов|сценария|сценариев)(?: без выбора победителя)?$/u.exec(q);
- return recent?{kind:'recent',count:ordinal(recent[1]??recent[2]!)}:null;
+ const ranking=/^сравни(?:те)? (?:эти |сохраненные )?(?:варианты|сценарии) (по [^:]+)$/u.exec(q);
+ if(ranking)return {kind:'rank',criterion:scenarioCriterionFromPhrase(ranking[1]!)};
+ const recent=/^сравни(?:те)? (?:последние (два|три|четыре|пять|[2-5])|(два|три|четыре|пять|[2-5]) последних) (?:расчета|расчетов|сценария|сценариев)(?: (по [^:]+)| без выбора победителя)?$/u.exec(q);
+ if(!recent)return null;
+ const criterion=recent[3]?scenarioCriterionFromPhrase(recent[3]):null;
+ if(recent[3]&&!criterion)return {kind:'rank',criterion:null};
+ return {kind:'recent',count:ordinal(recent[1]??recent[2]!),...(criterion?{criterion}:{})};
 }
 type Change={input:CalculatorInput;edits:ScalarEdit[]};
 function change(input:CalculatorInput,body:string,quote:string):Change|null{
@@ -121,7 +127,7 @@ export function scenarioPlan(state:State,question:string):ScenarioPlan|null{
   const complete=inputs as CalculatorInput[];
   if(new Set(complete.map(scenarioKey)).size!==complete.length)return conflict;
   const intent:Intent={version:intentVersion,action:'report',binding:{mode:'new'},presentation,parameters:{steps:complete.map((input,i)=>({key:'v'+(i+1),after:[],bindings:[],intent:calculateIntent(input,[],recent[i]!.handle)}))}};
-  return {kind:'group',inputs:complete,intent,parent:state.active,edited:[],revision:false};
+  return {kind:'group',inputs:complete,intent,parent:state.active,edited:[],revision:false,...(req.criterion?{criterion:req.criterion}:{})};
  }
  if(req.kind==='branch'){
   const source=active&&independentScenario(active);
@@ -132,6 +138,13 @@ export function scenarioPlan(state:State,question:string):ScenarioPlan|null{
   if(new Set(inputs.map(scenarioKey)).size!==inputs.length)return conflict;
   const intent:Intent={version:intentVersion,action:'report',binding:{mode:'new'},presentation,parameters:{steps:variants.map((c,i)=>({key:'v'+(i+1),after:[],bindings:[],intent:calculateIntent(c.input,c.edits,active.handle)}))}};
   return {kind:'group',inputs,intent,parent:active.handle,edited:[],revision:false};
+ }
+ if(req.kind==='rank'){
+  if(!active||!req.criterion||state.failedComposition?.graph.alternatives)return conflict;
+  const inputs=savedScenarioInputs(active);
+  if(!inputs||inputs.length<2||inputs.length>5)return conflict;
+  const intent:Intent={version:intentVersion,action:'report',binding:{mode:'new'},presentation,parameters:{steps:inputs.map((input,i)=>({key:'v'+(i+1),after:[],bindings:[],intent:calculateIntent(input,[],active.handle+'_v'+(i+1))}))}};
+  return {kind:'group',inputs,intent,parent:active.handle,edited:[],revision:false,criterion:req.criterion};
  }
  const failed=state.failedComposition?.graph.alternatives&&(req.kind==='revise'||req.kind==='revise_many')?graphScenarioInputs(state.failedComposition.graph):null;
  const source=failed??(active?savedScenarioInputs(active):null);

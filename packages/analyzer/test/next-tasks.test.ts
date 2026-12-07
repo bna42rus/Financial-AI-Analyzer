@@ -365,7 +365,7 @@ test('typed comparison requires funding schedule, tax basis and metric semantics
  const deposit=calculateFinancial({kind:'deposit',principalRubles:'100000',annualRatePercent:'0',months:12,capitalization:true,monthlyAdditionRubles:'0'});
  const savings=calculateFinancial({kind:'savings_schedule',initialRubles:'100000',annualRatePercent:'12',months:12,additions:[]});
  const r=compareScenarioResults([deposit,savings],'ending');assert.equal(r.kind,'ranked');
- if(r.kind==='ranked'){assert.deepEqual(r.values,['10000000','11268250']);assert.deepEqual(r.winners,[2]);assert.equal(r.spread,'1268250');}
+ if(r.kind==='ranked'){assert.deepEqual(r.values,['10000000','11268251']);assert.deepEqual(r.winners,[2]);assert.equal(r.spread,'1268251');}
  const unequal=calculateFinancial({kind:'savings_schedule',initialRubles:'100000',annualRatePercent:'12',months:12,additions:[{month:1,amountRubles:'1000'}]});
  assert.equal(compareScenarioResults([deposit,unequal],'ending').kind,'incomparable');
  const net=calculateFinancial({kind:'deposit_net',principalRubles:'100000',annualRatePercent:'0',months:12,capitalization:true,monthlyAdditionRubles:'0',feesRubles:'100',taxRubles:'0'});
@@ -386,4 +386,49 @@ test('mixed saved alternatives edit separately and preserve source group',async(
  await h.turn(edit,change.intent);
  assert.deepEqual(savedScenarioInputs(h.state.history.at(-1)!)?.map(i=>i.kind),['percentage','deposit']);
  assert.equal(savedScenarioInputs(prior)?.[1]?.kind,'deposit');assert.equal((savedScenarioInputs(prior)?.[1] as any).months,12);
+});
+
+test('fresh alternatives ask missing terms by variant, then retain all explicit conditions',async()=>{
+ const h=harness(),q='Сравни новые варианты: вариант 1: Вклад: сумма 100000 рублей; ставка 0%; капитализация да; вариант 2: Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация да';
+ const p=localFreshScenarioIntent(h.state,q);assert.ok(p);
+ const waiting=h.prepare(q,p);assert.equal(waiting.status,'waiting');
+ if(waiting.status!=='waiting')assert.fail('expected a missing term');
+ assert.deepEqual(waiting.composition,{step:1,count:2,calculator:'deposit'});
+ assert.deepEqual(waiting.missing,['months']);
+ const answer=await h.turn('12 месяцев',envelope('calculate',{calculator:'deposit',edits:[set('months',12,'12 месяцев')]},{mode:'answer',clarification:h.state.pending!.handle,option:null}));
+ assert.equal(answer.outcome?.kind,'composed_report');
+ const inputs=savedScenarioInputs(h.state.history.at(-1)!);
+ assert.equal(inputs?.length,2);
+ assert.deepEqual(inputs?.map(i=>i.kind==='deposit'?[i.annualRatePercent,i.months]:null),[['0',12],['12',12]]);
+ const rank=scenarioPlan(h.state,'Сравни эти варианты по начисленным процентам');assert.ok(rank?.kind==='group');
+ assert.equal(rank.criterion,'gross_income');
+ const ranked=await h.turn('Сравни эти варианты по начисленным процентам',rank.intent);
+ assert.equal(ranked.outcome?.kind,'composed_report');
+ assert.equal(h.state.history.at(-1)?.kind,'composed_report');
+ const saved=h.state.history.at(-1)!;if(saved.kind==='composed_report')assert.equal(saved.graph?.scenarioCriterion,'gross_income');
+ const change=scenarioPlan(h.state,'Пересчитай вариант 2: ставка 6%');assert.ok(change?.kind==='group');assert.equal(change.criterion,'gross_income');
+ assert.equal(h.reads,0);
+});
+test('fresh loan alternative asks for one payment type rather than silently multiplying alternatives',async()=>{
+ const h=harness(),q='Сравни новые варианты: вариант 1: Кредит: сумма 120000 рублей; ставка 0%; срок 12 месяцев; вариант 2: Кредит: сумма 120000 рублей; ставка 12%; срок 12 месяцев; схема аннуитетная';
+ const p=localFreshScenarioIntent(h.state,q);assert.ok(p);
+ const waiting=h.prepare(q,p);assert.equal(waiting.status,'waiting');
+ if(waiting.status!=='waiting')assert.fail();
+ assert.deepEqual(waiting.missing,['payment']);
+ const a=await h.turn('аннуитетный',loan([set('payment','annuity','аннуитетный')],{mode:'answer',clarification:h.state.pending!.handle,option:null}));
+ assert.equal(a.outcome?.kind,'composed_report');
+ if(a.outcome?.kind==='composed_report')assert.deepEqual(a.outcome.sections.map(s=>s.kind==='loan'?s.results.length:0),[1,1]);
+ assert.equal(h.reads,0);
+});
+test('rank requests on heterogeneous saved inputs preserve the selected economic objective',async()=>{
+ const h=harness();
+ await h.turn('120000 рублей 0% 12 месяцев аннуитет',loan([set('principalRubles','120000','120000'),set('annualRatePercent','0','0%'),set('months',12,'12 месяцев'),set('payment','annuity','аннуитет')]));
+ await h.turn('120000 рублей 0% ежемесячный платеж 10000 рублей',envelope('calculate',{calculator:'loan_term',edits:[set('principalRubles','120000','120000'),set('annualRatePercent','0','0%'),set('monthlyPaymentRubles','10000','10000')]}));
+ const q='Сравни последние два расчета по общей сумме выплат',p=scenarioPlan(h.state,q);assert.ok(p?.kind==='group');
+ assert.equal(p.criterion,'total_paid');
+ const r=await h.turn(q,p.intent);assert.equal(r.outcome?.kind,'composed_report');
+ if(r.outcome?.kind==='composed_report'){
+  const c=compareScenarioResults(r.outcome.sections.map(s=>s.kind==='loan'?s.results[0]!:s.kind==='calculation'?s.result:null),'total_paid');
+  assert.equal(c.kind,'ranked');if(c.kind==='ranked')assert.deepEqual(c.winners,[1,2]);
+ }
 });

@@ -17,13 +17,22 @@ const criterionWords:Record<string,ScenarioCriterion>={
  'по переплате':'interest_cost','по общей сумме выплат':'total_paid',
  'по сроку достижения цели':'goal_months','по ежемесячному взносу':'goal_contribution'
 };
+export function scenarioCriterionFromPhrase(phrase:string):ScenarioCriterion|null{
+ const key=foldSource(phrase);return Object.hasOwn(criterionWords,key)?criterionWords[key]!:null;
+}
 const header=/^(?:без ии[.!?;,:]\s*)?(?:сравни(?:те)?|рассчитай(?:те)?|посчитай(?:те)?)\s+(?:новые|самостоятельные)\s+(?:варианты|сценарии)(?:\s+(по [^:]+))?\s*:\s*/iu;
-export function freshScenarioSignal(question:string){return header.test(question.trim());}
+export function freshScenarioSignal(question:string){
+ const q=question.trim(),head=header.exec(q);
+ if(!head)return false;
+ // Keep the existing scalar branch grammar for unnumbered changes to a
+ // current calculation. A self-contained fresh request has explicit spans.
+ return /самостоятельные/iu.test(head[0])||!!head[1]||/^(?:общие условия\s*:|(?:вариант|сценарий)\s+\d+\s*:)/iu.test(q.slice(head[0].length));
+}
 export type FreshScenarioRequest={parts:{quote:string;body:string}[];common?:string;criterion?:ScenarioCriterion};
 export function freshScenarioRequest(question:string):FreshScenarioRequest|null{
  const q=question.trim(),head=header.exec(q);
  if(!head||q.length>2000)return null;
- const criterion=head[1]?criterionWords[foldSource(head[1])]:undefined;
+ const criterion=head[1]?scenarioCriterionFromPhrase(head[1]):undefined;
  if(head[1]&&!criterion)return null;
  let body=q.slice(head[0].length),common:string|undefined;
  const shared=/^общие условия\s*:\s*/iu.exec(body);

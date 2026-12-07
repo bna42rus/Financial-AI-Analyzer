@@ -38,7 +38,8 @@ export const planPrompt = 'Верни только JSON по схеме, без 
 export function safeQuestion(value: unknown) { const s = safeText(value, 2000); if (!s) throw new TypeError('EMPTY_QUERY'); return s; }
 export function parseGate(value: unknown): { relevance: Relevance; followUp: boolean } { const r = object(value, ['relevance', 'followUp']); if (typeof r.followUp !== 'boolean') throw new TypeError('INVALID_AI_GATE'); return { relevance: choice(r.relevance, ['financial', 'adjacent', 'ambiguous', 'unrelated']), followUp: r.followUp }; }
 export class YandexPlanError extends TypeError {
-  constructor(public readonly phase: 'ROOT' | 'QUERY' | 'FILTER' | 'REFERENCE' | 'TOOL') { super('INVALID_AI_PLAN'); }
+  readonly phase: 'ROOT' | 'QUERY' | 'FILTER' | 'REFERENCE' | 'TOOL';
+  constructor(phase: YandexPlanError['phase']) { super('INVALID_AI_PLAN'); this.phase=phase; }
 }
 function checked<T>(phase: YandexPlanError['phase'], action: () => T): T {
   try { return action(); } catch { throw new YandexPlanError(phase); }

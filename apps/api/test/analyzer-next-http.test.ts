@@ -3220,3 +3220,17 @@ test('R11 free-language fresh alternative contract uses independent review and n
  assert.equal(outgoing[0].context.tasks.length,0);
  const snapshot=await saved(b);assert.equal(snapshot.history.at(-1)?.kind,'composed_report');
 });
+
+test('R11 fresh variants preserve incomplete plans, clarify exactly one field, and rank a saved group locally',async()=>{
+ const b={...await body(),text:'Сравни новые варианты: вариант 1: Вклад: сумма 100000 рублей; ставка 0%; капитализация да; вариант 2: Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация да'};
+ const first=await run(b);assert.equal(first.json().result.status,'waiting',first.body);
+ const reply=await run({...b,id:randomUUID(),text:'12 месяцев'});assert.equal(reply.json().result.status,'completed',reply.body);
+ assert.equal(reply.json().answer.report.sections.length,2);
+ const rank=await run({...b,id:randomUUID(),text:'Сравни эти варианты по начисленным процентам'});
+ assert.equal(rank.json().result.status,'completed',rank.body);
+ assert.match(JSON.stringify(rank.json().answer.report.narrative),/Лучшее значение по этому критерию: вариант 2/);
+ const revised=await run({...b,id:randomUUID(),text:'Пересчитай вариант 2: ставка 6%'});
+ assert.equal(revised.json().result.status,'completed',revised.body);
+ assert.match(JSON.stringify(revised.json().answer.report.narrative),/начисленные проценты до комиссий и налогов/);
+ assert.equal(calls,0);
+});
