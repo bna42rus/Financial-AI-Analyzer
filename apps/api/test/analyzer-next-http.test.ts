@@ -3330,3 +3330,25 @@ test('R11 actual historical expense and income facts feed a multi-source scenari
  assert.equal(stress.result.input.monthlyIncomeRubles,expected(income.result.totals.income));assert.equal(calls,0);
 });
 
+
+
+test('a repeated deterministic multi-section report reuses all plain reads without loading the ledger again',async()=>{
+ const b=await body(),question='Покажи валовые расходы и возвраты отдельно за сентябрь 2026';
+ const sample=async(id:string)=>{
+  const reply=await run({...b,id,text:question});
+  assert.equal(reply.json().result.status,'completed',reply.body);
+  assert.equal(reply.json().result.understandingCalls,0);
+  const {timings}=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[id])).rows[0].receipt.result;
+  return {answer:reply.json().answer,timings};
+ };
+ const cold=await sample(b.id),warmId=randomUUID(),warm=await sample(warmId);
+ assert.equal(cold.timings.readCache,'miss');assert.equal(warm.timings.readCache,'hit');
+ assert.equal(warm.timings.readMs,0);
+ assert.deepEqual(warm.answer.report.sections.map((s:any)=>s.answer.result),cold.answer.report.sections.map((s:any)=>s.answer.result));
+ assert.notDeepEqual(warm.answer.report.sections.map((s:any)=>s.answer.widget.id),cold.answer.report.sections.map((s:any)=>s.answer.widget.id));
+ const dependencies=await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',['first',warmId]);
+ assert.deepEqual(dependencies.rows.map(r=>r.transaction_id).sort(),[...operationIds].sort());
+ assert.equal(calls,0);
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ assert.equal((await sample(randomUUID())).timings.readCache,'miss');
+});
