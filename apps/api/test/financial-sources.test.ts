@@ -1,6 +1,7 @@
 import {test,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFinancialSources,resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
+import {PublicSourceCache} from '../src/public-source-cache.ts';
 import {parseFinancialSourceRequest} from '../../../packages/analyzer/src/financial-sources.ts';
 const now=()=>new Date('2026-11-17T12:00:00Z');
 beforeEach(()=>resetFinancialSourceCacheForTests());
@@ -232,4 +233,25 @@ test('unavailable bank offers are returned with limitations but not cached as co
  assert.equal(first.sources[0]!.facts[0]!.label,'Статус проверки');
  const second=await readFinancialSources(q,'2026-11-17',fetcher,now);
  assert.deepEqual(second,first);assert.equal(calls,2);
+});
+
+
+test('public cache bounds LRU and a late failed or partial lookup cannot evict its successor',async()=>{
+ const cache=new PublicSourceCache<string>(),fetcher:typeof fetch=async()=>new Response('');
+ const load=async()=> 'value';
+ for(let i=0;i<64;i++)await cache.get(fetcher,'key'+i,0,100,load);
+ const retained=cache.get(fetcher,'key0',0,100,load);await retained;
+ await cache.get(fetcher,'key64',0,100,load);
+ assert.equal(cache.get(fetcher,'key0',0,100,load),retained);
+ assert.equal(await cache.get(fetcher,'key1',0,100,async()=> 'reloaded'),'reloaded');
+ let reject!:(error:Error)=>void;
+ const old=cache.get(fetcher,'race',0,100,()=>new Promise<string>((_,fail)=>{reject=fail;}));
+ const newer=cache.get(fetcher,'race',100,100,async()=> 'newer');
+ reject(Error('late failure'));await assert.rejects(old,/late failure/);
+ assert.equal(cache.get(fetcher,'race',100,100,load),newer);assert.equal(await newer,'newer');
+ let partial!:()=>void;
+ const pending=cache.get(fetcher,'partial',100,100,onPartial=>new Promise(resolve=>{partial=()=>{onPartial();resolve('partial');};}));
+ assert.equal(cache.get(fetcher,'partial',100,100,load),pending);
+ partial();assert.equal(await pending,'partial');assert.equal(await cache.get(fetcher,'partial',100,100,load),'value');
+ cache.clear();assert.equal(await cache.get(fetcher,'race',100,100,load),'value');
 });
