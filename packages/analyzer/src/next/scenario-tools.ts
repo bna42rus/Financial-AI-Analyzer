@@ -48,8 +48,7 @@ const interestForMonth=(balance:bigint,rate:bigint)=>(balance*rate+60000n)/12000
 function debtSchedule(input:Extract<ExtraScenarioInput,{kind:'debt_strategies'}>,money:(v:string)=>bigint,method:'rate'|'balance'){
  const budget=money(input.monthlyBudgetRubles);
  const active=input.debts.map((debt,index)=>({index,balance:money(debt.balanceRubles),rate:money(debt.annualRatePercent),minimum:money(debt.minimumRubles)}));
- if(active.some(debt=>debt.balance===0n||debt.rate>100000n||debt.minimum<=interestForMonth(debt.balance,debt.rate))||
-    active.reduce((n,debt)=>n+debt.minimum,0n)>budget)fail('CALCULATOR_DEBT_BUDGET_INSUFFICIENT');
+ if(!budget||active.some(debt=>debt.balance===0n||debt.rate>100000n))fail('CALCULATOR_DEBT_BUDGET_INSUFFICIENT');
  const rows:ScenarioResult['rows']=[];
  let interestTotal=0n;
  for(let month=1;month<=600;month++){
@@ -59,6 +58,9 @@ function debtSchedule(input:Extract<ExtraScenarioInput,{kind:'debt_strategies'}>
    const interest=interestForMonth(debt.balance,debt.rate);
    debt.balance+=interest;interestTotal+=interest;
    const regular=min(debt.balance,debt.minimum);
+   // A nominal minimum may exceed the balance plus accrued interest.
+   // Check the actual required payments before allocating any extra money.
+   if(regular>spare)fail('CALCULATOR_DEBT_BUDGET_INSUFFICIENT');
    debt.balance-=regular;spare-=regular;
   }
   const ordered=active.filter(debt=>debt.balance>0n).sort((a,b)=>{
@@ -139,7 +141,7 @@ export function calculateExtraScenario(input:ExtraScenarioInput,tools:{money:(v:
   metric('Сначала дорогие · проценты',expensive.interestTotal);metric('Сначала дорогие · месяцев',BigInt(expensive.rows.length),'count');
   metric('Сначала небольшие · проценты',small.interestTotal);metric('Сначала небольшие · месяцев',BigInt(small.rows.length),'count');
   result.debtSchedules=[{label:'По наибольшей ставке',rows:expensive.rows},{label:'По наименьшему остатку',rows:small.rows}];
-  result.assumptions.push('У каждого долга фиксированная ставка и обязательный минимальный платёж. Проценты начисляются до платежа. Оставшиеся деньги идут на выбранный долг. Комиссии и новые заимствования отсутствуют.');
+  result.assumptions.push('У каждого долга фиксированная ставка и обязательный минимальный платёж, ограниченный остатком с процентами. Проценты начисляются до платежа. Если минимум не покрывает проценты, непогашенная часть остаётся в долге. Оставшиеся деньги идут на выбранный долг. Комиссии и новые заимствования отсутствуют.');
  }else if(input.kind==='deposit_net'){
   const value=deposit(input.principalRubles,input.annualRatePercent,input.months,input.capitalization,input.monthlyAdditionRubles);
   const gross=BigInt(value.interestMinor),fees=money(input.feesRubles),tax=money(input.taxRubles),net=gross-fees-tax;
