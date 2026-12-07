@@ -17,7 +17,8 @@ import {sealNextSession,restoreNextSession,nextCheckpointVersion} from '../src/a
 import {nextModelCall,nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
 import {validNextReceiptRoute,knownInvalidWire,confirmedTruncation} from '../src/analyzer-next-routing.ts';
 import type {AssistantJournal,RunReceipt,CallReceipt} from '../src/assistant-workflow.ts';
-import {withAssistantJournal} from '../src/assistant-journal.ts';
+import {withAssistantJournal,checkedAssistantReceipt} from '../src/assistant-journal.ts';
+import {assistantWorkflowVersion} from '../src/assistant-workflow.ts';
 import type {AssistantRequest,AssistantModel,CompletionInput} from '../src/assistant-workflow.ts';
 
 const env=(n:number,question:string)=>({scope,requestId:id(n),question,date:'2026-11-28',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog});
@@ -241,4 +242,19 @@ test('read cache identity separates users, chats, epochs, revisions, timezone, d
   assert.notEqual(key(e,q,'Europe/Moscow','d1',o),first);
  assert.equal(key({...e,question:'Другая формулировка',requestId:id(3504)}),first);
  assert.equal(key(e,{...q,filter:{through:'2026-10-31',from:'2026-10-01'}}),first);
+});
+
+
+test('saved receipts reject contradictory states and malformed reported model identity',()=>{
+ const fingerprint='a'.repeat(64),usage={inputTokens:100,outputTokens:50,modelVersion:'synthetic-model'};
+ const read=(call:unknown)=>checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:{fingerprint,calls:[call]}},fingerprint);
+ const sent={phase:'understand',state:'sent',fingerprint};
+ assert.doesNotThrow(()=>read(sent));
+ assert.doesNotThrow(()=>read({...sent,state:'unknown',code:'ASSISTANT_DELIVERY_UNKNOWN'}));
+ assert.doesNotThrow(()=>read({...sent,state:'received',usage,value:{relevance:'unrelated',intent:null}}));
+ assert.doesNotThrow(()=>read({...sent,state:'failed',usage:{...usage,modelVersion:null},code:'ASSISTANT_PROVIDER_CHANGED'}));
+ for(const bad of [{...sent,usage},{...sent,value:{}},{...sent,state:'unknown',usage},{...sent,state:'unknown',value:{}},
+  {...sent,state:'received',usage:{...usage,modelVersion:42},value:{}},{...sent,state:'received',usage:{...usage,modelVersion:''},value:{}},
+  {...sent,state:'received',usage:{...usage,modelVersion:'x\nprivate'},value:{}},{...sent,state:'received',usage:{...usage,modelVersion:'a'.repeat(257)},value:{}},
+  {...sent,state:'received',usage:null,value:{}},{...sent,state:'failed',code:'arbitrary private error'}])assert.throws(()=>read(bad));
 });
