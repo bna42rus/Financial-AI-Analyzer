@@ -233,6 +233,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    reserve:(index,bound)=>within(db=>reserve(db,index,bound)),
    async settle(index,usage){const changed=await within(db=>settleAssistantCall(db,userId,body.id,index,usage));if(changed)throw new AssistantError('ASSISTANT_PROVIDER_CHANGED');},
    async recordDispatch(index,bound,call,deadline){
+    if(call.state!=='sent'||call.phase!==nextReceiptPhases(receipt)[index]||call.usage!==undefined||'value' in call)fail('ASSISTANT_JOURNAL_INVALID');
     await awaitDispatchAdmission(provider.policy.projectId,()=>within(async db=>{
      if(deadline!==undefined&&performance.now()>=deadline)throw new AssistantError('ASSISTANT_TURN_DEADLINE');
      await reserve(db,index,bound);
@@ -242,6 +243,8 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
     receipt.calls.push(call);
    },
    async recordSettlement(index,call){
+    const dispatched=receipt.calls[index];
+    if(!dispatched||dispatched.state!=='sent'||call.state==='sent'||call.phase!==dispatched.phase||call.fingerprint!==dispatched.fingerprint)fail('ASSISTANT_JOURNAL_INVALID');
     const result=await within(async db=>{
      // Payment may settle even after cancellation, deletion or a successor
      // claim. Only the current owner can publish this model response.
