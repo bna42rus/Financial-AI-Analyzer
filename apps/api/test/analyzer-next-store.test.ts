@@ -247,3 +247,17 @@ test('R11-10 diagnostic schema rolls back and reapplies on PostgreSQL without to
   assert.deepEqual(await monetary(),before);
  }finally{await db.query('ROLLBACK');db.release();}
 });
+
+test('durable replay requires original timezone and access epoch even with currently authorized user',async()=>{
+ const b=await body(),first=await run(b);assert.equal(first.result.status,'completed');
+ const saved=await snapshot(b),before={posts,engines,usage:await count('commerce.analyzer_usage'),messages:await count('finance.analyzer_message')};
+ const noExecute=async():Promise<NextExecution>=>assert.fail('stale replay must not execute');
+ await within(db=>db.query("UPDATE finance.assistant_profile SET timezone='Europe/Riga' WHERE user_id='first'"));
+ await assert.rejects(run(b,noExecute),e=>(e as any).code==='AI_CONTEXT_CHANGED');
+ await within(db=>db.query("UPDATE finance.assistant_profile SET timezone='Europe/Moscow' WHERE user_id='first'"));
+ const same=await run(b,noExecute);assert.equal(same.result.replayed,true);
+ await pg.owner.query("UPDATE identity.security_state SET epoch=epoch+1 WHERE user_id='first'");
+ await assert.rejects(run(b,noExecute),e=>(e as any).code==='AI_STATE_CHANGED');
+ assert.deepEqual({posts,engines,usage:await count('commerce.analyzer_usage'),messages:await count('finance.analyzer_message')},before);
+ assert.deepEqual(await snapshot(b),saved);
+});
