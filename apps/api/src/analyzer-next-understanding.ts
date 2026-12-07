@@ -25,9 +25,9 @@ import {goalUnderstandingContract} from './analyzer-next-goal-contract.ts';
 
 /** Reconstruct every historical stage before applying the current scope
  * projection. Used by both model profiles with the same extension chain. */
-export function extendNextUnderstandingContract(previous:CompletionInput,input:ProviderInput,stored?:CallReceipt):CompletionInput{
+export function extendNextUnderstandingContract(previous:CompletionInput,input:ProviderInput,stored?:CallReceipt,allowCorrections=false):CompletionInput{
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
- const compacted=compactCompositionContract(previous,input);
+ const compacted=compactCompositionContract(previous,input,allowCorrections);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(compacted))return compacted;
  const extended=extendedCompositionFactContract(compacted,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(extended))return extended;
@@ -76,10 +76,11 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
 export function unprojectedNextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput,legacyProjection=true):CompletionInput{
  const previous=previousNextUnderstandingCall(input,stored,profile,legacyProjection);
  // Profiled callers finalize their own role prompt.
- return profile?previous:extendNextUnderstandingContract(previous,input,stored);
+ return profile?previous:extendNextUnderstandingContract(previous,input,stored,!legacyProjection);
 }
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
- if(profile||explicitNewTaskBody(input.question)===null)return unprojectedNextUnderstandingCall(input,stored,profile);
+ if(profile)return unprojectedNextUnderstandingCall(input,stored,profile);
+ if(explicitNewTaskBody(input.question)===null&&input.context.pending?.kind!=='composed_report')return unprojectedNextUnderstandingCall(input,stored);
  if(stored?.phase==='understand'){
   const previous=unprojectedNextUnderstandingCall(input,stored);
   if(stored.fingerprint===nextCallFingerprint(previous))return previous;
