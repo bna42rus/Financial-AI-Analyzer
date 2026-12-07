@@ -16,7 +16,7 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 import {sharedReportEvidence} from './analyzer-next-report-proof.ts';
 import {projectExplicitNewTask,specializedUnderstanding,understandingFamily,independentFreshModelInput,availableTopLevelBindings} from './analyzer-next-contract.ts';
-import {dependentCompositionSignal,dependentAmountFilterSignal,independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {dependentCompositionSignal,dependentAmountFilterSignal,independentReportClauses,explicitNewTaskBody} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {compositionBindingFields,compositionFactKeys,compositionReadBindingFields} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 
 import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract,typedCompositionContract,coherentTypedCompositionContract,educationalCompositionContract} from './analyzer-next-composition-contract.ts';
@@ -73,29 +73,29 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
 }
 
 /** The complete pre-scope-optimization wire, also needed by historical probes. */
-export function unprojectedNextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
- const previous=previousNextUnderstandingCall(input,stored,profile);
+export function unprojectedNextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput,legacyProjection=true):CompletionInput{
+ const previous=previousNextUnderstandingCall(input,stored,profile,legacyProjection);
  // Profiled callers finalize their own role prompt.
  return profile?previous:extendNextUnderstandingContract(previous,input,stored);
 }
 export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
- if(profile)return unprojectedNextUnderstandingCall(input,stored,profile);
+ if(profile||explicitNewTaskBody(input.question)===null)return unprojectedNextUnderstandingCall(input,stored,profile);
  if(stored?.phase==='understand'){
   const previous=unprojectedNextUnderstandingCall(input,stored);
   if(stored.fingerprint===nextCallFingerprint(previous))return previous;
  }
  const projected=independentFreshModelInput(input);
- const current=unprojectedNextUnderstandingCall(projected,stored);
+ const current=unprojectedNextUnderstandingCall(projected,undefined,undefined,false);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(current))return current;
  return availableTopLevelBindings(current,projected);
 }
 
 /** R11 prior contract, retained verbatim for historical fingerprints. */
-export function previousNextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
+export function previousNextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput,legacyProjection=true):CompletionInput{
  const previous=expandedUnderstandingCall(input,stored,profile);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
  const current=specializedUnderstanding(previous,input);
- const projected=projectExplicitNewTask(current,input);
+ const projected=legacyProjection?projectExplicitNewTask(current,input):current;
  if(stored?.phase==='understand'){
   const legacy=specializedUnderstanding(previous,input,true);
   for(const candidate of [legacy,projectExplicitNewTask(legacy,input,true),current,projected]){
