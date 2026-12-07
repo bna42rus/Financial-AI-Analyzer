@@ -104,3 +104,38 @@ test('NIS is an explicitly selected conditional first-year contribution, not inc
  updateRelated('Взнос НИС в месяц 30000 рублей',applied,'mortgage');assert.equal(applied.related?.nisSource,undefined);
  updateRelated('Рыночная ипотека',applied,'mortgage');assert.equal(applied.related?.nisMonthlyRubles,undefined);
 });
+
+test('family rate and cap evidence is indivisible from selected tier and chronology',()=>{
+ const d=draft();updateRelated('Семейная ипотека',d,'mortgage');
+ updateRelated('двое детей, младшему на дату договора 3 года, Москва, новостройка, обычная шкала',d,'mortgage');
+ d.related!.familyRuleRequested=true;
+ const req=goalMarketRequest('Подбери по условиям программы',d)!;
+ for(const mutate of [
+  (r:FinancialSourcesResult)=>{r.sources[0]!.retrievedAt='2026-12-07T00:00:00Z';},
+  (r:FinancialSourcesResult)=>{r.sources[0]!.retrievedAt='2026-09-23T00:00:00Z';},
+  (r:FinancialSourcesResult)=>{r.sources[0]!.facts.push({...r.sources[0]!.facts.at(-1)!,unit:'text'});},
+  (r:FinancialSourcesResult)=>{r.sources.push({...r.sources[0]!,publishedDate:'2026-09-25'});},
+ ]){
+  const r=family();mutate(r);assert.equal(applyGoalMarket(d,req,r,'family_rule',date),null);
+ }
+ const applied=applyGoalMarket(d,req,family(),'family_rule',date)!;
+ assert.equal(applied.related!.rateSource!.familyCapRubles,'15000000.00');
+ for(const mutate of [
+  (v:typeof applied)=>{v.related!.familyProfile!.region='other';},
+  (v:typeof applied)=>{v.related!.familyCapRubles='20000000.00';},
+  (v:typeof applied)=>{delete v.related!.rateSource!.familyCapRubles;},
+  (v:typeof applied)=>{v.values.priceRubles='6000000';},
+ ]){
+  const copy=structuredClone(applied);mutate(copy);const plan=relatedPlan(copy,date);
+  assert.ok('missing'in plan);assert.equal(copy.related!.ratePercent,undefined);assert.equal(copy.related!.familyCapRubles,undefined);
+ }
+});
+test('NIS rejects future retrieval, ambiguous units and impossible calendar date',()=>{
+ const d=draft();updateRelated('Военная ипотека',d,'mortgage');
+ const req=goalMarketRequest('Учти текущий взнос НИС',d)!;
+ const future=nis();future.sources[0]!.retrievedAt='2026-12-07T00:00:00Z';
+ assert.equal(applyGoalMarket(d,req,future,'nis',date),null);
+ const duplicate=nis();duplicate.sources[0]!.facts.push({...duplicate.sources[0]!.facts[0]!,unit:'money'});
+ assert.equal(applyGoalMarket(d,req,duplicate,'nis',date),null);
+ assert.equal(applyGoalMarket(d,req,nis(),'nis','2026-12-32'),null);
+});
