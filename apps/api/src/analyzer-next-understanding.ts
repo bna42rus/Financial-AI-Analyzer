@@ -95,7 +95,10 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
 export function previousNextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput,legacyProjection=true):CompletionInput{
  const previous=expandedUnderstandingCall(input,stored,profile);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
- const current=specializedUnderstanding(previous,input);
+ // Classify the body after the exact server-owned fresh-task prefix.
+ // Keep the entire original question in the outgoing payload and receipts.
+ const body=legacyProjection?null:explicitNewTaskBody(input.question);
+ const current=specializedUnderstanding(previous,body===null?input:{...input,question:body});
  const projected=legacyProjection?projectExplicitNewTask(current,input):current;
  if(stored?.phase==='understand'){
   const legacy=specializedUnderstanding(previous,input,true);
