@@ -35,6 +35,26 @@ export type ScenarioResult={version:'cashneuro-scenario/1';kind:ScenarioInput['k
 export function parseScenarioInput(raw:unknown):ScenarioInput{assertClosedSchema(raw,{anyOf:scenarioSchemas});return structuredClone(raw) as ScenarioInput;}
 const round=(a:bigint,b:bigint)=>(a+b/2n)/b,decimalRubles=(n:bigint)=>(n/100n)+'.'+(n%100n).toString().padStart(2,'0');
 const fail=(code:string):never=>{throw new TypeError(code);};
+const maxPrincipal=1_000_000_000_000_000n,monthDenominator=120000n;
+/** Greatest opening balance with opening + rounded monthly interest <= cash.
+ * The inequality is exact for nonnegative integer minor units, half-up rounding. */
+const openingLimit=(cash:bigint,bps:bigint)=>(cash*monthDenominator+monthDenominator/2n-1n)/(monthDenominator+bps);
+/** Maximal principal under the ordinary annuity formula AND the final adjusted payment.
+ * For a candidate bound U, all smaller principals have regular payment <= A(U).
+ * Invert the capped final payment and the preceding A(U) payments. Any principal
+ * above the resulting bound is infeasible, even if its own regular payment is lower.
+ * Repeat only when that bound decreases; no repeated generation of full loan schedules. */
+function capacityPrincipal(cap:bigint,bps:bigint,months:number,payment:(p:bigint,b:bigint,m:number)=>bigint){
+ let lo=0n,hi=cap*BigInt(months);if(hi>maxPrincipal)hi=maxPrincipal;
+ while(lo<hi){const mid=(lo+hi+1n)/2n;if(payment(mid,bps,months)<=cap)lo=mid;else hi=mid-1n;}
+ while(lo){
+  const ordinary=payment(lo,bps,months);let allowed=openingLimit(cap,bps);
+  for(let m=1;m<months;m++){allowed=openingLimit(allowed+ordinary,bps);if(allowed>=lo)break;}
+  if(allowed>=lo)return lo;
+  lo=allowed;
+ }
+ return 0n;
+}
 export function calculateScenario(rawInput:ScenarioInput,tools:{money:(v:string)=>string;payment:(principal:bigint,rate:bigint,months:number)=>bigint;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
  if(extraCalculatorKinds.includes(rawInput.kind))return calculateExtraScenario(rawInput as ExtraScenarioInput,tools);
  if(['investment_change','tax_by_rules','insurance_case','savings_schedule'].includes(rawInput.kind))return calculatePlanning(rawInput as PlanningInput,tools.money);
@@ -46,8 +66,10 @@ export function calculateScenario(rawInput:ScenarioInput,tools:{money:(v:string)
  const loan=(p:bigint,rate:string,n:number)=>tools.calculate({kind:'loan',principalRubles:decimalRubles(p),annualRatePercent:rate,months:n,payment:'annuity'}) as Extract<BasicCalculatorResult,{kind:'loan'}>;
  if(input.kind==='loan_capacity'){
   const payment=amount(input.monthlyPaymentRubles),bps=rate(input.annualRatePercent);if(!payment)fail('CALCULATOR_POSITIVE_PAYMENT_REQUIRED');
-  let lo=0n,hi=1_000_000_000_000_000n;while(lo<hi){const mid=(lo+hi+1n)/2n;if(tools.payment(mid,bps,input.months)<=payment)lo=mid;else hi=mid-1n;}
-  if(!lo)fail('CALCULATOR_PAYMENT_TOO_SMALL');let schedule=loan(lo,input.annualRatePercent,input.months);while(schedule.rows.some(r=>BigInt(r.paymentMinor)>payment)){lo--;if(!lo)fail('CALCULATOR_PAYMENT_TOO_SMALL');schedule=loan(lo,input.annualRatePercent,input.months);}r.title='Сумма кредита под заданный платёж';metric('Расчётная сумма кредита',lo);metric('Обычный платёж',BigInt(schedule.regularPaymentMinor));metric('Проценты',BigInt(schedule.interestMinor));r.scenarios=[schedule];r.assumptions.push('Это не одобрение банка. Страховки, комиссии и долговая нагрузка не включены.');
+  const principal=capacityPrincipal(payment,bps,input.months,tools.payment);
+  if(!principal)fail('CALCULATOR_PAYMENT_TOO_SMALL');const schedule=loan(principal,input.annualRatePercent,input.months);
+  if(schedule.rows.some(r=>BigInt(r.paymentMinor)>payment))fail('CALCULATOR_CAPACITY_INVARIANT');
+  r.title='Сумма кредита под заданный платёж';metric('Расчётная сумма кредита',principal);metric('Обычный платёж',BigInt(schedule.regularPaymentMinor));metric('Проценты',BigInt(schedule.interestMinor));r.scenarios=[schedule];r.assumptions.push('Ограничение платежа действует и на последний выравнивающий платёж. Это не одобрение банка. Страховки, комиссии и долговая нагрузка не включены.');
  }else if(input.kind==='loan_term'){
   let balance=amount(input.principalRubles);const payment=amount(input.monthlyPaymentRubles),bps=rate(input.annualRatePercent);if(!balance||!payment)fail('CALCULATOR_POSITIVE_PAYMENT_REQUIRED');let interestTotal=0n;
   for(let m=1;m<=600&&balance;m++){const interest=round(balance*bps,120000n);if(payment<=interest)fail('CALCULATOR_PAYMENT_BELOW_INTEREST');const paid=payment<balance+interest?payment:balance+interest;balance+=interest-paid;interestTotal+=interest;r.rows.push({month:m,amountMinor:paid.toString(),closingMinor:balance.toString()});}
