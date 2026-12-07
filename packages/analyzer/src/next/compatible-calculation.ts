@@ -21,7 +21,7 @@ export const compatibleCalculationPairs:readonly Pair[]=[
 const targets:Record<string,GeneralCalculatorKind>={
  'срок накопления':'goal_term','срок достижения цели':'goal_term','ежемесячный взнос на цель':'savings_goal','взнос к цели':'savings_goal',
  'чистый доход по вкладу':'deposit_net','вклад после налога и комиссий':'deposit_net','вклад до налогов и комиссий':'deposit','вклад':'deposit',
- 'доступная сумма кредита':'loan_capacity','сумма кредита по платежу':'loan_capacity','кредит под заданный платеж':'loan_capacity',
+ 'доступная сумма кредита':'loan_capacity','доступную сумму кредита':'loan_capacity','сумма кредита по платежу':'loan_capacity','сумму кредита по платежу':'loan_capacity','кредит под заданный платеж':'loan_capacity',
  'срок погашения кредита':'loan_term','срок кредита':'loan_term',
 };
 export function compatibleSwitchRequest(question:string){
