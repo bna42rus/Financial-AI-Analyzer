@@ -109,16 +109,16 @@ export function previousNextUnderstandingCall(input:ProviderInput,stored?:CallRe
  const envelope={...projected,prompt:projected.prompt+
   '\nВнешний объект имеет ровно два ключа. Для финансового запроса: {"relevance":"financial","intent":{...поля плана...}}. Для неоднозначного: {"relevance":"ambiguous","intent":null}. Для постороннего: {"relevance":"unrelated","intent":null}. Никогда не возвращай поля плана в корне.'};
 
- if(stored?.fingerprint===nextCallFingerprint(envelope))return envelope;
+ if(stored&&stored.fingerprint===nextCallFingerprint(envelope))return envelope;
  if(input.context.pending?.kind==='composed_report')return {...envelope,prompt:envelope.prompt+
   '\nОткрыто уточнение составного отчёта: context.pending.composition задаёт номер раздела и calculator, missing — только запрашиваемые поля. Для ответа используй calculate, этот calculator, binding.mode=answer, clarification=handle, option=null; edits по missing; явно названное исправление ранее заданного поля текущего раздела допускается только при доказуемой роли и дословной цитате. Не меняй связанные поля.  Не переписывай остальные разделы и не заполняй поля связей. Новая самостоятельная задача допускается при явном «Новый вопрос:», «Новый расчёт:», «Новый отчёт:» или «Отдельная задача:». Не превращай неоднозначное число или исправление уже заданного условия в ответ на другой вопрос. Если пользователь только исправляет явно названное условие текущего раздела, остальные недостающие поля остаются неизвестными.'};
 
  if(input.context.pending||!sharedReportEvidence(input.question,input.date)){
   const previousComposition=withIndependentComposition(envelope,input);
-  if(stored?.fingerprint===nextCallFingerprint(previousComposition))return previousComposition;
+  if(stored&&stored.fingerprint===nextCallFingerprint(previousComposition))return previousComposition;
   if(!dependentCompositionSignal(input.question)||input.context.pending)return previousComposition;
   const previous=withDependentComposition(envelope,input);
-  if(stored?.fingerprint===nextCallFingerprint(previous))return previous;
+  if(stored&&stored.fingerprint===nextCallFingerprint(previous))return previous;
   return dependentAmountFilterSignal(input.question)?withDependentComposition(envelope,input,true):previous;
  }
  return {...envelope,
