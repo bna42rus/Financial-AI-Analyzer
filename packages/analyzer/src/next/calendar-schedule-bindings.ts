@@ -84,7 +84,8 @@ export function resolveCalendarSchedules(raw:Record<string,unknown>,bindings:rea
    output.push({label:anchor.label,kind:row.kind,certainty:row.kind==='income'?'conditional':'confirmed',amountRubles:cash(row.amount),firstDate:date,repeat:'once'});
    count++;if(output.length>120)return bad();
   }
-  facts.push({ref:'s'+(index+1)+'.'+binding.fact,label:'События графика «'+anchor.label+'» в пределах календаря',value:String(count),display:String(count),unit:'count'});
+  const evidence=result.kind==='bound_calculation'||result.kind==='bound_loan'?[...new Map(result.facts.flatMap(f=>f.monthlyFlowEvidence??[]).map(e=>[JSON.stringify(e),e])).values()]:[];
+  facts.push({ref:'s'+(index+1)+'.'+binding.fact,label:'События графика «'+anchor.label+'» в пределах календаря',value:String(count),display:String(count),unit:'count',...(evidence.length?{monthlyFlowEvidence:evidence}:{})});
  }
  return {raw:{...rest,entries:output},facts};
 }

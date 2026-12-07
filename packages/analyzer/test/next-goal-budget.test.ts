@@ -66,7 +66,7 @@ test('confirmed historical budget applies only to the same current goal and revi
  if(result.kind!=='calculation'||!('metrics' in result.result))assert.fail('calculation');
  assert.equal(result.result.metrics[1]!.value,'10000000');assert.equal(result.result.metrics[2]!.value,'35');
  const completed=finishTask(confirmed.state,confirm,confirmed.task,result).state;
- const stale=prepareTask(completed,{...confirm,requestId:id(204),dataRevision:'d2',question:'Сравни способы накопления'},goal({mode:'continue'}));
+ const stale=prepareTask(completed,{...confirm,requestId:id(204),dataRevision:'d2',question:'Сравни способы накопления'},goal({mode:'continue',conditions:'pin'}));
  assert.equal(stale.status,'waiting');if(stale.status!=='waiting'||stale.state.pending?.draft.kind!=='goal')assert.fail('stale budget');
  assert.equal(stale.state.pending.draft.values.monthlyLivingRubles,undefined);assert.equal(stale.state.pending.draft.values.targetRubles,'3500000.00');
 });

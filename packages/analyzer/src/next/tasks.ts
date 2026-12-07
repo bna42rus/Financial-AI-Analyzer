@@ -1190,7 +1190,15 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
   return sections;
   };
   await services.guard(clone(task));
-  const sections=graph?await services.readGraph!(reader=>run(reader)):await run();
+  let graphProof:string|undefined,invoked=false;
+  const sections=graph?await services.readGraph!(async reader=>{
+   if(invoked)fail('TASK_RESULT_KIND_MISMATCH');
+   invoked=true;
+   const produced=await run(reader);
+   graphProof=canonical(produced);
+   return produced;
+  }):await run();
+  if(graph&&(!invoked||graphProof!==canonical(sections)))fail('TASK_RESULT_KIND_MISMATCH');
   // An all-error report is not a successful task.
   if(sections.every(section=>section.kind==='error'))fail(sections[0]?.kind==='error'?sections[0].code:'TASK_RESULT_KIND_MISMATCH');
   if(!compositionResultsValid(task.sections,sections))fail('TASK_RESULT_KIND_MISMATCH');

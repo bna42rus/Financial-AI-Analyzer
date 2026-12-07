@@ -219,7 +219,7 @@ export function goalPlan(draft:GoalDraft):GoalPlan{
   if(!('metrics' in result)||result.kind!=='savings_goal'&&result.kind!=='goal_term')throw new TypeError('TASK_GOAL_PLAN_INVALID');
   const addition=BigInt(metric(result,'monthly_addition'));
   if(BigInt(metric(result,'ending'))<target||addition>available)return conflict('Для заданного срока нужно откладывать '+fmt(addition)+' в месяц, а доступно не более '+fmt(available)+'. Уточните, можно ли увеличить взнос или продлить срок.');
- }catch{return conflict('При заданных условиях цель не достигается в пределах поддерживаемого срока расчёта. Уточните бюджет или срок накопления.');}
+ }catch(error){if(!(error instanceof TypeError)||!/^CALCULATOR_/u.test(error.message))throw error;return conflict('При заданных условиях цель не достигается в пределах поддерживаемого срока расчёта. Уточните бюджет или срок накопления.');}
  return {execution:{input,monthlyAvailableMinor:available.toString(),incomeConditional:!draft.netIncome&&v.incomeBasis!=='net'}};
 }
 export function goalLocalEdits(question:string,draft:GoalDraft):GoalParameters|null{

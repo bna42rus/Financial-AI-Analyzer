@@ -18,3 +18,27 @@ test('metric reorder is safe; missing, duplicate and wrong units fail closed',()
  r.metrics.push({...m});assert.equal(financialMetric(r,'monthly_addition'),null);r.metrics.pop();
  m.unit='count';assert.equal(financialMetric(r,'monthly_addition'),null);assert.throws(()=>requiredFinancialMetric(r,'monthly_addition'),/TASK_RESULT_KIND_MISMATCH/);
 });
+
+import {calculatorExamples} from './fixtures/next-calculators.ts';
+test('semantic descriptors agree with independent calculator acceptance vectors',()=>{
+ for(const example of calculatorExamples){
+  const result=calculateFinancial(example.input);
+  if(!('metrics'in result))continue;
+  const facts=compositionCalculatorFacts[example.input.kind]??{};
+  for(const [key,d] of Object.entries(facts)){
+   if(!d.key.startsWith('metric'))continue;
+   const index=Number(d.key.slice(6))-1;
+   const value=result.metrics[index]?.value;
+   assert.ok(value!==undefined,example.id+'.'+key);
+   assert.equal(financialMetric(result,key),value,example.id+'.'+key);
+   const expected=example.numbers['metrics.'+index+'.value'];
+   if(expected!==undefined)assert.equal(financialMetric(result,key),String(expected),example.id+'.'+key);
+  }
+  result.metrics.reverse();
+  for(const [key,d] of Object.entries(facts)){
+   if(!d.key.startsWith('metric'))continue;
+   const expected=example.numbers['metrics.'+(Number(d.key.slice(6))-1)+'.value'];
+   if(expected!==undefined)assert.equal(financialMetric(result,key),String(expected),example.id+'.'+key);
+  }
+ }
+});

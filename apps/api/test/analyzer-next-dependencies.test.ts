@@ -757,3 +757,28 @@ test('a calendar month with no observed rows cannot silently become zero in a de
  assert.equal(out.kind,'composed_report');if(out.kind!=='composed_report')assert.fail();
  assert.deepEqual(out.sections[1],{key:'reserve',kind:'error',code:'TASK_COMPOSITION_FACT_UNAVAILABLE'});
 });
+
+test('graph adapter cannot substitute or bypass independently executed sections',async()=>{
+ const p=compileTask(emptyState(scope),chain,chained).preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('report');
+ const guard=async()=>{},read=async()=>assert.fail('separate read');
+ const valid=await executeTask(p.task,{guard,read,readGraph:run=>run(async q=>readResult(q))});
+ if(valid.kind!=='composed_report')assert.fail('outcome');
+ await assert.rejects(executeTask(p.task,{guard,read,readGraph:async()=>valid.sections}),/TASK_RESULT_KIND_MISMATCH/);
+ await assert.rejects(executeTask(p.task,{guard,read,readGraph:async run=>{
+  const sections=await run(async q=>readResult(q));
+  const derived=sections.find(s=>s.kind==='bound_calculation');
+  if(!derived||derived.kind!=='bound_calculation'||!('metrics'in derived.result))assert.fail('derived');
+  derived.result.metrics[0]!.value='1';
+  return sections;
+ }}),/TASK_RESULT_KIND_MISMATCH/);
+});
+test('read result rejects changed comparison dates and non-temporal scope',()=>{
+ const p=compileTask(emptyState(scope),env,candidate).preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report'||p.task.sections[0]?.kind!=='read')assert.fail('report');
+ const query={...p.task.sections[0].query,comparison:'previous_month' as const};
+ const result=readResult({query,presentation:{format:'auto',detail:'normal'}});
+ assert.equal(compositionReadError(query,result),null);
+ assert.throws(()=>compositionReadError(query,{...result,comparisonFilter:{...result.comparisonFilter!,from:'2020-01-01'}}),/TASK_RESULT_KIND_MISMATCH/);
+ assert.throws(()=>compositionReadError(query,{...result,filter:{...result.filter,accountIds:[]}}),/TASK_RESULT_KIND_MISMATCH/);
+});

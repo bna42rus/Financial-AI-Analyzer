@@ -1,4 +1,4 @@
-import type {WidgetResult} from '../../../finance-core/src/overview.ts';
+import {comparisonWindow,type WidgetResult} from '../../../finance-core/src/overview.ts';
 import type {Query} from '../registry.ts';
 import {canonicalFilter} from './financial-equality.ts';
 import type {CompositionSection,CompositionResult,ReportRead} from './tasks.ts';
@@ -55,8 +55,8 @@ export function assertReadResultScope(query:Query,result:WidgetResult){
     typeof result.totals[query.metric]!=='string'||! /^-?(?:0|[1-9]\d*)$/u.test(result.totals[query.metric]!))return invalid();
  if(result.comparisonFilter){
   const {from:f,through:t,...rest}=result.comparisonFilter;
-  if(query.comparison==='none'||canonicalFilter(rest)!==canonicalFilter(actualScope)||!f||!t||f>t||
-    query.comparison==='custom'&&(f!==query.options?.comparisonPeriod?.from||t!==query.options?.comparisonPeriod?.through))return invalid();
+  const period=query.comparison==='custom'?query.options?.comparisonPeriod:comparisonWindow({kind:query.comparison},result.filter);
+  if(!period||canonicalFilter(rest)!==canonicalFilter(actualScope)||f!==period.from||t!==period.through)return invalid();
  }
 }
 export function compositionReadError(query:Query,result:WidgetResult):typeof readComparisonError|null{
