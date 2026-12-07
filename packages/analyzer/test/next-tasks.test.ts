@@ -304,3 +304,29 @@ test('comparison of saved same-formula pure scenarios is registry-driven, not a 
  assert.equal(chosen.outcome?.kind,'calculation');
  if(chosen.outcome?.kind==='calculation')assert.equal(chosen.outcome.result.input.kind,'percentage');
 });
+
+test('labelled alternatives accept multiple changes in several explicitly selected variants and preserve other variants',async()=>{
+ const h=harness(),p=(q:string)=>{const plan=scenarioPlan(h.state,q);assert.ok(plan&&plan.kind!=='conflict',q);return plan.intent;};
+ await h.turn('1000 рублей 10%',envelope('calculate',{calculator:'percentage',edits:[set('baseRubles','1000','1000'),set('percent','10','10%')]}));
+ const q='Сравни три сценария: вариант 1: процент 10%; исходная сумма 1000 рублей; вариант 2: процент 20%; вариант 3: процент 30%';
+ await h.turn(q,p(q));
+ const edit='Пересчитай варианты: вариант 1: процент 15%; исходная сумма 2000 рублей; вариант 3: процент 40%';
+ const answer=await h.turn(edit,p(edit));
+ assert.equal(answer.outcome?.kind,'composed_report');
+ if(answer.outcome?.kind==='composed_report')assert.deepEqual(answer.outcome.sections.map(s=>s.kind==='calculation'&&'metrics'in s.result?s.result.metrics[1]!.value:null),['30000','20000','40000']);
+ const before=structuredClone(h.state);
+ for(const q of ['Пересчитай варианты: вариант 1: процент 10%; вариант 1: процент 12%','Пересчитай варианты: вариант 1: процент 10%; вариант 4: процент 12%','Пересчитай варианты: вариант 1: процент 10%; вариант 2: процент 12% и удали операции'])assert.equal(scenarioPlan(h.state,q)?.kind,'conflict',q);
+ assert.deepEqual(h.state,before);
+});
+test('failed alternatives do not supersede the previous result and can be revised as a whole',async()=>{
+ const h=harness(),p=(q:string)=>{const plan=scenarioPlan(h.state,q);assert.ok(plan&&plan.kind!=='conflict',q);return plan.intent;};
+ await h.turn('120000 рублей 0%, 10000 рублей',envelope('calculate',{calculator:'loan_term',edits:[set('principalRubles','120000','120000'),set('annualRatePercent','0','0%'),set('monthlyPaymentRubles','10000','10000')]}));
+ const q='Сравни варианты: ставка 120%; ставка 150%',prepared=ready(h.prepare(q,p(q)));
+ await assert.rejects(executeTask(prepared,h.services),/CALCULATOR_PAYMENT_BELOW_INTEREST/);
+ h.finish(prepared,{kind:'failed',code:'CALCULATOR_PAYMENT_BELOW_INTEREST'});
+ assert.equal(h.state.active,'t1');assert.equal(h.state.history.length,1);assert.equal(h.state.failedComposition?.graph.alternatives,true);
+ const rev='Пересчитай все варианты: ежемесячный платеж 20000 рублей';
+ const repaired=await h.turn(rev,p(rev));
+ assert.equal(repaired.outcome?.kind,'composed_report');
+ assert.equal(h.state.failedComposition,undefined);
+});

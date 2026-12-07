@@ -16,7 +16,7 @@ function checkedInput(input:CalculatorInput):CalculatorInput|null{
  try{return pure(input)?parseCalculatorInput(input):null;}catch{return null;}
 }
 export function independentScenario(task:StoredTask):CalculatorInput|null{
- if(task.kind==='calculation'&&!task.goal&&!task.obligationSource&&!task.unresolvedFields?.length&&task.input.registrySelection===undefined)
+ if(task.kind==='calculation'&&!task.goal&&!task.obligationSource&&!task.unresolvedFields?.length&&task.input.registrySelection===undefined&&(task.calculator!=='cashflow_calendar'||task.scenarioOrigin==='manual'))
   return checkedInput({...task.input,kind:task.calculator} as CalculatorInput);
  if(task.kind==='loan'&&!task.goal&&!task.unresolvedFields?.length&&task.results.length===1)return checkedInput(task.results[0]!.input);
  return null;
@@ -56,26 +56,35 @@ export function scenarioKey(input:CalculatorInput):string{
  return JSON.stringify(normalize(complete));
 }
 export type ScenarioRequest=
- {kind:'branch';bodies:string[]}|{kind:'revise';index:number|null;body:string}|{kind:'select';index:number;body:string}|{kind:'recent';count:number};
+ {kind:'branch';bodies:string[]}|{kind:'revise';index:number|null;body:string}|{kind:'revise_many';changes:{index:number;body:string}[]}|{kind:'select';index:number;body:string}|{kind:'recent';count:number};
 function ordinal(raw:string):number{
  const words:Record<string,number>={первый:1,второй:2,третий:3,четвертый:4,пятый:5,шестой:6,два:2,три:3,четыре:4,пять:5};
  return Object.hasOwn(words,raw)?words[raw]!:Number(raw);
 }
+/** Numbered variants are explicit boundaries, not positional money roles.
+ * Unlabelled alternatives use semicolons, labelled ones may also contain
+ * semicolons between their own fields. Reject gaps and duplicate numbers. */
+function labelledVariants(body:string):{index:number;body:string}[]|null{
+ const matches=[...body.matchAll(/(?:^|;\s*)(?:вариант|сценарий)\s+(\d+)\s*:\s*/gu)];
+ if(!matches.length||matches[0]!.index!==0)return null;
+ const parts=matches.map((m,i)=>({index:Number(m[1])-1,body:body.slice(m.index!+m[0].length,matches[i+1]?.index??body.length).trim()}));
+ return parts.every(p=>Number.isSafeInteger(p.index)&&p.index>=0&&p.index<6&&p.body)&&new Set(parts.map(p=>p.index)).size===parts.length?parts:null;
+}
 export function scenarioRequest(question:string):ScenarioRequest|null{
  const q=foldSource(question).replace(/^без ии[.!?;,:]\s*/u,'').replace(/[.!?]+$/u,'');
- if(q.length>1000)return null;
- const branch=/^(?:сравни(?:те)?|рассчитай(?:те)?|посчитай(?:те)?) (?:новые )?варианты(?: (?:на основе (?:текущего|предыдущего) расчета|с прежними условиями))?\s*:\s*(.+)$/u.exec(q);
+ const branch=/^(?:сравни(?:те)?|рассчитай(?:те)?|посчитай(?:те)?) (?:(два|три|четыре|пять|[2-5]) )?(?:новые )?(?:вариант[аы]|вариантов|сценари[яи]|сценариев)(?: (?:на основе (?:текущего|предыдущего) расчета|с прежними условиями))?\s*:\s*(.+)$/u.exec(q);
  if(branch){
-  const raw=branch[1]!.split(/\s*;\s*/u),bodies=raw.map((part,i)=>{
-   const label=/^вариант\s+(\d+)\s*:\s*(.+)$/u.exec(part);
-   return label?Number(label[1])===i+1?label[2]!:'':part.trim();
-  });
-  return {kind:'branch',bodies};
+  if(q.length>1000)return {kind:'branch',bodies:[]};
+  const text=branch[2]!,labelled=labelledVariants(text),hasLabels=/(?:^|;\s*)(?:вариант|сценарий)\s+\d+\s*:/u.test(text);
+  const bodies=hasLabels?labelled&&labelled.every((p,i)=>p.index===i)?labelled.map(p=>p.body):[]:text.split(/\s*;\s*/u);
+  return {kind:'branch',bodies:branch[1]&&ordinal(branch[1])!==bodies.length?[]:bodies};
  }
- const rev=/^(?:пересчитай(?:те)?|измени(?:те)?|исправь(?:те)?|поменяй(?:те)?)\s+(?:все варианты|(?:в )?вариант(?:е)?\s+(\d+))\s*:\s*(.+)$/u.exec(q);
- if(rev)return {kind:'revise',index:rev[1]?Number(rev[1])-1:null,body:rev[2]!};
- const select=/^(?:выбери(?:те)?|возьми(?:те)?|покажи(?:те)?|пересчитай(?:те)?)\s+(?:(?:вариант\s+(\d+))|(?:(первый|второй|третий|четвертый|пятый|шестой)\s+вариант))(?: отдельно)?(?:\s*:\s*(.+))?$/u.exec(q);
- if(select)return {kind:'select',index:ordinal(select[1]??select[2]!)-1,body:select[3]??''};
+ const many=/^(?:пересчитай(?:те)?|измени(?:те)?|исправь(?:те)?|поменяй(?:те)?)\s+(?:варианты|сценарии)\s*:\s*(.+)$/u.exec(q);
+ if(many)return {kind:'revise_many',changes:q.length<=1000?labelledVariants(many[1]!)??[]:[]};
+ const rev=/^(?:пересчитай(?:те)?|измени(?:те)?|исправь(?:те)?|поменяй(?:те)?)\s+(?:все (?:варианты|сценарии)|(?:в )?(?:вариант(?:е)?|сценарий|сценарии)\s+(\d+))\s*:\s*(.+)$/u.exec(q);
+ if(rev)return {kind:'revise',index:rev[1]?Number(rev[1])-1:null,body:q.length<=1000?rev[2]! :''};
+ const select=/^(?:выбери(?:те)?|возьми(?:те)?|покажи(?:те)?|пересчитай(?:те)?)\s+(?:(?:(?:вариант|сценарий)\s+(\d+))|(?:(первый|второй|третий|четвертый|пятый|шестой)\s+(?:вариант|сценарий)))(?: отдельно)?(?:\s*:\s*(.+))?$/u.exec(q);
+ if(select)return {kind:'select',index:q.length<=1000?ordinal(select[1]??select[2]!)-1:-1,body:select[3]??''};
  const recent=/^сравни(?:те)? (?:последние (два|три|четыре|пять|[2-5])|(два|три|четыре|пять|[2-5]) последних) (?:расчета|расчетов|сценария|сценариев)(?: без выбора победителя)?$/u.exec(q);
  return recent?{kind:'recent',count:ordinal(recent[1]??recent[2]!)}:null;
 }
@@ -123,17 +132,21 @@ export function scenarioPlan(state:State,question:string):ScenarioPlan|null{
   const intent:Intent={version:intentVersion,action:'report',binding:{mode:'new'},presentation,parameters:{steps:variants.map((c,i)=>({key:'v'+(i+1),after:[],bindings:[],intent:calculateIntent(c.input,c.edits,active.handle)}))}};
   return {kind:'group',inputs,intent,parent:active.handle,edited:[],revision:false};
  }
- const failed=state.failedComposition?.graph.alternatives&&req.kind==='revise'?graphScenarioInputs(state.failedComposition.graph):null;
+ const failed=state.failedComposition?.graph.alternatives&&(req.kind==='revise'||req.kind==='revise_many')?graphScenarioInputs(state.failedComposition.graph):null;
  const source=failed??(active?savedScenarioInputs(active):null);
- if(!source||!source.every(i=>i.kind===source[0]!.kind)||req.index!==null&&(req.index<0||!Number.isSafeInteger(req.index)||req.index>=source.length))return conflict;
+ if(!source||!source.every(i=>i.kind===source[0]!.kind))return conflict;
+ if(req.kind==='revise_many'?req.changes.length<2||req.changes.some(c=>c.index>=source.length):req.index!==null&&(req.index<0||!Number.isSafeInteger(req.index)||req.index>=source.length))return conflict;
  if(req.kind==='select'){
   if(!active)return conflict;
-  const original=source[req.index]!,c=req.body?change(original,req.body,quote):{input:checkedInput(original),edits:[]};
+  const original=source[req.index]!,c=req.body?change(original,req.body,quote):{input:scenarioVariant(active,req.index),edits:[]};
   if(!c?.input)return conflict;
   return {kind:'selection',input:c.input,intent:calculateIntent(c.input,c.edits,active.handle+'_v'+(req.index+1)),parent:active.handle};
  }
  if(source.length>5)return conflict;
- const variants=source.map((input,i)=>req.index===null||req.index===i?change(input,req.body,quote):{input:structuredClone(input),edits:[]});
+ const variants=source.map((input,i)=>{
+  const body=req.kind==='revise_many'?req.changes.find(c=>c.index===i)?.body:req.index===null||req.index===i?req.body:undefined;
+  return body!==undefined?change(input,body,quote):{input:structuredClone(input),edits:[]};
+ });
  if(variants.some(c=>!c))return conflict;
  const changes=variants as Change[],inputs=changes.map(c=>c.input);
  if(new Set(inputs.map(scenarioKey)).size!==inputs.length)return conflict;

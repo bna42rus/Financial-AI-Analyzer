@@ -3182,3 +3182,16 @@ test('R11 independent alternatives retain a domain failure for correction withou
  assert.deepEqual(revised.json().answer.report.sections.map((s:any)=>s.calculation.metrics[0].value),['12','6']);
  assert.equal(calls,used);
 });
+
+test('R11 all-domain-error alternatives retain the failed plan and accept a multi-variant correction',async()=>{
+ const used=calls,b={...await body(),text:'Срок погашения кредита: сумма 120000 рублей; ставка 0%; ежемесячный платеж 10000 рублей'};
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const ask=async(text:string)=>run({...b,id:randomUUID(),text});
+ const group=await ask('Сравни варианты: ставка 120%; ставка 150%');
+ assert.equal(group.json().result.status,'failed',group.body);
+ const after=await saved(b);assert.equal(after.history.length,1);assert.equal(after.failedComposition?.graph.alternatives,true);
+ const revised=await ask('Пересчитай варианты: вариант 1: ставка 0%, ежемесячный платеж 10000 рублей; вариант 2: ставка 0%, ежемесячный платеж 20000 рублей');
+ assert.equal(revised.json().result.status,'completed',revised.body);
+ assert.deepEqual(revised.json().answer.report.sections.map((s:any)=>s.calculation.metrics[0].value),['12','6']);
+ assert.equal(calls,used);
+});

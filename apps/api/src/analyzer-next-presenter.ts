@@ -7,7 +7,8 @@ import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {deriveReportFact,factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
 import type {Fact,ReportSection} from '../../../packages/analyzer/src/report.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead} from '../../../packages/analyzer/src/next/composition-bindings.ts';
-import {compositionResultsValid,compositionErrorText,compositionReadError,partitionReadReportResults,readReportResultsValid} from '../../../packages/analyzer/src/next/composition-errors.ts';
+import {compositionResultsValid,compositionErrorText,compositionErrorCodes,compositionReadError,partitionReadReportResults,readReportResultsValid} from '../../../packages/analyzer/src/next/composition-errors.ts';
+import type {CompositionErrorCode} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import {weekdayLabel} from '../../../packages/analyzer/src/next/weekdays.ts';
 import {asksForLoanOverpaymentDifference} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {calculatorText,uniformPrepaymentStrategy} from '../../../packages/analyzer/src/calculators.ts';
@@ -69,7 +70,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    const failures=new Map(out.unavailable?.map(entry=>[entry.index,entry.code]));
    const sections:ReportSection[]=reportAnswers.map((answer,i)=>{
     const code=failures.get(i+1);
-    return code?{index:i+1,label:(prepared.alternatives?'Вариант ':'Раздел ')+(i+1)+' · не рассчитан',error:{code,text:compositionErrorText(code)}}:readReportSection(answer,i+1);
+    return code?{index:i+1,label:'Раздел '+(i+1)+' · не рассчитан',error:{code,text:compositionErrorText(code)}}:readReportSection(answer,i+1);
    });
    const operation=sourceQuestion&&ledgerReportDerivation(sourceQuestion),facts=sections.flatMap(sectionFacts);
    if(failures.size)return {registryVersion,mode:'ai',text:'Выполнена часть задачи: '+out.results.length+' из '+prepared.queries.length+' разделов. Недоступные результаты не подставлены в производные расчёты; ниже указаны причины.',
@@ -104,7 +105,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     if(result.key!==expected.key)throw new TypeError('NEXT_RESULT_INVALID');
     displayIndexes.push(sections.length+1);
     if(result.kind==='error'){
-     sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · не рассчитан',error:{code:result.code,text:compositionErrorText(result.code)}});continue;
+     sections.push({index:sections.length+1,label:(prepared.alternatives?'Вариант ':'Раздел ')+(i+1)+' · не рассчитан',error:{code:result.code,text:compositionErrorText(result.code)}});continue;
     }
     if(result.kind!==expected.kind)throw new TypeError('NEXT_RESULT_INVALID');
     if(result.kind==='explanation'){
@@ -313,6 +314,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='TASK_GOAL_BUDGET_SCOPE_REQUIRED')return unavailable('Для оценки всего бюджета снимите дополнительные фильтры по счетам, категориям и другим условиям. Исходная цель сохранена.',code,true);
  if(code==='TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED')return unavailable('Нельзя применить этот сценарий экономии: расчёт отсутствует, устарел, уже использован или условия цели изменились. Заново проанализируйте расходы либо укажите подтверждённый бюджет на жизнь.',code,true);
  if(code==='TASK_GOAL_BUDGET_CONFIRMATION_REQUIRED')return unavailable('Рассчитанный бюджет нельзя применить без актуальных и достаточных данных либо он противоречит уже заданному бюджету. Укажите сумму на жизнь или заново попросите проанализировать расходы.',code,true);
+ if(prepared?.kind==='composed_report'&&prepared.alternatives&&compositionErrorCodes.includes(code as CompositionErrorCode))return unavailable('Ни один вариант не рассчитан по заданным условиям. '+compositionErrorText(code as CompositionErrorCode)+' Условия вариантов сохранены для исправления; успешного результата пока нет.',code,true);
  if(code==='TASK_SCENARIO_ALTERNATIVE_CONFLICT')return unavailable('Не удалось однозначно определить варианты или их новые условия. Для отдельного исходного расчёта задайте «Сравни варианты: ставка 12%, срок 12 месяцев; ставка 15%, срок 24 месяца». Для сохранённого набора укажите «Пересчитай вариант 2: …», «Пересчитай все варианты: …» или «Выбери вариант 2». Прежние условия и результаты сохранены.',code,true);
  if(code==='TASK_CALCULATOR_SWITCH_CONFLICT')return unavailable('Нельзя однозначно перенести общие условия в выбранный расчёт. Совместимы взнос и срок одной цели, полный и чистый доход вклада, срок и доступная сумма кредита с фиксированным платежом. Досрочное закрытие вклада можно связать с полным сроком, если нет пополнений и изменений ставки; нужны отдельные условия закрытия. Прежние условия сохранены. Для несовместимого инструмента или другого набора условий начните отдельный расчёт.',code,true);
  if(code==='TASK_CLARIFICATION_FIELD_CONFLICT')return unavailable('Не удалось однозначно определить параметры: значения противоречат друг другу, не совпадают с прежним условием или относятся к разным полям. Укажите название параметра и новое значение, например «Исправь срок на 24 месяца». Прежние условия сохранены. Для отдельного расчёта начните с «Новый расчёт:».',code,true);
