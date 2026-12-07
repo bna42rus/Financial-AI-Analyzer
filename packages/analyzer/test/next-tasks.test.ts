@@ -719,3 +719,77 @@ test('financial completion rejects altered ordered results and inputs without re
  out.results.reverse();
  assert.ok(h.finish(p,out).applied);
 });
+
+
+test('metric-only clarification cannot be reclassified as a new task or mutate the saved query',async()=>{
+ const h=harness();
+ assert.equal(h.prepare('Октябрь 2025 по категориям',read(null,[{field:'period',op:'set',expression:'Октябрь 2025'}],{mode:'new'},'category')).status,'waiting');
+ const answer={mode:'answer',clarification:h.state.pending!.handle,option:null};
+ const saved=structuredClone(h.state);
+ const malicious=[
+  read('income',[],answer),
+  read('expenses',[],{mode:'new'}),
+  read('expenses',[{field:'accounts',op:'clear'}],answer),
+  read('expenses',[],answer,'operation'),
+  {...read('expenses',[],answer),parameters:{...read('expenses',[],answer).parameters,options:{topN:1}}},
+ ];
+ for(const candidate of malicious){
+  assert.throws(()=>h.prepare('Расходы',candidate),/TASK_CLARIFICATION_FIELD_CONFLICT/);
+  assert.deepEqual(h.state,saved);
+ }
+ await h.turn('Расходы',read('expenses',[],answer));
+ const result=h.state.history.at(-1)!;
+ assert.equal(result.kind,'read');if(result.kind!=='read')return;
+ assert.deepEqual(result.node.query.filter,{accountIds:[account],from:'2025-10-01',through:'2025-10-31'});
+ assert.equal(result.node.query.grouping,'category');
+});
+test('pending fixed operation selection cannot widen when UI selection changes before metric answer',async()=>{
+ const h=harness(),a=rows[0]!.id,b=rows[1]!.id,c=rows[2]!.id;
+ h.env.global={revision:0,filter:{operationIds:[a,b]},touched:{}};
+ assert.equal(h.prepare('Октябрь 2025',read(null,[{field:'period',op:'set',expression:'Октябрь 2025'}])).status,'waiting');
+ h.env.global={revision:1,filter:{operationIds:[a,c]},touched:{}};
+ await h.turn('Расходы',read('expenses',[],{mode:'answer',clarification:h.state.pending!.handle,option:null}));
+ const first=h.state.history.at(-1)!;assert.equal(first.kind,'read');if(first.kind!=='read')return;
+ assert.deepEqual(first.node.query.filter.operationIds,[a]);assert.deepEqual(first.node.fixedOperationIds,[a]);
+ h.env.global={revision:2,filter:{},touched:{}};
+ await h.turn('Те же условия',read(null,[],pin));
+ const second=h.state.history.at(-1)!;assert.equal(second.kind,'read');if(second.kind==='read')assert.deepEqual(second.node.query.filter.operationIds,[a]);
+});
+test('pinned read adopts newly imposed fixed selection and never expands after it is cleared',async()=>{
+ const h=harness(),a=rows[0]!.id,b=rows[1]!.id;
+ await h.turn('Октябрь 2025',read('expenses',[{field:'period',op:'set',expression:'Октябрь 2025'}]));
+ h.env.global={revision:1,filter:{accountIds:[account],operationIds:[a,b]},touched:{}};
+ await h.turn('Те же условия',read(null,[],pin));
+ const first=h.state.history.at(-1)!;assert.equal(first.kind,'read');if(first.kind!=='read')return;
+ assert.deepEqual(first.node.fixedOperationIds,[a,b]);
+ h.env.global={revision:2,filter:{accountIds:[account]},touched:{}};
+ await h.turn('Те же условия',read(null,[],pin));
+ const second=h.state.history.at(-1)!;assert.equal(second.kind,'read');if(second.kind==='read')assert.deepEqual(second.node.query.filter.operationIds,[a,b]);
+});
+test('explicit fresh task markers isolate local and reviewed report paths, retaining history',async()=>{
+ for(const marker of ['Новый вопрос:','Начнем новый вопрос:','Новая тема,','Новая задача:','Отдельная задача:','Новый расчёт:']){
+  const h=harness();
+  await h.turn('Октябрь 2025',read('expenses',[{field:'period',op:'set',expression:'Октябрь 2025'}],{mode:'new'},'category'));
+  const question=marker+' Покажи доходы за сентябрь 2026';
+  const env={...h.env,question};
+  const candidate=localReportIntent(env,h.state);assert.ok(candidate,marker);assert.equal(candidate.binding.mode,'new');
+  const before=structuredClone(h.state);
+  assert.throws(()=>h.prepare(question,read('income',[{field:'period',op:'set',expression:'сентябрь 2026'}],keep)),/TASK_CONTEXT_DECISION_CONFLICT/);
+  assert.deepEqual(h.state,before);
+  await h.turn(question,candidate);
+  const latest=h.state.history.at(-1)!;assert.equal(h.state.history.length,2);
+  if(latest.kind!=='read')assert.fail('read');
+  assert.equal(latest.node.parent,null);assert.equal(latest.node.query.metric,'income');assert.equal(latest.node.query.grouping,'none');
+  assert.equal(latest.node.query.filter.from,'2026-09-01');
+  assert.equal(h.state.history[0]?.handle,'t1');
+ }
+});
+test('explicit new task abandons pending calculation only after valid preparation',async()=>{
+ const h=harness();
+ assert.equal(h.prepare('Кредит на 12 месяцев',loan([set('months',12,'12 месяцев')])).status,'waiting');
+ const saved=structuredClone(h.state);
+ assert.throws(()=>h.prepare('Новый вопрос: доходы',read('income',[],keep)),/TASK_CONTEXT_DECISION_CONFLICT/);
+ assert.deepEqual(h.state,saved);
+ await h.turn('Новый вопрос: доходы за сентябрь 2026',read('income',[{field:'period',op:'set',expression:'сентябрь 2026'}]));
+ assert.equal(h.state.pending,null);assert.equal(h.state.history.length,1);assert.equal(h.state.history[0]?.kind,'read');
+});
