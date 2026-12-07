@@ -59,10 +59,17 @@ export async function analyzerTaskContext(db: PoolClient, userId: string, value:
 }
 export async function cancelAnalyzerTask(db: PoolClient, userId: string, value: unknown) {
   const r = object(value, ['id', 'chatId', 'chatEpoch']), id = uuid(r.id), chatId = uuid(r.chatId), epoch = uuid(r.chatEpoch);
-  // Cancellation is idempotent. It does not erase/refund commercial receipts.
+  // Serialize with the same workspace boundary as claims and final commits.
+  // A cancellation arriving after completion must not hide an existing answer.
+  await prepareFinance(db,userId);
+  const existing=(await db.query('SELECT chat_id,chat_epoch,state FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 FOR UPDATE',[userId,id])).rows[0];
+  if(existing&&(existing.chat_id!==chatId||existing.chat_epoch!==epoch))throw new HttpError(409,'AI_REQUEST_CHANGED');
+  if(existing?.state==='completed')return {id};
+  const prior=(await db.query('SELECT chat_id,chat_epoch FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[userId,id])).rows[0];
+  if(prior&&(prior.chat_id!==chatId||prior.chat_epoch!==epoch))throw new HttpError(409,'AI_REQUEST_CHANGED');
   // Insert even if cancellation overtook the HTTP request before its claim.
   await db.query('INSERT INTO finance.analyzer_task_cancel(user_id,request_id,chat_id,chat_epoch) SELECT user_id,$2,id,epoch FROM finance.analyzer_chat WHERE user_id=$1 AND id=$3 AND epoch=$4 ON CONFLICT DO NOTHING', [userId, id, chatId, epoch]);
-  await db.query("UPDATE finance.analyzer_task_request SET state='cancelled' WHERE user_id=$1 AND id=$2 AND chat_id=$3 AND chat_epoch=$4 AND state='pending'", [userId, id, chatId, epoch]);
+  await db.query("UPDATE finance.analyzer_task_request SET state='cancelled',execution_token=NULL,execution_until=NULL WHERE user_id=$1 AND id=$2 AND chat_id=$3 AND chat_epoch=$4 AND state='pending'", [userId, id, chatId, epoch]);
   await db.query("UPDATE commerce.analyzer_request SET state='completed',error_code='AI_REQUEST_CANCELLED',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=$2 AND state='received' AND EXISTS(SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 AND chat_id=$3 AND chat_epoch=$4 AND state='cancelled')", [userId, id, chatId, epoch]);
   return { id };
 }
@@ -79,7 +86,8 @@ export async function executeAnalyzerTask(pool: Pool, userId: string, value: unk
   const row = (db: PoolClient) => db.query('SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact" FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 FOR UPDATE', [userId, id]);
   const claim = await within(async db => {
     await authorize(db); const workspace = await prepareFinance(db, userId);
-    if ((await db.query('SELECT 1 FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2', [userId, id])).rowCount) throw new HttpError(409, 'AI_REQUEST_CANCELLED');
+    const cancellation=(await db.query('SELECT chat_id,chat_epoch FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[userId,id])).rows[0];
+    if(cancellation)throw new HttpError(409,cancellation.chat_id===chatId&&cancellation.chat_epoch===chatEpoch?'AI_REQUEST_CANCELLED':'AI_REQUEST_CHANGED');
     const existing = (await row(db)).rows[0];
     if (existing) {
       if (stableJSON(existing.request) !== stableJSON(request)) throw new HttpError(409, 'AI_REQUEST_CHANGED');
