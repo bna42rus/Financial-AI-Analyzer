@@ -38,7 +38,7 @@ export function previousStrongPilotUnderstanding(input:ProviderInput,stored?:Cal
   const {version,question,date,context}=input;
   const call=previousNextUnderstandingCall({version,question,date,context},stored,call=>({...call,protocol:strongPilotProtocol,
     prompt:call.prompt+'\nСначала восстанови все существенные условия исходной реплики. При несовместимых трактовках заполни предусмотренное уточнение.'}),legacyProjection);
-  if(stored?.fingerprint===nextCallFingerprint(call))return call;
+  if(stored&&stored.fingerprint===nextCallFingerprint(call))return call;
   return {...call,protocol:strongPilotProtocol,prompt:call.prompt+
     '\nВыполни независимый разбор исходной реплики. Покрой каждое запрошенное действие, условие и формат. Не подставляй предположения при неоднозначности.'};
 }
