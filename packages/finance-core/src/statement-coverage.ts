@@ -9,7 +9,7 @@ const dayMs=86400000;
 function index(value:string){dateFact({precision:'day',date:value});return Date.parse(value+'T00:00:00Z')/dayMs;}
 const iso=(n:number)=>new Date(n*dayMs).toISOString().slice(0,10);
 export function statementCoverage(range:DayRange,accounts:readonly {id:string;name:string}[],intervals:readonly StatementInterval[],limited=false,basis:CalendarBasis='operation'):StatementCoverage{
- if(basis!=='operation'&&basis!=='posted')throw new TypeError('INVALID_COVERAGE_SCOPE');
+ if((basis!=='operation'&&basis!=='posted')||typeof limited!=='boolean'||!Array.isArray(accounts)||!Array.isArray(intervals)||accounts.some(a=>!a||typeof a.id!=='string'||!a.id.trim()||typeof a.name!=='string'))throw new TypeError('INVALID_COVERAGE_SCOPE');
  const a=index(range.from),b=index(range.through),days=b-a+1;
  if(!Number.isInteger(days)||days<1||days>366||new Set(accounts.map(x=>x.id)).size!==accounts.length)throw new TypeError('INVALID_COVERAGE_SCOPE');
  // Bounded presentation and work. A truncated set must never prove full coverage.
@@ -18,6 +18,7 @@ export function statementCoverage(range:DayRange,accounts:readonly {id:string;na
  const seen=new Set<string>();
  const grouped=new Map<string,StatementInterval[]>();
  for(const v of candidates){
+  if(!v||typeof v.fileId!=='string'||!v.fileId.trim()||typeof v.accountId!=='string'||!v.accountId.trim()||typeof v.reconciled!=='boolean'||(v.balanceConflict!==undefined&&v.balanceConflict!==true))throw new TypeError('INVALID_COVERAGE_INTERVAL');
   if(seen.has(v.fileId))throw new TypeError('DUPLICATE_STATEMENT_FILE');seen.add(v.fileId);
   if(index(v.from)>index(v.through))throw new TypeError('INVALID_COVERAGE_INTERVAL');
   const list=grouped.get(v.accountId)??[];list.push(v);grouped.set(v.accountId,list);
@@ -63,15 +64,16 @@ export function assessStatementCoverage(c:StatementCoverage|undefined,range:DayR
  const unknown={...range,...marker,status:'unverified' as const,knownAccounts:0,reconciledAccounts:0,coveredAccountDays:0,requiredAccountDays:0};
  if(!c)return unknown;
  const start=index(c.from),end=index(c.through);
- if(c.version!=='statement-coverage/1'||(c.basis??'operation')!==basis||c.days!==end-start+1||c.days<1||c.days>366||from<start||through>end||typeof c.limited!=='boolean'||!Array.isArray(c.accounts)||c.accounts.length>100)return invalid();
+ if(c.version!=='statement-coverage/1'||(c.basis===undefined?'operation':c.basis)!==basis||c.days!==end-start+1||c.days<1||c.days>366||from<start||through>end||typeof c.limited!=='boolean'||!Array.isArray(c.accounts)||c.accounts.length>100)return invalid();
  const ids=new Set<string>();
  let coveredAccountDays=0,reconciledAccounts=0;
  const count=(n:number,max:number)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
  for(const a of c.accounts){
-  if(typeof a.accountId!=='string'||!a.accountId||ids.has(a.accountId)||typeof a.label!=='string'||!count(a.declaredFiles,1000)||!count(a.reconciledFiles,a.declaredFiles)||!count(a.coveredDays,c.days)||!count(a.overlapDays,a.coveredDays)||a.balanceConflictFiles!==undefined&&!count(a.balanceConflictFiles,a.declaredFiles-a.reconciledFiles)||!Array.isArray(a.uncovered)||a.uncovered.length>c.days||a.coveredDays>0&&a.reconciledFiles===0||a.overlapDays>0&&a.reconciledFiles<2)return invalid();
+  if(!a||typeof a.accountId!=='string'||!a.accountId.trim()||ids.has(a.accountId)||typeof a.label!=='string'||!count(a.declaredFiles,1000)||!count(a.reconciledFiles,a.declaredFiles)||!count(a.coveredDays,c.days)||!count(a.overlapDays,a.coveredDays)||a.balanceConflictFiles!==undefined&&!count(a.balanceConflictFiles,a.declaredFiles-a.reconciledFiles)||!Array.isArray(a.uncovered)||a.uncovered.length>c.days||a.coveredDays>0&&a.reconciledFiles===0||a.overlapDays>0&&a.reconciledFiles<2)return invalid();
   ids.add(a.accountId);
   let missing=0,missingInWindow=0,previous=start-2;
   for(const gap of a.uncovered){
+   if(!gap||typeof gap.from!=='string'||typeof gap.through!=='string')return invalid();
    const left=index(gap.from),right=index(gap.through);
    if(left>right||left<start||right>end||left<=previous+1)return invalid();
    previous=right;missing+=right-left+1;

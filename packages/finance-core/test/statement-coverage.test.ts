@@ -69,3 +69,18 @@ test('conflicting balances invalidate overlapping evidence but never unrelated a
  assert.match(statementCoverageText(r),/противоречивые остатки/);
  assert.equal(assessStatementCoverage(r,range).status,'partial');
 });
+
+
+test('runtime coverage inputs require actual boolean evidence and stable nonempty identities',()=>{
+ const good={...range,accountId:'a',fileId:'1',reconciled:true};
+ for(const bad of [{...good,reconciled:'false'},{...good,reconciled:1},{...good,reconciled:null},{...good,balanceConflict:'false'},{...good,fileId:''},{...good,accountId:' '}]){
+  assert.throws(()=>statementCoverage(range,accounts,[bad as unknown as typeof good]),/INVALID_COVERAGE_INTERVAL/);
+ }
+ assert.throws(()=>statementCoverage(range,[{id:' ',name:'A'}],[good]),/INVALID_COVERAGE_SCOPE/);
+ assert.throws(()=>statementCoverage(range,accounts,[good],'false' as unknown as boolean),/INVALID_COVERAGE_SCOPE/);
+ const covered=statementCoverage(range,accounts,[good]);
+ assert.throws(()=>assessStatementCoverage({...covered,basis:null} as unknown as typeof covered,range),/INVALID_COVERAGE_EVIDENCE/);
+ assert.throws(()=>assessStatementCoverage({...covered,accounts:[null]} as unknown as typeof covered,range),/INVALID_COVERAGE_EVIDENCE/);
+ assert.throws(()=>assessStatementCoverage({...covered,accounts:[{...covered.accounts[1]!,uncovered:[null]}]} as unknown as typeof covered,range),/INVALID_COVERAGE_EVIDENCE/);
+ assert.equal(assessStatementCoverage(statementCoverage(range,accounts,[{...good,reconciled:false}]),range).status,'unverified');
+});
