@@ -6,7 +6,8 @@ import type {State,Environment,Prepared,Preparation} from '../src/next/tasks.ts'
 import {intentVersion} from '../src/next/intent.ts';
 import {localReportIntent} from '../src/next/local-report.ts';
 import {explicitDependencyIntent} from '../src/next/explicit-dependencies.ts';
-import {resolveStructuredEdits} from '../src/next/local-calculators.ts';
+import {resolveStructuredEdits,localCalculatorIntent} from '../src/next/local-calculators.ts';
+import {localLoanIntent} from '../src/next/local-loan.ts';
 import {scalarContextIntent} from '../src/next/scalar-context.ts';
 import {localReportRevision} from '../src/next/composition-revision.ts';
 import {scenarioPlan,scenarioKey,scenarioRequest,savedScenarioInputs} from '../src/next/scenario-alternatives.ts';
@@ -792,4 +793,20 @@ test('explicit new task abandons pending calculation only after valid preparatio
  assert.deepEqual(h.state,saved);
  await h.turn('Новый вопрос: доходы за сентябрь 2026',read('income',[{field:'period',op:'set',expression:'сентябрь 2026'}]));
  assert.equal(h.state.pending,null);assert.equal(h.state.history.length,1);assert.equal(h.state.history[0]?.kind,'read');
+});
+
+test('fresh task parsing keeps source-only semantic proofs while isolating local loan and calculator context',async()=>{
+ const h=harness();
+ await h.turn('120000, 12%, 12 месяцев',initial());
+ const q='Отдельная задача: 10% от 100000 рублей';
+ const candidate=localCalculatorIntent(q,h.state);assert.ok(candidate);assert.equal(candidate.binding.mode,'new');
+ const first=await h.turn(q,candidate);
+ assert.equal(first.outcome?.kind,'calculation');if(first.outcome?.kind==='calculation')assert.equal(first.outcome.result.input.kind,'percentage');
+ const q2='Новый расчёт: кредит 60000 рублей под 0% на 6 месяцев';
+ const next=localLoanIntent(q2,h.state)??localCalculatorIntent(q2,h.state);assert.ok(next);assert.equal(next.binding.mode,'new');
+ const second=await h.turn(q2,next);
+ assert.equal(second.outcome?.kind,'loan');if(second.outcome?.kind==='loan')assert.ok(second.outcome.results.every(r=>r.principalMinor==='6000000'&&r.months===6));
+ const p=ready(h.prepare('Новая тема: сколько расходов за октябрь 2025',read('gross_expenses',[{field:'period',op:'set',expression:'октябрь 2025'}])));
+ if(p.kind!=='read')assert.fail('read');
+ assert.equal(p.node.query.metric,'expenses');assert.equal(p.node.parent,null);
 });
