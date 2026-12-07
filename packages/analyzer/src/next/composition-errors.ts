@@ -52,7 +52,7 @@ export function assertReadResultScope(query:Query,result:WidgetResult){
     (!inferred&&(from!==actualFrom||through!==actualThrough))||
     inferred&&(!!from&&(!actualFrom||actualFrom<from)||!!through&&(!actualThrough||actualThrough>through))||
     !Number.isSafeInteger(result.operationCount)||result.operationCount<0||
-    typeof result.totals[query.metric]!=='string'||! /^-?(?:0|[1-9]\\d*)$/u.test(result.totals[query.metric]!))return invalid();
+    typeof result.totals[query.metric]!=='string'||! /^-?(?:0|[1-9]\d*)$/u.test(result.totals[query.metric]!))return invalid();
  if(result.comparisonFilter){
   const {from:f,through:t,...rest}=result.comparisonFilter;
   if(query.comparison==='none'||canonicalFilter(rest)!==canonicalFilter(actualScope)||!f||!t||f>t||

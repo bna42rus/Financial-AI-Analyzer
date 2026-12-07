@@ -105,7 +105,7 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
    const {from,through}=query.filter;
    const quality=from&&through?assessMonthlyFlow({from,through},result.result.operationCount,result.result.monthlyObservations,result.result.statementCoverage):null;
    if(!quality)return unavailable();
-   evidence=[quality];
+   evidence.push(quality);
   }
   report={index,label:d.label,answer:{registryVersion,mode:'deterministic',text:'',query,result:result.result}};
  }else if(result.kind==='bound_loan'){
@@ -118,7 +118,7 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
   if(section.kind!=='calculation'&&section.kind!=='bound_calculation'||result.result.kind!==(section.kind==='calculation'?section.input.kind:section.calculator))return unavailable();
   report={index,label:d.label,calculation:result.result};
  }else return unavailable();
- if(result.kind==='bound_calculation'||result.kind==='bound_loan')evidence=result.facts.flatMap(f=>f.monthlyFlowEvidence??[]);
+ if(result.kind==='bound_calculation'||result.kind==='bound_loan'||result.kind==='read')evidence.push(...(result.facts??[]).flatMap(f=>f.monthlyFlowEvidence??[]));
  const facts=sectionFacts(report);
  let fact:Fact|undefined;
  if(d.monthly){

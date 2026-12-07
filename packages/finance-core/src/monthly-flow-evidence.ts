@@ -16,6 +16,7 @@ export function assessMonthlyFlow(range:DayRange,operationCount:number,observati
   return {from:start.toISOString().slice(0,10),through:end.toISOString().slice(0,10)};
  });
  const valid=new Set(windows.map(w=>w.from.slice(0,7))),counts=new Map<string,number>();
+ if(observations===undefined&&operationCount!==0)return null;
  if(observations!==undefined){
   if(!Array.isArray(observations)||observations.length>months)return null;
   let total=0;

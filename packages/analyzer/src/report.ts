@@ -36,7 +36,8 @@ export function deriveReportFact(step:Extract<ReportStep,{kind:'derive'}>,index:
  else if(step.operation==='percentage'){if(right.unit!=='percent')throw new TypeError('REPORT_UNIT_MISMATCH');value=rounded(a*b,10000n);}
  else{if(left.unit!==right.unit)throw new TypeError('REPORT_UNIT_MISMATCH');value=rounded(a*10000n,b);unit='percent';}
  const span=step.operation==='sum'||step.operation==='difference'?(left.periodMonths===right.periodMonths?left.periodMonths:undefined):step.operation==='divide'&&left.periodMonths!==undefined&&right.unit==='count'?left.periodMonths/Number(b):step.operation==='percentage'?left.periodMonths:undefined;
- return {ref:'s'+index+'.total',label:step.label,value:value.toString(),unit,display:factDisplay(value.toString(),unit),...(left.flow||right.flow?{flow:true}:{}),...(span&&Number.isFinite(span)?{periodMonths:span}:{})};
+ const evidence=[...new Map([...(left.monthlyFlowEvidence??[]),...(right.monthlyFlowEvidence??[])].map(e=>[JSON.stringify(e),e])).values()];
+ return {ref:'s'+index+'.total',...(evidence.length?{monthlyFlowEvidence:evidence}:{}),label:step.label,value:value.toString(),unit,display:factDisplay(value.toString(),unit),...(left.flow||right.flow?{flow:true}:{}),...(span&&Number.isFinite(span)?{periodMonths:span}:{})};
 }
 export function sectionFacts(section:ReportSection):Fact[]{
  const p='s'+section.index+'.',out:Fact[]=[],add=(key:string,label:string,value:string|undefined|null,unit:Fact['unit']='money')=>{if(value!==undefined&&value!==null)out.push({ref:p+key,label,value,unit,display:factDisplay(value,unit)});};
