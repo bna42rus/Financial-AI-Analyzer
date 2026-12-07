@@ -572,3 +572,50 @@ test('explicit restore can abandon a pending draft only when requested, unknown 
  const restore='Отмени уточнение и вернись к сравнению t1',p=scenarioPlan(h.state,restore);assert.ok(p?.kind==='group');await h.turn(restore,p.intent);
  assert.equal(h.state.pending,null);assert.equal(h.state.history.at(-1)?.kind,'composed_report');
 });
+
+test('nested investment schedule patch leaves the other coupons, shocks and settings untouched',()=>{
+ const old={instrument:'portfolio',taxRatePercent:'13',inflationPercent:'6',couponTreatment:'reinvest',returnBasis:'price',coupons:[{month:1,amountRubles:'500'},{month:3,amountRubles:'900'}],priceShocks:[{month:2,changePercent:'-10'}]};
+ const a=resolveStructuredEdits('portfolio_cashflow','Добавь в список купоны в условиях выплат: 5: 100 рублей / 6: 200 рублей',{cashflow:old},['cashflow']);
+ assert.equal(a.kind,'resolved');if(a.kind==='resolved')assert.deepEqual(a.edits[0]?.value,{...old,coupons:[...old.coupons,{month:5,amountRubles:'100'},{month:6,amountRubles:'200'}]});
+ const b=resolveStructuredEdits('portfolio_cashflow','Удали элемент 2 из списка купоны в условиях выплат',{cashflow:old},['cashflow']);assert.equal(b.kind,'resolved');
+ if(b.kind==='resolved')assert.deepEqual(b.edits[0]?.value,{...old,coupons:[old.coupons[0]]});
+ const c=resolveStructuredEdits('portfolio_cashflow','Замени список изменения цены в условиях выплат: нет',{cashflow:old},['cashflow']);assert.equal(c.kind,'resolved');
+ if(c.kind==='resolved')assert.deepEqual(c.edits[0]?.value,{...old,priceShocks:[]});
+ assert.equal(resolveStructuredEdits('portfolio_cashflow','Замени список инфляция в условиях выплат: нет',{cashflow:old},['cashflow']).kind,'conflict');
+});
+test('pending alternatives permit a proven structural correction without losing the outstanding field',async()=>{
+ const h=harness(),q='Сравни новые варианты: вариант 1: График накоплений: начальная сумма 100000 рублей; ставка 0%; пополнения в конце месяца 1: 1000 рублей / 3: 3000 рублей; вариант 2: Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация да';
+ const start=localFreshScenarioIntent(h.state,q);assert.ok(start);
+ const waiting=h.prepare(q,start);assert.equal(waiting.status,'waiting');if(waiting.status!=='waiting')assert.fail();
+ assert.deepEqual(waiting.missing,['months']);
+ const before=structuredClone(h.state);
+ const edit='Замени элемент 2 в списке пополнения в конце месяца: 3: 5000 рублей',p=scalarContextIntent(h.state,edit);
+ assert.ok(p?.action==='calculate');
+ const spoof=structuredClone(p);(spoof.parameters.edits[0] as any).value=[{month:3,amountRubles:'5000'}];
+ assert.equal(h.prepare(edit,spoof).status,'unsupported');assert.deepEqual(h.state,before);
+ const changed=h.prepare(edit,p);assert.equal(changed.status,'waiting');
+ if(changed.status==='waiting')assert.deepEqual(changed.missing,['months']);
+ const term='12 месяцев',answer=scalarContextIntent(h.state,term);assert.ok(answer);
+ const final=await h.turn(term,answer);assert.equal(final.outcome?.kind,'composed_report');
+ const inputs=savedScenarioInputs(h.state.history.at(-1)!);
+ assert.deepEqual(inputs?.map(i=>i.kind==='savings_schedule'?i.additions:i.kind),[[{month:1,amountRubles:'1000'},{month:3,amountRubles:'5000'}],'deposit']);
+});
+test('structural graph revision recalculates dependent facts and preserves untouched section inputs',async()=>{
+ const h=harness(),first='Рассчитай график накоплений: начальная сумма 100000 рублей; ставка 0%; срок 12 месяцев; пополнения в конце месяца 1: 1000 рублей / 3: 3000 рублей',second='Рассчитай 10% от полученной суммы.';
+ const q=first+'; '+second;
+ const plan=envelope('report',{steps:[
+  {key:'savings',sourceQuote:first,after:[],bindings:[],intent:envelope('calculate',{calculator:'savings_schedule',edits:[set('initialRubles','100000','100000 рублей'),set('annualRatePercent','0','0%'),set('months',12,'12 месяцев'),set('additions',[{month:1,amountRubles:'1000'},{month:3,amountRubles:'3000'}],'1: 1000 рублей / 3: 3000 рублей')]})},
+  {key:'share',sourceQuote:second,after:['savings'],bindings:[{field:'baseRubles',step:'savings',fact:'ending'}],intent:envelope('calculate',{calculator:'percentage',edits:[set('percent','10','10%')]})}
+ ]});
+ const start=await h.turn(q,plan);assert.equal(start.outcome?.kind,'composed_report');
+ if(start.outcome?.kind==='composed_report'){const s=start.outcome.sections[1];assert.ok(s?.kind==='bound_calculation');assert.equal((s.result as any).metrics[1].value,'1040000');}
+ const before=h.state.history.at(-1)!;
+ const edit='В разделе 1: добавь в список пополнения в конце месяца: 5: 6000 рублей',p=localReportRevision(h.state,edit);assert.ok(p?.action==='report');
+ const prepared=ready(h.prepare(edit,p));assert.ok(prepared.kind==='composed_report');assert.deepEqual(prepared.revisionInfo?.affected,[1,2]);
+ const outcome=await executeTask(prepared,h.services);h.finish(prepared,outcome);assert.equal(outcome.kind,'composed_report');
+ if(outcome.kind==='composed_report'){const s=outcome.sections[1];assert.ok(s?.kind==='bound_calculation');assert.equal((s.result as any).metrics[1].value,'1100000');}
+ assert.equal(before.kind,'composed_report');
+ if(before.kind==='composed_report'){const s=before.graph?.sections[0];assert.ok(s?.kind==='calculation'&&s.input.kind==='savings_schedule');assert.equal(s.input.additions.length,2);}
+ const forbidden='В разделе 2: исходная сумма 200000 рублей';assert.equal(localReportRevision(h.state,forbidden),null);
+ assert.equal(h.reads,0);
+});

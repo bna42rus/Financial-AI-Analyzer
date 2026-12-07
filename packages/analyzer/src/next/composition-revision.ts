@@ -47,7 +47,7 @@ const namedTerms=(question:string)=>{const q=mask(clean(question));return analyz
 export function namedRevisionSignal(question:string){const q=mask(clean(question));return !/^(?:новый (?:вопрос|расчет|отчет)|отдельная задача):/u.test(q)&&correction.test(q)&&namedTerms(q).length>0;}
 export function variantRevisionTarget(question:string){
  const q=clean(question),match=/^(?:измени(?:те)?|исправь(?:те)?|поменяй(?:те)?|пересчитай(?:те)?)\s+(?:в )?(?:вариант(?:е)?|сценарий|сценарии)\s+(\d+)\s*:\s*(.+)$/u.exec(q);
- return match?{index:Number(match[1])-1,handle:null,body:match[2]!}:null;
+ return match&&Number.isSafeInteger(Number(match[1]))&&Number(match[1])>=1&&Number(match[1])<=5?{index:Number(match[1])-1,handle:null,body:match[2]!}:null;
 }
 export function graphRevisionTarget(question:string,graph:SavedCompositionGraph){return revisionTarget(question)??(graph.alternatives?variantRevisionTarget(question):null);}
 export function reportRevisionSignal(question:string,saved=false){return revisionRetry(question)||revisionTarget(question)!==null||saved&&(!!variantRevisionTarget(question)||namedRevisionSignal(question));}

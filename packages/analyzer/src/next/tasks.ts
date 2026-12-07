@@ -408,7 +408,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
       sections[target.index]={...section,input:{...draft,payment:draft.payment}};
      }else{
       if(section.kind!=='loan')return unsupported();
-      try{sections[target.index]=missingLoanFields(draft).length?{key:section.key,kind:'pending_loan',calculator:'loan',input:draft,presentation:section.presentation,...(graph.alternatives?{requirePayment:true as const}:{})}:{...section,inputs:loanInputs(draft)};}catch(error){if(error instanceof TypeError)return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');throw error;}
+      try{sections[target.index]=missingLoanFields(draft).length||graph.alternatives&&!draft.payment?{key:section.key,kind:'pending_loan',calculator:'loan',input:draft,presentation:section.presentation,...(graph.alternatives?{requirePayment:true as const}:{})}:{...section,inputs:loanInputs(draft)};}catch(error){if(error instanceof TypeError)return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');throw error;}
      }
     }else{
      const resolved=calculatorDraft(change.parameters,quote,{kind:'calculation',calculator,input:clone(prior)});

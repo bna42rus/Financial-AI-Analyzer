@@ -3291,3 +3291,15 @@ test('R11 free correction of a saved alternative uses reviewed existing graph, n
  const r=await run({...b,id:randomUUID(),text:q});assert.equal(r.json().result.status,'completed',r.body);
  assert.deepEqual(r.json().answer.report.sections.map((s:any)=>s.calculation.input.annualRatePercent),['0','6']);assert.equal(calls,2);
 });
+
+test('R11 structural pending correction and subsequent clarification do not change unrelated variants',async()=>{
+ const b={...await body(),text:'Сравни новые варианты: вариант 1: График накоплений: начальная сумма 100000 рублей; ставка 0%; пополнения в конце месяца 1: 1000 рублей / 3: 3000 рублей; вариант 2: Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация да'};
+ const first=await run(b);assert.equal(first.json().result.status,'waiting',first.body);
+ const ask=(text:string)=>run({...b,id:randomUUID(),text});
+ const before=await saved(b);
+ const invalid=await ask('Удали элемент 7 из списка пополнения в конце месяца');assert.equal(invalid.json().result.code,'TASK_CLARIFICATION_FIELD_CONFLICT',invalid.body);assert.deepEqual(await saved(b),before);
+ const corrected=await ask('Замени элемент 2 в списке пополнения в конце месяца: 3: 5000 рублей');assert.equal(corrected.json().result.status,'waiting',corrected.body);
+ const final=await ask('12 месяцев');assert.equal(final.json().result.status,'completed',final.body);
+ assert.deepEqual(final.json().answer.report.sections[0].calculation.input.additions,[{month:1,amountRubles:'1000'},{month:3,amountRubles:'5000'}]);
+ assert.equal(final.json().answer.report.sections[1].calculation.input.annualRatePercent,'12');assert.equal(calls,0);
+});

@@ -1,5 +1,5 @@
 import {scalarContextIntent} from './scalar-context.ts';
-import {calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
+import {calculatorCapabilities,calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {localLoanMonths,localLoanRate,localLoanTerms} from '../local-plan.ts';
@@ -124,15 +124,15 @@ function day(value:string){
  const date=new Date(value+'T00:00:00Z');
  return !Number.isNaN(date.valueOf())&&date.toISOString().slice(0,10)===value?value:null;
 }
-function debts(value:string){
- const parsed=list(value,part=>{
+function debtItems(value:string){
+ return list(value,part=>{
   const fields=/^(.+?) под (.+?) минимум (.+)$/u.exec(part);
   if(!fields)return null;
   const balanceRubles=money(fields[1]!),annualRatePercent=localLoanRate(fields[2]!),minimumRubles=money(fields[3]!);
   return balanceRubles!==null&&annualRatePercent!==null&&minimumRubles!==null?{balanceRubles,annualRatePercent,minimumRubles}:null;
  },12);
- return parsed&&parsed.length>=2?parsed:null;
 }
+function debts(value:string){const parsed=debtItems(value);return parsed&&parsed.length>=2?parsed:null;}
 function bondCouponSchedule(value:string){
  const parts=value.split(/\s*\/\s*/u);
  if(parts.length!==5)return null;
@@ -178,31 +178,27 @@ function bondDepositComparison(value:string){
  const annualRatePercent=localLoanRate(parts[0]!),feesRubles=money(parts[1]!),tax=nullableTax(parts[2]!);
  return annualRatePercent!==null&&feesRubles!==null&&tax!==null?{annualRatePercent,feesRubles,taxPercent:parsedField(tax)}:null;
 }
+// Field readers are shared by initial full-object parsing and subsequent
+// surgical patches. Keep the instrument outside the mutable subfields.
+const portfolioFieldReaders:readonly Field[]=[
+ ['taxRatePercent','налог',localLoanRate],['inflationPercent','инфляция',localLoanRate],
+ ['coupons','купоны',contributions],
+ ['couponTreatment','режим купонов',v=>v==='отдельно'?'cash':v==='реинвестировать'?'reinvest':null],
+ ['returnBasis','база доходности',v=>v==='без купонов'?'price':null],
+ ['priceShocks','изменения цены',v=>list(v,part=>{const match=/^(\d{1,3})\s*[:=]\s*(.+)$/u.exec(part);if(!match)return null;const changePercent=signedRate(match[2]!),month=Number(match[1]);return month>=1&&month<=600&&changePercent!==null?{month,changePercent}:null;},120)],
+];
 function portfolioTerms(value:string){
- // Shared structured schedule grammar: instrument / tax / inflation /
- // coupon handling / exact coupon and price-change schedules use the same
- // finite, typed subfields rather than a free text instruction.
  const parts=value.split(/\s*\|\s*/u);
  if(parts.length<1||parts.length>7)return null;
  const instrument=({деньги:'cash',вклад:'deposit',портфель:'portfolio'} as Record<string,string>)[parts[0]!];
  if(!instrument)return null;
  const out:Record<string,unknown>={instrument};
  for(const part of parts.slice(1)){
-  const [label,...rest]=part.split(':');const literal=rest.join(':').trim();
-  if(label==='налог'||label==='инфляция'){
-   const key=label==='налог'?'taxRatePercent':'inflationPercent',rate=localLoanRate(literal);
-   if(rate===null||Object.hasOwn(out,key))return null;out[key]=rate;
-  }else if(label==='купоны'){
-   const coupons=contributions(literal);if(!coupons||Object.hasOwn(out,'coupons'))return null;out.coupons=coupons;
-  }else if(label==='режим купонов'){
-   if(Object.hasOwn(out,'couponTreatment')||!['отдельно','реинвестировать'].includes(literal))return null;
-   out.couponTreatment=literal==='отдельно'?'cash':'reinvest';
-  }else if(label==='база доходности'){
-   if(Object.hasOwn(out,'returnBasis')||literal!=='без купонов')return null;out.returnBasis='price';
-  }else if(label==='изменения цены'){
-   const shocks=list(literal,part=>{const match=/^(\d{1,3})\s*[:=]\s*(.+)$/u.exec(part);if(!match)return null;const changePercent=signedRate(match[2]!),month=Number(match[1]);return month>=1&&month<=600&&changePercent!==null?{month,changePercent}:null;},120);
-   if(!shocks||Object.hasOwn(out,'priceShocks'))return null;out.priceShocks=shocks;
-  }else return null;
+  const [label,...rest]=part.split(':'),field=portfolioFieldReaders.find(f=>f[1]===label);
+  if(!field||Object.hasOwn(out,field[0]))return null;
+  const parsed=field[2](rest.join(':').trim());
+  if(parsed===null||parsed===undefined)return null;
+  out[field[0]]=parsed;
  }
  return out;
 }
@@ -332,10 +328,10 @@ export type ContextEditResolution={kind:'resolved';edits:ContextEdit[]}|{kind:'c
  * new calculation. The closed calculator schema validates the result. */
 const listOperation=/^(?:замени список|добавь в список|замени элемент \d+ в списке|удали элемент \d+ из списка|измени настройки)(?=$|\s)/u;
 export function structuredEditSignal(question:string){
- return listOperation.test(foldSource(question).replace(/[.!?]+$/u,'').trim());
+ return listOperation.test(foldSource(question).replace(/^без ии[.!?;,:]\s*/u,'').replace(/[.!?]+$/u,'').trim());
 }
 export function resolveStructuredEdits(calculator:string,question:string,known:Readonly<Record<string,unknown>>,allowed:readonly string[]):ContextEditResolution{
- const quote=question.trim(),q=foldSource(quote).replace(/[.!?]+$/u,'').trim();
+ const quote=question.trim(),q=foldSource(quote).replace(/^без ии[.!?;,:]\s*/u,'').replace(/[.!?]+$/u,'').trim();
  if(!structuredEditSignal(q))return {kind:'unrecognized'};
  const bad:ContextEditResolution={kind:'conflict'};
  if(q.length>1000)return bad;
@@ -343,14 +339,20 @@ export function resolveStructuredEdits(calculator:string,question:string,known:R
  if(!spec)return bad;
  const m=/^(замени список|добавь в список|замени элемент (\d+) в списке|удали элемент (\d+) из списка|измени настройки)\s+([^:]+?)(?:\s*:\s*(.+))?$/u.exec(q);
  if(!m)return bad;
- const field=spec.fields.find(([key,label])=>label===m[4]!.trim()&&allowed.includes(key));
- if(!field||field[0]==='registrySelection'||field[0]==='scheduleAnchors'||field[0]==='manualEntries')return bad;
- const [key,,parse]=field,existing=known[key],literal=m[5],op=m[1]!;
+ const label=m[4]!.trim(),nestedLabel=/^(.+?) в условиях выплат$/u.exec(label);
+ const nested=calculator==='portfolio_cashflow'&&nestedLabel&&allowed.includes('cashflow')?portfolioFieldReaders.find(f=>f[1]===nestedLabel[1]):undefined;
+ const outer=nested?spec.fields.find(f=>f[0]==='cashflow'):spec.fields.find(([key,name])=>name===label&&allowed.includes(key));
+ if(!outer||outer[0]==='registrySelection'||outer[0]==='scheduleAnchors'||outer[0]==='manualEntries')return bad;
+ const key=outer[0],root=known[key];
+ const parent=nested&&root&&typeof root==='object'&&!Array.isArray(root)?root as Record<string,unknown>:null;
+ if(nested&&!parent)return bad;
+ const existing=nested?parent![nested[0]]:root,literal=m[5],op=m[1]!;
+ const parse=nested?nested[2]:key==='debts'?debtItems:outer[2];
  let value:unknown;
  if(op==='измени настройки'){
   // Portfolio's existing parser already knows the typed nested fields.
   // Never change instrument implicitly or replace a missing object.
-  if(key!=='cashflow'||!existing||typeof existing!=='object'||Array.isArray(existing)||!literal)return bad;
+  if(nested||key!=='cashflow'||!existing||typeof existing!=='object'||Array.isArray(existing)||!literal)return bad;
   const previous=existing as Record<string,unknown>;
   const name=({cash:'деньги',deposit:'вклад',portfolio:'портфель'} as Record<string,string>)[String(previous.instrument)];
   if(!name)return bad;
@@ -362,8 +364,8 @@ export function resolveStructuredEdits(calculator:string,question:string,known:R
   const parsed=/^(?:нет|пусто)$/u.test(literal)?[]:parse(literal);
   if(!Array.isArray(parsed)||existing!==undefined&&!Array.isArray(existing))return bad;
   // Empty list is only accepted for an array-valued capability.
-  const schema=calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties as Record<string,{type?:string}>|undefined;
-  if(schema?.[key]?.type!=='array')return bad;
+  const schema=calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties as Record<string,{type?:string;properties?:Record<string,{type?:string}>}>|undefined;
+  if(nested?!['coupons','priceShocks'].includes(nested[0]):schema?.[key]?.type!=='array')return bad;
   value=parsed;
  }else{
   if(!Array.isArray(existing))return bad;
@@ -374,23 +376,17 @@ export function resolveStructuredEdits(calculator:string,question:string,known:R
    next.splice(index,1);
   }else{
    if(!literal)return bad;
-   // For debt lists the complete-field parser has a minimum of two.
-   // Parse one item with the same reader via a duplicate temporary list,
-   // then keep exactly one item (never insert the temporary duplicate).
-   let items=parse(literal);
-   if(key==='debts'&&!items&&!literal.includes('/')){
-    const pair=parse(literal+' / '+literal);
-    if(Array.isArray(pair)&&pair.length===2)items=[pair[0]];
-   }
-   if(!Array.isArray(items)||items.length!==1)return bad;
+   const items=parse(literal);
+   if(!Array.isArray(items)||!items.length||m[2]&&items.length!==1)return bad;
    if(m[2]){
     const index=Number(m[2])-1;
     if(!Number.isSafeInteger(index)||index<0||index>=next.length)return bad;
     next[index]=items[0];
-   }else next.push(items[0]);
+   }else next.push(...items);
   }
   value=next;
  }
+ if(nested)value={...structuredClone(parent!),[nested[0]]:value};
  if(sameScalar(key,known[key],value))return bad;
  return {kind:'resolved',edits:[{field:key,op:'set',value,quote}]};
 }

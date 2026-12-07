@@ -132,7 +132,7 @@ export function scenarioPlan(state:State,question:string):ScenarioPlan|null{
  const quote=question.trim();
  if(req.kind==='restore'){
   const eligible=(t:StoredTask)=>req.group?!!savedScenarioInputs(t):!!independentScenario(t);
-  const source=req.handle?state.history.find(t=>t.handle===req.handle&&eligible(t)):state.history.filter(t=>t.handle!==state.active&&eligible(t)).at(-1);
+  const source=req.handle?state.history.find(t=>t.handle===req.handle&&eligible(t)):state.history.filter(t=>(t.handle!==state.active||!!state.pending)&&eligible(t)).at(-1);
   if(!source||source.handle===state.active&&!state.pending)return conflict;
   if(!req.group){const input=independentScenario(source);return input?{kind:'selection',input,intent:calculateIntent(input,[],source.handle),parent:source.handle}:conflict;}
   const inputs=savedScenarioInputs(source);
