@@ -111,7 +111,6 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
     return {row:old,now};
    }
    if((await db.query('SELECT 1 FROM commerce.analyzer_request WHERE user_id=$1 AND request_id=$2 UNION ALL SELECT 1 FROM commerce.analyzer_usage WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rowCount)fail('ACTION_REUSED');
-   if((await db.query("SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending'",[userId,body.chatId])).rowCount)fail('AI_REQUEST_IN_PROGRESS');
    const global=await analyzerTaskContext(db,userId,{generation:body.generation});
    if(global.revision!==body.globalRevision||(await db.query('SELECT invalidated FROM finance.analyzer_globals WHERE user_id=$1',[userId])).rows[0].invalidated)fail('AI_CONTEXT_CHANGED');
    const checkpoint=await savedContext(db),count=Number((await db.query('SELECT count(*) AS n FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2',[userId,body.chatId])).rows[0].n);
@@ -121,6 +120,22 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    const calendar=profileCalendar(at,now.timezone),cycle=await analyzerCycle(db,userId);if(!cycle)fail('AI_BUDGET_PERIOD_REQUIRED');
    const input={now:at.toISOString(),date:calendar.currentDate,timezone:now.timezone,global};
    const expected:Expected={checkpointMac:checkpoint?.mac??null,globalRevision:global.revision,dataRevision:now.workspace.revision,accessRevision:now.accessRevision,timezone:now.timezone};
+   // Only a new request in the same authorized chat may retire an expired
+   // claim that cannot execute against these revisions. Retain all paid
+   // receipts and unknown holds. A still-valid pending request is resumable
+   // and must not be silently displaced, even if its lease has expired.
+   const stale=await db.query<{id:string}>(`UPDATE finance.analyzer_task_request
+    SET state='cancelled',execution_token=NULL,execution_until=NULL
+    WHERE user_id=$1 AND chat_id=$2 AND chat_epoch=$3 AND generation=$4 AND state='pending'
+     AND request->>'version'=$5 AND (execution_until IS NULL OR execution_until<=clock_timestamp())
+     AND (expected->>'dataRevision' IS DISTINCT FROM $6::text OR expected->>'accessRevision' IS DISTINCT FROM $7::text
+      OR expected->>'globalRevision' IS DISTINCT FROM $8::text OR expected->>'timezone' IS DISTINCT FROM $9::text
+      OR expected->>'checkpointMac' IS DISTINCT FROM $10::text
+      OR anchor_at IS DISTINCT FROM $11::timestamptz OR period_start IS DISTINCT FROM $12::timestamptz)
+    RETURNING id`,[userId,body.chatId,body.chatEpoch,body.generation,nextStoreVersion,expected.dataRevision,expected.accessRevision,
+     String(expected.globalRevision),expected.timezone,expected.checkpointMac,cycle.anchorExact,cycle.startExact]);
+   if(stale.rows.length)await db.query("UPDATE commerce.analyzer_request SET state='completed',error_code='AI_REQUEST_CANCELLED',updated_at=clock_timestamp() WHERE user_id=$1 AND request_id=ANY($2::uuid[]) AND state='received'",[userId,stale.rows.map(r=>r.id)]);
+   if((await db.query("SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND chat_id=$2 AND state='pending'",[userId,body.chatId])).rowCount)fail('AI_REQUEST_IN_PROGRESS');
    const row=(await db.query(`INSERT INTO finance.analyzer_task_request(user_id,id,chat_id,chat_epoch,generation,request,input,expected,anchor_at,period_start,execution_token,execution_until)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()+make_interval(secs=>$12)) RETURNING *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact"`,[userId,body.id,body.chatId,body.chatEpoch,body.generation,JSON.stringify(request),JSON.stringify(input),JSON.stringify(expected),cycle.anchorExact,cycle.startExact,token,dispatchLimits.holdSeconds])).rows[0];
    return {row,now};
