@@ -38,7 +38,12 @@ test('canonical interpretation reaches review; only a changed input with known d
  const unchanged=structuredClone(h.raw);unchanged.receipt.calls[1]!.fingerprint=nextCallFingerprint({phase:'check_changes',protocol:nextReviewVersion,prompt:nextReviewPrompt,input,schema:nextReviewSchema});assert.equal(refreshedReviewEvidence(unchanged,h.request,h.state,h.environment),null);
  const accepted=structuredClone(h.raw);accepted.receipt.calls[1]!.value={version:nextReviewVersion,decision:'accept',conditions:[{quote:h.c.question,covered:true}]};assert.ok(refreshedReviewEvidence(accepted,h.request,h.state,h.environment));
  accepted.receipt.calls[1]!.fingerprint=unchanged.receipt.calls[1]!.fingerprint;assert.equal(refreshedReviewEvidence(accepted,h.request,h.state,h.environment),null);
- for(const mutate of [(r:any)=>r.receipt.calls[1].state='unknown',(r:any)=>r.receipt.calls[0].state='unknown']){const r=structuredClone(h.raw);mutate(r);assert.equal(refreshedReviewEvidence(r,h.request,h.state,h.environment),null);}
+ for(const i of [0,1]){
+  const contradictory=structuredClone(h.raw);contradictory.receipt.calls[i]!.state='unknown';
+  assert.throws(()=>refreshedReviewEvidence(contradictory,h.request,h.state,h.environment),/ASSISTANT_JOURNAL_INVALID/);
+  const r=structuredClone(contradictory),call=r.receipt.calls[i] as any;delete call.usage;delete call.value;
+  assert.equal(refreshedReviewEvidence(r,h.request,h.state,h.environment),null);
+ }
  const missingUsage=structuredClone(h.raw);delete (missingUsage.receipt.calls[1] as any).usage;assert.throws(()=>refreshedReviewEvidence(missingUsage,h.request,h.state,h.environment),/ASSISTANT_JOURNAL_INVALID/);
  assert.throws(()=>refreshedReviewEvidence(h.raw,h.request,h.state,{...h.environment,question:'Другой вопрос'}));
 });
