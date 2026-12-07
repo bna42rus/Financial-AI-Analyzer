@@ -47,7 +47,15 @@ export function checkedAssistantReceipt(raw: unknown, fingerprint: string): RunR
     const c = object(call, ['fingerprint', 'phase', 'state', 'value', 'usage', 'code', 'transport']);
     if (typeof c.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(c.fingerprint) || !['understand', 'repair', 'check_changes', 'categories', 'explain'].includes(String(c.phase)) ||
         !['sent', 'received', 'unknown', 'failed'].includes(String(c.state)) || c.state === 'received' && (!c.usage || !('value' in c))) throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
-    if (c.usage) { const u = object(c.usage, ['inputTokens', 'outputTokens', 'modelVersion']); usageTokens(u.inputTokens); usageTokens(u.outputTokens); }
+    if(c.usage!==undefined){
+      const u=object(c.usage,['inputTokens','outputTokens','modelVersion']);
+      usageTokens(u.inputTokens);usageTokens(u.outputTokens);
+      if(u.modelVersion!==null&&(typeof u.modelVersion!=='string'||!u.modelVersion.length||u.modelVersion.length>256||/[\u0000-\u001f\u007f]/u.test(u.modelVersion)))throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
+    }
+    // A sent/unknown slot cannot contain a reusable response. A failed
+    // slot may retain known usage for reconciliation, but is never replayed.
+    if((c.state==='sent'||c.state==='unknown')&&(c.usage!==undefined||'value' in c))throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
+    if(c.code!==undefined&&(typeof c.code!=='string'||!/^[A-Z][A-Z0-9_]{0,79}$/.test(c.code)))throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
     if (c.transport !== undefined) { try { checkedTransportDiagnostic(c.transport); } catch { throw new AssistantError('ASSISTANT_JOURNAL_INVALID'); } }
   }
   return v as RunReceipt;
