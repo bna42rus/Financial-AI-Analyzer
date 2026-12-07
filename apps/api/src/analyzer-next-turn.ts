@@ -38,7 +38,7 @@ import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {goalLocalEdits,goalRequestSignal} from '../../../packages/analyzer/src/next/goal-context.ts';
 import type {State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
-import type {TurnResult,PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
+import type {TurnResult,PrototypeSession,Provider,Services} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {Prepared,Environment,ReportRead,CompiledTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../../../packages/analyzer/src/financial-sources.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
@@ -249,8 +249,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   };
   const previousState=asksToCheckPreviousTotal(env.question)?state??session.snapshot():null;
   let prepared:Prepared|undefined,read:ReadExecution|undefined,report:ReadExecution[]|undefined,budgets:BudgetReadExecution|undefined,proposalDependencies:string[]|undefined,openExplanation:string|undefined;
-  const result=await session.run(env,{async understand(input){
-   if(local)return {relevance:'financial',intent:local};
+  const provider:Provider={async understand(input){
    const strong=additional?.strong;
    const weakReady=additional?.weakReady!==false;
    const currentState=session.snapshot();
@@ -314,16 +313,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    selectedPreparation=undefined;
    interpretedBy=selected.bound.modelVersion;
    return normalize((await nextModelCall(selected,journal,strongPilotUnderstanding(input,journal.receipt.calls[index]),index,dispatch,false,deadline)).value);
-  }},{
+  }};
+  const services:Services={
    current:()=>env,authorize,
    reusePreparation:(intent,_state,current)=>current.dataRevision===env.dataRevision&&current.accessRevision===env.accessRevision&&
      current.question===env.question&&isDeepStrictEqual(intent,selectedPreparation?.intent)?selectedPreparation?.compiled:undefined,
    observe:additional?.observe,
    review:async(input,reply,compiled)=>{
-    if(local){
-     if(composed&&!isDeepStrictEqual(compiled,composed.compiled))return false;
-     additional?.reviewDecision?.('local_grammar');return true;
-    }
     const verifyStarted=performance.now();
     const snapshot=session.snapshot();
     if(journal.receipt.route?.reason==='invalid_interpretation'){
@@ -398,8 +394,11 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      const prepared=await additional.propose!(change,source);proposalDependencies=prepared.dependencyIds;
      return prepared.proposal;
     }:undefined,source:additional?.source},
-
-  });
+  };
+  const result=local?await session.runLocal(env,local,{...services,reviewLocal:async(_reply,compiled)=>{
+   if(composed&&!isDeepStrictEqual(compiled,composed.compiled))return false;
+   additional?.reviewDecision?.('local_grammar');return true;
+  }}):await session.run(env,provider,services);
   if(result.status==='explanation'&&result.preparation.status==='explanation'){
    const subject=result.preparation.subject;
    if(subject.kind==='registry'){
@@ -441,7 +440,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   if(local&&answer.mode==='ai')answer.mode='deterministic';
   const recordedUnderstands=journal.receipt.route&&journal.receipt.calls.filter(call=>call.phase==='understand').length;
   const unavailable=result.status==='completed'&&result.outcome.kind==='read_report'?new Set(result.outcome.unavailable?.map(entry=>entry.index)):undefined;
-  return {result:local?{...result,understandingCalls:0}:recordedUnderstands&&!result.replayed?
+  return {result:local?result:recordedUnderstands&&!result.replayed?
    {...result,understandingCalls:recordedUnderstands}:result,answer,
    dependencyIds:obligationDependencies===undefined?(result.status==='completed'&&report?report.flatMap((entry,i)=>unavailable?.has(i+1)?[]:entry.dependencyIds??[]):read?.dependencyIds??budgets?.dependencyIds??proposalDependencies):[...new Set([...obligationDependencies,...(report?.flatMap(entry=>entry.dependencyIds??[])??[])])],
    localClarification:clarification!==null};
