@@ -54,6 +54,7 @@ import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
 import {asksForSourceDate,resolveFinancialSource} from './local-source.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import {reportFollowUp} from './report-followup.ts';
+import {localComposedReadClarification} from './local-report.ts';
 import {compositionReference,dependentCompositionSignal,dependentAmountFilterRoles,explicitNewCompositionTask,independentReportClauses,sourceQuotedClauses} from './independent-composition.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,supportsCompositionBinding,supportsLoanCompositionBinding,supportsReadCompositionBinding} from './composition-bindings.ts';
 import {compositionDomainError,compositionReadError,assertReadResultScope,compositionDependencyFailed,compositionResultsValid,partitionReadReportResults,readReportResultsValid,compositionErrorCodes} from './composition-errors.ts';
@@ -471,7 +472,12 @@ function readBase(state:State,env:Environment,previous:ReadTask|null,pin:boolean
  if(resolved.status!=='resolved')fail('TASK_'+resolved.reason.toUpperCase());
  // Pinned semantic conditions never pin authority or widen fixed operation IDs.
  const current=env.global.filter.operationIds;
- if(current)resolved.query.filter.operationIds=(resolved.query.filter.operationIds??current).filter(id=>current.includes(id));
+ if(current){
+  resolved.query.filter.operationIds=(resolved.query.filter.operationIds??current).filter(id=>current.includes(id));
+  // A pinned report may have been created before the current fixed selection.
+  // Persist that new restriction so later UI changes cannot widen its scope.
+  if(resolved.node.fixedOperationIds===null)resolved.node.fixedOperationIds=[...current];
+ }
  resolved.node.query=resolved.query;resolved.node.global=clone(env.global);
  return resolved.node;
 }
@@ -581,7 +587,7 @@ function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{a
 export function compileTask(state:State,env:Environment,raw:unknown):CompiledTask{
  check(state,env);
  let intent=parseIntent(raw);
- try{if(!freshScenarioSignal(env.question)&&!scenarioRequest(env.question)&&!explicitDependencyGraphSignal(env.question))intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
+ try{if(!explicitNewCompositionTask(env.question)&&!freshScenarioSignal(env.question)&&!scenarioRequest(env.question)&&!explicitDependencyGraphSignal(env.question))intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  return {intent,preparation:prepareResolvedTask(state,env,intent)};
 }
 export function prepareTask(state:State,env:Environment,raw:unknown):Preparation{
@@ -633,7 +639,10 @@ function prepareFreshScenarios(state:State,env:Environment,intent:Intent):Prepar
  return finishComposition(state,env,draft);
 }
 function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparation{
- const active=state.history.find(t=>t.handle===state.active);
+ // Explicit abandonment is a scope boundary, not a hint to the model.
+ const fresh=explicitNewCompositionTask(env.question);
+ if(fresh&&intent.binding.mode!=='new')fail('TASK_CONTEXT_DECISION_CONFLICT');
+ const active=fresh?undefined:state.history.find(t=>t.handle===state.active);
  try{intent=normalizeReadBinding(intent,active?.kind==='read'?active.node.query:null,env.question,env.date,!!(state.pending||state.running),{accounts:env.catalog.accounts.map(v=>v.name),categories:env.catalog.categories.map(v=>v.name),counterparties:env.catalog.counterparties.map(v=>v.name),merchant:active?.kind==='read'?(active.node.query.grouping==='merchant'?active.result.points.map(p=>p.label):active.node.query.filter.merchant?[active.node.query.filter.merchant]:[]):[]});}
  catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
@@ -1058,6 +1067,16 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  const metric=p.metric??(pending?.kind==='read'?pending.metric:null)??prior?.node.query.metric??null;
  const pin=intent.binding.mode==='reference'||intent.binding.mode==='continue'&&intent.binding.conditions==='pin';
  const initial=pending?.kind==='read'?mergeDraft(pending.filter,pending.global,env.global):undefined;
+ if(pending?.kind==='read'){
+  const proved=localComposedReadClarification(env.question,state);
+  // A complete metric-only reply may not carry model-invented changes.
+  if(proved?.action==='read'&&(p.metric!==proved.parameters.metric||p.conditions.length||
+     p.grouping!==null&&p.grouping!==pending.grouping||p.comparison!==null&&p.comparison!==pending.comparison||
+     Object.keys(p.options).length))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
+  // The pending selection is fixed even if the UI changes before the answer.
+  const fixed=pending.filter.operationIds,current=env.global.filter.operationIds;
+  if(initial&&fixed)initial.operationIds=fixed.filter(id=>!current||current.includes(id));
+ }
  const grouping=p.grouping??(pending?.kind==='read'?pending.grouping:null),comparison=p.comparison??(pending?.kind==='read'?pending.comparison:null);
  let node=readBase(state,env,prior,pin,metric??'expenses',grouping,'none',[],initial);
  const conditions=[...p.conditions],yearReference=prior?.node.query.filter??(pending?.kind==='read'?pending.filter:{});
