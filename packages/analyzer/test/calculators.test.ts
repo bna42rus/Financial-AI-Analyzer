@@ -46,3 +46,65 @@ test('real return uses ratio, including equal, negative return, deflation and ze
 test('closed bounded calculators reject missing, conflicting, foreign or unsupported inputs',()=>{
  for(const bad of [{...base,sql:'SELECT 1'},{...base,months:601},{...base,months:1.5},{...base,annualRatePercent:'current'},{...base,principalRubles:'12 34'},{...base,principalRubles:'1e6'},{...base,principalRubles:'0'},{...base,principalRubles:'-100'},{...base,prepayments:[{month:0,amountRubles:'1',strategy:'reduce_term'}]},{...base,rateChanges:[{month:2,annualRatePercent:'10'},{month:2,annualRatePercent:'11'}]}])assert.throws(()=>parseCalculatorInput(bad),/CALCULATOR_INPUT_INVALID/);
 });
+
+test('rounded annuity never stalls at the interest boundary, including long and high rate schedules',()=>{
+ for(const annualRatePercent of ['0','6','100','600','1000'])for(const principalRubles of ['0.01','0.03','1','10000'])for(const months of [1,12,120,600]){
+  const r=loan({...base,annualRatePercent,principalRubles,months});
+  let balance=BigInt(r.principalMinor),interest=0n,total=0n;
+  for(const row of r.rows){
+   const charged=(balance*BigInt(row.annualRateBps)+60000n)/120000n;
+   assert.equal(BigInt(row.openingMinor),balance);assert.equal(BigInt(row.interestMinor),charged);
+   assert.ok(BigInt(row.principalMinor)>0n);balance-=BigInt(row.principalMinor);
+   assert.equal(BigInt(row.closingMinor),balance);interest+=charged;total+=BigInt(row.paymentMinor);
+  }
+  assert.equal(balance,0n);assert.equal(BigInt(r.interestMinor),interest);assert.equal(BigInt(r.totalPaidMinor),total);
+  assert.equal(total,BigInt(r.principalMinor)+interest);assert.ok(r.months<=months);
+ }
+});
+test('capacity agrees with an exhaustive small-principal oracle, including last-payment rounding',()=>{
+ const rubles=(p:number)=>(Math.floor(p/100))+'.'+String(p%100).padStart(2,'0');
+ for(const annualRatePercent of ['0','6','100','600','1000'])for(const months of [1,2,7,12])for(const cap of [1,2,7,20]){
+  let expected=0;
+  // Principal cannot exceed total capped payments with nonnegative interest.
+  for(let p=1;p<=cap*months;p++){
+   const schedule=loan({...base,principalRubles:rubles(p),annualRatePercent,months});
+   if(schedule.rows.every(row=>BigInt(row.paymentMinor)<=BigInt(cap)))expected=p;
+  }
+  const input={kind:'loan_capacity',monthlyPaymentRubles:rubles(cap),annualRatePercent,months};
+  if(!expected){assert.throws(()=>calculateFinancial(input),/CALCULATOR_PAYMENT_TOO_SMALL/);continue;}
+  const result=calculateFinancial(input);
+  if(!('metrics' in result))assert.fail('capacity');
+  assert.equal(result.metrics[0]!.value,String(expected),JSON.stringify(input));
+  const schedule=result.scenarios?.[0];if(schedule?.kind!=='loan')assert.fail('schedule');
+  assert.ok(schedule.rows.every(row=>BigInt(row.paymentMinor)<=BigInt(cap)));
+ }
+});
+test('capacity honors every payment for long loans, with independently checkable zero-rate ceiling',()=>{
+ const input={kind:'loan_capacity',monthlyPaymentRubles:'1234.56',annualRatePercent:'0',months:600};
+ const r=calculateFinancial(input);if(!('metrics'in r))assert.fail('capacity');
+ assert.equal(r.metrics[0]!.value,String(123456n*600n));
+ const high=calculateFinancial({...input,annualRatePercent:'1000'});if(!('metrics'in high))assert.fail('capacity');
+ const schedule=high.scenarios?.[0];if(schedule?.kind!=='loan')assert.fail('schedule');
+ assert.ok(schedule.rows.every(row=>BigInt(row.paymentMinor)<=123456n));
+ const greater=BigInt(high.metrics[0]!.value)+1n;
+ const next=loan({...base,principalRubles:String(greater/100n)+'.'+String(greater%100n).padStart(2,'0'),annualRatePercent:'1000',months:600});
+ assert.ok(next.rows.some(row=>BigInt(row.paymentMinor)>123456n));
+});
+test('debt budget uses actual minimum and permits covered interest-only minimums',()=>{
+ for(const debts of [
+  [{balanceRubles:'100',annualRatePercent:'12',minimumRubles:'1'},{balanceRubles:'20',annualRatePercent:'0',minimumRubles:'5'}],
+  [{balanceRubles:'1',annualRatePercent:'0',minimumRubles:'100'},{balanceRubles:'20',annualRatePercent:'0',minimumRubles:'5'}],
+ ]){
+  const r=calculateFinancial({kind:'debt_strategies',monthlyBudgetRubles:'10',debts});
+  if(!('metrics'in r))assert.fail('debt');
+  const opening=debts[0]!.balanceRubles==='100'?12000n:2100n;
+  for(const [index,s] of (r.debtSchedules??[]).entries()){
+   const paid=s.rows.reduce((sum,row)=>sum+BigInt(row.amountMinor),0n);
+   assert.ok(s.rows.every(row=>BigInt(row.amountMinor)<=1000n));
+   assert.equal(s.rows.at(-1)?.closingMinor,'0');
+   assert.equal(paid,opening+BigInt(r.metrics[index*2]!.value));
+  }
+  assert.equal(r.debtSchedules?.length,2);
+ }
+ assert.throws(()=>calculateFinancial({kind:'debt_strategies',monthlyBudgetRubles:'1',debts:[{balanceRubles:'100',annualRatePercent:'0',minimumRubles:'1'},{balanceRubles:'20',annualRatePercent:'0',minimumRubles:'1'}]}),/CALCULATOR_DEBT_BUDGET_INSUFFICIENT/);
+});
