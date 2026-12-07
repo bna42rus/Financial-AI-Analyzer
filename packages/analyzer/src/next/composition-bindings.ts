@@ -12,7 +12,7 @@ import type {LoanInput} from '../calculators.ts';
 import type {GeneralCalculatorInput,GeneralCalculatorKind} from './calculation.ts';
 import type {CompositionSection,CompositionDraftSection,CompositionResult} from './tasks.ts';
 import type {Presentation,ReportStep} from './intent.ts';
-import {compositionCalculatorFacts,compositionLoanFacts,compositionFactAccepts,compositionExtraFactKeys,compositionExtraBindingFields,standaloneInvestmentFacts,standaloneInvestmentFactKeys,investmentDiagnosticFacts,investmentDiagnosticFactKeys,cashflowCalendarFacts,cashflowCalendarFactKeys} from './composition-fact-registry.ts';
+import {compositionCalculatorFacts,compositionLoanFacts,compositionFactAccepts,compositionExtraFactKeys,compositionExtraBindingFields,standaloneInvestmentFacts,standaloneInvestmentFactKeys,investmentDiagnosticFacts,investmentDiagnosticFactKeys,cashflowCalendarFacts,cashflowCalendarFactKeys,explicitCapitalFields,explicitCapitalFact} from './composition-fact-registry.ts';
 import type {CompositionFactDescriptor as Descriptor} from './composition-fact-registry.ts';
 export {compositionExtraFactKeys,compositionExtraBindingFields} from './composition-fact-registry.ts';
 
@@ -40,7 +40,7 @@ function completedMonths(query:Query,asOf:string):number|null{
  * Generic money is not automatically an available balance or monthly flow. */
 function descriptor(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):Descriptor|null{
  const {field,fact}=binding;
- if(![...compositionBindingFields,...compositionLoanBindingFields,...compositionExtraBindingFields].includes(field as never)||
+ if(![...compositionBindingFields,...compositionLoanBindingFields,...compositionExtraBindingFields,...explicitCapitalFields].includes(field as never)||
     ![...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys].includes(fact))return null;
  if(section.kind==='pending_read'||section.kind==='explanation')return null;
  if(section.kind==='read'){
@@ -67,6 +67,7 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
  const kind=section.kind==='bound_calculation'?section.calculator:section.input.kind;
  const supported=compositionCalculatorFacts[kind]??standaloneInvestmentFacts[kind]??investmentDiagnosticFacts[kind]??cashflowCalendarFacts[kind];
  const result=supported&&Object.hasOwn(supported,fact)?supported[fact]!:null;
+ if(result&&explicitCapitalFact(kind,fact,field))return section.obligationSource?null:result;
  return result&&compositionFactAccepts(result,field)?result:null;
 }
 export function supportsCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{

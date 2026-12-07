@@ -5,6 +5,7 @@ import {emptyState,prepareTask,executeTask,finishTask,taskProjection} from '../s
 import type {State,Environment,Prepared,Preparation} from '../src/next/tasks.ts';
 import {intentVersion} from '../src/next/intent.ts';
 import {localReportIntent} from '../src/next/local-report.ts';
+import {explicitDependencyIntent} from '../src/next/explicit-dependencies.ts';
 import {resolveStructuredEdits} from '../src/next/local-calculators.ts';
 import {scalarContextIntent} from '../src/next/scalar-context.ts';
 import {localReportRevision} from '../src/next/composition-revision.ts';
@@ -659,4 +660,36 @@ test('reviewed multi-variant revisions preserve exact coverage and reject droppi
  const result=await h.turn(question,candidate);assert.equal(result.outcome?.kind,'composed_report');
  assert.deepEqual(savedScenarioInputs(h.state.history.at(-1)!)?.map(i=>i.kind==='deposit'?i.annualRatePercent:null),['6','9']);
  assert.equal(scenarioPlan(h.state,'Пересчитай варианты: вариант 1: ставка 6% или 7%; вариант 2: банк начислит девять процентов годовых')?.kind,'conflict');
+});
+
+test('explicit typed multi-level calculation graph proves every source, field and independent action',async()=>{
+ const h=harness(),q='Вклад 100000 рублей под 0% на 12 месяцев с капитализацией. График накоплений: начальная сумма из раздела 1 (итог вклада), ставка 0%, срок 12 месяцев, пополнения в конце месяца 1: 2000 рублей. Процент от суммы: сумма из раздела 2 (итог накоплений), процент 10%.';
+ const plan=explicitDependencyIntent(h.state,{...h.env,question:q});assert.ok(plan);
+ const before=structuredClone(h.state),wrong=structuredClone(plan);
+ wrong.parameters.steps[2]!.bindings[0]!.step='s1';wrong.parameters.steps[2]!.after=['s1'];
+ assert.equal(h.prepare(q,wrong).status,'unsupported');assert.deepEqual(h.state,before);
+ const result=await h.turn(q,plan);assert.ok(result.outcome?.kind==='composed_report');
+ const [a,b,c]=result.outcome.sections;
+ assert.ok(a?.kind==='calculation'&&b?.kind==='bound_calculation'&&c?.kind==='bound_calculation');
+ assert.equal((b.result as any).metrics[2].value,'10200000');
+ assert.equal((c.result as any).metrics[1].value,'1020000');
+ const edit='В разделе 1: сумма вклада 200000 рублей',p=localReportRevision(h.state,edit);assert.ok(p);
+ const revised=ready(h.prepare(edit,p));assert.ok(revised.kind==='composed_report');assert.deepEqual(revised.revisionInfo?.affected,[1,2,3]);
+ const next=await executeTask(revised,h.services);h.finish(revised,next);
+ assert.ok(next.kind==='composed_report'&&next.sections[2]?.kind==='bound_calculation');assert.equal((next.sections[2].result as any).metrics[1].value,'2020000');
+ const back='Вернись к отчёту t1',restore=localReportRevision(h.state,back);assert.ok(restore);
+ const restored=await h.turn(back,restore);assert.ok(restored.outcome?.kind==='composed_report'&&restored.outcome.sections[2]?.kind==='bound_calculation');
+ assert.equal((restored.outcome.sections[2].result as any).metrics[1].value,'1020000');
+ assert.equal(h.reads,0);
+});
+test('explicit dependencies reject forward references, missing actions and mismatched financial fact roles',()=>{
+ const h=harness(),first='Вклад 100000 рублей под 0% на 12 месяцев с капитализацией.';
+ for(const second of ['Процент от суммы: сумма из раздела 2 (итог), процент 10%.','Процент от суммы: сумма из раздела 1 (несуществующий факт), процент 10%.','Процент от суммы: сумма из раздела 1 (итог), процент 10% и удали операции.']){
+  assert.equal(explicitDependencyIntent(h.state,{...h.env,question:first+' '+second}),null);
+ }
+ const q='Расходы за октябрь 2025. Финансовая подушка: ежемесячные расходы из раздела 1 (среднемесячные доходы), запас 3 месяца, доступно 0 рублей.';
+ assert.equal(explicitDependencyIntent(h.state,{...h.env,question:q}),null);
+ const unsafe='Расходы за октябрь 2025. График накоплений: начальная сумма из раздела 1 (сумма по операциям), ставка 0%, срок 12 месяцев, пополнения в конце месяца 1: 100 рублей.';
+ const plan=explicitDependencyIntent(h.state,{...h.env,question:unsafe});assert.ok(plan);
+ assert.equal(h.prepare(unsafe,plan).status,'unsupported');
 });

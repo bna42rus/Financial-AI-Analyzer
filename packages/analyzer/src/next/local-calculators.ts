@@ -322,6 +322,30 @@ function labelled(calculator:Calculator,body:string):Values|null{
  }
  return claims.size||!Object.keys(values).length?null:values;
 }
+/** Field-level references are parsed by the same label/value readers as
+ * standalone calculators. No placeholder value is created for a binding. */
+export function localBoundCalculation(question:string){
+ const quote=question.trim(),phrase=foldSource(quote).replace(/[.!?]+$/u,'').replace(/^(?:посчитай|рассчитай) /u,'');
+ const heading=/^([^:]+):\s*(.+)$/u.exec(phrase),spec=heading&&calculators.find(c=>c.names.includes(heading[1]!.trim()));
+ if(!heading||!spec||spec.requiredPhrases?.length)return null;
+ const fields=heading[2]!.split(/\s*(?:;|,\s+)\s*/u),literal:string[]=[],references:{field:string;index:number;factPhrase:string}[]=[];
+ const used=new Set<string>();
+ for(const part of fields){
+  const field=spec.fields.filter(([,label])=>part.startsWith(label+' ')||part.startsWith(label+':')||part.startsWith(label+'=')).sort((a,b)=>b[1].length-a[1].length)[0];
+  if(!field||used.has(field[0]))return null;used.add(field[0]);
+  const body=part.slice(field[1].length).replace(/^\s*[:=]?\s*/u,'');
+  const source=/^из раздела\s+(\d+)\s*\(([^()]+)\)$/u.exec(body);
+  if(!source){literal.push(part);continue;}
+  const index=Number(source[1])-1;
+  if(!Number.isSafeInteger(index)||index<0||index>=5)return null;
+  references.push({field:field[0],index,factPhrase:source[2]!.trim()});
+ }
+ if(!references.length)return null;
+ const values=literal.length?labelled(spec,literal.join('; ')):{};
+ if(!values)return null;
+ const intent=calculation(spec.kind,values,quote);
+ return intent.action==='calculate'?{intent,references}:null;
+}
 export type ContextEdit={field:string;op:'set';value:unknown;quote:string};
 export type ContextEditResolution={kind:'resolved';edits:ContextEdit[]}|{kind:'conflict'}|{kind:'unrecognized'};
 /** An explicit list/object operation is a patch of server-owned inputs,

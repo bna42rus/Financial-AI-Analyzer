@@ -26,7 +26,7 @@ import {localSourceIntent} from '../../../packages/analyzer/src/next/local-sourc
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {conceptDialogue} from '../../../packages/analyzer/src/next/concept-dialogue.ts';
 import {courtesyText} from '../../../packages/analyzer/src/next/courtesy.ts';
-import {dependentCompositionSignal,explicitNewCompositionTask} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {dependentCompositionSignal,explicitNewCompositionTask,explicitDependencyGraphSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {compositionReadError} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
@@ -101,7 +101,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A source-span affordance must not suppress a complete existing local grammar.
   const dependent=dependentCompositionSignal(localText);
   const registryTask=registryReferenceSignal(localText);
-  const revisionTask=reportRevisionSignal(env.question)||reportRevisionSignal(env.question,true)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question));
+  const explicitGraph=explicitDependencyGraphSignal(localText);
+  const revisionTask=!explicitGraph&&(reportRevisionSignal(env.question)||reportRevisionSignal(env.question,true)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question)));
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const obligationRequest=!hasRoute&&!revisionTask&&!needsSourceComposition(localText)&&additional?.obligations?obligationDialogRequest(localText):null;
   const savedObligations=obligationRequest?await additional!.obligations!(obligationRequest):null;
@@ -205,7 +206,12 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const goalLocal:Intent|null=goalEdits?{version:intentVersion,action:'goal',binding:pendingGoal?{mode:'answer',clarification:pendingGoal.handle,option:null}:{mode:'continue',conditions:'pin'},parameters:goalEdits,presentation:{format:'auto',detail:'normal'}}:null;
   const pendingComposition=!!pendingGoal||state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
   const clarification=state&&!dependent?(localCalculatorClarification(localText,state)??localComposedLoanClarification(localText,state)??localComposedReadClarification(localText,state)):null;
-  const composed=state&&!fresh&&!scenarioLocal&&!revisionTask&&!pendingComposition&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
+  const composed=state&&!fresh&&!scenarioLocal&&!revisionTask&&!pendingComposition&&(!dependent||explicitGraph)&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
+  if(explicitGraph&&!composed&&!hasRoute){
+   recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
+   const code='TASK_COMPOSITION_BINDING_UNSUPPORTED';const result:TurnResult={status:'unsupported',preparation:{status:'unsupported',code},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
+   return {result,answer:presentNextResult(result,undefined)};
+  }
   const directLocal=fresh?scenarioLocal:scenarioLocal??goalLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!fresh&&!revisionTask&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
   const local=fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined);

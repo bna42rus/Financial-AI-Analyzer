@@ -1,3 +1,6 @@
+import {explicitDependencyIntent} from './explicit-dependencies.ts';
+import {explicitDependencyGraphSignal} from './independent-composition.ts';
+import {explicitCapitalFields} from './composition-fact-registry.ts';
 import {sameScalar} from './clarification-scalars.ts';
 import {resolveContextEdits,structuredEditSignal,matchesContextEdits} from './local-calculators.ts';
 import {scenarioRequest,scenarioPlan,scenarioSections,scenarioKey,scenarioVariant,independentScenario,savedScenarioInputs} from './scenario-alternatives.ts';
@@ -576,7 +579,7 @@ function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{a
 export function compileTask(state:State,env:Environment,raw:unknown):CompiledTask{
  check(state,env);
  let intent=parseIntent(raw);
- try{if(!freshScenarioSignal(env.question)&&!scenarioRequest(env.question))intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
+ try{if(!freshScenarioSignal(env.question)&&!scenarioRequest(env.question)&&!explicitDependencyGraphSignal(env.question))intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  return {intent,preparation:prepareResolvedTask(state,env,intent)};
 }
 export function prepareTask(state:State,env:Environment,raw:unknown):Preparation{
@@ -633,6 +636,16 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
  const open=state.pending?.draft;
+ const explicitGraph=explicitDependencyGraphSignal(env.question);
+ if(explicitGraph&&intent.action!=='clarify'){
+  const proved=explicitDependencyIntent(state,env);
+  // A full explicit source reference is a deterministic contract: the
+  // model cannot pick another source, drop the clause, or set a literal.
+  if(!proved||JSON.stringify(proved)!==JSON.stringify(intent))
+   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
+ }
+ if(intent.action==='report'&&!explicitGraph&&intent.parameters.steps.some(s=>s.bindings.some(b=>(explicitCapitalFields as readonly string[]).includes(b.field))))
+  return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
  if(freshScenarioSignal(env.question)&&intent.action!=='clarify')return prepareFreshScenarios(state,env,intent);
  const alternative=scenarioPlan(state,env.question);
  if(alternative&&intent.action!=='clarify'){
@@ -657,7 +670,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  }
  if(open?.kind!=='composed_report'&&intent.action!=='explain'&&!preservesScalarContext(state,env.question,intent))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
  if(intent.action==='report'&&intent.parameters.revision)return prepareCompositionRevision(state,env,intent);
- if(!open&&selectedRevisionGraph(state,revisionReportHandle(env.question))&&reportRevisionSignal(env.question,true)&&intent.action!=='clarify')return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_REVISION_TARGET'};
+ if(!explicitGraph&&!open&&selectedRevisionGraph(state,revisionReportHandle(env.question))&&reportRevisionSignal(env.question,true)&&intent.action!=='clarify')return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_REVISION_TARGET'};
  if(intent.action==='calculate'&&intent.parameters.calculator!=='loan'&&ambiguousLoanTreatment(env.question,open?.kind==='loan'))fail('TASK_LOAN_INTEREST_TREATMENT_REQUIRED');
  if(open?.kind==='loan'&&open.unresolvedFields?.includes(interestTreatmentField)&&intent.action==='calculate'&&intent.binding.mode==='new'&&!explicitNewCompositionTask(env.question))fail('TASK_LOAN_INTEREST_TREATMENT_REQUIRED');
  if(intent.action==='goal'){

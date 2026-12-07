@@ -1,3 +1,5 @@
+import {explicitDependencyIntent} from '../../../packages/analyzer/src/next/explicit-dependencies.ts';
+import {explicitDependencyGraphSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {compileTask,PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {CompiledTask,Environment,Prepared,State} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -66,7 +68,15 @@ function proveEducationComposition(state:State,env:Environment){
  }catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
 }
 export function proveLocalComposition(state:State,env:Environment){
- if(state.running||state.pending||state.failure||dependentCompositionSignal(env.question))return null;
+ if(state.running||state.pending||state.failure)return null;
+ if(explicitDependencyGraphSignal(env.question)){
+  const intent=explicitDependencyIntent(state,env);if(!intent)return null;
+  try{
+   const compiled=compileTask(state,env,intent),p=compiled.preparation;
+   return p.status==='ready'&&p.task.kind==='composed_report'||p.status==='waiting'&&p.code==='TASK_COMPOSITION_INPUT_REQUIRED'?{intent:compiled.intent,compiled}:null;
+  }catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
+ }
+ if(dependentCompositionSignal(env.question))return null;
  const education=educationCompositionClauses(env.question);
  if(education)return proveEducationComposition(state,env);
  const clauses=independentReportClauses(env.question);

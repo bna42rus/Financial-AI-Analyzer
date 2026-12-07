@@ -78,3 +78,60 @@ export const investmentDiagnosticFactKeys=[...new Set(Object.values(investmentDi
 /** Calendar facts remain hypothetical; no "available balance" or monthly flow binding. */
 export const cashflowCalendarFacts:Partial<Record<GeneralCalculatorKind,Record<string,D>>>={cashflow_calendar:{ending:m(1,'Итог заданного плана'),shortfall:m(3,'Дополнительные средства для сохранения резерва в стресс-сценарии','goal'),reserve:m(6,'Защищённый резерв по заданному плану','reserve')}};
 export const cashflowCalendarFactKeys=['ending','shortfall','reserve'];
+
+
+/** Explicitly selected capital is a hypothetical next scenario input, not
+ * a confirmed account balance. The new destination roles are deliberately
+ * not added to legacy model-facing enum/prompt inventories. */
+export const explicitCapitalFields=['initialRubles','downPaymentRubles','cashRubles'] as const;
+const fundingSources=new Set<string>(['deposit','deposit_net','deposit_early_close','savings_goal','goal_term','savings_schedule','portfolio_cashflow','investment_change','bond_cashflow']);
+export function explicitCapitalFact(kind:string,fact:string,field:string){
+ return (explicitCapitalFields as readonly string[]).includes(field)&&fact==='ending'&&fundingSources.has(kind);
+}
+const factAliases:Readonly<Record<string,readonly string[]>>={
+ total:['итог','сумма по операциям','сумма за период','всего'],
+ monthly_average:['среднемесячное значение','среднемесячные расходы','среднемесячные доходы','в среднем за месяц'],
+ ending:['итог','итоговая сумма','итог накоплений','итог вклада','накопленная сумма','конечная сумма'],
+ interest:['проценты','начисленные проценты','переплата по процентам'],
+ contributed:['взносы','внесено','всего внесено'],
+ principal:['сумма кредита','тело кредита','основной долг'],
+ payment:['платеж','ежемесячный платеж','обычный платеж'],
+ total_paid:['всего выплат','общая сумма выплат'],
+ months:['срок','срок в месяцах','месяцы'],
+ target:['цель','целевой резерв','целевая сумма'],
+ shortfall:['дефицит','нехватка','недостающая сумма'],
+ share:['доля','рассчитанный процент от суммы'],
+ monthly_addition:['ежемесячный взнос','ежемесячное пополнение'],
+ monthly_income:['ежемесячный доход','доход за месяц'],
+ monthly_expenses:['ежемесячные расходы','расходы за месяц'],
+ return_percent:['реальная доходность','доходность за период'],
+ interest_saved:['экономия процентов'],
+ net_result:['чистый доход','чистый результат'],
+ tax:['налог','сумма налога'],
+ payout:['выплата'],
+ cost:['расходы','издержки'],
+ total_cost:['все выплаты','общие расходы'],
+ change:['разница','изменение'],
+ cashflow:['денежный поток'],
+ coupons:['купоны'],
+ initial_cost:['начальные затраты'],
+ reserve:['резерв'],
+ tax_base:['налоговая база'],
+};
+const fold=(s:string)=>s.toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
+/** Resolve names only in the actual earlier tool inventory. Ambiguous
+ * aliases are not chosen by order or a default metric index. */
+export function explicitFactKey(kind:string,phrase:string,metric?:string|null){
+ const q=fold(phrase);
+ const facts=kind==='read'?{
+  total:{label:'Сумма по выбранным операциям'},
+  ...(['income','expenses','gross_expenses'].includes(metric??'')?{monthly_average:{label:metric==='income'?'Среднемесячные доходы':'Среднемесячные расходы'}}:{})
+ }:kind==='loan'?compositionLoanFacts:compositionCalculatorFacts[kind as GeneralCalculatorKind]??standaloneInvestmentFacts[kind as GeneralCalculatorKind]??investmentDiagnosticFacts[kind as GeneralCalculatorKind]??cashflowCalendarFacts[kind as GeneralCalculatorKind];
+ if(!facts)return null;
+ const matches=Object.entries(facts).filter(([key,d])=>{
+  // A named income average must not read an expense average and vice versa.
+  if(key==='monthly_average'&&(/доход/u.test(q)&&metric!=='income'||/расход/u.test(q)&&!['expenses','gross_expenses'].includes(metric??'')))return false;
+  return q===key||q===fold(d.label)||factAliases[key]?.some(a=>fold(a)===q);
+ }).map(([key])=>key);
+ return matches.length===1?matches[0]!:null;
+}

@@ -3309,3 +3309,22 @@ test('R11 explicit list patch without compatible financial context never routes 
  const r=await run(b);assert.equal(r.json().result.code,'TASK_CLARIFICATION_FIELD_CONFLICT',r.body);
  assert.equal(calls,0);
 });
+
+test('R11 explicit multi-level typed graph, revision and historical restore require zero model calls',async()=>{
+ const b={...await body(),text:'Вклад 100000 рублей под 0% на 12 месяцев с капитализацией. График накоплений: начальная сумма из раздела 1 (итог вклада), ставка 0%, срок 12 месяцев, пополнения в конце месяца 1: 2000 рублей. Процент от суммы: сумма из раздела 2 (итог накоплений), процент 10%.'};
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const ask=(text:string)=>run({...b,id:randomUUID(),text});
+ assert.equal(first.json().result.outcome.sections[2].result.metrics[1].value,'1020000');
+ const changed=await ask('В разделе 1: сумма вклада 200000 рублей');assert.equal(changed.json().result.status,'completed',changed.body);assert.equal(changed.json().result.outcome.sections[2].result.metrics[1].value,'2020000');
+ const back=await ask('Вернись к отчёту t1');assert.equal(back.json().result.status,'completed',back.body);assert.equal(back.json().result.outcome.sections[2].result.metrics[1].value,'1020000');
+ assert.equal(calls,0);
+});
+test('R11 actual historical expense and income facts feed a multi-source scenario without a model',async()=>{
+ const b={...await body(),text:'Расходы за октябрь 2025. Доходы за октябрь 2025. Сценарий снижения дохода: начальная сумма 100000 рублей, ежемесячные доходы из раздела 2 (среднемесячные доходы), ежемесячные расходы из раздела 1 (среднемесячные расходы), снижение дохода 10%, срок 3 месяца.'};
+ const r=await run(b);assert.equal(r.json().result.status,'completed',r.body);
+ const [expenses,income,stress]=r.json().result.outcome.sections;
+ assert.equal(expenses.kind,'read');assert.equal(income.kind,'read');assert.equal(stress.kind,'bound_calculation');
+ const expected=(minor:string)=>String(BigInt(minor)/100n)+'.'+String(BigInt(minor)%100n).padStart(2,'0');
+ assert.equal(stress.result.input.monthlyExpensesRubles,expected(expenses.result.totals.expenses));
+ assert.equal(stress.result.input.monthlyIncomeRubles,expected(income.result.totals.income));assert.equal(calls,0);
+});

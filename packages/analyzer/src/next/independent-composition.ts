@@ -28,7 +28,12 @@ export function independentReportClauses(question:string):string[]|null{
 
 /** A reference to a preceding result is an affordance, not semantic proof.
  * Quoted merchant/category names must not create dependencies. */
+export function explicitDependencyReference(clause:string){
+ return /(?<!\p{L})из раздела\s+\d+\s*\([^()]+\)/iu.test(clause.replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' '));
+}
+export function explicitDependencyGraphSignal(question:string){return !!independentReportClauses(question)?.slice(1).some(explicitDependencyReference);}
 export function compositionReference(clause:string):boolean{
+ if(explicitDependencyReference(clause))return true;
  const text=clause.toLocaleLowerCase('ru-RU').replace(/ё/g,'е').replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' ');
  return /(?<!\p{L})(?:на (?:основе|основании)|исходя из|от (?:этой|полученной|рассчитанной) суммы|по (?:этому|полученному|рассчитанному) результату|использу(?:й|йте|я) (?:эт[иуо]|полученн|рассчитанн)|возьми (?:эту|полученную|рассчитанную|этот) (?:сумм|результат|итог|значени)|с учетом (?:этого|полученного|рассчитанного)|(?:не\s+)?(?:менее|более|выше|ниже|больше|меньше|дороже|дешевле) (?:(?:этой|полученной|рассчитанной) сумм|(?:этого|полученного|рассчитанного) (?:значени|результат|итог)))(?=$|[\s\p{L},.!?])/u.test(text);
 }
