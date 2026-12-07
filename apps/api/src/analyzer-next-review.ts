@@ -50,7 +50,7 @@ function effect(preparation:Preparation):unknown{
   if(task.kind==='budgets')return {status:'ready',kind:'budgets',request:task.request,presentation:task.presentation};
   if(task.kind==='source')return {status:'ready',kind:'source',request:task.request,presentation:task.presentation};
   if(task.kind==='composed_report')return {status:'ready',kind:task.kind,sections:publicFields(task.sections.map(section=>(section.kind==='calculation'||section.kind==='bound_calculation')&&section.obligationSource?{key:section.key,kind:section.kind,input:registryEffect(section.input,section.obligationSource),presentation:section.presentation,...(section.kind==='bound_calculation'?{calculator:section.calculator,bindings:section.bindings}: {})}:section.kind==='calculation'&&section.input.kind==='deposit'?
-   {...section,input:{...section.input,monthlyAdditionRubles:section.input.monthlyAdditionRubles??defaultDepositMonthlyAdditionRubles}}:section)),presentation:task.presentation};
+   {...section,input:{...section.input,monthlyAdditionRubles:section.input.monthlyAdditionRubles??defaultDepositMonthlyAdditionRubles}}:section)),presentation:task.presentation,...(task.revisionInfo?{revision:task.revisionInfo}:{})};
   if(task.kind==='read_report')return {status:'ready',kind:task.kind,sections:publicFields(task.queries),presentation:task.presentation,...(task.goalBudget?{goalBudget:publicFields(reviewGoal(task.goalBudget))}:{})};
   return task.kind==='read'?{status:'ready',kind:'read',query:publicFields(task.node.query),presentation:task.presentation}:
    {status:'ready',kind:task.kind,inputs:publicFields(task.inputs),...(task.kind==='loan'&&task.goalRelated?{goal:publicFields(reviewGoal(task.goalRelated.draft))}:{}),...('criterion'in task?{criterion:task.criterion,objective:task.objective}:{}),presentation:task.presentation};
@@ -66,7 +66,7 @@ function effect(preparation:Preparation):unknown{
  return {status:'unsupported',code:preparation.code};
 }
 function reviewContext(input:ProviderInput,reply:Understanding,state:State,env:Environment,compiled?:CompiledTask|null){
- if(input.version!==workflowPrototypeVersion||input.question!==env.question||input.date!==env.date||!isDeepStrictEqual(input.context,taskProjection(state)))throw new TypeError('NEXT_REVIEW_CONTEXT_CHANGED');
+ if(input.version!==workflowPrototypeVersion||input.question!==env.question||input.date!==env.date||!isDeepStrictEqual(input.context,taskProjection(state,input.question)))throw new TypeError('NEXT_REVIEW_CONTEXT_CHANGED');
  const resolved=compiled??(reply.intent?compileTask(state,env,reply.intent):null);
  const candidate=resolved?{...reply,intent:resolved.intent}:reply;
  const preparation=resolved?.preparation;
@@ -234,6 +234,7 @@ function previousNextReviewCall(input:ProviderInput,reply:Understanding,state:St
 export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
  const call=previousNextReviewCall(input,reply,state,env,stored,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
+ if(reply.intent?.action==='report'&&reply.intent.parameters.revision)return {...call,prompt:call.prompt+'\nЭто редактирование уже сохранённого графа. Независимо проверь точный номер раздела, исходные условия, все явно заданные изменения и отсутствие изменений соседних разделов. Не разрешай подстановку связанного поля вместо факта, смену типа калькулятора, новые связи или новые выборки, которых пользователь не просил. revision.affected — разделы, зависящие от исправленных условий; проверяй их исходные связи, а не значения результата.'};
  if(reply.intent?.action==='report'&&reply.intent.parameters.steps.some(step=>step.sourceQuote!==undefined))return {...call,prompt:call.prompt+'\nsourceQuote: сервер проверяет буквальное непрерывное покрытие исходного запроса. Независимо проверь смысл каждого шага и всех его условий, явность и направление связей, отсутствие пропущенной задачи или переноса условия между задачами. Не принимай разбиение за доказательство смысла.'};
  const effect=(call.input as {effect?:{sections?:{kind:string}[]}}).effect;
  if(!effect?.sections?.some(section=>section.kind==='explanation'))return call;

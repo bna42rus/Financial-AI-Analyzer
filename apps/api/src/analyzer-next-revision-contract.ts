@@ -1,0 +1,39 @@
+import type {CompletionInput} from './assistant-workflow.ts';
+import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
+import {reportRevisionSignal,revisionTarget} from '../../../packages/analyzer/src/next/composition-revision.ts';
+import {reportRevisionSchema,reportRevisionChildSchemas} from '../../../packages/analyzer/src/next/intent.ts';
+export function compositionRevisionContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending||!reportRevisionSignal(input.question))return call;
+ const target=revisionTarget(input.question),selected=input.context.tasks.find(t=>t.handle===(target?.handle??input.context.active));
+ const graph=selected?.kind==='composed_report'&&selected.graph?selected.graph:!target?.handle?input.context.failedComposition:undefined;
+ if(!graph?.length)return call;
+ const schema=structuredClone(call.schema) as any,financial=schema.anyOf?.[0]?.properties?.intent;
+ if(!financial?.anyOf)return call;
+ const frame=reportRevisionSchema({type:'null'},'edit') as any,step=frame.properties.parameters.properties.steps.items;
+ const binding={type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}};
+ const actions=reportRevisionChildSchemas as any[],variants:any[]=[];
+ for(const s of graph){
+  const child=structuredClone(step);child.properties.key.enum=[s.key];
+  let intent:any;
+  if(s.kind==='read'){
+   intent=structuredClone(actions.find(a=>a.properties.action.enum[0]==='read'));
+   if(s.boundFields.length){
+    const conditions=intent.properties.parameters.properties.conditions.items.anyOf;
+    for(const c of conditions)c.properties.field.enum=c.properties.field.enum.filter((f:string)=>f!=='amount');
+   }
+  }else if(s.calculator){
+   const source=actions.find(a=>a.properties.action.enum[0]==='calculate'&&a.properties.parameters.anyOf.some((b:any)=>b.properties.calculator.enum[0]===s.calculator));
+   if(!source)continue;
+   intent=structuredClone(source);
+   intent.properties.parameters.anyOf=intent.properties.parameters.anyOf.filter((b:any)=>b.properties.calculator.enum[0]===s.calculator);
+   for(const b of intent.properties.parameters.anyOf)b.properties.edits.items.anyOf=b.properties.edits.items.anyOf.filter((e:any)=>!s.boundFields.includes(e.properties.field.enum[0]));
+  }else continue;
+  intent.properties.binding=binding;intent.properties.presentation.properties.format.enum=['auto'];intent.properties.presentation.properties.detail.enum=['normal'];
+  child.properties.intent=intent;variants.push(child);
+ }
+ if(!variants.length)return call;
+ frame.properties.parameters.properties.steps.items={anyOf:variants};
+ frame.properties.binding=target?.handle?{type:'object',additionalProperties:false,required:['mode','handle','conditions'],properties:{mode:{type:'string',enum:['reference']},handle:{type:'string',enum:[target.handle]},conditions:{type:'string',enum:['pin']}}}:{type:'object',additionalProperties:false,required:['mode','conditions'],properties:{mode:{type:'string',enum:['continue']},conditions:{type:'string',enum:['pin']}}};
+ financial.anyOf=[frame];
+ return {...call,schema,prompt:call.prompt+'\nПродолжение составного отчёта. Используй report с parameters.revision=edit и steps только для явно изменяемых разделов. key — ключ указанного номера из graph; sourceQuote — точная полная часть question со своим номером раздела. При одном шаге sourceQuote — весь question, при нескольких — все исходные слова в порядке без потерь. after и bindings пусты: старый граф и связи остаются на сервере. Для read используй только изменяемые условия, null для прежних metric/grouping/comparison, пустые options для сохранения. Для calculate выбери тот же calculator, edits только явно изменяемых параметров, точные цитаты. Не подставляй boundFields и не меняй значения независимых разделов. Если цель или новое значение неоднозначно — ambiguous. Не исполняй новую задачу вместо корректировки.'};
+}

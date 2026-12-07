@@ -78,7 +78,7 @@ export type SimpleIntent =
   | Envelope<'clarify',{question:string; missing:string[]}>
   | Envelope<'unrelated',{message:string}>;
 export type ReportStep = {key:string; sourceQuote?:string; after:string[]; intent:SimpleIntent; bindings:{field:string; step:string; fact:string}[]};
-export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[]}>;
+export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[];revision?:'edit'|'retry'}>;
 const envelope = (action:string, parameters:unknown) => closed({version:en([intentVersion]), action:en([action]), binding:bindingSchema, parameters, presentation:presentationSchema});
 export const goalIntentSchema=envelope('goal',goalParametersSchema);
 export const standaloneInvestmentIntentSchema=envelope('calculate',standaloneInvestmentCalculationSchema);
@@ -115,6 +115,14 @@ const reportSchema = (stepIntent:unknown,quoted=false) => envelope('report',clos
   key:alias, after:list(alias,12), intent:stepIntent, bindings:list(closed({field:fieldName,step:alias,fact:fieldName}),20),...(quoted?{sourceQuote:text}:{}) ,
 }),12,1)}));
 export const intentSchema = {anyOf:[...simpleSchemas,reportSchema({anyOf:simpleSchemas})]};
+// Separate continuation frame. Legacy report wire and paid receipts stay unchanged.
+export function reportRevisionSchema(stepIntent:unknown,mode:'edit'|'retry'){
+ const binding={anyOf:[closed({mode:en(['continue']),conditions:en(['pin'])}),closed({mode:en(['reference']),handle:alias,conditions:en(['pin'])})]};
+ const step=closed({key:alias,sourceQuote:text,after:list({type:'null'},0),bindings:list({type:'null'},0),intent:stepIntent});
+ const frame=envelope('report',closed({revision:en([mode]),steps:list(step,mode==='retry'?0:5,mode==='retry'?0:1)}));
+ return {...frame,properties:{...frame.properties,binding,presentation:closed({format:en(['auto']),detail:en(['normal'])})}};
+}
+export const reportRevisionChildSchemas=[readSchema,envelope('calculate',calculationSchema),standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema];
 const independent={type:'array',maxItems:0,items:{type:'null'}};
 const newBinding=closed({mode:en(['new'])});
 export const independentReadReportSchema=closed({
@@ -138,13 +146,16 @@ export function parseIntent(raw:unknown):Intent {
     // merely because it belongs to a report. Never relax that shared boundary.
     if(raw && typeof raw==='object' && 'action' in raw && raw.action==='report') {
       const frame = structuredClone(raw) as Record<string,unknown>;
-      const params = frame.parameters as {steps?:unknown[]} | null;
+      const params = frame.parameters as {steps?:unknown[];revision?:unknown} | null;
       if(params && Array.isArray(params.steps)) for(const step of params.steps)
         if(step && typeof step==='object') (step as Record<string,unknown>).intent=null;
       const quoted=!!params?.steps?.some(step=>step&&typeof step==='object'&&Object.hasOwn(step,'sourceQuote'));
-      assertClosedSchema(frame,reportSchema({type:'null'},quoted));
+      if(params&&Object.hasOwn(params,'revision')){
+       if(params.revision!=='edit'&&params.revision!=='retry')invalid();
+       assertClosedSchema(frame,reportRevisionSchema({type:'null'},params.revision));
+      }else assertClosedSchema(frame,reportSchema({type:'null'},quoted));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
-        assertClosedSchema(step.intent,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema]});
+        assertClosedSchema(step.intent,{anyOf:params?.revision?reportRevisionChildSchemas:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema]});
     } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema,registryReadIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;

@@ -341,6 +341,7 @@ function readReturn(intent:Intent,state:State,question:string):Intent{
  return {...intent,binding:{mode:'reference',handle:previous.handle,conditions:'pin'}};
 }
 export function normalizeSourceIntent(intent:Intent,state:State,env:Environment):Intent{
+ if(intent.action==='report'&&intent.parameters.revision)return intent;
  if(state.running||state.failure||!knownBinding(intent,state))return intent;
  intent=groundLedgerIntent(intent,env);
  intent=readRequestedStructure(intent,state,env);

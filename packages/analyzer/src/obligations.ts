@@ -147,7 +147,7 @@ export function adjustObligationPlan(selected:readonly Obligation[],asOf:string,
  * input or accepted as model output. Materialization is shared by the graph
  * and standalone calculation. */
 export type RegistrySnapshot={revision:string;entries:Obligation[];settlements:ObligationSettlement[]};
-export type RegistrySource={revision:string;dependencyIds:string[];selectedCount?:number;scope?:RegistrySelection['scope'];settlementMode?:RegistrySelection['settlementMode'];staleLinks?:number};
+export type RegistrySource={revision:string;dependencyIds:string[];selectedCount?:number;scope?:RegistrySelection['scope'];settlementMode?:RegistrySelection['settlementMode'];staleLinks?:number;registryDraft?:Record<string,unknown>};
 export function registryReferenceSignal(question:string){
  const q=foldSource(question).replace(/"[^"]*"/gu,' ');
  return /(?:реестр(?:а|е|у|ом)? (?:обязательств|платеж|поступлен|поток)|(?:сохраненн|записанн|зарегистрированн|подтвержденн|добавленн|внесенн)\p{L}* (?:обязательств|платеж|поступлен|поток|график|подписк|расход|доход)|(?:мо(?:и|их|им|ими|его|ему)|наш\p{L}*|ранее добавленн\p{L}*) (?:планов\p{L}* )?(?:обязательств|поток)|обязательств\p{L}* (?:из реестра|которые (?:я|мы) (?:сохранил|записал|добавил)))/u.test(q);
@@ -184,7 +184,7 @@ export function materializeRegistryCalendar(input:Record<string,unknown>,snapsho
  if(amendments!==undefined&&!Array.isArray(amendments))return scopeError();
  const edits=[...actual.amendments,...(amendments??[]) as CalendarAmendment[]];
  const raw={...rest,...(schedules?{manualEntries:[...saved,...manual]}:{entries:[...saved,...manual]}),...(edits.length?{amendments:edits}:{})};
- return {raw,source:{revision,dependencyIds:actual.summary.dependencyIds,selectedCount:selected.length,scope:selection.scope,settlementMode:selection.settlementMode,staleLinks:actual.summary.staleLinks} satisfies RegistrySource};
+ return {raw,source:{revision,dependencyIds:actual.summary.dependencyIds,selectedCount:selected.length,scope:selection.scope,settlementMode:selection.settlementMode,staleLinks:actual.summary.staleLinks,registryDraft:structuredClone(input)} satisfies RegistrySource};
 }
 
 /** Provider view of a previously materialized registry scenario. The user

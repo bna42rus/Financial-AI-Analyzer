@@ -140,7 +140,7 @@ export class PrototypeSession {
   try{
    await services.authorize(this.current(env,services));
    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});
-   const input:ProviderInput={version:workflowPrototypeVersion,question:env.question,date:env.date,context:taskProjection(this.state)};
+   const input:ProviderInput={version:workflowPrototypeVersion,question:env.question,date:env.date,context:taskProjection(this.state,env.question)};
    phase='PROVIDER_FAILED';calls++;
    const raw=await provider.understand(clone(input));
    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});

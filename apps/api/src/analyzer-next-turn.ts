@@ -1,3 +1,4 @@
+import {localReportRevision,reportRevisionSignal,revisionTarget,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {needsSourceComposition} from '../../../packages/analyzer/src/next/education-composition.ts';
 /** Ordinary turn assembly, shared by HTTP and synthetic acceptance. No DB
  * driver or acceptance oracle; callers provide guarded transaction callbacks. */
@@ -96,8 +97,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A source-span affordance must not suppress a complete existing local grammar.
   const dependent=dependentCompositionSignal(localText);
   const registryTask=registryReferenceSignal(localText);
+  const revisionTask=reportRevisionSignal(env.question);
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
-  const obligationRequest=!hasRoute&&!needsSourceComposition(localText)&&additional?.obligations?obligationDialogRequest(localText):null;
+  const obligationRequest=!hasRoute&&!revisionTask&&!needsSourceComposition(localText)&&additional?.obligations?obligationDialogRequest(localText):null;
   const savedObligations=obligationRequest?await additional!.obligations!(obligationRequest):null;
   if(savedObligations?.kind==='information'){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
@@ -114,10 +116,10 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    return {result,answer};
   }
   const snapshot=hasRoute?null:session.snapshot();
-  const educational=snapshot&&!dependent&&!registryTask?conceptDialogue(localText,snapshot.education):null;
-  const independent=educational?.text??(hasRoute||dependent||registryTask?null:nextInformationText(localText));
+  const educational=snapshot&&!dependent&&!registryTask&&!revisionTask?conceptDialogue(localText,snapshot.education):null;
+  const independent=educational?.text??(hasRoute||dependent||registryTask||revisionTask?null:nextInformationText(localText));
   const state=independent||hasRoute?null:snapshot;
-  const information=independent??(state&&!dependent?localContextInformation(localText,state):null);
+  const information=independent??(state&&!dependent&&!revisionTask?localContextInformation(localText,state):null);
   if(information){
    recordRoutingTime();
    await authorize();
@@ -161,6 +163,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:presentNextResult(result,undefined)};
    }
   }
+  const revisionLocal=revisionTask&&state?localReportRevision(state,env.question):null;
+  if(revisionTask&&state&&!revisionLocal&&!state.pending&&!selectedRevisionGraph(state,revisionTarget(env.question)?.handle??null)){
+   recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
+   const code='TASK_COMPOSITION_REVISION_UNAVAILABLE';
+   const result:TurnResult={status:'unsupported',preparation:{status:'unsupported',code},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
+   return {result,answer:presentNextResult(result,undefined)};
+  }
   const pendingGoal=state?.pending?.draft.kind==='goal'&&!explicitNewCompositionTask(localText)?state.pending:null;
   const activeGoal=state&&!state.pending&&!explicitNewCompositionTask(localText)?state.history.find(task=>task.handle===state.active):undefined;
   const goalEdits=pendingGoal?.draft.kind==='goal'?goalLocalEdits(localText,pendingGoal.draft):
@@ -168,10 +177,10 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const goalLocal:Intent|null=goalEdits?{version:intentVersion,action:'goal',binding:pendingGoal?{mode:'answer',clarification:pendingGoal.handle,option:null}:{mode:'continue',conditions:'pin'},parameters:goalEdits,presentation:{format:'auto',detail:'normal'}}:null;
   const pendingComposition=!!pendingGoal||state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
   const clarification=state&&!dependent?(localCalculatorClarification(localText,state)??localComposedLoanClarification(localText,state)??localComposedReadClarification(localText,state)):null;
-  const composed=state&&!pendingComposition&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
+  const composed=state&&!revisionTask&&!pendingComposition&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
   const directLocal=goalLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??localChangeIntent(localText,state,env.catalog):null);
-  const localProof=state&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
-  const local=savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined;
+  const localProof=state&&!revisionTask&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
+  const local=revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined;
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();
@@ -379,6 +388,10 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }else if(result.status==='completed'&&result.outcome.kind==='composed_report'&&prepared?.kind==='composed_report'){
    const sources=prepared.sections.flatMap((s,i)=>(s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource&&result.outcome.kind==='composed_report'&&result.outcome.sections[i]?.kind!=='error'?[s.obligationSource]:[]);
    if(sources.length){obligationDependencies=sources.flatMap(s=>s.dependencyIds);answer.text=sources.map(sourceNotice).join('')+answer.text;}
+  }
+  if(result.status==='completed'&&prepared?.kind==='composed_report'&&prepared.revisionInfo){
+   const info=prepared.revisionInfo;
+   answer.text=(info.mode==='edit'?'Изменены условия разделов: '+info.edited.join(', ')+'. ':'Повторный расчёт составного отчёта. ')+(info.affected.length?'Затронутые разделы: '+info.affected.join(', ')+'. ':'')+(info.refreshed?'Использованы актуальные финансовые данные; все разделы проверены заново. ':'Остальные исходные условия сохранены; результаты проверены заново. ')+answer.text;
   }
   if(prepared)answer.presentation=prepared.presentation;
   if(local&&answer.mode==='ai')answer.mode='deterministic';

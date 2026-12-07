@@ -1,3 +1,4 @@
+import {reportRevisionSignal,revisionTarget,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {randomUUID} from 'node:crypto';
 import {nextModelDeadlineMs} from './analyzer-next-routing.ts';
 import type {Pool,PoolClient} from 'pg';
@@ -88,10 +89,12 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    }
    return result;
   };
-  const pending=session.snapshot().pending?.draft;
+  const snapshot=session.snapshot(),pending=snapshot.pending?.draft;
+  const revisionGraph=reportRevisionSignal(env.question)?selectedRevisionGraph(snapshot,revisionTarget(env.question)?.handle??null)?.graph:undefined;
+  const revisionRegistry=revisionGraph?.sections.some(s=>(s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource?.registryDraft);
   const pendingRegistry=pending?.kind==='calculation'&&pending.input.registrySelection!==undefined||pending?.kind==='composed_report'&&pending.sections.some(s=>s.kind==='bound_calculation'&&s.input.registrySelection!==undefined);
   const localRegistryRequest=obligationDialogRequest(env.question);
-  if(pendingRegistry||localRegistryRequest?.kind==='plan'||registryReferenceSignal(env.question)&&!localRegistryRequest)env.registrySnapshot=await within(db=>timed('readMs',()=>obligationRegistrySnapshot(db,userId,env.dataRevision)));
+  if(pendingRegistry||revisionRegistry||localRegistryRequest?.kind==='plan'||registryReferenceSignal(env.question)&&!localRegistryRequest)env.registrySnapshot=await within(db=>timed('readMs',()=>obligationRegistrySnapshot(db,userId,env.dataRevision)));
   const execution=await executeNextTurn(session,env,()=>observed(provider.forNextRequest()),journal,()=>within(async()=>{}),
    (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
     obligations:request=>within(db=>obligationDialog(db,userId,env,request)),

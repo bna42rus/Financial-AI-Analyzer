@@ -611,3 +611,53 @@ test('unique stored calendar supports repeated explicit cancellations without re
  const noCalendar=structuredClone(state);const report=noCalendar.history[0];if(report?.kind!=='composed_report')assert.fail('report');delete report.calendar;
  assert.equal(localCalculatorIntent(q,noCalendar),null);
 });
+
+
+test('saved graph correction restores exact source edges, recomputes descendants, preserves independent sections and supports authenticated retry',async()=>{
+ const {localReportRevision}=await import('../../../packages/analyzer/src/next/composition-revision.ts');
+ const raw=structuredClone(chained) as any;raw.parameters.steps.push({key:'other',after:[],bindings:[],intent:envelope('calculate',{calculator:'percentage',edits:[edit('baseRubles','1000','1000 рублей'),edit('percent','10','10%')]})});
+ const opening={...chain,question:chain.question+' Посчитай 10% от 1000 рублей.'};
+ const {session,reply}=await run({scenario:{env:opening,raw}});
+ assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));
+ const initial=session.snapshot(),last=initial.history.at(-1);assert.ok(last?.kind==='composed_report'&&last.graph);
+ const key=new Uint8Array(32).fill(7),restored=restoreNextSession(scope,sealNextSession(session,key),key);
+ const text='В разделе 2: запас 3 месяца',e={...opening,requestId:id(2097),question:text};
+ const intent=localReportRevision(restored.snapshot(),text);assert.ok(intent);
+ const p=compileTask(restored.snapshot(),e,intent).preparation;assert.ok(p.status==='ready'&&p.task.kind==='composed_report');
+ assert.deepEqual(p.task.revisionInfo,{mode:'edit',edited:[2],affected:[2,3],refreshed:false});
+ assert.deepEqual(p.task.sections[0],last.graph.sections[0]);assert.deepEqual(p.task.sections[3],last.graph.sections[3]);
+ const journal:AssistantJournal={receipt:{fingerprint:'b'.repeat(64),calls:[]},async persist(){},async reserve(){assert.fail('provider reservation');},async settle(){assert.fail('provider settlement');}};
+ const revised=await executeNextTurn(restored,e,()=>assert.fail('model selected'),journal,async()=>{},async()=>assert.fail('separate read'),'allow',{
+ readGraph:async(run,_version,onRead)=>run(async q=>{const result=readResult(q);onRead({answer:{registryVersion,mode:'deterministic',text:'Отчёт',query:q.query,result},dependencyIds:rows.map(r=>r.id)});return result;})});
+ assert.equal(revised.result.status,'completed',JSON.stringify(revised.result));assert.equal(revised.result.understandingCalls,0);
+ assert.equal(revised.answer.report?.sections[1]?.calculation?.metrics[0]?.value,'43200');assert.equal(revised.answer.report?.sections[2]?.calculation?.metrics[1]?.value,'10800');
+ assert.deepEqual(revised.answer.report?.sections[3]?.calculation,reply.answer.report?.sections[3]?.calculation);assert.deepEqual(revised.dependencyIds,rows.map(r=>r.id));
+ assert.deepEqual(restored.snapshot().history[0],initial.history[0]);
+ const corrected=restored.snapshot(),q='В разделе 2: запас 4 месяца',env2={...e,requestId:id(2098),question:q};
+ const candidate=localReportRevision(corrected,q);assert.ok(candidate);
+ const input:ProviderInput={version:workflowPrototypeVersion,question:q,date:e.date,context:taskProjection(corrected,q)},call=nextUnderstandingCall(input);
+ const {assertClosedSchema}=await import('../../../packages/analyzer/src/closed-schema.ts');
+ assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:candidate},call.schema));
+ assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
+ const forged=structuredClone(candidate) as any;forged.parameters.steps[0].key='other';assert.equal(compileTask(corrected,env2,forged).preparation.status,'unsupported');
+ const bound=structuredClone(candidate) as any;bound.parameters.steps[0].intent.parameters.edits=[edit('monthlyExpensesRubles','99',q)];assert.equal(compileTask(corrected,env2,bound).preparation.status,'unsupported');
+ assert.equal(compileTask(corrected,{...env2,accessRevision:'2'},candidate).preparation.status,'unsupported');
+ const refresh=compileTask(corrected,{...env2,dataRevision:'2'},candidate).preparation;assert.ok(refresh.status==='ready'&&refresh.task.kind==='composed_report'&&refresh.task.revisionInfo?.refreshed);
+ assert.deepEqual(refresh.task.revisionInfo.affected,[1,2,3,4]);
+ const retryQ='Повтори составной расчёт',retry=localReportRevision(corrected,retryQ);assert.ok(retry);
+ const next=compileTask(corrected,{...e,requestId:id(2099),question:retryQ},retry).preparation;assert.ok(next.status==='ready'&&next.task.kind==='composed_report');
+ assert.deepEqual(next.task.revisionInfo?.affected,[1,2,3,4]);
+});
+
+test('retry a partially failed graph refreshes the entire guarded snapshot, not an old zero or a guessed fact',async()=>{
+ const {localReportRevision}=await import('../../../packages/analyzer/src/next/composition-revision.ts');
+ const {session,reply}=await run({empty:true,chained:true});
+ assert.equal(reply.result.status,'completed');assert.equal(reply.answer.report?.sections[1]?.error?.code,'TASK_COMPOSITION_FACT_UNAVAILABLE');
+ const state=session.snapshot(),q='Повтори нерассчитанные разделы',next={...chain,requestId:id(2100),question:q,dataRevision:'2'};
+ const intent=localReportRevision(state,q);assert.ok(intent);
+ const p=compileTask(state,next,intent).preparation;assert.ok(p.status==='ready'&&p.task.kind==='composed_report');
+ assert.deepEqual(p.task.revisionInfo?.affected,[1,2,3]);
+ const result=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('read graph'),readGraph:async run=>run(async q=>readResult(q))});
+ assert.ok(result.kind==='composed_report'&&result.sections.every(s=>s.kind!=='error'));
+ assert.equal(finishTask(p.state,next,p.task,result).state.history.length,2);
+});
