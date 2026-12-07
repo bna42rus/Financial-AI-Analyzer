@@ -2728,7 +2728,7 @@ test('R11 market reference delegation preserves savings context and does not sen
   const url=String(u);urls.push(url);
   if(url===index)return new Response('<a href="/statistics/bank_sector/int_rat/'+slug+'/">Месяц</a>');
   assert.equal(url,index+slug+'/');
-  return new Response('<div>Дата последнего обновления: '+publication+'</div><h2>'+monthName+' '+year+' года</h2><table><tr><td>Вклады физических лиц</td><td>12,8%</td><td>13,8%</td><td>0</td><td>0</td><td>11,8%</td><td>11,4%</td><td>0</td><td>0</td></tr></table><p>Данные по операциям в рублях. Краткосрочные – операции на срок до 1 года; долгосрочные – операции на срок свыше 1 года.</p>');
+  return new Response('<div>Дата последнего обновления: '+publication+'</div><h2>'+monthName+' '+year+' года</h2><table><tr><th></th><th>Краткосрочные</th><th>Долгосрочные</th></tr><tr><th></th><th>Прирост за период, п.п.</th><th>Прирост за период, п.п.</th></tr><tr><th></th><th>'+monthName+' '+year+'</th><th>Ср. значение за предыдущие 12 мес.</th><th>м/м</th><th>г/г</th><th>'+monthName+' '+year+'</th><th>Ср. значение за предыдущие 12 мес.</th><th>м/м</th><th>г/г</th></tr><tr><td>Вклады физических лиц</td><td>12,8%</td><td>13,8%</td><td>0</td><td>0</td><td>11,8%</td><td>11,4%</td><td>0</td><td>0</td></tr></table><p>Данные по операциям в рублях. Краткосрочные – операции на срок до 1 года; долгосрочные – операции на срок свыше 1 года.</p>');
  });
  const b={...await body(),text:'Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?'};
  outputs=[intent('goal',{purpose:null,edits:[]})];
