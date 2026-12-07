@@ -169,7 +169,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      }
     }
     if(multi){
-     if(multi.frontier)narrative.push({kind:'conclusion',text:'Варианты без доказанного ухудшения по всем выбранным критериям: '+multi.frontier.join(', ')+'. '+(multi.dominated.length?multi.dominated.map(d=>'Вариант '+d.variant+' уступает вариантам '+d.by.join(', ')).join('; ')+'.':'Ни один вариант не доказанно хуже другого по совокупности критериев.')});
+     if(multi.frontier)narrative.push({kind:'conclusion',text:'Варианты, не уступающие другим по совокупности выбранных критериев: '+multi.frontier.join(', ')+'. '+(multi.dominated.length?multi.dominated.map(d=>'Вариант '+d.variant+' уступает вариантам '+d.by.join(', ')).join('; ')+'.':'Ни один вариант не доказанно хуже другого по совокупности критериев.')});
      narrative.push({kind:'limitation',text:multi.limitation});
     }
    }

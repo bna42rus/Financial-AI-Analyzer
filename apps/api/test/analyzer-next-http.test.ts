@@ -3259,3 +3259,13 @@ test('R11 unnumbered semantic variants require independent review and complete e
  assert.equal(outgoing[0].context.tasks.length,0);
  const state=await saved(b);assert.equal(state.history.at(-1)?.kind,'composed_report');
 });
+
+test('R11 direct financial alternatives without labels or colon compare locally, preserve prior grammar',async()=>{
+ const b={...await body(),text:'Сравни вклад 100000 рублей под 0% на 12 месяцев с капитализацией и вклад 100000 рублей под 12% на 12 месяцев с капитализацией'};
+ const r=await run(b);assert.equal(r.json().result.status,'completed',r.body);
+ assert.equal(r.json().answer.report.sections.length,2);
+ const pick=await run({...b,id:randomUUID(),text:'Выбери вариант 1'});assert.equal(pick.json().result.status,'completed',pick.body);
+ const next=await run({...b,id:randomUUID(),text:'Сравни новые варианты: ставка вклада 6%; ставка вклада 9%'});
+ assert.equal(next.json().result.status,'completed',next.body);assert.deepEqual(next.json().answer.report.sections.map((s:any)=>s.calculation.input.annualRatePercent),['6','9']);
+ assert.equal(calls,0);
+});

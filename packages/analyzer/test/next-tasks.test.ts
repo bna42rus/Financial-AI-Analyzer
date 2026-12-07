@@ -8,7 +8,7 @@ import {localReportIntent} from '../src/next/local-report.ts';
 import {scenarioPlan,scenarioKey,scenarioRequest,savedScenarioInputs} from '../src/next/scenario-alternatives.ts';
 import {compatibleCalculationPairs,compatibleSwitchRequest,compatibleSwitchPlan,localCompatibleSwitch,validatesCompatibleSwitch,fullSwitchEvidence} from '../src/next/compatible-calculation.ts';
 import {calculatorCapabilities,calculateFinancial} from '../src/calculators.ts';
-import {freshScenarioRequest,localFreshScenarioIntent,freshScenarioCandidate,scenarioCriteriaFromPhrase} from '../src/next/fresh-scenarios.ts';
+import {freshScenarioRequest,localFreshScenarioIntent,freshScenarioCandidate,scenarioCriteriaFromPhrase,freshScenarioSignal} from '../src/next/fresh-scenarios.ts';
 import {compareScenarioResults,compareScenarioObjectives} from '../src/next/scenario-comparability.ts';
 
 import {id,scope,account,food,taxi,catalog,rows} from './fixtures/next-finances.ts';
@@ -474,4 +474,34 @@ test('loan compromise compares exact monthly payment including prepayments witho
  assert.equal(compareScenarioResults([a,b],'total_paid').kind,'incomparable');
  const c=compareScenarioObjectives([a,b],['loan_months','peak_payment','total_paid']);assert.deepEqual(c.frontier,[1,2]);
  assert.equal(compareScenarioObjectives([a,b],['loan_months','peak_payment','real_result']).frontier,null);
+});
+
+test('direct comparison without a colon preserves legacy contextual alternatives and rejects unknown criteria',async()=>{
+ const h=harness();
+ assert.equal(freshScenarioSignal('Сравни вклад и инвестиции'),false);
+ assert.equal(freshScenarioSignal('Сравни вклад и облигации: сумма 100000 рублей'),false);
+ assert.equal(freshScenarioSignal('Сравни новые варианты: ставка вклада 12%; ставка вклада 15%'),false);
+ assert.equal(freshScenarioSignal('Сравни финансовые решения по неизвестному критерию: вклад или кредит'),true);
+ const q='Сравни вклад 100000 рублей под 0% на 12 месяцев с капитализацией и вклад 100000 рублей под 12% на 12 месяцев с капитализацией';
+ const p=localFreshScenarioIntent(h.state,q);assert.ok(p?.action==='report');const result=await h.turn(q,p);
+ assert.equal(result.outcome?.kind,'composed_report');
+ assert.equal(h.reads,0);
+});
+test('cashflow comparison proves conservative liquidity with exact dates and declared coverage, not bank balance',()=>{
+ const make=(expense:string,planCoverage:'declared_complete'|'partial'='declared_complete',reserveRubles='10000')=>calculateFinancial({kind:'cashflow_calendar',initialRubles:'50000',asOf:'2026-12-01',through:'2026-12-31',reserveRubles,planCoverage,entries:[{label:'Платеж',kind:'mandatory',certainty:'confirmed',amountRubles:expense,firstDate:'2026-12-05',repeat:'once'},{label:'Возможный доход',kind:'income',certainty:'conditional',amountRubles:'50000',firstDate:'2026-12-05',repeat:'once'}]});
+ const a=make('45000'),b=make('30000');
+ const c=compareScenarioObjectives([a,b],['liquidity_gap','liquid_reserve']);
+ assert.deepEqual(c.frontier,[2]);
+ const [gap,free]=c.criteria.map(v=>v.comparison);
+ assert.equal(gap?.kind,'ranked');if(gap?.kind==='ranked')assert.deepEqual(gap.values,['500000','0']);
+ assert.equal(free?.kind,'ranked');if(free?.kind==='ranked')assert.deepEqual(free.values,['0','1000000']);
+ assert.equal(compareScenarioObjectives([a,make('30000','partial')],['liquidity_gap','liquid_reserve']).frontier,null);
+ assert.equal(compareScenarioResults([a,make('30000','declared_complete','20000')],'liquidity_gap').kind,'incomparable');
+});
+test('goal attainment is zero when the initial balance already meets the goal, not the planning horizon',()=>{
+ const a=calculateFinancial({kind:'savings_goal',targetRubles:'100000',initialRubles:'120000',annualRatePercent:'0',months:12});
+ const b=calculateFinancial({kind:'savings_goal',targetRubles:'100000',initialRubles:'120000',annualRatePercent:'0',months:24});
+ const comparison=compareScenarioObjectives([a,b],['goal_months','goal_contribution']);
+ assert.deepEqual(comparison.frontier,[1,2]);
+ for(const axis of comparison.criteria){assert.equal(axis.comparison.kind,'ranked');if(axis.comparison.kind==='ranked')assert.deepEqual(axis.comparison.values,['0','0']);}
 });

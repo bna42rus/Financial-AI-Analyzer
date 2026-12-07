@@ -72,7 +72,7 @@ function describe(result:CalculatorResult,criterion:ScenarioCriterion,tradeoff:'
    peak=String(result.rows.reduce((max,row)=>{const n=BigInt(row.paymentMinor)+BigInt(row.extraMinor);return n>max?n:max;},0n));
   }else if(input.kind==='loan_term'){
    interest=metric(result,1,'money');total=metric(result,2,'money');const term=metric(result,0,'count');months=term===null?null:Number(term);principal=input.principalRubles;
-   if('rows'in result)peak=String(result.rows.reduce((max,row)=>{const n=BigInt(row.amountMinor);return n>max?n:max;},0n));
+   if('metrics'in result)peak=String(result.rows.reduce((max,row)=>{const n=BigInt(row.amountMinor);return n>max?n:max;},0n));
   }
   if(principal===null||months===null)return null;
   const flexible=tradeoff==='loan';
@@ -83,12 +83,17 @@ function describe(result:CalculatorResult,criterion:ScenarioCriterion,tradeoff:'
  }
  if(criterion==='goal_months'||criterion==='goal_contribution'){
   if(input.kind!=='savings_goal'&&input.kind!=='goal_term')return null;
-  const term=metric(result,2,'count'),addition=metric(result,1,'money');
-  if(term===null||addition===null)return null;
-  const basis=JSON.stringify([amount(input.targetRubles),amount(input.initialRubles),tradeoff==='goal'?null:criterion==='goal_months'?addition:term]);
-  return d(criterion==='goal_months'?term:addition,criterion==='goal_months'?'count':'money',basis,
-   criterion==='goal_months'?'срок достижения цели':'необходимый ежемесячный взнос','min',
-   'Одинаковая цель и начальная сумма; '+(tradeoff==='goal'?'Срок и взнос могут различаться: это компромисс.':criterion==='goal_months'?'одинаковый ежемесячный взнос.':'одинаковый срок.')+' Ставки являются сценарными; налоги, комиссии и изменение цены цели не включены.');
+  const horizon=metric(result,2,'count'),addition=metric(result,1,'money');
+  if(horizon===null||addition===null||!('metrics'in result))return null;
+  const target=BigInt(amount(input.targetRubles)),initial=BigInt(amount(input.initialRubles));
+  // The chosen planning horizon can exceed the actual first attainment,
+  // especially if the initial balance already covers the target.
+  const attained=initial>=target?0:result.rows.find(row=>BigInt(row.closingMinor)>=target)?.month;
+  if(attained===undefined)return null;
+  const basis=JSON.stringify([amount(input.targetRubles),amount(input.initialRubles),tradeoff==='goal'?null:criterion==='goal_months'?addition:horizon]);
+  return d(criterion==='goal_months'?String(attained):addition,criterion==='goal_months'?'count':'money',basis,
+   criterion==='goal_months'?'срок достижения цели':'ежемесячный взнос по сценарию','min',
+   'Одинаковая цель и начальная сумма; срок достижения — первое достижение целевой суммы, а не обязательно конец планового периода. '+(tradeoff==='goal'?'Срок и взнос могут различаться: это компромисс.':criterion==='goal_months'?'одинаковый ежемесячный взнос.':'одинаковый срок.')+' Ставки являются сценарными; налоги, комиссии и изменение цены цели не включены.');
  }
  return null;
 }
@@ -113,7 +118,7 @@ export function compareScenarioObjectives(results:readonly (CalculatorResult|nul
  const tradeoff=goal?'goal':loan?'loan':null;
  const criteria=list.map(criterion=>({criterion,comparison:compareScenarioResults(results,criterion,tradeoff)}));
  const unavailable:MultiScenarioComparison={criteria,frontier:null,dominated:[],limitation:'Общий выбор не определён: не все выбранные критерии сопоставимы. Неизвестный показатель нельзя считать нулём или исключать из оценки.'};
- if(list.length<2||new Set(list).size!==list.length||criteria.some(c=>c.comparison.kind!=='ranked'))return unavailable;
+ if(list.length<2||list.length>5||new Set(list).size!==list.length||criteria.some(c=>c.comparison.kind!=='ranked'))return unavailable;
  const axes=list.map(criterion=>results.map(r=>describe(r!,criterion,tradeoff)!));
  const dominated=results.flatMap((_,i)=>{
   const by=results.flatMap((__,j)=>{

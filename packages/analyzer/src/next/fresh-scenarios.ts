@@ -40,7 +40,7 @@ export function selectedScenarioCriteria(selection:ScenarioCriterionSelection):S
 const header=/^(?:без ии[.!?;,:]\s*)?(?:сравни(?:те)?|рассчитай(?:те)?|посчитай(?:те)?)\s+(?:новые|самостоятельные)\s+(?:варианты|сценарии)(?:\s+(по [^:]+))?\s*:\s*/iu;
 export function freshScenarioSignal(question:string){
  const q=question.trim(),head=header.exec(q);
- if(!head)return !!unlabelledScenarioFrame(q);
+ if(!head)return !!unlabelledScenarioFrame(q)||explicitUnlabelledHeader(q);
  // Keep the existing scalar branch grammar for unnumbered changes to a
  // current calculation. A self-contained fresh request has explicit spans.
  return /самостоятельные/iu.test(head[0])||!!head[1]||/^(?:общие условия\s*:|(?:вариант|сценарий)\s+\d+\s*:)/iu.test(q.slice(head[0].length))||!!unlabelledScenarioFrame(q);
@@ -82,10 +82,27 @@ export function freshScenarioRequest(question:string):FreshScenarioRequest|null{
  * Restrict the new route to an explicit comparison affordance; generic
  * historical reports and the existing scalar branch keep their own routes. */
 const freeHeader=/^(?:без ии[.!?;,:]\s*)?(?:(?:сравни(?:те)?|рассчитай(?:те)?|посчитай(?:те)?)\s+(?:(?:новые|самостоятельные)\s+(?:варианты|сценарии)|финансовые (?:решения|стратегии))|что выгоднее)(?:\s+(по [^:]+))?\s*:\s*/iu;
+// An explicit strategy request with an invalid/unsupported criterion must
+// clarify, not fall back to a generic action that drops that criterion.
+function explicitUnlabelledHeader(question:string){
+ const head=freeHeader.exec(question);
+ return !!head&&/финансовые|что выгоднее|самостоятельные/iu.test(head[0]);
+}
+// In ordinary language, keep a bare comparison of named tools on its
+// established specialized route. Only a disjunction of independently
+// stated terms (each with its own quantity) gets the new colonless frame.
+function directScenarioBody(question:string):string|null{
+ const match=/^(?:без ии[.!?;,:]\s*)?сравни(?:те)?\s+(.+)$/iu.exec(question);
+ if(!match)return null;
+ const body=match[1]!,tool=/^(?:вклад|депозит|кредит|ипотека|срок накопления|ежемесячный взнос на цель|накопить к сроку|график накоплений|чистый доход по вкладу|инвестиционный сценарий|календарь денежных потоков)(?=$|[\s:])/iu;
+ const parts=body.split(/\s+(?:или|либо|против|и)\s+/iu);
+ return parts.length>=2&&parts.length<=5&&parts.every(p=>tool.test(p.trim())&&/\d/u.test(p))?body:null;
+}
 export type ScenarioFrame={body:string;common?:string;criterion?:ScenarioCriterionSelection};
 export function unlabelledScenarioFrame(question:string):ScenarioFrame|null{
  const q=question.trim(),head=freeHeader.exec(q);
- if(!head||q.length>2000)return null;
+ if(q.length>2000)return null;
+ if(!head){const body=directScenarioBody(q);return body?{body}:null;}
  const criterion=head[1]?scenarioCriteriaFromPhrase(head[1]):null;
  if(head[1]&&!criterion)return null;
  let body=q.slice(head[0].length),common:string|undefined;
@@ -100,7 +117,7 @@ export function unlabelledScenarioFrame(question:string):ScenarioFrame|null{
  // Preserve "Сравни новые варианты: ставка 12%; ставка 15%" as the
  // previous contextual command. Self-contained hypotheses need their own
  // financial-tool language or an explicit independent/comparison header.
- const tools=/(?:вклад|депозит|накоплен|кредит|ипотек|облигац|портфел|инвестици|резерв|ликвидност|рефинансирован|страхован|срок\s+погашения|долг|капитал|бюджет)/iu;
+ const tools=/^(?:вклад|депозит|накоплен\p{L}*|кредит|ипотек\p{L}*|облигац\p{L}*|портфел\p{L}*|инвестици\p{L}*|резерв|рефинансирован\p{L}*|страхован\p{L}*|срок (?:погашения|накопления)|долг|капитал|бюджет|график накоплений|чистый доход|ежемесячный взнос на цель|положу|отложу|вложу|возьму|накопить)(?=$|[\s:])/iu;
  if(!/самостоятельные|финансовые|что выгоднее/iu.test(head[0])&&!criterion&&!tools.test(body))return null;
  if(!/(?:;|\s(?:или|либо|против|и)\s|[.!?]\s)/iu.test(body))return null;
  return {body,...(common?{common}:{}),...(criterion?{criterion}:{})};
@@ -120,7 +137,7 @@ function localUnlabelledParts(state:State,question:string):FreshScenarioRequest|
  if(!frame)return null;
  // Try the existing explicit clause boundaries first, then disjunctions.
  // sourceQuotedClauses also checks nesting, quoted names and exact coverage.
- const candidates=[frame.body.split(/\s*;\s*/u),frame.body.split(/\s+(?:или|либо|против)\s+/iu)];
+ const candidates=[frame.body.split(/\s*;\s*/u),frame.body.split(/\s+(?:или|либо|против)\s+/iu),frame.body.split(/\s+и\s+/iu)];
  for(const clauses of candidates){
   const parts=clauses.map(quote=>({quote:quote.trim(),body:quote.trim()}));
   if(!sourceQuotedClauses(frame.body,parts.map(p=>({sourceQuote:p.quote})),'alternatives'))continue;
