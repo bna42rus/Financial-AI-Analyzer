@@ -1,3 +1,4 @@
+import type {State} from './tasks.ts';
 /** Bound independent clauses without rewriting the source. This is only
  * a structural boundary, not a proof of semantic independence. A composed
  * candidate still needs the ordinary semantic gate unless each entire clause
@@ -49,6 +50,12 @@ export function explicitNewCompositionTask(question:string):boolean{
 export function explicitNewTaskBody(question:string):string|null{
  const source=question.trim(),prefix=freshTaskPrefix.exec(source.replace(/ё/giu,'е'));
  return prefix?source.slice(prefix[0].length):null;
+}
+/** Parsers for a new task may see the new source, but not old task values. */
+export function freshTaskParsingState(state:State):State{
+ const isolated={...state,active:null,pending:null,running:null,failure:null,history:[]};
+ delete isolated.failedComposition;delete isolated.lastSource;delete isolated.education;
+ return isolated;
 }
 
 /** Schema affordance only. Semantic review checks the source, inequality
