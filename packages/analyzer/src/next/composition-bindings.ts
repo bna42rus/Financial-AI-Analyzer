@@ -136,7 +136,7 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
  // dimension, including across several percentage nodes.
  const base=section.kind==='bound_calculation'&&result.kind==='bound_calculation'&&section.calculator==='percentage'&&binding.fact==='share'?
   result.facts.find((_,i)=>section.bindings[i]?.field==='baseRubles'):undefined;
- const periodic=isMonthlyCompositionFact(d)?{flow:true as const,periodMonths:1}:base?.flow?{flow:true as const,...(base.periodMonths!==undefined?{periodMonths:base.periodMonths}:{})}:{};
+ const periodic:Pick<Fact,'flow'|'periodMonths'>=isMonthlyCompositionFact(d)?{flow:true as const,periodMonths:1}:base?.flow?{flow:true as const,...(base.periodMonths!==undefined?{periodMonths:base.periodMonths}:{})}:{};
  if(binding.field==='principalRubles'&&periodic.periodMonths===1)return unavailable();
  return {...fact,...periodic,ref:prefix+binding.fact,label:d.label,display:factDisplay(fact.value,d.unit),...(evidence.length?{monthlyFlowEvidence:[...new Map(evidence.map(e=>[JSON.stringify(e),e])).values()]}:{})};
 }
