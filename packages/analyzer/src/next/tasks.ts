@@ -587,12 +587,13 @@ function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{a
 export function compileTask(state:State,env:Environment,raw:unknown):CompiledTask{
  check(state,env);
  let intent=parseIntent(raw);
- try{if(!explicitNewCompositionTask(env.question)&&!freshScenarioSignal(env.question)&&!scenarioRequest(env.question)&&!explicitDependencyGraphSignal(env.question))intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
+ try{if(!freshScenarioSignal(env.question)&&!scenarioRequest(env.question)&&!explicitDependencyGraphSignal(env.question))intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(explicitNewCompositionTask(env.question)){
   if(intent.binding.mode!=='new')fail('TASK_CONTEXT_DECISION_CONFLICT');
   // Drop only the implicit selection, not the historical archive. Commit
   // abandonment only when the replacement actually compiles.
-  const isolated={...state,active:null,pending:null,failure:null,failedComposition:undefined};
+  const isolated={...state,active:null,pending:null,failure:null};
+  delete isolated.failedComposition;delete isolated.lastSource;delete isolated.education;
   const preparation=prepareResolvedTask(isolated,env,intent);
   return {intent,preparation:preparation.status==='ready'||preparation.status==='waiting'?preparation:{...preparation,state:clone(state)}};
  }
