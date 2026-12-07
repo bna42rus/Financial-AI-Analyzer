@@ -8,15 +8,15 @@ import {spokenDurationMonths,spokenMoneyLiteral,spokenPercentLiteral} from './sp
 export type ScalarEdit={field:string;op:'set';value:string|number|boolean;quote:string};
 const aliases:Record<string,string[]>={
  principalRubles:['сумма кредита','сумма вклада','основной долг','начальная сумма','сумма'],
- targetRubles:['целевая сумма','сумма цели','цель'],initialRubles:['уже накоплено','накоплено','начальный капитал','начальная сумма'],
+ targetRubles:['целевая сумма','сумма цели','цель'],initialRubles:['уже накоплено','накоплено','начальный капитал','начальный остаток','начальная сумма'],
  priceRubles:['стоимость покупки','цена покупки','цена'],downPaymentRubles:['первоначальный взнос'],
  monthlyIncomeRubles:['ежемесячные доходы','ежемесячный доход','доход в месяц','зарплата','зп'],
  monthlyExpensesRubles:['ежемесячные расходы','расходы в месяц','расходы на жизнь'],
  monthlyAdditionRubles:['ежемесячное пополнение','пополнение в месяц','ежемесячный взнос','пополнение'],
  monthlyPaymentRubles:['ежемесячный платеж','платеж в месяц'],monthlyBudgetRubles:['бюджет на месяц'],
  availableRubles:['доступная сумма','доступно'],reserveRubles:['сохраняемый резерв','резерв'],
- annualRatePercent:['годовая ставка','процентная ставка','ставка','под'],months:['срок кредита','срок вклада','срок','на'],
- reserveMonths:['срок резерва','запас'],capitalization:['капитализация'],
+ annualRatePercent:['годовая ставка','процентная ставка','ставка','под'],months:['срок кредита','срок вклада','срок накопления','срок','горизонт','на'],
+ reserveMonths:['срок резерва','запас','горизонт резерва'],capitalization:['капитализация'],
  payment:['тип платежа','схема платежей','схема'],currentRatePercent:['текущая ставка'],newRatePercent:['новая ставка'],
  currentMonths:['оставшийся срок'],newMonths:['новый срок'],baseRubles:['исходная сумма','сумма'],percent:['процент'],
  feesRubles:['комиссия','комиссии','издержки'],taxRubles:['налог','сумма налога'],
@@ -31,6 +31,17 @@ const aliases:Record<string,string[]>={
  depositPayoutRubles:['выплаты по вкладу'],depositCostsRubles:['расходы по вкладу'],bondPayoutRubles:['выплаты по облигациям'],
  bondCostsRubles:['расходы по облигациям'],daysBefore:['до изменения'],daysAfter:['после изменения'],yearDays:['база','дней в году'],
  asOf:['на дату','начиная с'],through:['по дату'],graceThrough:['оплатить до'],rounding:['округление'],
+ purchaseDate:['дата покупки'],exitDate:['дата выхода'],quantity:['количество','число бумаг'],
+ nominalRubles:['номинал','оставшийся номинал'],purchasePricePercent:['чистая цена покупки'],
+ exitPricePercent:['чистая цена выхода'],purchaseAccruedRubles:['нкд при покупке'],exitAccruedRubles:['нкд при выходе'],
+ entryFeesRubles:['комиссия покупки'],exitFeesRubles:['комиссия выхода'],referencePricePercent:['базовая чистая цена'],
+ priceDropPercent:['падение цены'],recoveryPercent:['возмещение при дефолте'],
+ couponTaxPercent:['условный налог с купонов'],capitalTaxPercent:['условный налог с результата'],
+ annualFeePercent:['годовая комиссия'],taxYear:['налоговый год'],residency:['статус','налоговый статус'],
+ eligibleInterestRubles:['учитываемые проценты по всем банкам'],eligibleCarryoverRubles:['применимый остаток превышения'],
+ appliedDeductionRubles:['подтвержденный применимый вычет'],withheldRubles:['удержано по этой базе'],
+ otherAggregateBaseRubles:['прочая соответствующая налоговая база','прочая налоговая база по пункту 6 статьи 210'],
+ exitKind:['выход'],planCoverage:['полнота плана'],
 };
 export function scalarValue(field:string,literal:string,explicit:boolean):ScalarEdit['value']|null{
  if(field.endsWith('Rubles')){
@@ -48,7 +59,7 @@ export function scalarValue(field:string,literal:string,explicit:boolean):Scalar
  }
  if(field==='months'||field.endsWith('Months')){
   const term=explicit?literal.replace(/^на\s+/u,''):literal;
-  const m=/^(\d{1,3})\s*(месяц(?:а|ев)?|мес\.?|год(?:а)?|лет)$/u.exec(term);
+  const m=/^(\d{1,3})\s*(месяц(?:а|ев|ам|ем|ами|у)?|мес\.?|год(?:а|ам|ами|у)?|лет)$/u.exec(term);
   const n=m?Number(m[1])*(m[2]!.startsWith('мес')?1:12):spokenDurationMonths(term);
   return n!==null&&n>=1&&n<=600?n:null;
  }
@@ -64,12 +75,17 @@ export function scalarValue(field:string,literal:string,explicit:boolean):Scalar
   const match=/^(\d{1,4})\s*(?:день|дня|дней)$/u.exec(literal),n=match?Number(match[1]):explicit&&field==='yearDays'&&/^(365|366)$/u.test(literal)?Number(literal):null;
   return n!==null&&n>=0&&n<=3660&&(field!=='yearDays'||n===365||n===366)?n:null;
  }
- if(['asOf','through','graceThrough'].includes(field)&&/^\d{4}-\d{2}-\d{2}$/u.test(literal)){
+ if(['asOf','through','graceThrough','purchaseDate','exitDate'].includes(field)&&/^\d{4}-\d{2}-\d{2}$/u.test(literal)){
   const d=new Date(literal+'T00:00:00Z');
   return !Number.isNaN(d.valueOf())&&d.toISOString().slice(0,10)===literal?literal:null;
  }
  if(field==='rounding')return literal==='до копеек'||literal==='до копейки'?'kopeck':literal==='до рубля'||literal==='до рублей'?'ruble':null;
  if(field==='deductibleKind')return literal==='условная'?'conditional':literal==='безусловная'?'unconditional':null;
+ if(field==='taxYear')return explicit&&/^20\d{2}$/u.test(literal)?Number(literal):null;
+ if(field==='quantity'){const match=/^(\d{1,8})(?:\s+(?:шт\.?|бумаг|облигаций))?$/u.exec(literal);return match&&(explicit||literal!==match[1])&&Number(match[1])>0?Number(match[1]):null;}
+ if(field==='residency')return /^(?:налоговый )?резидент рф$/u.test(literal)?'resident':/^(?:налоговый )?нерезидент рф$/u.test(literal)?'nonresident':null;
+ if(field==='exitKind')return literal==='продажа'?'sale':literal==='погашение'?'redemption':null;
+ if(field==='planCoverage')return literal==='частичный'?'partial':literal==='все события указаны'?'declared_complete':null;
  return null;
 }
 
@@ -83,7 +99,8 @@ export function sameScalar(field:string,a:unknown,b:unknown){
  }
  return JSON.stringify(a)===JSON.stringify(b);
 }
-const correction=/^(?:исправь(?:те)?|измени(?:те)?|поменяй(?:те)?|замени(?:те)?|поправка|на самом деле)[:, ]+/u;
+const correction=/^(?:(?:а )?(?:теперь|если)|исправь(?:те)?|измени(?:те)?|поменяй(?:те)?|замени(?:те)?|поправка|на самом деле)[:, ]+/u;
+export function scalarCorrectionSignal(question:string){const q=foldSource(question);return correction.test(q)||/^не\s+.+?,\s*а\s+/u.test(q);}
 type Candidate={field:string;value:ScalarEdit['value']};
 /** Preserve a contrast pair as one clause instead of treating its negated
  * value as an independent answer. All other clauses must be consumed. */
@@ -128,42 +145,71 @@ function uniqueAssignment(candidates:Candidate[][]):Candidate[]|null{
  visit(0);
  return visits<=2048&&solutions.length===1?solutions[0]!:null;
 }
-export function scalarClarificationEdits(question:string,fields:readonly string[],missing:readonly string[],known?:Readonly<Record<string,unknown>>):ScalarEdit[]|null{
+export type ScalarResolution={kind:'resolved';edits:ScalarEdit[]}|{kind:'conflict'|'unrecognized'};
+/** Distinguish a fully understood but inconsistent reply from a reply that
+ * needs semantic interpretation. A conflict is not permission to guess. */
+export function resolveScalarClarification(question:string,fields:readonly string[],missing:readonly string[],known?:Readonly<Record<string,unknown>>):ScalarResolution{
  const q=foldSource(question).replace(/[.!?]+$/u,'').trim();
- if(!q||q.length>1000)return null;
+ const unknown:ScalarResolution={kind:'unrecognized'},conflict:ScalarResolution={kind:'conflict'};
+ if(!q||q.length>1000)return unknown;
  const globalCorrection=correction.exec(q);
  let body=globalCorrection?q.slice(globalCorrection[0].length):q;
  body=body.replace(/(?:[,;]\s*|\s+)(?:остальные условия (?:те же|оставь|сохрани)|остальное (?:оставь|не меняй))$/u,'');
- const clauses=scalarClauses(body);if(!clauses)return null;
- const candidates:Candidate[][]=[];
+ const alternative=/\s+или\s+/u.test(body);
+ const clauses=scalarClauses(alternative?body.replace(/\s+или\s+/gu,'; '):body);if(!clauses)return unknown;
+ const candidates:Candidate[][]=[];let blocked=false;
  for(const raw of clauses){
   let clause=raw.replace(/^(?:а|и)\s+/u,'').trim();
   const localCorrection=correction.exec(clause);
   if(localCorrection)clause=clause.slice(localCorrection[0].length);
   const labels=[...new Set(fields)].flatMap(field=>(aliases[field]??[]).map(label=>({field,label}))).filter(({label})=>clause.startsWith(label+' ')||clause.startsWith(label+':')||clause.startsWith(label+'=')).sort((a,b)=>b.label.length-a.label.length);
   const names=labels.filter(l=>l.label.length===labels[0]?.label.length);
-  let options:Candidate[];
-  if(names.length)options=names.flatMap(({field,label})=>{
+  let options:Candidate[]=[],recognized=false;
+  if(names.length)for(const {field,label} of names){
    let literal=clause.slice(label.length).replace(/^\s*[:=]?\s*/u,'');
    const inlineCorrection=correction.exec(literal);
    if(inlineCorrection)literal=literal.slice(inlineCorrection[0].length);
-   literal=literal.replace(/^(?:будет|составит|составляет|равен|равна)\s+/u,'').replace(/^на\s+/u,'');
+   literal=literal.replace(/^(?:будет|составит|составляет|равен|равна|равно)\s+/u,'').replace(/^на\s+/u,'');
    const contrast=scalarContrast(field,literal,true),value=contrast?.value??scalarValue(field,literal,true);
-   if(value===null)return [];
+   if(value===null){
+    // A negated alternative with two valid literals is understood even
+    // when the proposed replacement equals the negated value.
+    const pair=/^не\s+(.+?),\s*а\s+(.+)$/u.exec(literal);
+    if(pair&&scalarValue(field,pair[1]!,true)!==null&&scalarValue(field,pair[2]!,true)!==null)recognized=true;
+    continue;
+   }
+   recognized=true;
+   if(contrast&&known&&known[field]!==undefined&&!sameScalar(field,known[field],contrast.old))continue;
    if(!missing.includes(field)&&!globalCorrection&&!localCorrection&&!inlineCorrection&&!contrast&&
-      (!known||known[field]!==undefined&&!sameScalar(field,known[field],value)))return [];
-   return [{field,value}];
-  });
-  else options=[...new Set(fields)].flatMap(field=>{
+      (!known||known[field]!==undefined&&!sameScalar(field,known[field],value)))continue;
+   options.push({field,value});
+  }
+  else for(const field of [...new Set(fields)]){
    const contrast=scalarContrast(field,clause,false);
-   if(contrast&&(missing.includes(field)||known&&known[field]!==undefined&&sameScalar(field,known[field],contrast.old)))return [{field,value:contrast.value}];
-   if(!missing.includes(field))return [];
+   if(contrast){
+    if(missing.includes(field)||known&&known[field]!==undefined&&sameScalar(field,known[field],contrast.old)){
+     recognized=true;
+     if(!known||known[field]===undefined||sameScalar(field,known[field],contrast.old))options.push({field,value:contrast.value});
+    }
+    continue;
+   }
    const value=scalarValue(field,clause,false);
-   return value===null?[]:[{field,value}];
-  });
-  // Duplicate alias spellings never produce artificial ambiguity.
+   if(value===null)continue;
+   if(missing.includes(field)){recognized=true;options.push({field,value});}
+   // A bare repeated value in a reply must never be treated as an
+   // unrequested change to a confirmed field. Keep it as a conflict
+   // when another typed clause establishes that this is a scalar reply.
+   else if(clauses.length>1)recognized=true;
+  }
+  if(!recognized)return unknown;
+  if(!options.length)blocked=true;
   candidates.push(options.filter((candidate,i)=>!options.slice(0,i).some(other=>other.field===candidate.field&&sameScalar(candidate.field,other.value,candidate.value))));
  }
+ if(blocked||alternative)return conflict;
  const assignment=uniqueAssignment(candidates);
- return assignment?.map(candidate=>({...candidate,op:'set' as const,quote:question.trim()}))??null;
+ return assignment?{kind:'resolved',edits:assignment.map(candidate=>({...candidate,op:'set' as const,quote:question.trim()}))}:conflict;
+}
+export function scalarClarificationEdits(question:string,fields:readonly string[],missing:readonly string[],known?:Readonly<Record<string,unknown>>):ScalarEdit[]|null{
+ const result=resolveScalarClarification(question,fields,missing,known);
+ return result.kind==='resolved'?result.edits:null;
 }

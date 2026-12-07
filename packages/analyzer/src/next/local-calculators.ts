@@ -1,3 +1,4 @@
+import {scalarContextIntent} from './scalar-context.ts';
 import {calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
@@ -426,6 +427,7 @@ function depositComparison(phrase:string,state:State):SimpleIntent|null{
 export function localCalculatorClarification(question:string,state:State):SimpleIntent|null{
  const pending=state.pending;
  if(!pending||state.running)return null;
+ const shared=scalarContextIntent(state,question);if(shared?.action==='calculate')return shared;
  const composition=pending.draft.kind==='composed_report'?compositionPendingTarget(pending.draft):null;
  const loanDraft=pending.draft.kind==='loan'?pending.draft:composition?.section.kind==='pending_loan'||composition?.section.kind==='bound_loan'?{kind:'loan' as const,input:composition.section.input,unresolvedFields:[]}:null;
  if(loanDraft&&!loanDraft.unresolvedFields?.length){

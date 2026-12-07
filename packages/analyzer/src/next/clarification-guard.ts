@@ -2,14 +2,18 @@
  * condition. An invalid complete draft has a separate correction path.
  * Compare decimal money/rates by their exact canonical minor representation. */
 import type {CalculationParameters} from './intent.ts';
-import {scalarClarificationEdits,sameScalar as same} from './clarification-scalars.ts';
+import {scalarClarificationEdits,resolveScalarClarification,sameScalar as same} from './clarification-scalars.ts';
 export function preservesClarification(input:Record<string,unknown>,missing:readonly string[],edits:CalculationParameters['edits'],question?:string,fields:readonly string[]=[...Object.keys(input),...missing]){
- if(!missing.length||missing.some(field=>field==='loan_conditions'||field==='calculation_conditions'))return true;
+ const resolution=question?resolveScalarClarification(question,[...new Set(fields)],missing,input):null;
+ if(resolution?.kind==='conflict')return false;
+ const explicit=resolution?.kind==='resolved'?resolution.edits:null;
  const allowed=new Set(missing);
- const explicit=question?scalarClarificationEdits(question,[...new Set(fields)],missing,input):null;
  // A complete typed answer independently establishes roles. A model cannot
  // move the literal to a different role or silently drop a stated correction.
  if(explicit&&(explicit.length!==edits.length||explicit.some(actual=>!edits.some(edit=>edit.op==='set'&&edit.field===actual.field&&same(edit.field,edit.value,actual.value)))))return false;
+ // Invalid complete drafts have a separate reviewed correction path.
+ // Even there, never override an independently decoded conflict.
+ if(!missing.length||missing.some(field=>field==='loan_conditions'||field==='calculation_conditions'))return true;
  return edits.every(edit=>{
   if(allowed.has(edit.field))return edit.op==='set';
   const existing=input[edit.field];

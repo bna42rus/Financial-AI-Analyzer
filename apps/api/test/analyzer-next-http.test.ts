@@ -3070,3 +3070,34 @@ test('R11 semantic registry selector: free wording, exact scope, verified fact, 
  assert.equal(modeled.json().result.outcome.sections[1].result.calendar.rows.find((r:any)=>r.date==='2026-10-10').mandatoryMinor,'175000');
  assert.equal(calls,priorCalls+2);assert.doesNotMatch(JSON.stringify(outgoing.at(-1)),/987654|12345|7655/u);
 });
+
+test('R11 scalar conflicts, explicit corrections and compatible calculator switch preserve authenticated state and cost zero',async()=>{
+ const b={...await body(),text:'Кредит на 12 месяцев'};
+ assert.equal((await run(b)).json().result.status,'waiting');
+ const before=await saved(b);const used=calls;
+ for(const text of ['500к, 800к, 10%','Ставка 10%, ставка 12%','Срок не 24 месяца, а 36 месяцев','Сумма кредита 500к или 800к']){
+  const req={...b,id:randomUUID(),text},reply=await run(req);assert.equal(reply.statusCode,200,reply.body);
+  assert.equal(reply.json().result.code,'TASK_CLARIFICATION_FIELD_CONFLICT',reply.body);assert.deepEqual(await saved(b),before);assert.equal(calls,used);
+  assert.equal((await run(req)).json().result.replayed,true);assert.equal(calls,used);
+ }
+ const done=await run({...b,id:randomUUID(),text:'Ставка 0%, сумма кредита 120к'});
+ assert.equal(done.json().result.status,'completed',done.body);
+ const correction=await run({...b,id:randomUUID(),text:'Исправь срок на 24 месяца, сумма кредита 240к'});
+ assert.equal(correction.json().result.status,'completed',correction.body);assert.equal(calls,used);
+ for(const section of correction.json().answer.report.sections){assert.equal(section.calculation.principalMinor,'24000000');assert.equal(section.calculation.months,24);}
+ const c={...await body(),text:'Ежемесячный взнос на цель: цель 100000 рублей; начальная сумма 20000 рублей; ставка 0%; срок 8 месяцев'};
+ const first=await run(c);assert.equal(first.json().result.status,'completed',first.body);assert.equal(first.json().answer.calculation.kind,'savings_goal');
+ const req={...c,id:randomUUID(),text:'С теми же условиями рассчитай срок накопления'},waiting=await run(req);
+ assert.equal(waiting.json().result.status,'waiting',waiting.body);assert.deepEqual(waiting.json().result.preparation.missing,['monthlyAdditionRubles']);
+ const pending=await saved(c);assert.equal(pending.pending?.draft.kind,'calculation');
+ if(pending.pending?.draft.kind!=='calculation')assert.fail('switch');
+ assert.deepEqual(pending.pending.draft.input,{targetRubles:'100000',initialRubles:'20000',annualRatePercent:'0'});
+ const finished=await run({...c,id:randomUUID(),text:'Ежемесячный взнос 10000 рублей'});
+ assert.equal(finished.json().result.status,'completed',finished.body);assert.equal(finished.json().answer.calculation.input.kind,'goal_term');
+ assert.equal(finished.json().answer.calculation.metrics[2].value,'8');
+ const back=await run({...c,id:randomUUID(),text:'С теми же условиями рассчитай ежемесячный взнос на цель: срок 16 месяцев'});
+ assert.equal(back.json().result.status,'completed',back.body);assert.equal(back.json().answer.calculation.metrics[1].value,'500000');
+ const state=await saved(c),wrong=await run({...c,id:randomUUID(),text:'С теми же условиями рассчитай вклад'});
+ assert.equal(wrong.json().result.code,'TASK_CALCULATOR_SWITCH_CONFLICT',wrong.body);assert.deepEqual(await saved(c),state);
+ assert.equal(calls,used);assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
+});

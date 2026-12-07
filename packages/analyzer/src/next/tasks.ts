@@ -1,3 +1,5 @@
+import {compatibleSwitchRequest,compatibleSwitchPlan,validatesCompatibleSwitch} from './compatible-calculation.ts';
+import {preservesScalarContext} from './scalar-context.ts';
 import {revisionReportHandle,resolveRevisionSection,revisionSectionIndexes,revisionRetry,revisionQuotes,reportRevisionSignal,sectionCalculator,sectionBindings,revisionCalculatorInput,selectedRevisionGraph,affectedCompositionSections,savedGraphProjection} from './composition-revision.ts';
 import type {SavedCompositionGraph,CompositionRevisionInfo} from './composition-revision.ts';
 import {resolveRegistryReadSubject} from './registry-read.ts';
@@ -553,6 +555,14 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
  const open=state.pending?.draft;
+ if(compatibleSwitchRequest(env.question)&&intent.action!=='clarify'){
+  const plan=compatibleSwitchPlan(state,env.question);
+  if(!plan||intent.action!=='calculate'||!validatesCompatibleSwitch(plan,intent,env.question))fail('TASK_CALCULATOR_SWITCH_CONFLICT');
+  let resolved;try{resolved=calculatorDraft(intent.parameters,env.question,{kind:'calculation',calculator:plan.calculator,input:plan.input});}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
+  if(!resolved.input)return wait(state,env,resolved.draft,plan.parent,resolved.missing.includes('calculation_conditions')?'TASK_CALCULATION_CONDITION_CONFLICT':'TASK_INPUT_REQUIRED',resolved.missing);
+  return start(state,env,{kind:'calculation',input:resolved.input},intent.presentation,plan.parent);
+ }
+ if(intent.action!=='explain'&&!preservesScalarContext(state,env.question,intent))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
  if(intent.action==='report'&&intent.parameters.revision)return prepareCompositionRevision(state,env,intent);
  if(!open&&selectedRevisionGraph(state,revisionReportHandle(env.question))&&reportRevisionSignal(env.question,true)&&intent.action!=='clarify')return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_REVISION_TARGET'};
  if(intent.action==='calculate'&&intent.parameters.calculator!=='loan'&&ambiguousLoanTreatment(env.question,open?.kind==='loan'))fail('TASK_LOAN_INTEREST_TREATMENT_REQUIRED');

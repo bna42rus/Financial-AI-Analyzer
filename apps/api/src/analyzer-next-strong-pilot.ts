@@ -1,3 +1,4 @@
+import {scalarContinuationContract} from './analyzer-next-scalar-contract.ts';
 import {compositionRevisionContract} from './analyzer-next-revision-contract.ts';
 import {sourceCompositionContract} from './analyzer-next-source-composition-contract.ts';
 import {registryUnderstandingContract} from './analyzer-next-registry-contract.ts';
@@ -60,7 +61,9 @@ export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(registry))return registry;
  const source=sourceCompositionContract(registry,projected);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(source))return source;
- return compositionRevisionContract(source,projected);
+ const revision=compositionRevisionContract(source,projected);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(revision))return revision;
+ return scalarContinuationContract(revision,projected);
 }
 
 /** Keep the complete previous role and fingerprint search for paid receipts. */

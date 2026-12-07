@@ -1,3 +1,4 @@
+import {scalarContinuationContract} from './analyzer-next-scalar-contract.ts';
 import {compositionRevisionContract} from './analyzer-next-revision-contract.ts';
 import {sourceCompositionContract} from './analyzer-next-source-composition-contract.ts';
 import {registryUnderstandingContract} from './analyzer-next-registry-contract.ts';
@@ -60,7 +61,9 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(registry))return registry;
  const source=sourceCompositionContract(registry,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(source))return source;
- return compositionRevisionContract(source,input);
+ const revision=compositionRevisionContract(source,input);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(revision))return revision;
+ return scalarContinuationContract(revision,input);
 }
 
 /** R11 prior contract, retained verbatim for historical fingerprints. */

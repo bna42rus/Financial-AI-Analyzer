@@ -65,3 +65,19 @@ test('additional scalar roles reuse unit checks; explicitly named optional field
  assert.equal(scalarValue('through','2025-02-29',true),null);assert.equal(scalarValue('through','2024-02-29',true),'2024-02-29');
  assert.equal(scalarValue('earlyCapitalization','нет',true),false);
 });
+
+
+test('resolved conflicts are separate from unsupported wording; contradictory values never become an arbitrary model choice',async()=>{
+ const {resolveScalarClarification}=await import('../src/next/clarification-scalars.ts');
+ const fields=['principalRubles','annualRatePercent','months'],known={months:12},missing=['principalRubles','annualRatePercent'];
+ for(const q of ['500к, 800к, 10%','Ставка 10%, ставка 12%','Сумма кредита 500к или 800к','Срок не 24 месяца, а 36 месяцев','Ставка не 12%, а 12%','500к, 10%, срок 24 месяца']){
+  assert.equal(resolveScalarClarification(q,fields,missing,known).kind,'conflict',q);
+ }
+ for(const q of ['Что такое ставка?','500к и удали операции','Ставка привязана к ключевой ставке'])assert.equal(resolveScalarClarification(q,fields,missing,known).kind,'unrecognized',q);
+ const q='Теперь сумма кредита 120к, ставка 0%, срок 24 месяца';
+ assert.equal(resolveScalarClarification(q,fields,missing,known).kind,'resolved');
+ for(const q of ['500к, 800к, 10%','Ставка 10%, ставка 12%','Срок не 24 месяца, а 36 месяцев']){
+  assert.equal(preservesClarification(known,missing,[{field:'annualRatePercent',op:'set',value:'10',quote:q}],q,fields),false,q);
+ }
+ assert.equal(resolveScalarClarification('50к',['targetRubles','initialRubles'],['targetRubles','initialRubles']).kind,'conflict');
+});
