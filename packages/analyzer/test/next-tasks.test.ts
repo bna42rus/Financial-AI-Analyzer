@@ -5,6 +5,8 @@ import {emptyState,prepareTask,executeTask,finishTask,taskProjection} from '../s
 import type {State,Environment,Prepared,Preparation} from '../src/next/tasks.ts';
 import {intentVersion} from '../src/next/intent.ts';
 import {localReportIntent} from '../src/next/local-report.ts';
+import {compatibleCalculationPairs,compatibleSwitchRequest,compatibleSwitchPlan,localCompatibleSwitch,validatesCompatibleSwitch,fullSwitchEvidence} from '../src/next/compatible-calculation.ts';
+import {calculatorCapabilities} from '../src/calculators.ts';
 
 import {id,scope,account,food,taxi,catalog,rows} from './fixtures/next-finances.ts';
 const envelope=(action:string,parameters:unknown,binding:unknown={mode:'new'},format='auto')=>({version:intentVersion,action,binding,parameters,presentation:{format,detail:'normal'}});
@@ -195,4 +197,52 @@ test('invalid comparison and unsupported action stop before a financial tool cal
  const h=harness();const intent=read('expenses',[{field:'period',op:'set',expression:'октябрь 2025'}]);
  (intent.parameters as any).comparison='custom';assert.throws(()=>h.prepare('октябрь 2025',intent),/TASK_COMPARISON_PERIOD_REQUIRED/);
  const unsupported=h.prepare('Сделай компактнее',envelope('interface',{command:'compact'}));assert.equal(unsupported.status,'unsupported');assert.equal(h.reads,0);
+});
+
+test('compatible calculator graph declares source coverage and preserves only compatible contractual conditions',()=>{
+ for(const edge of compatibleCalculationPairs){
+  const from=calculatorCapabilities.find(c=>c.kind===edge.from)!;
+  const to=calculatorCapabilities.find(c=>c.kind===edge.to)!;
+  assert.ok(from&&to);
+  assert.equal(new Set([...edge.fields,...edge.omit]).size,edge.fields.length+edge.omit.length);
+  for(const field of from.requiredFields)assert.ok([...edge.fields,...edge.omit].includes(field),edge.from+' '+field);
+  for(const field of edge.fields)assert.ok(Object.hasOwn(to.schema.properties,field),edge.to+' '+field);
+ }
+ const state=emptyState(scope);
+ const draft=(calculator:'deposit'|'deposit_net'|'deposit_early_close',input:Record<string,unknown>):State=>({...state,pending:{handle:'c1',parent:null,draft:{kind:'calculation',calculator,input}}});
+ const terms={principalRubles:'100000',annualRatePercent:'12',months:12,capitalization:true};
+ const early='При тех же условиях рассчитай досрочное закрытие вклада';
+ const net='Рассчитайте чистый доход по вкладу на тех же условиях';
+ assert.equal(compatibleSwitchRequest('С теми же условиями рассчитай расходы'),null);
+ assert.equal(compatibleSwitchRequest('А теперь рассчитай досрочное расторжение вклада с теми же условиями')?.target,'deposit_early_close');
+ assert.equal(compatibleSwitchRequest('Сохрани общие условия и рассчитай срок накопления')?.target,'goal_term');
+ assert.deepEqual(compatibleSwitchPlan(draft('deposit',terms),early)?.input,terms);
+ assert.deepEqual(compatibleSwitchPlan(draft('deposit',terms),early)?.missing,['elapsedMonths','earlyRatePercent','earlyCapitalization','feesRubles']);
+ for(const input of [{...terms,monthlyAdditionRubles:'1'},{...terms,rateChanges:[{month:2,annualRatePercent:'3'}]},{...terms,additionalUnmodeledCondition:true}]){
+  assert.equal(compatibleSwitchPlan(draft('deposit',input),early),null);
+  if('rateChanges'in input||'additionalUnmodeledCondition'in input)assert.equal(compatibleSwitchPlan(draft('deposit',input),net),null);
+ }
+ assert.equal(compatibleSwitchPlan(draft('deposit_net',{...terms,feesRubles:'100',taxRubles:'200'}),early),null);
+ assert.deepEqual(compatibleSwitchPlan(draft('deposit_net',{...terms,monthlyAdditionRubles:'0.00',feesRubles:'100',taxRubles:'200'}),early)?.input,terms);
+ const oldEarly={...terms,elapsedMonths:6,earlyRatePercent:'0',earlyCapitalization:false,feesRubles:'700'};
+ const back=compatibleSwitchPlan(draft('deposit_early_close',oldEarly),net);
+ assert.deepEqual(back?.input,{...terms,monthlyAdditionRubles:'0'});
+ assert.deepEqual(back?.missing,['feesRubles','taxRubles']);
+ const q=early+': прошло 6 месяцев, ставка при закрытии 0%, капитализация при закрытии нет, комиссии 100 рублей';
+ const local=localCompatibleSwitch(draft('deposit',terms),q);
+ assert.equal(local?.action,'calculate');
+ assert.equal(local?.action==='calculate'&&local.parameters.edits.length,4);
+ const p=compatibleSwitchPlan(draft('deposit',terms),q);
+ assert.ok(p&&local?.action==='calculate'&&validatesCompatibleSwitch(p,local,q));
+});
+test('reviewed compatible transition requires complete distinct source evidence',()=>{
+ assert.ok(fullSwitchEvidence('комиссия составляет 100 рублей, налог 200 рублей',['налог 200 рублей','комиссия составляет 100 рублей']));
+ assert.ok(fullSwitchEvidence('оба расхода по 100 рублей',['оба расхода по 100 рублей','оба расхода по 100 рублей']));
+ for(const [body,quotes] of [
+  ['комиссия 100 рублей и покажи расходы',['комиссия 100 рублей']],
+  ['комиссия 100 рублей, налог 200 рублей',['100 рублей','200 рублей']],
+  ['комиссия 100 рублей, налог 100 рублей',['100 рублей']],
+  ['комиссия 100 рублей',['комиссия 100 рублей','100 рублей']],
+  ['100,50',['100','50']],
+ ] as [string,string[]][])assert.equal(fullSwitchEvidence(body,quotes),false,body);
 });
