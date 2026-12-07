@@ -397,8 +397,12 @@ test('pending recovery rejects mismatched paid response and incomplete journal b
  for(const mutate of [(r:any)=>r.calls[0].usage.inputTokens++, (r:any)=>r.calls.pop()]){
   const altered=structuredClone(saved);mutate(altered);
   const sql='UPDATE finance.assistant_run SET receipt=$2 WHERE request_id=$1';
-  await assert.rejects(pg.owner.query(sql,[b.id,JSON.stringify(altered)]),/IMMUTABLE_ASSISTANT_RECEIPT/);
-  await corruptFixture('assistant_run',sql,[b.id,JSON.stringify(altered)]);
+  // The pending-run trigger rejects shrinking the array, but individual
+  // slots can still be altered. The recovery gate must detect both cases.
+  if(altered.calls.length<saved.calls.length){
+   await assert.rejects(pg.owner.query(sql,[b.id,JSON.stringify(altered)]),/IMMUTABLE_ASSISTANT_RECEIPT/);
+   await corruptFixture('assistant_run',sql,[b.id,JSON.stringify(altered)]);
+  }else await pg.owner.query(sql,[b.id,JSON.stringify(altered)]);
   await assert.rejects(run(b,async()=>assert.fail('mismatched monetary evidence must not reach engine')),e=>(e as any).code==='AI_COST_RECONCILIATION_REQUIRED');
   assert.equal(posts,2);assert.equal(await count('finance.analyzer_message'),0);
  }
@@ -424,4 +428,21 @@ test('retiring a stale unknown delivery leaves the hold intact and permits only 
  assert.deepEqual(await money(),before);
  const blocked=await run(await body());assert.equal('code' in blocked.result&&blocked.result.code,'AI_COST_RECONCILIATION_REQUIRED');
  assert.equal(posts,1);assert.deepEqual(await money(),before);
+});
+
+
+test('a concurrent inconsistent pending journal cannot overwrite a sent slot or lose known payment',async()=>{
+ const b=await body();let modified=false;
+ afterDispatch=async()=>{if(modified)return;modified=true;
+  await pg.owner.query("UPDATE finance.assistant_run SET receipt=jsonb_set(receipt,'{calls,0,fingerprint}',to_jsonb(repeat('e',64))) WHERE request_id=$1",[b.id]);
+ };
+ await assert.rejects(run(b),e=>(e as any).code==='AI_STATE_CHANGED');
+ assert.equal(posts,1);assert.equal(await count('finance.analyzer_message'),0);
+ const saved=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+ assert.equal(saved.calls[0].fingerprint,'e'.repeat(64));assert.equal(saved.calls[0].state,'sent');
+ const money=(await pg.owner.query('SELECT state,reported_input_tokens FROM commerce.ai_cost_reservation WHERE request_id=$1',[b.id])).rows[0];
+ assert.deepEqual(money,{state:'settled',reported_input_tokens:100});
+ afterDispatch=undefined;
+ // The mismatched original call cannot be dispatched a second time.
+ const next=await run(b);assert.equal(next.result.status,'failed');assert.equal(posts,1);
 });
