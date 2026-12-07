@@ -138,3 +138,42 @@ test('bank source fails closed for an unrelated page, blocked request, ambiguous
  const ambiguous=await readFinancialSources({kind:'bank_offers',product:'cash_credit',banks:['vtb']},'2026-11-17',async()=>new Response('<h1>Кредит наличными</h1><p>Полная стоимость кредита (ПСК) – 10%-20% годовых. Полная стоимость кредита (ПСК) – 30%-50% годовых.</p>'),now);
  assert.equal(ambiguous.sources[0]!.facts.length,1);
 });
+
+test('official currency rejects duplicate codes, duplicate amounts, zero rates and obsolete records',async()=>{
+ const valid='<Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>90,12</Value></Valute>';
+ const wrap=(rows:string,date='17.11.2026')=>'<ValCurs Date="'+date+'">'+rows+'</ValCurs>';
+ for(const [xml,code] of [
+  [wrap(valid+valid.replace('90,12','99,12')),'FORMAT_CHANGED'],
+  [wrap(valid.replace('</Value>','</Value><Value>91</Value>')),'FORMAT_CHANGED'],
+  [wrap(valid.replace('90,12','0')),'FORMAT_CHANGED'],
+  [wrap(valid,'01.10.2026'),'STALE'],
+  [wrap(valid,'18.11.2026'),'DATE_CHANGED'],
+ ]){
+  resetFinancialSourceCacheForTests();
+  await assert.rejects(readFinancialSources({kind:'currency',currency:'USD'},'2026-11-17',async()=>new Response(xml),now),new RegExp(code!));
+ }
+ resetFinancialSourceCacheForTests();
+ const old=await readFinancialSources({kind:'currency',currency:'USD',date:'2026-11-16'},'2026-11-17',async()=>new Response(wrap(valid,'13.11.2026')),now);
+ assert.equal(old.sources[0]!.publishedDate,'2026-11-13');
+});
+test('key rate records reject contradictory same-day quotes, malformed rows and stale data',async()=>{
+ const row=(date:string,rate:string)=>'<KR><DT>'+date+'</DT><Rate>'+rate+'</Rate></KR>';
+ for(const [xml,code] of [
+  [row('2026-11-16','14.25')+row('2026-11-16','15.25'),'FORMAT_CHANGED'],
+  [row('2026-11-16','14.25')+row('2026-11-17','invalid'),'FORMAT_CHANGED'],
+  [row('2026-08-01','14.25'),'STALE'],
+  [row('2026-11-16','14.25')+row('2026-11-31','15'),'UNAVAILABLE'],
+ ]){
+  resetFinancialSourceCacheForTests();
+  await assert.rejects(readFinancialSources({kind:'key_rate'},'2026-11-17',async()=>new Response(xml),now),new RegExp(code!));
+ }
+ resetFinancialSourceCacheForTests();
+ const r=await readFinancialSources({kind:'key_rate'},'2026-11-17',async()=>new Response(row('2026-11-16','14.25')+row('2026-11-16','14,2500')),now);
+ assert.equal(r.sources[0]!.publishedDate,'2026-11-16');
+ assert.ok(r.sources[0]!.facts[0]!.value.startsWith('14,25'));
+});
+test('current date is checked even when an explicit historical source date is supplied',async()=>{
+ let calls=0;
+ await assert.rejects(readFinancialSources({kind:'key_rate',date:'2026-11-16'},'2026-11-31',async()=>{calls++;return new Response('');},now));
+ assert.equal(calls,0);
+});
