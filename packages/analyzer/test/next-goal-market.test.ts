@@ -68,3 +68,32 @@ test('NIS is not reused as a current-year contribution after the year changes',(
  updateRelated('Без покрытия НИС',d,'mortgage');assert.equal(d.related!.nisRefreshRequired,undefined);
  assert.ok('kind' in relatedPlan(d,'2027-01-01'));
 });
+
+test('market rate application and reuse share strict chronology, label uniqueness and rate validation',()=>{
+ const d=draft();updateRelated('Сравни способы накопления',d,'savings');
+ const request=goalMarketRequest('Возьми среднюю ставку свыше года',d)!;
+ for(const mutate of [
+  (r:FinancialSourcesResult)=>{r.sources[0]!.retrievedAt='2026-12-07T00:00:00Z';},
+  (r:FinancialSourcesResult)=>{r.sources[0]!.retrievedAt='2026-11-30T00:00:00Z';},
+  (r:FinancialSourcesResult)=>{r.sources[0]!.retrievedAt='2026-12-06';},
+  (r:FinancialSourcesResult)=>{r.sources[0]!.publishedDate='2026-11-31';},
+  (r:FinancialSourcesResult)=>{r.sources[0]!.facts.push({...r.sources[0]!.facts[2]!,unit:'text'});},
+  (r:FinancialSourcesResult)=>{r.sources[0]!.facts.push({...r.sources[0]!.facts[0]!,unit:'percent'});},
+  (r:FinancialSourcesResult)=>{r.sources[0]!.facts[2]!.value='100.01% годовых';},
+  (r:FinancialSourcesResult)=>{r.sources[0]!.url='https://www.cbr.ru/statistics/bank_sector/int_rat/0926/';},
+ ]){
+  const r=source('deposit');mutate(r);
+  assert.equal(applyGoalMarket(d,request,r,'long',date),null,JSON.stringify(r));
+ }
+ assert.equal(applyGoalMarket(d,request,source('deposit'),'long','2026-12-32'),null);
+ const applied=applyGoalMarket(d,request,source('deposit'),'long',date)!;assert.ok(applied);
+ for(const mutate of [
+  (e:NonNullable<typeof applied.related>['rateSource'])=>{e!.label='ПСК';},
+  (e:NonNullable<typeof applied.related>['rateSource'])=>{e!.retrievedAt='2026-12-07T00:00:00Z';},
+  (e:NonNullable<typeof applied.related>['rateSource'])=>{e!.publishedDate='2026-11-31';},
+ ]){
+  const copy=structuredClone(applied);mutate(copy.related!.rateSource);
+  const p=relatedPlan(copy,date);assert.ok('missing'in p);assert.equal(copy.related!.ratePercent,undefined);
+ }
+ assert.equal(applied.related!.ratePercent,'11.8');
+});
