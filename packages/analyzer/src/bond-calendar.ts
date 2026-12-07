@@ -2,6 +2,7 @@
  * has one initial outflow followed only by nonnegative dated flows: this
  * guarantees a unique root (if any positive payout exists). No arbitrary
  * root selection for nonconventional schedules. Money stays in minor units. */
+import {recurringDay} from './cashflow-calendar.ts';
 export type CouponSchedule={firstDate:string;lastDate:string;interval:number;intervalUnit:'days'|'months';dayRule:'anchor'|'end_of_month';amountRubles:string};
 type Payment={date:string;amountRubles:string};
 const ms=86400000;
@@ -10,16 +11,16 @@ function day(s:string){const d=Date.parse(s+'T00:00:00Z');if(!Number.isFinite(d)
 export function expandCouponSchedule(schedule:CouponSchedule,purchaseDate:string,exitDate:string,money:(v:string)=>string):Payment[]{
  const start=day(schedule.firstDate),last=day(schedule.lastDate),purchase=day(purchaseDate),exit=day(exitDate);
  if(last<start||last-start>36525*ms||!Number.isSafeInteger(schedule.interval)||schedule.interval<1||schedule.interval>366||BigInt(money(schedule.amountRubles))<=0n)fail();
- const anchor=new Date(start),aDay=anchor.getUTCDate(),monthEnd=new Date(Date.UTC(anchor.getUTCFullYear(),anchor.getUTCMonth()+1,0)).getUTCDate();
- if(schedule.intervalUnit==='days'&&schedule.dayRule!=='anchor'||schedule.dayRule==='end_of_month'&&aDay!==monthEnd)fail();
+ if(schedule.intervalUnit==='days'&&schedule.dayRule!=='anchor'||schedule.dayRule==='end_of_month'&&recurringDay(schedule.firstDate,0,'end_of_month')!==schedule.firstDate)fail();
  const out:Payment[]=[];
  for(let i=0;i<600;i++){
   let when:number;
   if(schedule.intervalUnit==='days')when=start+i*schedule.interval*ms;
   else {
-   const y=anchor.getUTCFullYear(),m=anchor.getUTCMonth()+i*schedule.interval;
-   const lastDay=new Date(Date.UTC(y,m+1,0)).getUTCDate();
-   when=Date.UTC(y,m,schedule.dayRule==='end_of_month'?lastDay:Math.min(aDay,lastDay));
+   // Use the common anchored-month calendar, including years below 100.
+   const scheduled=recurringDay(schedule.firstDate,i*schedule.interval,schedule.dayRule);
+   if(!scheduled)return fail();
+   when=day(scheduled);
   }
   if(when>last)fail(); // last date is a real scheduled payment, not a cutoff.
   if(when>purchase&&when<=exit)out.push({date:new Date(when).toISOString().slice(0,10),amountRubles:schedule.amountRubles});
