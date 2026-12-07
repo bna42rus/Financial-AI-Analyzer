@@ -15,3 +15,21 @@ export type FinancialSourceRequest=BankOfferRequest|MarketReferenceRequest|{kind
 export type VerifiedSource={id:string;title:string;url:string;retrievedAt:string;publishedDate?:string;facts:{label:string;value:string;unit:'text'|'percent'|'money';minor?:string}[];notice?:string};
 export type FinancialSourcesResult={version:'cashneuro-financial-sources/1';request:FinancialSourceRequest;sources:VerifiedSource[]};
 export function parseFinancialSourceRequest(value:unknown):FinancialSourceRequest{assertClosedSchema(value,{anyOf:[...financialSourceSchema.anyOf,marketReferenceSchema,bankOfferSchema]});const q=structuredClone(value) as FinancialSourceRequest;if('date'in q&&q.date)dateFact({precision:'day',date:q.date});return q;}
+
+/** Source values must have exactly one label and the expected unit. A
+ * contradictory duplicate with another unit is not an independent fact. */
+export function uniqueSourceFact(source:VerifiedSource,label:string,unit:VerifiedSource['facts'][number]['unit']){
+ const matches=source.facts.filter(f=>f.label===label);
+ return matches.length===1&&matches[0]!.unit===unit?matches[0]:undefined;
+}
+export function validSourceDay(date:string):boolean{
+ try{dateFact({precision:'day',date});return true;}catch{return false;}
+}
+/** A dated reference can only be used as evidence after publication and
+ * actual retrieval. UTC timestamps are canonical at the source boundary. */
+export function sourceEvidenceChronology(date:string,retrievedAt:string,publishedDate?:string):boolean{
+ if(!validSourceDay(date))return false;
+ try{dateFact({precision:'instant',instant:retrievedAt});}catch{return false;}
+ const retrievedDay=retrievedAt.slice(0,10);
+ return retrievedDay<=date&&(publishedDate===undefined||validSourceDay(publishedDate)&&publishedDate<=retrievedDay);
+}
