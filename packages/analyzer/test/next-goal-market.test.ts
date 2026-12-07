@@ -5,6 +5,9 @@ import {updateRelated,relatedPlan,relatedText} from '../src/next/goal-related.ts
 import {goalMarketSelection,goalMarketRequest,applyGoalMarket,clearGoalMarketSelection} from '../src/next/goal-market.ts';
 import type {FinancialSourcesResult} from '../src/financial-sources.ts';
 import {calculateFinancial} from '../src/calculators.ts';
+import {emptyState,prepareTask,executeTask} from '../src/next/tasks.ts';
+import {intentVersion} from '../src/next/intent.ts';
+import {id,scope,catalog} from './fixtures/next-finances.ts';
 const draft=()=>mergeGoal({purpose:null,edits:[]},'Хочу купить квартиру, нужно накопить на первоначальный взнос 3,5 млн, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, цена квартиры 10 млн, сколько откладывать?');
 const date='2026-12-06';
 function source(product:'deposit'|'mortgage_market'):FinancialSourcesResult{
@@ -96,4 +99,14 @@ test('market rate application and reuse share strict chronology, label uniquenes
   const p=relatedPlan(copy,date);assert.ok('missing'in p);assert.equal(copy.related!.ratePercent,undefined);
  }
  assert.equal(applied.related!.ratePercent,'11.8');
+});
+
+test('source execution rejects an adapter response for a different request before showing or applying it',async()=>{
+ const question='Средняя ставка по вкладам';
+ const p=prepareTask(emptyState(scope),{date,scope,catalog,requestId:id(9130),question,global:{revision:0,filter:{},touched:{}},dataRevision:'d1',accessRevision:'a1'},
+ {version:intentVersion,action:'source',binding:{mode:'new'},parameters:{kind:'market_reference',product:'deposit'},presentation:{format:'auto',detail:'normal'}});
+ if(p.status!=='ready'||p.task.kind!=='source')assert.fail('source');
+ await assert.rejects(executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('no ledger'),source:async()=>source('mortgage_market')}),/TASK_RESULT_KIND_MISMATCH/);
+ const outcome=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('no ledger'),source:async()=>source('deposit')});
+ assert.equal(outcome.kind,'source');
 });
