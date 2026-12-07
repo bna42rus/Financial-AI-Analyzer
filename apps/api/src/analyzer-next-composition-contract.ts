@@ -4,6 +4,8 @@
  * that may be needed for interpretation. */
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {dependentCompositionSignal,explicitNewCompositionTask} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {scalarCorrectionSignal,scalarClarificationEdits} from '../../../packages/analyzer/src/next/clarification-scalars.ts';
+import {structuredEditSignal} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import type {CompletionInput} from './assistant-workflow.ts';
 import {compositionLoanBindingFields,compositionExtraBindingFields,compositionExtraFactKeys} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 
@@ -20,7 +22,7 @@ function ordinaryPresentation(node:Schema):Schema|null{
  return {...node,properties:{...p,format:only(p.format,'auto'),detail:only(p.detail,'normal')}};
 }
 
-export function compactCompositionContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+export function compactCompositionContract(call:CompletionInput,input:ProviderInput,allowCorrections=false):CompletionInput{
  const pending=input.context.pending;
  const target=pending?.kind==='composed_report'&&!explicitNewCompositionTask(input.question)?pending:null;
  const dependent=!pending&&dependentCompositionSignal(input.question);
@@ -62,19 +64,23 @@ export function compactCompositionContract(call:CompletionInput,input:ProviderIn
   if(!parameters||!edits?.items?.anyOf||!binding?.properties||!presentation||
     !binding.properties.clarification?.enum?.includes(target.handle)||binding.properties.option?.type!=='null')return call;
   const allowed=new Set(target.missing);
+  const fields=[...new Set<string>(edits.items.anyOf.flatMap(entry=>entry.properties?.op?.enum?.[0]==='set'?
+   (entry.properties?.field?.enum??[]).filter((field):field is string=>typeof field==='string'):[]))];
+  const explicit=allowCorrections&&(scalarCorrectionSignal(input.question)||structuredEditSignal(input.question)||
+   !!scalarClarificationEdits(input.question,fields,target.missing,undefined,target.calculator)?.some(edit=>!allowed.has(edit.field)));
   const covered=new Set<unknown>();
   const entries:Schema[]=[];
   for(const entry of edits.items.anyOf){
    const fields=entry.properties?.field?.enum;
    if(!fields||entry.properties?.op?.enum?.[0]!=='set')continue;
-   const selected=fields.filter(field=>typeof field==='string'&&allowed.has(field));
+   const selected=fields.filter(field=>typeof field==='string'&&(explicit||allowed.has(field)));
    if(!selected.length)continue;
-   selected.forEach(field=>covered.add(field));
+   selected.filter(field=>typeof field==='string'&&allowed.has(field)).forEach(field=>covered.add(field));
    entries.push({...entry,properties:{...entry.properties,field:{...entry.properties!.field,enum:selected}}});
   }
   if(covered.size!==allowed.size)return call;
   edits.minItems=1;
-  edits.maxItems=Math.min(edits.maxItems??allowed.size,allowed.size);
+  if(!explicit)edits.maxItems=Math.min(edits.maxItems??allowed.size,allowed.size);
   edits.items.anyOf=entries;
   props.parameters={...props.parameters,anyOf:[parameters]};
   props.binding={...props.binding,anyOf:[binding]};
@@ -86,7 +92,7 @@ export function compactCompositionContract(call:CompletionInput,input:ProviderIn
    'Открыто уточнение составного отчёта. context.pending.composition задаёт раздел и calculator, missing — только недостающие исходные поля, а не значения связей. Ответ на уточнение: calculate, binding=answer с выданным handle и option=null. edits — непустой список set только для missing, с дословной цитатой текущей реплики. Деньги и ставки — десятичные строки, годы преобразуй в целые месяцы, номера месяцев — числа JSON, явно заданный ноль сохраняй. Не меняй другие параметры, формат, разделы и связи.\n'+
    'Если требуется пояснение термина или сохранённого результата, используй explain, handle только из context. При запросе расчёта не подменяй его объяснением. Не превращай неоднозначное число, исправление уже заданного условия или просьбу о другом действии в ответ на уточнение. Если смысл или обязательный параметр не определён, верни {"relevance":"ambiguous","intent":null}; если запрос целиком посторонний — {"relevance":"unrelated","intent":null}. Новая задача требует явного префикса «Новый вопрос:», «Новый расчёт:», «Новый отчёт:» или «Отдельная задача:». Не выдавай одну часть за целую задачу.'+
    (call.protocol==='cashneuro-strong-direct/1'?'\nВыполни независимый разбор исходной реплики. Покрой каждое действие, условие и формат. Не подставляй предположения при неоднозначности.':'');
-  return {...call,schema,prompt};
+  return {...call,schema,prompt:explicit?prompt.replace('edits — непустой список set только для missing, с дословной цитатой текущей реплики.','edits — непустой список set для missing и только явно исправляемых ранее заданных полей текущего калькулятора, с дословной цитатой роли и значения. Связанные параметры запрещено исправлять.').replace('Не превращай неоднозначное число, исправление уже заданного условия или просьбу о другом действии в ответ на уточнение.','Не превращай неоднозначное число или просьбу о другом действии в ответ на уточнение. При явной поправке сервер проверит старые значения и связи.'):prompt};
  }
  const report=actions.find(entry=>action(entry)==='report');
  const step=report?.properties?.parameters?.properties?.steps?.items?.properties;
