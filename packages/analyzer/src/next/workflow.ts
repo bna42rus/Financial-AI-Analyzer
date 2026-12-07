@@ -122,9 +122,10 @@ export class PrototypeSession {
     await services.authorize(before);
     if(before.accessRevision!==existing.accessRevision)fail('ACCESS_DENIED');
     const result=clone(await existing.promise);
+    const authorized=this.current(env,services);
+    await services.authorize(authorized);
     const now=this.current(env,services);
-    await services.authorize(now);
-    if(this.current(env,services).accessRevision!==existing.accessRevision||now.accessRevision!==existing.accessRevision)fail('ACCESS_DENIED');
+    if(authorized.accessRevision!==existing.accessRevision||now.accessRevision!==existing.accessRevision)fail('ACCESS_DENIED');
     return {...result,replayed:true,understandingCalls:0,historical:result.asOfRevision!==now.dataRevision};
    }catch{return {...base,status:'failed',code:'ACCESS_DENIED'};}
   }
@@ -141,8 +142,10 @@ export class PrototypeSession {
   const result=(body:TurnBody):TurnResult=>
    ({...body,replayed:false,understandingCalls:calls,asOfRevision:asOf,historical:false});
   try{
-   await services.authorize(this.current(env,services));
+   const initialAccess=this.current(env,services);
+   await services.authorize(initialAccess);
    if(ticket!==this.sequence)return result({status:'discarded',code:'NEWER_QUESTION'});
+   if(initialAccess.accessRevision!==env.accessRevision||this.current(env,services).accessRevision!==env.accessRevision)fail('TASK_RESULT_STALE');
    const input:ProviderInput={version:workflowPrototypeVersion,question:env.question,date:env.date,context:taskProjection(this.state,env.question)};
    phase='PROVIDER_FAILED';calls++;
    const raw=await provider.understand(clone(input));
@@ -150,6 +153,9 @@ export class PrototypeSession {
    phase='PROVIDER_REPLY_INVALID';const reply=parseUnderstanding(raw,this.state,env.question);
    phase='PREPARATION_FAILED';
    const current=this.current(env,services);asOf=current.dataRevision;
+   // A replay receipt is bound to the access revision of the original
+   // request. Never execute it under a different revision after understanding.
+   if(current.accessRevision!==env.accessRevision)fail('TASK_RESULT_STALE');
    let compiled:CompiledTask|null;
    const prepareStarted=performance.now();
    try{compiled=reply.intent?(services.reusePreparation?.(reply.intent,this.state,current)??compileTask(this.state,current,reply.intent)):null;}
