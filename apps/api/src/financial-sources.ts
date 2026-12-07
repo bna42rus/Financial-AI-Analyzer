@@ -42,7 +42,7 @@ const militaryOffers={
  ]
 } as const;
 const decimalPercent=(value:string)=>{const m=/^(\d{1,3}(?:[.,]\d{1,2})?)$/u.exec(value);if(!m||Number(m[1]!.replace(',','.'))>100)error('FINANCIAL_SOURCE_FORMAT_CHANGED');return m[1]!.replace(',','.');};
-async function militaryReferences(product:keyof typeof militaryOffers,fetcher:typeof fetch,retrievedAt:string):Promise<VerifiedSource[]>{
+async function militaryReferences(product:keyof typeof militaryOffers,fetcher:typeof fetch,retrievedAt:string,onPartial:()=>void):Promise<VerifiedSource[]>{
  const family=product==='mortgage_military_family';
  const results=await Promise.allSettled(militaryOffers[product].map(async (bank,index):Promise<VerifiedSource>=>{
   const url=nisPrograms+bank.path,html=await bounded(fetcher,url,{},'html'),text=clean(html);
@@ -63,7 +63,10 @@ async function militaryReferences(product:keyof typeof militaryOffers,fetcher:ty
  }));
  const sources=results.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);
  if(!sources.length)error('FINANCIAL_SOURCE_UNAVAILABLE');
- if(sources.length!==results.length)for(const source of sources)source.notice+=' Получена только часть запрошенной выборки банков.';
+ if(sources.length!==results.length){
+  onPartial();
+  for(const source of sources)source.notice+=' Получена только часть запрошенной выборки банков.';
+ }
  return sources;
 }
 async function nisContribution(date:string,fetcher:typeof fetch,retrievedAt:string):Promise<VerifiedSource>{
@@ -115,10 +118,10 @@ async function familyReferences(date:string,fetcher:typeof fetch,retrievedAt:str
  }catch{sources[0]!.notice+=' Дополнительное разъяснение Банка России не удалось подтвердить.';}
  return sources;
 }
-async function marketReference(request:Extract<FinancialSourceRequest,{kind:'market_reference'}>,date:string,fetcher:typeof fetch,retrievedAt:string):Promise<VerifiedSource|VerifiedSource[]>{
+async function marketReference(request:Extract<FinancialSourceRequest,{kind:'market_reference'}>,date:string,fetcher:typeof fetch,retrievedAt:string,onPartial:()=>void):Promise<VerifiedSource|VerifiedSource[]>{
  if(request.product==='nis_contribution')return nisContribution(date,fetcher,retrievedAt);
  if(request.product==='mortgage_family')return familyReferences(date,fetcher,retrievedAt);
- if(request.product==='mortgage_military'||request.product==='mortgage_military_family')return militaryReferences(request.product,fetcher,retrievedAt);
+ if(request.product==='mortgage_military'||request.product==='mortgage_military_family')return militaryReferences(request.product,fetcher,retrievedAt,onPartial);
  // A program cannot inherit a pooled market or retail rate. Until a
  // comparable official weighted dataset is connected, only verified
  // program-specific guidance is returned, never a numeric fallback.
@@ -194,14 +197,16 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
  let entry=publicCache.get(cacheKey);
  if(entry){publicCache.delete(cacheKey);publicCache.set(cacheKey,entry);}
  if(!entry){
+  let complete=true;
+  const onPartial=()=>{complete=false;};
   const promise:Promise<VerifiedSource|VerifiedSource[]>=(async()=>{
-   const retrievedAt=now().toISOString();
-   if(request.kind==='market_reference')return marketReference(request,date,fetcher,retrievedAt);
+   const retrievedAt=new Date(at).toISOString();
+   if(request.kind==='market_reference')return marketReference(request,date,fetcher,retrievedAt,onPartial);
    if(request.kind==='bank_offers')return Promise.all([...request.banks].sort().map(async(bank,index)=>{
     try{
      const html=await bounded(fetcher,bankOfferUrl(bank,request.product),{},'html',2_000_000);
      return parseBankOfferPage(bank,request.product,html,retrievedAt,index);
-    }catch{return unavailableBankOffer(bank,request.product,retrievedAt,index);}
+    }catch{onPartial();return unavailableBankOffer(bank,request.product,retrievedAt,index);}
    }));
    if(request.kind==='official_guidance'){
     const source=guidance[request.topic],html=await bounded(fetcher,source.url,{},'html'),title=clean(/<title[^>]*>([\s\S]*?)<\/title>/iu.exec(html)?.[1]??'');if(!title)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
@@ -247,10 +252,7 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
   // Concurrent callers may share one in-flight request. Do not retain
   // transient negative/partial bank responses for the normal quote TTL.
   const forget=()=>{if(publicCache.get(cacheKey)?.promise===promise)publicCache.delete(cacheKey);};
-  void promise.then(result=>{
-   const values=Array.isArray(result)?result:[result];
-   if(values.some(source=>source.facts.some(f=>f.label==='Статус проверки')||source.notice?.includes('Получена только часть запрошенной выборки банков.')))forget();
-  },forget);
+  void promise.then(()=>{if(!complete)forget();},forget);
  }
  let sources:VerifiedSource[];try{const result=structuredClone(await entry.promise);sources=Array.isArray(result)?result:[result];}catch(failure){if(failure instanceof FinancialSourceError)throw failure;throw new FinancialSourceError('FINANCIAL_SOURCE_UNAVAILABLE');}
  if(request.kind==='currency'&&request.amount!==undefined){const source=sources[0]!;const value=source.facts[2]!.value.replace(',','.'),[whole,fraction='']=value.split('.'),scale=10n**BigInt(fraction.length),rate=BigInt(whole!+fraction),nominal=BigInt(source.facts[1]!.value),[a,b='']=request.amount.replace(',','.').split('.'),amount=BigInt(a!)*100n+BigInt(b.padEnd(2,'0')),den=scale*nominal,minor=(amount*rate+den/2n)/den;source.facts.push({label:request.amount+' '+request.currency+' по официальному курсу',value:money(minor),unit:'money',minor:minor.toString()});}
