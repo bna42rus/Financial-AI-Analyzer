@@ -10,6 +10,7 @@ import {comparisonPeriodOrder} from './comparison-periods.ts';
 import {weekend,workweek} from './weekdays.ts';
 import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
 import {reportFollowUp} from './report-followup.ts';
+import {explicitNewTaskBody} from './independent-composition.ts';
 import {readScopeWithoutPeriod} from './source-intent.ts';
 
 type ReadIntent=Extract<SimpleIntent,{action:'read'}>;
@@ -221,6 +222,12 @@ function simpleActive(state:State):ReadTask|undefined{
 /** Cheap, complete clauses only. Remain on the reviewed path for anything
  * with an unrecognized condition, ambiguous binding, or unsupported period. */
 export function localReportIntent(env:Environment,state:State):ReadIntent|Extract<Intent,{action:'report'|'compare'}>|null{
+ const fresh=explicitNewTaskBody(env.question);
+ if(fresh!==null){
+  // Do not turn a new period-only request into a previous report follow-up.
+  const result=localReportIntent({...env,question:fresh},{...state,active:null,pending:null,running:null,failure:null,history:[]});
+  return result?.binding.mode==='new'?result:null;
+ }
  const phrase=foldSource(env.question).replace(/[?!.]+$/u,'').trimEnd()
   .replace(/^(?:скажи|подскажи),?\s+/u,'').replace(/^(?:начнем )?новый вопрос:\s*/u,'');
  const active=simpleActive(state);
