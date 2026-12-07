@@ -1,4 +1,5 @@
 import {budgetReadSchema} from './budget-read.ts';
+import {fullCalendarMonths} from '../../finance-core/src/monthly-flow-evidence.ts';
 import type {BudgetReadRequest,BudgetReadResult} from './budget-read.ts';
 import {sanitizeText} from '../../privacy/src/text.ts';
 import {assertClosedSchema} from './closed-schema.ts';
@@ -46,7 +47,7 @@ export function sectionFacts(section:ReportSection):Fact[]{
  if(a?.analysis?.comparison){const c=a.analysis.comparison,unit=a.analysis.unit;add('previous_total','Значение периода сравнения',c.previousValue,unit);add('change','Изменение за период',c.difference,unit);if(c.largestIncrease)add('largest_increase',a.query?.grouping==='counterparty'?'Контрагент с наибольшим ростом':sanitizeText(c.largestIncrease.label),c.largestIncrease.difference,unit);if(c.largestDecrease)add('largest_decrease',a.query?.grouping==='counterparty'?'Контрагент с наибольшим снижением':sanitizeText(c.largestDecrease.label),c.largestDecrease.difference,unit);}
  if(a?.query&&a.result){const f=a.result.filter,from=f.from,through=f.through;let months:number|undefined;
   if(from&&through){const start=Date.parse(from+'T00:00:00Z'),end=Date.parse(through+'T00:00:00Z'),periodDays=Math.round((end-start)/86400000)+1;add('period_days','Дней в выбранном интервале',String(periodDays),'count');if(section.asOf){const elapsed=Math.max(0,Math.round((Math.min(end,Date.parse(section.asOf+'T00:00:00Z'))-start)/86400000)+1);add('elapsed_days','Прошедших дней выбранного интервала',String(elapsed),'count');}
-   const year=Number(through.slice(0,4)),month=Number(through.slice(5,7)),last=new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);if(from.endsWith('-01')&&through===last){months=(year-Number(from.slice(0,4)))*12+month-Number(from.slice(5,7))+1;add('full_months','Календарных месяцев в выбранном интервале',String(months),'count');}
+   const complete=fullCalendarMonths({from,through});if(complete!==null){months=complete;add('full_months','Календарных месяцев в выбранном интервале',String(months),'count');}
   }
   for(const fact of out)if(fact.unit==='money'){fact.flow=true;if(months&&(fact.ref===p+'sum'||fact.ref===p+'total'&&(!a.analysis||a.analysis.statistic==='sum')))fact.periodMonths=months;}
   if(a.analysis?.missingTemporalCount)add('missing_time','Операций без достаточных данных времени',String(a.analysis.missingTemporalCount),'count');
