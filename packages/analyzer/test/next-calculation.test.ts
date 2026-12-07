@@ -64,3 +64,105 @@ test('an explicit no-contribution continuation clears the old deposit amount wit
   assert.equal(result.outcome.result.endingMinor,ending,question);
  }
 });
+
+
+import {calculateFinancial} from '../src/calculators.ts';
+import {supportsCompositionBinding,supportsLoanCompositionBinding,resolveBoundCompositionInput,resolveBoundLoanInput} from '../src/next/composition-bindings.ts';
+import type {BoundCalculationSection,BoundLoanSection} from '../src/next/composition-bindings.ts';
+import type {CompositionSection,CompositionResult} from '../src/next/tasks.ts';
+import type {GeneralCalculatorInput} from '../src/next/calculation.ts';
+import {compositionCalculatorFacts,compositionLoanFacts,compositionFactAccepts,isMonthlyCompositionFact} from '../src/next/composition-fact-registry.ts';
+import {fullCalendarMonths} from '../../finance-core/src/monthly-flow-evidence.ts';
+import {explicitDependencyIntent} from '../src/next/explicit-dependencies.ts';
+import {localReportRevision} from '../src/next/composition-revision.ts';
+const autoPresentation={format:'auto',detail:'normal'} as const;
+const bindingDate='2026-11-29';
+function calculatedSection(key:string,input:GeneralCalculatorInput):Extract<CompositionSection,{kind:'calculation'}>{
+ return {key,kind:'calculation',presentation:autoPresentation,input};
+}
+function calculatedResult(section:Extract<CompositionSection,{kind:'calculation'}>):Extract<CompositionResult,{kind:'calculation'}>{
+ const result=calculateFinancial(section.input);
+ if(result.kind==='loan')assert.fail('expected non-loan');
+ return {key:section.key,kind:'calculation',result};
+}
+function boundPercentage(key:string,step:string,fact:string,percent:string):BoundCalculationSection{
+ return {key,kind:'bound_calculation',calculator:'percentage',input:{percent},bindings:[{field:'baseRubles',step,fact}],presentation:autoPresentation,asOf:bindingDate};
+}
+function runBound(section:BoundCalculationSection,previous:CompositionSection[],results:CompositionResult[]):Extract<CompositionResult,{kind:'bound_calculation'}>{
+ const resolved=resolveBoundCompositionInput(section,previous,results),result=calculateFinancial(resolved.input);
+ if(result.kind==='loan')assert.fail('expected non-loan');
+ return {key:section.key,kind:'bound_calculation',result,facts:resolved.facts};
+}
+function principalLoan(step:string,fact:string):BoundLoanSection{
+ return {key:'credit',kind:'bound_loan',calculator:'loan',input:{annualRatePercent:'0',months:12,payment:'annuity'},bindings:[{field:'principalRubles',step,fact}],presentation:autoPresentation,asOf:bindingDate};
+}
+test('every monthly monetary capability rejects one-time principal but preserves its own monthly role',()=>{
+ const descriptors=[...Object.values(compositionCalculatorFacts).flatMap(f=>Object.values(f)),...Object.values(compositionLoanFacts)];
+ const monthly=descriptors.filter(isMonthlyCompositionFact);
+ assert.ok(monthly.length>=12);
+ const fields={monthly_income:'monthlyIncomeRubles',monthly_expenses:'monthlyExpensesRubles',monthly_payment:'monthlyPaymentRubles',monthly_addition:'monthlyAdditionRubles'} as const;
+ for(const d of monthly){
+  assert.equal(compositionFactAccepts(d,'principalRubles'),false,d.label);
+  assert.equal(compositionFactAccepts(d,'baseRubles'),true,d.label);
+  for(const [role,field]of Object.entries(fields))assert.equal(compositionFactAccepts(d,field),d.role===role,d.label+' -> '+field);
+ }
+ assert.equal(compositionFactAccepts(compositionLoanFacts.principal!,'principalRubles'),true);
+ assert.equal(compositionFactAccepts(compositionLoanFacts.months!,'months'),true);
+ assert.equal(compositionFactAccepts(compositionLoanFacts.months!,'baseRubles'),false);
+});
+test('monthly flow cannot become principal through multiple percentage calculations; literal capital still can',()=>{
+ const src=calculatedSection('income',{kind:'income_stress',initialRubles:'0',monthlyIncomeRubles:'100000',monthlyExpensesRubles:'50000',incomeDropPercent:'20',months:3});
+ const first=boundPercentage('part','income','monthly_income','50'),second=boundPercentage('fraction','part','share','25');
+ const s=calculatedResult(src),a=runBound(first,[src],[s]),b=runBound(second,[src,first],[s,a]);
+ assert.deepEqual(a.facts.map(f=>[f.value,f.flow,f.periodMonths]),[['8000000',true,1]]);
+ assert.deepEqual(b.facts.map(f=>[f.value,f.flow,f.periodMonths]),[['4000000',true,1]]);
+ assert.equal(supportsLoanCompositionBinding(src,{field:'principalRubles',step:'income',fact:'monthly_income'},bindingDate),false);
+ assert.throws(()=>resolveBoundLoanInput(principalLoan('fraction','share'),[src,first,second],[s,a,b]),/TASK_COMPOSITION_FACT_UNAVAILABLE/);
+ const capital=calculatedSection('capital',{kind:'deposit',principalRubles:'100000',annualRatePercent:'0',months:1,capitalization:true});
+ const portion=boundPercentage('part','capital','ending','50'),c=calculatedResult(capital),p=runBound(portion,[capital],[c]);
+ assert.equal(resolveBoundLoanInput(principalLoan('part','share'),[capital,portion],[c,p]).input.principalRubles,'50000.00');
+});
+test('bound monthly income can be forwarded to its matching field, with no role leakage',()=>{
+ const src=calculatedSection('income',{kind:'income_stress',initialRubles:'0',monthlyIncomeRubles:'100000',monthlyExpensesRubles:'50000',incomeDropPercent:'20',months:3});
+ const b:BoundCalculationSection={key:'purchase',kind:'bound_calculation',calculator:'affordability',input:{priceRubles:'100',availableRubles:'1000',monthlyExpensesRubles:'50000',reserveRubles:'0',months:1},bindings:[{field:'monthlyIncomeRubles',step:'income',fact:'monthly_income'}],presentation:autoPresentation,asOf:bindingDate};
+ const r=resolveBoundCompositionInput(b,[src],[calculatedResult(src)]);
+ assert.equal(r.input.kind,'affordability');if(r.input.kind==='affordability')assert.equal(r.input.monthlyIncomeRubles,'80000.00');
+ assert.equal(r.facts[0]?.periodMonths,1);
+ assert.equal(supportsCompositionBinding(src,{field:'monthlyExpensesRubles',step:'income',fact:'monthly_income'},bindingDate),false);
+});
+test('bound values fail closed on duplicate or literal-overwriting fields and mismatched source results',()=>{
+ const src=calculatedSection('capital',{kind:'deposit',principalRubles:'100000',annualRatePercent:'0',months:1,capitalization:true});
+ const result=calculatedResult(src),part=boundPercentage('part','capital','ending','50');
+ for(const bad of [{...part,bindings:[...part.bindings,...part.bindings]},{...part,input:{...part.input,baseRubles:'0'}}])
+  assert.throws(()=>resolveBoundCompositionInput(bad,[src],[result]),/TASK_COMPOSITION_FACT_UNAVAILABLE/);
+ assert.throws(()=>resolveBoundCompositionInput(part,[src],[{...result,key:'another'}]),/TASK_COMPOSITION_FACT_UNAVAILABLE/);
+});
+test('a calendar cannot use the same future deposit as its opening balance and scheduled payout',()=>{
+ const src=calculatedSection('deposit',{kind:'deposit',principalRubles:'100000',annualRatePercent:'12',months:12,capitalization:true});
+ const section:BoundCalculationSection={key:'calendar',kind:'bound_calculation',calculator:'cashflow_calendar',input:{asOf:'2026-11-29',through:'2027-12-01',reserveRubles:'0',planCoverage:'declared_complete',scheduleAnchors:[{step:'deposit',fact:'deposit_maturity',label:'Вклад',firstDate:'2027-11-29',dayRule:'anchor'}]},bindings:[{field:'initialRubles',step:'deposit',fact:'ending',explicitCapital:true},{field:'entries',step:'deposit',fact:'deposit_maturity'}],presentation:autoPresentation,asOf:bindingDate};
+ assert.throws(()=>resolveBoundCompositionInput(section,[src],[calculatedResult(src)]),/TASK_COMPOSITION_FACT_UNAVAILABLE/);
+ const separate={...section,input:{...section.input,initialRubles:'1000'},bindings:section.bindings.slice(1)};
+ const r=resolveBoundCompositionInput(separate,[src],[calculatedResult(src)]);
+ assert.equal(r.input.kind,'cashflow_calendar');if(r.input.kind==='cashflow_calendar'){assert.equal(r.input.initialRubles,'1000');assert.equal(r.input.entries.length,1);}
+});
+test('calendar spans are validated consistently including years below 100 and leap month boundaries',()=>{
+ for(const [from,through,n]of [['0099-01-01','0099-02-28',2],['0004-02-01','0004-02-29',1],['2024-02-01','2024-02-29',1],['2023-02-01','2023-02-29',null],['2024-02-02','2024-02-29',null],['2024-02-01','2024-02-28',null],['2024-03-01','2024-02-29',null]] as const)assert.equal(fullCalendarMonths({from,through}),n,from+' '+through);
+});
+test('three-step explicit graph recalculates both descendants after a source edit and checkpoint restore',async()=>{
+ const q='Процент от суммы: сумма 100000 рублей, процент 10%. Процент от суммы: сумма из раздела 1 (доля), процент 50%. Процент от суммы: сумма из раздела 2 (доля), процент 20%.';
+ let session=new PrototypeSession(scope);
+ const graph=explicitDependencyIntent(session.snapshot(),env(7400,q));assert.ok(graph);
+ const r=await run(session,7400,q,graph);
+ if(r.status!=='completed'||r.outcome.kind!=='composed_report')assert.fail(JSON.stringify(r));
+ const values=(sections:CompositionResult[])=>sections.map(s=>{
+  if((s.kind!=='calculation'&&s.kind!=='bound_calculation')||!('metrics'in s.result))assert.fail('percentage result');
+  return s.result.metrics[1]!.value;
+ });
+ assert.deepEqual(values(r.outcome.sections),['1000000','500000','100000']);
+ session=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(session.snapshot())));
+ const correction='Измени раздел 1: процент 20%.';
+ const revision=localReportRevision(session.snapshot(),correction);assert.ok(revision);
+ const next=await run(session,7401,correction,revision);
+ if(next.status!=='completed'||next.outcome.kind!=='composed_report')assert.fail(JSON.stringify(next));
+ assert.deepEqual(values(next.outcome.sections),['2000000','1000000','200000']);
+});
