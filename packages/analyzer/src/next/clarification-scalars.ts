@@ -47,6 +47,13 @@ const aliases:Record<string,string[]>={
 const loanRoles=['loan','loan_term','loan_capacity','secured_loan','refinance','deposit_or_prepay'];
 const depositRoles=['deposit','deposit_net','deposit_early_close','deposit_bond'];
 const savingRoles=['savings_goal','goal_term','savings_schedule'];
+// Explicit noun-object inflections are still the same financial role.
+function aliasForms(label:string){
+ const forms=[label];
+ const accusative=label.replace(/^(?:(годовая|процентная|целевая|начальная|доступная|текущая|новая|прежняя|ежемесячная|необлагаемая) )?(сумма|ставка|аренда|страховка|комиссия|цена|франшиза|премия)(?=$| )/u,(_match,adj:string|undefined,noun:string)=>(adj?adj.replace(/ая$/u,'ую')+' ':'')+noun.replace(/а$/u,'у').replace(/я$/u,'ю'));
+ if(accusative!==label)forms.push(accusative);
+ return forms;
+}
 function aliasAllowed(calculator:string|undefined,field:string,label:string){
  if(!calculator)return true;
  if(['сумма кредита','сумма займа','срок кредита','ставка кредита','основной долг'].includes(label))return loanRoles.includes(calculator);
@@ -174,10 +181,10 @@ export function resolveScalarClarification(question:string,fields:readonly strin
   let clause=raw.replace(/^(?:а|и)\s+/u,'').trim();
   const localCorrection=correction.exec(clause);
   if(localCorrection)clause=clause.slice(localCorrection[0].length);
-  const labels=[...new Set(fields)].flatMap(field=>(aliases[field]??[]).map(label=>({field,label}))).filter(({label})=>clause.startsWith(label+' ')||clause.startsWith(label+':')||clause.startsWith(label+'=')).sort((a,b)=>b.label.length-a.label.length);
+  const labels=[...new Set(fields)].flatMap(field=>(aliases[field]??[]).flatMap(role=>aliasForms(role).map(label=>({field,label,role})))).filter(({label})=>clause.startsWith(label+' ')||clause.startsWith(label+':')||clause.startsWith(label+'=')).sort((a,b)=>b.label.length-a.label.length);
   const names=labels.filter(l=>l.label.length===labels[0]?.label.length);
   let options:Candidate[]=[],recognized=false;
-  if(names.length)for(const {field,label} of names){
+  if(names.length)for(const {field,label,role} of names){
    let literal=clause.slice(label.length).replace(/^\s*[:=]?\s*/u,'');
    const inlineCorrection=correction.exec(literal);
    if(inlineCorrection)literal=literal.slice(inlineCorrection[0].length);
@@ -191,7 +198,7 @@ export function resolveScalarClarification(question:string,fields:readonly strin
     continue;
    }
    recognized=true;
-   if(!aliasAllowed(calculator,field,label))continue;
+   if(!aliasAllowed(calculator,field,role))continue;
    if(contrast&&known&&known[field]!==undefined&&!sameScalar(field,known[field],contrast.old))continue;
    if(!missing.includes(field)&&!globalCorrection&&!localCorrection&&!inlineCorrection&&!contrast&&
       (!known||known[field]!==undefined&&!sameScalar(field,known[field],value)))continue;

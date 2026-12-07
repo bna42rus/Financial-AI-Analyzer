@@ -470,7 +470,10 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
  const spec=heading?calculators.find(c=>c.names.includes(heading[1]!.trim())):undefined;
  if(spec){
   const values=labelled(spec,heading![2]!);
-  return values?calculation(spec.kind,values,quote):null;
+  if(values)return calculation(spec.kind,values,quote);
+  if(spec.requiredPhrases?.length)return null;
+  const fields=spec.fields.map(([field])=>field),edits=scalarClarificationEdits(heading![2]!,fields,fields,{},spec.kind);
+  return edits?.length?calculation(spec.kind,Object.fromEntries(edits.map(e=>[e.field,e.value])),quote):null;
  }
  const percentage=/^(\d+(?:[.,]\d{1,2})?\s*%) от (.+)$/u.exec(phrase);
  if(percentage){
