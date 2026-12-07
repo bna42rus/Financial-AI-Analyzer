@@ -3,7 +3,7 @@
  * destination roles are deliberately narrower than the set of money fields. */
 import type {GeneralCalculatorKind} from './calculation.ts';
 import type {Fact} from '../report.ts';
-export type CompositionFactDescriptor={key:string;label:string;unit:Exclude<Fact['unit'],'text'>;role:'money'|'goal'|'reserve'|'monthly_income'|'monthly_expenses'|'monthly_payment'|'monthly_addition'|'duration'|'percent';monthly?:true};
+export type CompositionFactDescriptor={key:string;label:string;unit:Exclude<Fact['unit'],'text'>;role:'money'|'goal'|'reserve'|'monthly_income'|'monthly_expenses'|'monthly_payment'|'monthly_addition'|'monthly_money'|'duration'|'percent';monthly?:true};
 type D=CompositionFactDescriptor;
 const money=(key:string,label:string,role:D['role']='money'):D=>({key,label,role,unit:'money'});
 const duration=(key:string,label='Срок, месяцев'):D=>({key,label,role:'duration',unit:'count'});
@@ -21,33 +21,35 @@ export const compositionCalculatorFacts:Partial<Record<GeneralCalculatorKind,Rec
  real_return:{return_percent:percent('total','Реальная доходность за заданный период')},
  secured_loan:{principal:m(1,'Тело кредита'),payment:m(2,'Регулярный платёж со страховкой','monthly_payment'),interest:m(3,'Проценты'),cost:m(6,'Расходы сверх цены покупки'),total_cost:m(7,'Все выплаты с первоначальным взносом и издержками')},
  card_grace:{shortfall:m(1,'Осталось внести по выписке','goal')},
- income_stress:{monthly_income:m(1,'Доход за месяц после снижения','monthly_income'),cashflow:m(2,'Денежный поток за месяц'),ending:m(3,'Остаток на конец сценария')},
+ income_stress:{monthly_income:m(1,'Доход за месяц после снижения','monthly_income'),cashflow:m(2,'Денежный поток за месяц','monthly_money'),ending:m(3,'Остаток на конец сценария')},
  deposit_net:{interest:m(1,'Начисленные проценты'),tax:m(3,'Указанный налог'),net_result:m(4,'Чистый доход'),ending:m(5,'Взносы и чистый доход')},
  deposit_early_close:{interest:m(3,'Проценты после пересчёта'),ending:m(5,'Сумма к получению при закрытии')},
  savings_rate_change:{interest:m(2,'Проценты после изменения ставки'),change:m(3,'Разница процентов')},
  deposit_or_prepay:{net_result:m(1,'Чистые проценты по вкладу'),interest_saved:m(2,'Проценты, сэкономленные на кредите'),change:m(3,'Экономия процентов минус доход вклада')},
  cash_runway:{monthly_expenses:m(2,'Расходы за месяц','monthly_expenses'),months:d(3,'Полных месяцев, на которые хватит накоплений')},
- rent_increase:{monthly_expenses:m(1,'Расходы за месяц после повышения','monthly_expenses'),change:m(2,'Изменение свободной суммы за месяц'),ending:m(4,'Остаток после повышения аренды')},
+ rent_increase:{monthly_expenses:m(1,'Расходы за месяц после повышения','monthly_expenses'),change:m(2,'Изменение свободной суммы за месяц','monthly_money'),ending:m(4,'Остаток после повышения аренды')},
  cash_schedule:{ending:m(1,'Остаток на конец срока'),shortfall:m(3,'Резерв для покрытия дефицита','goal')},
  investment_change:{ending:m(5,'Чистая стоимость после издержек'),net_result:m(6,'Финансовый результат'),cost:m(4,'Издержки')},
  tax_by_rules:{tax:m(4,'Расчётный налог')},
  insurance_case:{payout:m(2,'Расчётная выплата'),shortfall:m(3,'Непокрытая часть убытка','goal'),cost:m(5,'Общие расходы пользователя')},
  savings_schedule:{contributed:m(1,'Всего внесено'),interest:m(2,'Проценты'),ending:m(3,'Итог накоплений'),shortfall:m(4,'Осталось до цели','goal')},
- affordability:{cashflow:m(2,'Ежемесячный денежный поток'),ending:m(4,'В конце сценария')},
- refinance:{payment:m(2,'Новый платёж','monthly_payment'),change:m(3,'Снижение платежа'),net_result:m(4,'Экономия за вычетом разовых расходов'),cost:m(5,'Разовые расходы')},
+ affordability:{cashflow:m(2,'Ежемесячный денежный поток','monthly_money'),ending:m(4,'В конце сценария')},
+ refinance:{payment:m(2,'Новый платёж','monthly_payment'),change:m(3,'Снижение платежа','monthly_money'),net_result:m(4,'Экономия за вычетом разовых расходов'),cost:m(5,'Разовые расходы')},
 };
 export const compositionLoanFacts:Record<string,D>={
  principal:money('principal','Сумма кредита'),payment:money('payment','Обычный платёж','monthly_payment'),
  interest:money('interest','Проценты по кредиту'),total_paid:money('total_paid','Всего выплат по кредиту'),
  months:duration('months','Фактический расчётный срок кредита, месяцев'),interest_saved:money('interest_saved','Экономия процентов'),
 };
+/** Monthly monetary rates cannot silently become one-time capital. */
+export function isMonthlyCompositionFact(d:D){return d.monthly===true||d.role.startsWith('monthly_');}
 export function compositionFactAccepts(d:D,field:string){
  if(d.unit==='count')return d.role==='duration'&&['months','reserveMonths'].includes(field);
  if(d.unit==='percent')return d.role==='percent'&&field==='percent';
  if(field==='baseRubles')return true;
  // An explicitly selected hypothetical principal is not evidence of available
  // money or approval. A historical monthly flow is not a principal.
- if(field==='principalRubles')return !d.monthly;
+ if(field==='principalRubles')return !isMonthlyCompositionFact(d);
  if(field==='targetRubles')return d.role==='goal'||d.role==='reserve';
  if(field==='reserveRubles')return d.role==='reserve';
  if(field==='monthlyIncomeRubles')return d.role==='monthly_income';
