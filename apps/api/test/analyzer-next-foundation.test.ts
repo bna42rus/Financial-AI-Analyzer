@@ -4,7 +4,10 @@ import {mkdtemp,chmod,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomBytes} from 'node:crypto';
-import {PrototypeSession} from '../../../packages/analyzer/src/next/workflow.ts';
+import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
+import {taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import {executeNextTurn} from '../src/analyzer-next-turn.ts';
+import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {scope,catalog,id} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
 import {emptyConversation} from '../../../packages/analyzer/src/assistant-conversation.ts';
@@ -171,4 +174,29 @@ test('failed transport with usage outside the reserved bound is not a recoverabl
  const receipt=journal.receipt.calls[0]!;
  assert.equal(receipt.state,'failed');assert.equal(receipt.code,'ASSISTANT_PROVIDER_CHANGED');
  assert.equal(receipt.transport,undefined);assert.equal(knownInvalidWire(receipt),false);assert.equal(confirmedTruncation(receipt),false);
+});
+
+
+test('saved truncation recovery proves original question and eligibility before spending another slot',async()=>{
+ const question='Сделай отдельные отчёты по расходам и доходам за октябрь 2026 года.';
+ for(const scenario of ['wrong_fingerprint','pending'] as const){
+  const session=new PrototypeSession(scope);
+  if(scenario==='pending'){
+   const pending=await turn(session,1450,'Кредит 100000 на 12 месяцев',intent('calculate',{calculator:'loan',edits:[
+    {field:'principalRubles',op:'set',value:'100000',quote:'100000'},
+    {field:'months',op:'set',value:12,quote:'12 месяцев'}]}));
+   assert.equal(pending.status,'waiting');
+  }
+  const environment=env(1451,question);
+  const input={version:workflowPrototypeVersion,question,date:environment.date,context:taskProjection(session.snapshot(),question)} as const;
+  const fingerprint=scenario==='wrong_fingerprint'?'a'.repeat(64):nextCallFingerprint(nextUnderstandingCall(input));
+  const journal:AssistantJournal={receipt:{fingerprint:'0'.repeat(64),route:{version:'cashneuro-next-model-route/1',reason:'confirmed_truncation'},calls:[
+   {fingerprint,phase:'understand',state:'failed',usage,code:'ASSISTANT_RESPONSE_INVALID',transport:{code:'BENCH_RESPONSE_INVALID',responsePhase:'FINISH',finishReason:'length'}}
+  ]},async persist(){assert.fail('no journal change');},async reserve(){assert.fail('no reservation');},async settle(){assert.fail('no settlement');}};
+  const before=session.snapshot();
+  const result=await executeNextTurn(session,environment,()=>assert.fail('no weak model'),journal,async()=>{},async()=>assert.fail('no financial read'),'allow',{strong:()=>assert.fail('no strong model')});
+  assert.equal(result.result.status,'failed');
+  if(result.result.status==='failed')assert.equal(result.result.code,'ASSISTANT_REQUEST_CHANGED');
+  assert.deepEqual(session.snapshot(),before);assert.equal(journal.receipt.calls.length,1);
+ }
 });
