@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {facet} from '../src/model.ts';
-import {queryOperations,parseOperationsQuery,parseOperationsView,parseOperationsFilter,periodFilter,defaultColumns} from '../src/operations.ts';
+import {queryOperations,createOperationSelector,parseOperationsQuery,parseOperationsView,parseOperationsFilter,periodFilter,defaultColumns} from '../src/operations.ts';
 import type {OperationRow,OperationsFilter} from '../src/operations.ts';
 const account=randomUUID(),cat=randomUUID(),sub=randomUUID(),party=randomUUID(),rule=randomUUID(),batch=randomUUID(),file=randomUUID();
 const catalog={accounts:[{id:account,bankId:'tbank',name:'Тестовый счёт',type:'bank_account' as const,analyticsEnabled:true,defaultVisible:true,loanMode:null}],categories:[{id:cat,name:'Продукты',parentId:null,role:'expense' as const,hidden:false},{id:sub,name:'Магазины',parentId:cat,role:'expense' as const,hidden:false}],counterparties:[{id:party,name:'Тестовый получатель'}]};
@@ -50,4 +50,41 @@ test('one type filter combines refunds, transfers and confirmed reimbursement po
  assert.deepEqual(new Set(query(all,{kinds:['refund','transfer_in','expense_reimbursement']}).operations.map(o=>o.id)),new Set([refund.id,transfer.id,reimbursement.id]));
  const selected=query(all,{kinds:['expense_reimbursement']});assert.equal(selected.total,1);assert.equal(selected.summary.netExpensesMinor,'-1000');assert.equal(selected.summary.incomeMinor,'0');
  assert.equal(query(all,{kinds:['expense_reimbursement'],roles:['income']}).total,0);
+});
+
+
+test('snapshot selection matches the exact public query across dates, metrics, linked portions and exclusions',()=>{
+ const a=row(),b=structuredClone(a),c=structuredClone(a),d=structuredClone(a);
+ b.id=randomUUID();b.date={precision:'day',date:'2026-09-02',time:'00:30:00'};
+ c.id=randomUUID();c.date={precision:'instant',instant:'2026-09-01T22:00:00Z',sourceOffsetMinutes:60};
+ d.id=randomUUID();d.date={precision:'day',date:'2026-09-02'};
+ b.parts[0]!.included=false;c.classification.kind=facet('refund');c.amountMinor='12345';c.parts[0]!.amountMinor='12345';
+ const rows=[a,b,c,d],before=structuredClone(rows),select=createOperationSelector(rows,catalog);
+ const filters:OperationsFilter[]=[{}, {from:'2026-09-02',through:'2026-09-02'}, {metric:'expenses'}, {metric:'refunds'},
+  {categoryIds:[cat]}, {categoryIds:[]}, {includeExcluded:true}, {inclusion:'excluded'}, {search:'Тестовый'}, {operationIds:[b.id]}, {operationIds:[]},
+  {amountBasis:'absolute_operation',amountFrom:'12000'}, {postedFrom:'2026-09-03'}, {weekdays:[3],timeFrom:'00:00',timeThrough:'01:00'}];
+ for(const filter of filters)assert.deepEqual(select(filter),query(rows,filter,{sort:'date',direction:'asc',group:'none'}).operations,JSON.stringify(filter));
+ const asc=query(rows,{}, {sort:'date',direction:'asc'}).operations.map(o=>o.id);
+ assert.deepEqual(asc,[c.id,d.id,b.id,a.id]);
+ const desc=query(rows,{}, {sort:'date',direction:'desc'}).operations.map(o=>o.id);
+ assert.deepEqual(desc,[a.id,b.id,d.id,c.id]);
+ const first=select({from:'2026-09-02',through:'2026-09-02'});
+ assert.equal(select({through:'2026-09-02',from:'2026-09-02'}),first);
+ assert.notEqual(select({through:'2026-09-01',from:'2026-09-01'}),first);
+ assert.deepEqual(rows,before);
+});
+
+test('one snapshot amortizes repeated selections without recomputing page aggregates on 10000 rows',t=>{
+ const base=row(),rows=Array.from({length:10000},(_,i)=>({...base,id:'00000000-0000-4000-8000-'+String(i).padStart(12,'0'),
+  date:{precision:'instant' as const,instant:new Date(Date.UTC(2026,8,1,0,i)).toISOString(),sourceOffsetMinutes:180}}));
+ const filters:OperationsFilter[]=[{}, {metric:'expenses'}, {categoryIds:[cat]}, {from:'2026-09-03',through:'2026-09-05'}];
+ const old=()=>{let n=0;for(let i=0;i<3;i++)for(const filter of filters)n+=query(rows,filter,{sort:'date',direction:'asc',group:'none'}).total;return n;};
+ const next=()=>{const select=createOperationSelector(rows,catalog);let n=0;for(let i=0;i<3;i++)for(const filter of filters)n+=select(filter).length;return n;};
+ assert.equal(next(),old());
+ const measure=(run:()=>number)=>{const start=performance.now(),count=run();return {count,ms:Math.round((performance.now()-start)*10)/10};};
+ const baseline=measure(old),optimized=measure(next);assert.equal(baseline.count,optimized.count);
+ t.diagnostic('R11_SELECTION_BENCH '+JSON.stringify({rows:rows.length,reads:12,distinctFilters:4,baselineMs:baseline.ms,optimizedMs:optimized.ms,count:optimized.count}));
+ const select=createOperationSelector(rows,catalog),first=select({});
+ for(let i=0;i<8;i++)select({operationIds:[rows[i]!.id]});
+ assert.notEqual(select({}),first);
 });
