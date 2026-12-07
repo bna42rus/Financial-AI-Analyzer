@@ -28,7 +28,7 @@ export function openConceptQuestion(question:string){
  return /^(?:(?:а|и) )?(?:что (?:такое|значит|означает)|чем отличается|в чем разница|как (?:работает|устроен[аоы]?|влияет|возникает)|зачем|почему|объясни|расскажи (?:о|про))\s+\S/u.test(q);
 }
 export function openConceptReviewCall(ordinary:CompletionInput,input:ProviderInput,reply:Understanding,compiled:CompiledTask|null|undefined,stored?:CallReceipt):CompletionInput{
- if(stored?.fingerprint===nextCallFingerprint(ordinary))return ordinary;
+ if(stored&&stored.fingerprint===nextCallFingerprint(ordinary))return ordinary;
  const p=compiled?.preparation;
  if(p?.status!=='explanation'||p.subject.kind!=='concept'||reply.relevance==='unrelated'||reply.relevance==='ambiguous'||
   !openConceptQuestion(input.question)||nextInformationText(input.question)||nextInformationText(p.subject.question)||reviewedLiquidityExplanation(input.question))return ordinary;
