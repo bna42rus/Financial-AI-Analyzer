@@ -71,12 +71,12 @@ function safeCode(error:unknown,fallback:string):string{
 function fingerprint(env:Environment):string{
  // Private, transient comparison only; never a log, persisted fingerprint or
  // replacement for the existing journal's keyed request fingerprint.
- return JSON.stringify({scope:env.scope,question:env.question,date:env.date,global:env.global});
+ return JSON.stringify({scope:env.scope,question:env.question,date:env.date,timezone:env.timezone??null,global:env.global});
 }
 export class PrototypeSession {
  private state:State;
  private sequence=0;
- private requests=new Map<string,{fingerprint:string;promise:Promise<TurnResult>}>();
+ private requests=new Map<string,{fingerprint:string;accessRevision:string;promise:Promise<TurnResult>}>();
  constructor(scope:TaskScope){this.state=emptyState(scope);}
  /** Server-only hydration after the storage adapter authenticates the entire
   * checkpoint. Request receipts stay in the durable journal, not this cache. */
@@ -118,10 +118,13 @@ export class PrototypeSession {
   if(existing){
    if(existing.fingerprint!==key)return {...base,status:'failed',code:'REQUEST_ID_CONFLICT'};
    try{
-    await services.authorize(this.current(env,services));
+    const before=this.current(env,services);
+    await services.authorize(before);
+    if(before.accessRevision!==existing.accessRevision)fail('ACCESS_DENIED');
     const result=clone(await existing.promise);
-    await services.authorize(this.current(env,services));
     const now=this.current(env,services);
+    await services.authorize(now);
+    if(this.current(env,services).accessRevision!==existing.accessRevision||now.accessRevision!==existing.accessRevision)fail('ACCESS_DENIED');
     return {...result,replayed:true,understandingCalls:0,historical:result.asOfRevision!==now.dataRevision};
    }catch{return {...base,status:'failed',code:'ACCESS_DENIED'};}
   }
@@ -130,7 +133,7 @@ export class PrototypeSession {
   // Defer execution until the single-flight slot exists, even for synchronous
   // adapters or reentrant test providers. All results, including errors, settle.
   const promise=Promise.resolve().then(()=>this.process(env,provider,services,ticket));
-  this.requests.set(env.requestId,{fingerprint:key,promise});
+  this.requests.set(env.requestId,{fingerprint:key,accessRevision:env.accessRevision,promise});
   return clone(await promise);
  }
  private async process(env:Environment,provider:Provider,services:Services,ticket:number):Promise<TurnResult>{
