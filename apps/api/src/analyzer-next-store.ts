@@ -97,6 +97,9 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
     if(old.state!=='completed'&&stableJSON(old.request)!==stableJSON(request))fail('AI_REQUEST_CHANGED');
     if(old.state==='cancelled')fail('AI_REQUEST_CANCELLED');
     if(old.input.timezone!==now.timezone)fail('AI_CONTEXT_CHANGED');
+    // Bind both completed replies and resumable claims to the original
+    // access epoch before returning private data or taking a new lease.
+    if(old.expected?.accessRevision!==now.accessRevision)fail('AI_STATE_CHANGED');
     if(old.state==='pending'){
      if(old.leaseActive)fail('AI_REQUEST_IN_PROGRESS');
      await db.query('UPDATE finance.analyzer_task_request SET execution_token=$3,execution_until=clock_timestamp()+make_interval(secs=>$4) WHERE user_id=$1 AND id=$2',[userId,body.id,token,dispatchLimits.holdSeconds]);
