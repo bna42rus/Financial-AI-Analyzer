@@ -194,3 +194,31 @@ test('market table proves current-month columns, group order, publication date a
  const r=await readFinancialSources(request,'2026-11-17',async u=>new Response(String(u).endsWith('/0926/')?marketHtml():index),now);
  assert.equal(r.sources[0]!.facts[1]!.value,'12.8% годовых');assert.equal(r.sources[0]!.facts[2]!.value,'11.8% годовых');
 });
+
+
+test('public cache coalesces identical pending requests, isolates adapters and expires without extending age',async()=>{
+ let time=Date.parse('2026-11-17T12:00:00Z'),calls=0,release!:()=>void;
+ const clock=()=>new Date(time),barrier=new Promise<void>(resolve=>{release=resolve;});
+ const xml=(rate:string)=>'<ValCurs Date="17.11.2026"><Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>'+rate+'</Value></Valute></ValCurs>';
+ const fetcher:typeof fetch=async()=>{calls++;await barrier;return new Response(xml('90,12'));};
+ const query={kind:'currency',currency:'USD'};
+ const first=readFinancialSources({...query,amount:'1'},'2026-11-17',fetcher,clock);
+ const second=readFinancialSources({...query,amount:'2'},'2026-11-17',fetcher,clock);
+ assert.equal(calls,1);release();
+ const [a,b]=await Promise.all([first,second]);
+ assert.equal(a.sources[0]!.facts.at(-1)!.minor,'9012');assert.equal(b.sources[0]!.facts.at(-1)!.minor,'18024');
+ a.sources[0]!.facts[2]!.value='invalid mutation';
+ const alternate=await readFinancialSources(query,'2026-11-17',async()=>new Response(xml('99,12')),clock);
+ assert.equal(alternate.sources[0]!.facts[2]!.value,'99,12');
+ time+=14*60000;assert.equal((await readFinancialSources(query,'2026-11-17',fetcher,clock)).sources[0]!.facts[2]!.value,'90,12');assert.equal(calls,1);
+ time+=60000;await readFinancialSources(query,'2026-11-17',fetcher,clock);assert.equal(calls,2);
+ time-=1000;await readFinancialSources(query,'2026-11-17',fetcher,clock);assert.equal(calls,3);
+});
+test('failed public lookup is not retained and guidance is date scoped',async()=>{
+ let calls=0;
+ const fetcher:typeof fetch=async()=>{calls++;if(calls===1)throw Error('transient');return new Response('<title>Официальная страница</title>');};
+ const q={kind:'official_guidance',topic:'deposit_insurance'};
+ await assert.rejects(readFinancialSources(q,'2026-11-17',fetcher,now),/UNAVAILABLE/);
+ await readFinancialSources(q,'2026-11-17',fetcher,now);await readFinancialSources(q,'2026-11-17',fetcher,now);assert.equal(calls,2);
+ await readFinancialSources(q,'2026-11-18',fetcher,now);assert.equal(calls,3);
+});
