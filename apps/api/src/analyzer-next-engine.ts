@@ -45,30 +45,33 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    })});
   const cache=readCaches.get(pool)??new NextReadCache();
   readCaches.set(pool,cache);
-  // A report/graph keeps its own snapshot cache; never share its evidence
-  // with another request, and never cache a model's semantic verdict.
-  const snapshotCaches=new WeakMap<NonNullable<Awaited<ReturnType<typeof operationsDataset>>>,NextReadCache>();
-  const read=async(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,dataset?:Awaited<ReturnType<typeof operationsDataset>>,monthlyEvidence?:true)=>{
+  // Load a report's ledger at most once, and only if a section needs it.
+  // Local evidence (including monthly proof and model attribution) stays
+  // within that guarded report/graph transaction.
+  type Dataset=Awaited<ReturnType<typeof operationsDataset>>;
+  const reportSnapshot=(db:PoolClient,localOnly=false)=>{
+   let promise:Promise<Dataset>|undefined;
+   return {localOnly,cache:new NextReadCache(),dataset:()=>promise??=timed('readMs',()=>operationsDataset(db,userId))};
+  };
+  const read=async(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,snapshot?:ReturnType<typeof reportSnapshot>,monthlyEvidence?:true)=>{
    const dictionary=merchantDictionaryRevision();
    const periodFromQuestion=query.filter.from!==env.global.filter.from||query.filter.through!==env.global.filter.through;
    // The guarded transaction already checked authorization, workspace,
    // chat epoch and global revision. Keep history-derived follow-ups and
    // model attribution distinct; no cache is a substitute for that guard.
-   const shared=!modelVersion&&!dataset&&!monthlyEvidence&&!query.options?.purpose;
-   const local=!!dataset&&!query.options?.purpose;
-   let selected=shared?cache:undefined;
-   if(local&&dataset){
-    selected=snapshotCaches.get(dataset)??new NextReadCache();snapshotCaches.set(dataset,selected);
-   }
-   if(dataset&&(dataset.state.generation!==env.scope.generation||dataset.state.revision!==env.dataRevision))
-    throw new PreparationError('TASK_RESULT_STALE');
+   const shared=!modelVersion&&!snapshot?.localOnly&&!monthlyEvidence&&!query.options?.purpose;
+   const selected=shared?cache:!query.options?.purpose?snapshot?.cache:undefined;
    const cacheKey=selected?nextReadCacheKey(env,query,calendar.timezone,dictionary,{periodFromQuestion,followUp,modelVersion,monthlyEvidence:!!monthlyEvidence}):null;
    const lookup=cacheKey?selected!.get(cacheKey,calendar.now.toISOString()):undefined;
    if(lookup&&lookup.answer.generation===env.scope.generation&&lookup.answer.revision===env.dataRevision){
-    if(shared)timings.readCache='hit';
+    // A report is an all-hit result only when no section had a miss.
+    if(shared&&timings.readCache!=='miss')timings.readCache='hit';
     return lookup;
    }
    if(shared)timings.readCache='miss';
+   const dataset=await snapshot?.dataset();
+   if(dataset&&(dataset.state.generation!==env.scope.generation||dataset.state.revision!==env.dataRevision))
+    throw new PreparationError('TASK_RESULT_STALE');
    const result=await timed('readMs',()=>calculateAnalyzerQuery(db,userId,query,calendar.now,{
     mode:modelVersion?'ai':'deterministic',timezone:calendar.timezone,
     periodFromQuestion,
@@ -112,23 +115,25 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     observe:(stage,ms)=>{timings[stage+'Ms' as 'routeMs'|'prepareMs'|'verifyMs'|'executeMs']+=Math.round(ms);},
     reviewDecision:decision=>{timings.reviewDecision=decision;},
     readReport:(queries,modelVersion,goalBudget)=>within(async db=>{
-     const dataset=await timed('readMs',()=>operationsDataset(db,userId));
+     const snapshot=reportSnapshot(db,!!goalBudget||queries.some(q=>q.monthlyEvidence));
      const results=[];
      for(const {query,presentation,monthlyEvidence} of queries){
-      const result=await read(db,query,modelVersion,false,dataset,monthlyEvidence);
-      if(monthlyEvidence)await attachMonthlyCoverage(db,dataset,query,result);
+      const result=await read(db,query,modelVersion,false,snapshot,monthlyEvidence);
+      if(monthlyEvidence)await attachMonthlyCoverage(db,await snapshot.dataset(),query,result);
       results.push({...result,answer:{...result.answer,presentation}});
      }
      if(goalBudget){const first=results[0]?.answer.result,{from,through}=queries[0]!.query.filter;
-      if(first&&from&&through)first.statementCoverage=await timed('readMs',()=>readStatementCoverage(db,userId,dataset,{from,through}));
+      if(first&&from&&through){const dataset=await snapshot.dataset();first.statementCoverage=await timed('readMs',()=>readStatementCoverage(db,userId,dataset,{from,through}));}
      }
      return results;
     }),
     readGraph:(run,modelVersion,onRead)=>within(async db=>{
-     const dataset=await timed('readMs',()=>operationsDataset(db,userId));
+     // Graph edges may consume historical facts: keep all of them in one
+     // request-local snapshot, even when individual reads look ordinary.
+     const snapshot=reportSnapshot(db,true);
      return run(async ({query,presentation,monthlyEvidence})=>{
-      const result=await read(db,query,modelVersion,false,dataset,monthlyEvidence);
-      if(monthlyEvidence)await attachMonthlyCoverage(db,dataset,query,result);
+      const result=await read(db,query,modelVersion,false,snapshot,monthlyEvidence);
+      if(monthlyEvidence)await attachMonthlyCoverage(db,await snapshot.dataset(),query,result);
       onRead({...result,answer:{...result.answer,presentation}});
       return result.answer.result!;
      });
