@@ -42,8 +42,13 @@ export function dependentCompositionSignal(question:string):boolean{
 }
 
 /** Explicit abandonment is never inferred from a bare value. */
+const freshTaskPrefix=/^(?:(?:без ии)[.!?;,:]\s*)?(?:(?:начнем )?новый (?:вопрос|расчет|отчет)|новая (?:тема|задача)|отдельная задача)\s*[:,]\s*(?=\S)/iu;
 export function explicitNewCompositionTask(question:string):boolean{
- return /^(?:(?:без ии)[.!?;,:]\s*)?(?:новый (?:вопрос|расчет|отчет)|отдельная задача):\s*\S/iu.test(question.trim().replace(/ё/gu,'е'));
+ return freshTaskPrefix.test(question.trim().replace(/ё/giu,'е'));
+}
+export function explicitNewTaskBody(question:string):string|null{
+ const source=question.trim(),prefix=freshTaskPrefix.exec(source.replace(/ё/giu,'е'));
+ return prefix?source.slice(prefix[0].length):null;
 }
 
 /** Schema affordance only. Semantic review checks the source, inequality
