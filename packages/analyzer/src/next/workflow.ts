@@ -112,10 +112,10 @@ export class PrototypeSession {
   return {...env,...current};
  }
  async run(rawEnv:Environment,provider:Provider,services:Services):Promise<TurnResult>{
-  return this.runSource(rawEnv,{kind:'model',provider,review:services.review},services);
+  return this.runSource(rawEnv,{kind:'model',provider,review:(input,reply,compiled)=>services.review(input,reply,compiled)},services);
  }
  async runLocal(rawEnv:Environment,intent:Intent,services:LocalServices):Promise<TurnResult>{
-  return this.runSource(rawEnv,{kind:'local',intent:clone(intent),reviewLocal:services.reviewLocal},services);
+  return this.runSource(rawEnv,{kind:'local',intent:clone(intent),reviewLocal:(reply,compiled)=>services.reviewLocal(reply,compiled)},services);
  }
  private async runSource(rawEnv:Environment,source:TurnSource,services:CoreServices):Promise<TurnResult>{
   const env=clone(rawEnv);let key:string;
