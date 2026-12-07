@@ -43,14 +43,16 @@ export async function readStatementCoverage(db:PoolClient,userId:string,dataset:
   const accountId=r.rows_found===0?r.statement_account_id:r.account_id;
   if(!accountId||!active.has(accountId)||r.rows_found>0&&r.account_count!==1)continue;
   const ops=mapped.get(r.id)??[];
-  const consistent=ops.every(o=>{const day=knownDay(o);return o.accountId===accountId&&day!==null&&day>=r.from&&day<=r.through;});
-  // A contradictory known operation, or an unknown date on this account,
-  // cannot support a zero-row claim. Recheck on every guarded snapshot.
+  // A stored statement account is authoritative for the file, even if all
+  // observations are later reassigned together to another known account.
+  const consistent=(r.statement_account_id===null||r.statement_account_id===accountId)&&ops.every(o=>{const day=knownDay(o);return o.accountId===accountId&&day!==null&&day>=r.from&&day<=r.through;});
+  // Extra known activity or an unknown date contradicts full coverage even
+  // when the file only declares a row count rather than monetary totals.
+  // Other accounts and non-overlapping dates do not invalidate this interval.
   const accountCounts=countInRange(accountId,r.from,r.through);
-  const contradictsEmpty=r.rows_found===0&&(accountCounts.unknown>0||accountCounts.known!==0);
-  const additionalActivity=r.totals_status!==null&&(accountCounts.unknown>0||accountCounts.known!==ops.length);
-  const balanced=r.totals_status===null||r.totals_status==='reconciled'&&r.opening_minor!==null&&r.closing_minor!==null&&r.credit_minor!==null&&r.debit_minor!==null&&reconcilesStatementTotals({version:statementTotalsVersion,status:'declared',openingMinor:r.opening_minor,closingMinor:r.closing_minor,creditMinor:r.credit_minor,debitMinor:r.debit_minor},ops)&&!additionalActivity;
-  const reconciled=r.rows_reconciled&&r.rows_found===r.row_count&&r.rows_found===r.imported_count&&ops.length===r.rows_found&&consistent&&!contradictsEmpty&&balanced;
+  const additionalActivity=accountCounts.unknown>0||accountCounts.known!==ops.length;
+  const balanced=r.totals_status===null||r.totals_status==='reconciled'&&r.opening_minor!==null&&r.closing_minor!==null&&r.credit_minor!==null&&r.debit_minor!==null&&reconcilesStatementTotals({version:statementTotalsVersion,status:'declared',openingMinor:r.opening_minor,closingMinor:r.closing_minor,creditMinor:r.credit_minor,debitMinor:r.debit_minor},ops);
+  const reconciled=r.rows_reconciled&&r.rows_found===r.row_count&&r.rows_found===r.imported_count&&ops.length===r.rows_found&&consistent&&!additionalActivity&&balanced;
   intervals.push({fileId:r.id,accountId,from:r.from,through:r.through,reconciled});
   if(reconciled&&r.totals_status==='reconciled'&&r.opening_minor!==null&&r.closing_minor!==null)balances.push({fileId:r.id,accountId,from:r.from,through:r.through,openingMinor:r.opening_minor,closingMinor:r.closing_minor,flows:ops.map(o=>({date:knownDay(o)!,amountMinor:o.amountMinor}))});
  }

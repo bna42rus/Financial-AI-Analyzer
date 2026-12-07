@@ -660,8 +660,37 @@ test('R11 declared statement coverage survives ingestion but not cancellation; o
  const legacy=await batch([row({operationDate:{precision:'day',date:'2026-09-28'},bankReference:'Ref-legacy'})],'Synthetic legacy');
  await accept(legacy);await drain(legacy.batchId);
  const stored=(await pg.owner.query("SELECT statement_rows_reconciled AS ok FROM finance.ingestion_file WHERE user_id='first' AND id=$1",[mismatched.files[0]!.fileId])).rows[0];assert.equal(stored.ok,false);
+ // The second count-only file no longer covers its whole declared interval:
+ // additional surviving operations on the same account are not in its rows.
+ const contradicted=await coverage();assert.equal(contradicted.accounts[0]!.coveredDays,20);assert.equal(contradicted.accounts[0]!.reconciledFiles,1);
  await command({kind:'cancel_import',batchId:second.batchId});
  const after=await coverage();assert.equal(after.accounts[0]!.coveredDays,20);assert.deepEqual(after.accounts[0]!.uncovered,[{from:'2026-09-21',through:'2026-09-30'}]);assert.equal(after.accounts[0]!.declaredFiles,2);
+});
+
+test('R11 nonempty count-only coverage requires matching account identity and complete surviving activity',async()=>{
+ const otherIdentifier='00000000000000000002',range={from:'2026-09-01',through:'2026-09-30'};
+ const cover=()=>within('first',async db=>readStatementCoverage(db,'first',await operationsDataset(db,'first'),range));
+ const seed=await batch([row({operationDate:{precision:'day',date:'2026-08-20'},bankReference:'Count-known-account'})],'Existing first account');
+ await accept(seed);const a=(await drain(seed.batchId)).newAccountIds[0]!;
+ const other=await batch([row({account:{kind:'bank_account',value:otherIdentifier},operationDate:{precision:'day',date:'2026-09-15'},bankReference:'Other-account'})],'Existing other account');
+ await accept(other);const b=(await drain(other.batchId)).newAccountIds[0]!;
+ assert.ok(a&&b&&a!==b);
+ const local=await createLocalPreparation(await context());let statement:PreparedBatch;
+ try{statement=await local.prepare(randomUUID(),[{fileId:randomUUID(),bank:'tbank',bytes:new TextEncoder().encode('Synthetic count only statement'),rows:[row({operationDate:{precision:'day',date:'2026-09-05'},bankReference:'Count-only-row'})],statementAccount:{kind:'bank_account',value:account},statementPeriod:{version:'statement-period/2',...range,basis:'operation',declaredRows:1}}]);}finally{local.dispose();}
+ await accept(statement);await drain(statement.batchId);
+ const days=async(id:string)=>(await cover()).accounts.find(x=>x.accountId===id)!.coveredDays;
+ assert.equal(await days(a),30);assert.equal(await days(b),0);
+ const extra=await batch([row({operationDate:{precision:'day',date:'2026-09-15'},bankReference:'Count-only-extra'})],'Additional same account activity');
+ await accept(extra);await drain(extra.batchId);assert.equal(await days(a),0);
+ await command({kind:'cancel_import',batchId:extra.batchId});assert.equal(await days(a),30);
+ const file=statement.files[0]!.fileId;
+ const stored=(await pg.owner.query('SELECT statement_account_id FROM finance.ingestion_file WHERE user_id=$1 AND id=$2',['first',file])).rows[0];
+ assert.equal(stored.statement_account_id,a);
+ // Synthetic stored metadata conflict, not a user-facing mutation route.
+ await pg.owner.query('UPDATE finance.ingestion_file SET statement_account_id=$3 WHERE user_id=$1 AND id=$2',['first',file,b]);
+ assert.equal(await days(a),0);assert.equal(await days(b),0);
+ await pg.owner.query('UPDATE finance.ingestion_file SET statement_account_id=$3 WHERE user_id=$1 AND id=$2',['first',file,a]);
+ assert.equal(await days(a),30);
 });
 
 test('R11 v2 empty statement links existing tenant account, rechecks contradictory activity and separates posting coverage',async()=>{
