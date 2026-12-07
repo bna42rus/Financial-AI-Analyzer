@@ -26,7 +26,7 @@ test('official guidance verifies a fixed source but does not invent legal applic
  const r=await readFinancialSources({kind:'official_guidance',topic:'tax_deductions'},'2026-11-17',async(u)=>{assert.match(String(u),/^https:\/\/www.nalog.gov.ru\//);return new Response('<!doctype html><html><title>Налоговые вычеты</title><script>bad</script></html>');},now);assert.equal(r.sources[0]!.facts[0]!.value,'Налоговые вычеты');assert.match(r.sources[0]!.notice!,/не подтверждает применимость/);
 });
 
-const marketHtml=(row='Вклады физических лиц',short='12,8%',long='11,8%',published='10.11.2026')=>'<html><div>Дата последнего обновления: '+published+'</div><h2>Сентябрь 2026 года</h2><table><tr><td>'+row+'</td><td>'+short+'</td><td>13,8%</td><td>0,0</td><td>-2,5</td><td>'+long+'</td><td>11,4%</td><td>+0,7</td><td>-1,2</td></tr></table><p>Данные по операциям в рублях. Краткосрочные – операции на срок до 1 года; долгосрочные – операции на срок свыше 1 года.</p><p>Ставка по рыночным рублевым ИЖК составила 18,0%, а по льготным – 5,8%.</p><p>Рыночные ИЖК включают кредиты, ставки по которым не субсидируются из средств федерального бюджета.</p></html>';
+const marketHtml=(row='Вклады физических лиц',short='12,8%',long='11,8%',published='10.11.2026')=>'<html><div>Дата последнего обновления: '+published+'</div><h2>Сентябрь 2026 года</h2><table><tr><th></th><th>Краткосрочные</th><th>Долгосрочные</th></tr><tr><th></th><th>Прирост за период, п.п.</th><th>Прирост за период, п.п.</th></tr><tr><th></th><th>Сентябрь 2026</th><th>Ср. значение за предыдущие 12 мес.</th><th>м/м</th><th>г/г</th><th>Сентябрь 2026</th><th>Ср. значение за предыдущие 12 мес.</th><th>м/м</th><th>г/г</th></tr><tr><td>'+row+'</td><td>'+short+'</td><td>13,8%</td><td>0,0</td><td>-2,5</td><td>'+long+'</td><td>11,4%</td><td>+0,7</td><td>-1,2</td></tr></table><p>Данные по операциям в рублях. Краткосрочные – операции на срок до 1 года; долгосрочные – операции на срок свыше 1 года.</p><p>Ставка по рыночным рублевым ИЖК составила 18,0%, а по льготным – 5,8%.</p><p>Рыночные ИЖК включают кредиты, ставки по которым не субсидируются из средств федерального бюджета.</p></html>';
 const index='<a href="/statistics/bank_sector/int_rat/0826/">Август</a><a href="/statistics/bank_sector/int_rat/0926/">Сентябрь</a><a href="/statistics/bank_sector/int_rat/1226/">Будущее</a><a href="https://evil.example/statistics/bank_sector/int_rat/1126/">Чужой</a>';
 test('market reference selects latest published month, separates deposit maturities and mortgage market from subsidized rates',async()=>{
  const urls:string[]=[];
@@ -162,7 +162,7 @@ test('key rate records reject contradictory same-day quotes, malformed rows and 
   [row('2026-11-16','14.25')+row('2026-11-16','15.25'),'FORMAT_CHANGED'],
   [row('2026-11-16','14.25')+row('2026-11-17','invalid'),'FORMAT_CHANGED'],
   [row('2026-08-01','14.25'),'STALE'],
-  [row('2026-11-16','14.25')+row('2026-11-31','15'),'UNAVAILABLE'],
+  [row('2026-11-16','14.25')+row('2026-11-31','15'),'FORMAT_CHANGED'],
  ]){
   resetFinancialSourceCacheForTests();
   await assert.rejects(readFinancialSources({kind:'key_rate'},'2026-11-17',async()=>new Response(xml),now),new RegExp(code!));
@@ -176,4 +176,21 @@ test('current date is checked even when an explicit historical source date is su
  let calls=0;
  await assert.rejects(readFinancialSources({kind:'key_rate',date:'2026-11-16'},'2026-11-31',async()=>{calls++;return new Response('');},now));
  assert.equal(calls,0);
+});
+
+test('market table proves current-month columns, group order, publication date and visible rows',async()=>{
+ const request={kind:'market_reference',product:'deposit'};
+ const index='<a href="/statistics/bank_sector/int_rat/0926/">Сентябрь</a>';
+ for(const html of [
+  marketHtml().replace('<th>Краткосрочные</th><th>Долгосрочные</th>','<th>Долгосрочные</th><th>Краткосрочные</th>'),
+  marketHtml().replace('<th>Сентябрь 2026</th><th>Ср. значение за предыдущие 12 мес.</th>','<th>Ср. значение за предыдущие 12 мес.</th><th>Сентябрь 2026</th>'),
+  marketHtml().replace(/<table>[\s\S]*?<\/table>/u,s=>'<!--'+s+'-->'),
+  marketHtml().replace('</html>','<div>Дата последнего обновления: 11.11.2026</div></html>'),
+ ]){
+  resetFinancialSourceCacheForTests();
+  await assert.rejects(readFinancialSources(request,'2026-11-17',async u=>new Response(String(u).endsWith('/0926/')?html:index),now),/FORMAT_CHANGED/);
+ }
+ resetFinancialSourceCacheForTests();
+ const r=await readFinancialSources(request,'2026-11-17',async u=>new Response(String(u).endsWith('/0926/')?marketHtml():index),now);
+ assert.equal(r.sources[0]!.facts[1]!.value,'12.8% годовых');assert.equal(r.sources[0]!.facts[2]!.value,'11.8% годовых');
 });
