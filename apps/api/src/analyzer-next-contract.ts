@@ -92,20 +92,23 @@ export function specializedUnderstanding(call:CompletionInput,input:ProviderInpu
  * The original ProviderInput is retained by the compiler and review gate. */
 export function independentFreshModelInput(input:ProviderInput):ProviderInput{
  const body=explicitNewTaskBody(input.question);
- if(body===null||!['read','loan','savings','calculator','budget','source'].includes(understandingFamily(body)))return input;
+ if(body===null)return input;
  const text=foldSource(body);
- if(/прежн|предыдущ|прошл\p{L}* (?:отчет|расчет|задач|вклад|кредит|сценари|вариант)|сохраненн|снова|повтор|как раньше|как в|то(?:т|й|м) же|те же|так(?:ой|ая|ие|ую) же|(?:эт\p{L}*|названн\p{L}*) (?:отчет|расчет|вариант|сценари|услови|период|сумм|ставк|срок)|выше|наш(?:ем|его) разговор|(?:^|[^\p{L}\d])(?:t\d+(?:_v\d+)?|c\d+)(?![\p{L}\d])|по нему|по ней|по ним|из него|из нее|из них/u.test(text))return input;
- if(!input.context.active&&!input.context.pending&&!input.context.tasks.length&&!input.context.failedComposition)return input;
- return {...input,context:{active:null,pending:null,tasks:[]}};
+ const independent=['read','loan','savings','calculator','budget','source'].includes(understandingFamily(body))&&
+  !/прежн|предыдущ|прошл\p{L}* (?:отчет|расчет|задач|вклад|кредит|сценари|вариант)|сохраненн|снова|повтор|условия|как раньше|как в|то(?:т|й|м) же|те же|так(?:ой|ая|ие|ую) же|(?:эт\p{L}*|названн\p{L}*) (?:отчет|расчет|вариант|сценари|услови|период|сумм|ставк|срок)|выше|наш(?:ем|его) разговор|(?:^|[^\p{L}\d])(?:t\d+(?:_v\d+)?|c\d+)(?![\p{L}\d])|по нему|по ней|по ним|из него|из нее|из них/u.test(text);
+ // The server compiler clears the implicit active/pending selection on
+ // every explicit new task. Keep the archive for possible explicit links.
+ const tasks=independent?[]:input.context.tasks;
+ if(!input.context.active&&!input.context.pending&&tasks.length===input.context.tasks.length&&!input.context.failedComposition)return input;
+ return {...input,context:{active:null,pending:null,tasks}};
 }
 
 /** Remove only bindings that are impossible in the authoritative context.
  * Never remove an action, calculator, presentation or child graph branch.
  * An explicit new boundary is compiler-enforced even if history is retained
- * for comparisons. For a genuinely empty context there are no old handles. */
+ * for comparisons. Ambiguous ordinary dialogue retains its existing schema. */
 export function availableTopLevelBindings(call:CompletionInput,input:ProviderInput):CompletionInput{
- const fresh=explicitNewTaskBody(input.question)!==null;
- if(!fresh&&(input.context.active||input.context.pending||input.context.tasks.length||input.context.failedComposition))return call;
+ if(explicitNewTaskBody(input.question)===null)return call;
  const schema=structuredClone(call.schema) as {anyOf?:{properties?:{relevance?:{enum?:string[]};intent?:{anyOf?:any[];properties?:Record<string,any>}}}[]};
  let changed=false;
  for(const envelope of schema.anyOf??[]){
