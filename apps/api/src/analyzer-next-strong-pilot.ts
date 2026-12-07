@@ -1,11 +1,3 @@
-import {freshScenarioContract,unlabelledScenarioContract} from './analyzer-next-fresh-scenario-contract.ts';
-import {scalarContinuationContract} from './analyzer-next-scalar-contract.ts';
-import {compositionRevisionContract} from './analyzer-next-revision-contract.ts';
-import {sourceCompositionContract} from './analyzer-next-source-composition-contract.ts';
-import {registryUnderstandingContract} from './analyzer-next-registry-contract.ts';
-import {bankOfferContract} from './analyzer-next-bank-contract.ts';
-import {cashflowCalendarContract} from './analyzer-next-cashflow-contract.ts';
-import {standaloneInvestmentContract,standaloneInvestmentGraphContract,bondCalendarContract,historicalDepositTaxContract,investmentDiagnosticContract} from './analyzer-next-investment-contract.ts';
 /** DeepSeek interpretation profile for isolated synthetic Staging. */
 import {setTimeout as delay} from 'node:timers/promises';
 import {object} from '../../../packages/finance-core/src/model.ts';
@@ -13,62 +5,30 @@ import {compactUnderstandingWireSchema} from './assistant-transport.ts';
 import {BenchmarkFailure,candidates,createDeepSeekStrongPilotTransport,deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {inspectCloudTaskModel,inspectCloudTaskModels} from './task-trial.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
-import {previousNextUnderstandingCall} from './analyzer-next-understanding.ts';
-import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract,typedCompositionContract,coherentTypedCompositionContract,educationalCompositionContract} from './analyzer-next-composition-contract.ts';
+import {previousNextUnderstandingCall,extendNextUnderstandingContract} from './analyzer-next-understanding.ts';
+import {independentFreshModelInput,availableTopLevelBindings} from './analyzer-next-contract.ts';
 import {strongReviewProtocol} from './analyzer-next-review.ts';
 import type {AssistantModel,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 
 export const strongPilotProtocol='cashneuro-strong-direct/1';
 
-import {goalUnderstandingContract} from './analyzer-next-goal-contract.ts';
 
-export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
- const previous=previousStrongPilotUnderstanding(input,stored);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
+export function unprojectedStrongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
  const {version,question,date,context}=input;
  const projected={version,question,date,context};
- const compacted=compactCompositionContract(previous,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(compacted))return compacted;
- const extended=extendedCompositionFactContract(compacted,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(extended))return extended;
- const bound=boundLoanCompositionContract(extended,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(bound))return bound;
- const goal=goalUnderstandingContract(bound,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(goal))return goal;
- const typed=typedCompositionContract(goal,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(typed))return typed;
- const coherent=coherentTypedCompositionContract(typed,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(coherent))return coherent;
- const education=educationalCompositionContract(coherent,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(education))return education;
- const investment=standaloneInvestmentContract(education,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(investment))return investment;
- const graph=standaloneInvestmentGraphContract(investment,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(graph))return graph;
- const calendar=bondCalendarContract(graph);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(calendar))return calendar;
- const historicalTax=historicalDepositTaxContract(calendar);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(historicalTax))return historicalTax;
- const diagnostic=investmentDiagnosticContract(historicalTax,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(diagnostic))return diagnostic;
- const bank=bankOfferContract(diagnostic,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(bank))return bank;
- const oldCashflow=cashflowCalendarContract(bank,projected,true);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(oldCashflow))return oldCashflow;
- const cashflow=cashflowCalendarContract(bank,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(cashflow))return cashflow;
- const registry=registryUnderstandingContract(cashflow,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(registry))return registry;
- const source=sourceCompositionContract(registry,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(source))return source;
- const revision=compositionRevisionContract(source,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(revision))return revision;
- const scalar=scalarContinuationContract(revision,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(scalar))return scalar;
- const fresh=freshScenarioContract(scalar,projected);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(fresh))return fresh;
- return unlabelledScenarioContract(fresh,projected);
+ return extendNextUnderstandingContract(previousStrongPilotUnderstanding(projected,stored),projected,stored);
+}
+export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
+ if(stored?.phase==='understand'){
+  const previous=unprojectedStrongPilotUnderstanding(input,stored);
+  if(stored.fingerprint===nextCallFingerprint(previous))return previous;
+ }
+ const {version,question,date,context}=input;
+ const projected=independentFreshModelInput({version,question,date,context});
+ const current=unprojectedStrongPilotUnderstanding(projected,stored);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(current))return current;
+ return availableTopLevelBindings(current,projected);
 }
 
 /** Keep the complete previous role and fingerprint search for paid receipts. */
