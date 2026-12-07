@@ -712,7 +712,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   let draft:GoalDraft;
   try{draft=related||choice!==null||custom||customAccept?clone(prior!):mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
   const parent=prior&&active&&'goal' in active?active.handle:state.pending?.parent??null;
-  if(draft.budgetSource&&!confirmedGoalBudgetFresh(draft.budgetSource,env)){
+  if(draft.budgetSource&&(!confirmedGoalBudgetFresh(draft.budgetSource,env)||draft.budgetSource.amountRubles!==draft.values.monthlyLivingRubles)){
    delete draft.values.monthlyLivingRubles;delete draft.evidence.monthlyLivingRubles;delete draft.budgetSource;delete draft.budgetCandidate;delete draft.optimizationBasis;delete draft.optimizationSelection;
    draft.questionFields=['monthlyLivingRubles'];
    if(!custom&&!asksGoalBudget(env.question)&&!asksGoalOptimization(env.question)&&!genericBudgetDelegation(env.question)){
