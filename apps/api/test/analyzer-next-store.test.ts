@@ -6,7 +6,8 @@ import type {PoolClient} from 'pg';
 import {postgresFixture} from './postgres.ts';
 import {prepareFinance} from '../src/finance.ts';
 import {analyzerChat} from '../src/analyzer.ts';
-import {cancelAnalyzerTask} from '../src/analyzer-task-store.ts';
+import {cancelAnalyzerTask,analyzerTaskContext} from '../src/analyzer-task-store.ts';
+import {settleAssistantCall} from '../src/assistant-db-accounting.ts';
 import {createTestAssistantProvider} from '../src/analyzer-assistant-provider.ts';
 import {runNextRequest,nextStoreVersion} from '../src/analyzer-next-store.ts';
 import type {NextStoreContext,NextExecution} from '../src/analyzer-next-store.ts';
@@ -260,4 +261,92 @@ test('durable replay requires original timezone and access epoch even with curre
  await assert.rejects(run(b,noExecute),e=>(e as any).code==='AI_STATE_CHANGED');
  assert.deepEqual({posts,engines,usage:await count('commerce.analyzer_usage'),messages:await count('finance.analyzer_message')},before);
  assert.deepEqual(await snapshot(b),saved);
+});
+
+
+test('cancellation is bound to the exact chat lifetime and cannot conceal an already committed answer',async()=>{
+ const b=await body(),other=await body();
+ await run(b);
+ const before=await snapshot(b);
+ await assert.rejects(within(db=>cancelAnalyzerTask(db,'first',{id:b.id,chatId:other.chatId,chatEpoch:other.chatEpoch})),e=>(e as any).code==='AI_REQUEST_CHANGED');
+ await within(db=>cancelAnalyzerTask(db,'first',{id:b.id,chatId:b.chatId,chatEpoch:b.chatEpoch}));
+ assert.equal(await count('finance.analyzer_task_cancel'),0);
+ assert.equal((await run(b,async()=>assert.fail('completed replay must not execute'))).result.replayed,true);
+ // Historical versions could leave a late cancellation row on a committed request.
+ await pg.owner.query('INSERT INTO finance.analyzer_task_cancel(user_id,request_id,chat_id,chat_epoch) VALUES($1,$2,$3,$4)',['first',b.id,b.chatId,b.chatEpoch]);
+ assert.equal((await run(b,async()=>assert.fail('historical tombstone must not hide a commit'))).result.replayed,true);
+ assert.deepEqual(await snapshot(b),before);assert.equal(posts,2);
+ const pending=await body();
+ await within(db=>cancelAnalyzerTask(db,'first',{id:pending.id,chatId:pending.chatId,chatEpoch:pending.chatEpoch}));
+ await assert.rejects(run(pending),e=>(e as any).code==='AI_REQUEST_CANCELLED');
+ await assert.rejects(run({...pending,chatId:other.chatId,chatEpoch:other.chatEpoch}),e=>(e as any).code==='AI_REQUEST_CHANGED');
+ assert.equal(posts,2);
+});
+
+test('expired incompatible pending claims do not permanently block their chat or erase paid usage',async()=>{
+ const b=await body();let changed=false;
+ afterDispatch=async()=>{if(!changed){changed=true;await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");}};
+ await assert.rejects(run(b),e=>(e as any).code==='AI_STATE_CHANGED');
+ afterDispatch=undefined;assert.equal(posts,1);
+ const firstCost=(await pg.owner.query('SELECT state,settled_atoms FROM commerce.ai_cost_reservation WHERE request_id=$1',[b.id])).rows[0];
+ assert.equal(firstCost.state,'settled');
+ const next={...b,id:randomUUID()};
+ assert.equal((await run(next)).result.status,'completed');
+ assert.equal(posts,3);
+ assert.deepEqual((await pg.owner.query('SELECT state,execution_token,execution_until FROM finance.analyzer_task_request WHERE id=$1',[b.id])).rows[0],{state:'cancelled',execution_token:null,execution_until:null});
+ assert.deepEqual((await pg.owner.query('SELECT state,settled_atoms FROM commerce.ai_cost_reservation WHERE request_id=$1',[b.id])).rows[0],firstCost);
+ await assert.rejects(run(b),e=>(e as any).code==='AI_REQUEST_CANCELLED');
+ assert.equal(await count('finance.analyzer_message'),1);
+});
+
+test('an active or still-compatible expired claim is not silently displaced by a new request',async()=>{
+ const b=await body(),next={...b,id:randomUUID()};
+ await assert.rejects(run(b,async()=>{throw Error('SYNTHETIC_INTERRUPTION');}),/SYNTHETIC_INTERRUPTION/);
+ await assert.rejects(run(next),e=>(e as any).code==='AI_REQUEST_IN_PROGRESS');
+ await pg.owner.query("UPDATE finance.analyzer_task_request SET execution_token=$2,execution_until=clock_timestamp()+interval '30 seconds' WHERE id=$1",[b.id,randomUUID()]);
+ await pg.owner.query("UPDATE identity.security_state SET epoch=epoch+1 WHERE user_id='first'");
+ await assert.rejects(run(next),e=>(e as any).code==='AI_REQUEST_IN_PROGRESS');
+ await pg.owner.query("UPDATE finance.analyzer_task_request SET execution_until=clock_timestamp()-interval '1 second' WHERE id=$1",[b.id]);
+ assert.equal((await run(next)).result.status,'completed');
+ assert.equal(posts,2);
+ assert.equal((await pg.owner.query('SELECT state FROM finance.analyzer_task_request WHERE id=$1',[b.id])).rows[0].state,'cancelled');
+});
+
+test('changed global filters or timezone permit a new claim only after the previous lease is inactive',async()=>{
+ const b=await body(),other=await body();
+ for(const x of [b,other])await assert.rejects(run(x,async()=>{throw Error('SYNTHETIC_INTERRUPTION');}),/SYNTHETIC_INTERRUPTION/);
+ const global=await within(db=>analyzerTaskContext(db,'first',{generation:b.generation,change:{id:randomUUID(),revision:0,filter:{from:'2026-10-01',through:'2026-10-31'},touched:[]}}));
+ assert.equal(global.revision,1);
+ assert.equal((await run({...b,id:randomUUID(),globalRevision:1})).result.status,'completed');
+ assert.equal((await pg.owner.query('SELECT state FROM finance.analyzer_task_request WHERE id=$1',[other.id])).rows[0].state,'pending');
+ await within(db=>db.query("UPDATE finance.assistant_profile SET timezone='Europe/Riga' WHERE user_id='first'"));
+ assert.equal((await run({...other,id:randomUUID(),globalRevision:1})).result.status,'completed');
+ assert.equal((await pg.owner.query('SELECT state FROM finance.analyzer_task_request WHERE id=$1',[other.id])).rows[0].state,'cancelled');
+ assert.equal(posts,4);
+});
+
+test('late unknown settlement cannot downgrade known tokens and repeated contract violations remain rejected',async()=>{
+ const b=await body();const usage={inputTokens:100,outputTokens:50,modelVersion:provider.model.bound.modelVersion};
+ let checked=false;
+ afterDispatch=async()=>{if(checked)return;checked=true;
+  assert.equal(await within(db=>settleAssistantCall(db,'first',b.id,0,usage)),false);
+  assert.equal(await within(db=>settleAssistantCall(db,'first',b.id,0)),false);
+  const known=(await pg.owner.query("SELECT state,usage_state,input_tokens,output_tokens,model_version FROM commerce.analyzer_request WHERE request_id=$1 AND step='assistant_0'",[b.id])).rows[0];
+  assert.deepEqual(known,{state:'received',usage_state:'reported',input_tokens:100,output_tokens:50,model_version:usage.modelVersion});
+ };
+ assert.equal((await run(b)).result.status,'completed');afterDispatch=undefined;
+ await assert.rejects(within(db=>settleAssistantCall(db,'first',randomUUID(),0,usage)),/AI_COST_RECONCILIATION_REQUIRED/);
+ await assert.rejects(within(db=>settleAssistantCall(db,'first',randomUUID(),0)),/AI_COST_RECONCILIATION_REQUIRED/);
+ const over=await body(),bound=provider.model.bound,overshoot={...usage,inputTokens:bound.inputTokens+1};
+ await assert.rejects(run(over,async({journal})=>{
+  await journal.recordDispatch!(0,bound,{phase:'understand',state:'sent',fingerprint:'a'.repeat(64)});
+  await journal.recordSettlement!(0,{phase:'understand',state:'received',fingerprint:'a'.repeat(64),value:{},usage:overshoot});
+  throw Error('unexpected acceptance');
+ }),/ASSISTANT_PROVIDER_CHANGED/);
+ const money=async()=>(await pg.owner.query('SELECT state,settled_atoms,reported_input_tokens FROM commerce.ai_cost_reservation WHERE request_id=$1',[over.id])).rows[0];
+ const before=await money();assert.equal(before.state,'settled');assert.equal(before.reported_input_tokens,overshoot.inputTokens);
+ assert.equal(await within(db=>settleAssistantCall(db,'first',over.id,0,overshoot)),true);
+ assert.deepEqual(await money(),before);
+ await assert.rejects(within(db=>settleAssistantCall(db,'first',over.id,0,usage)),/AI_RECEIPT_CHANGED/);
+ assert.equal((await pg.owner.query('SELECT blocked FROM commerce.ai_project_budget')).rows[0].blocked,true);
 });
