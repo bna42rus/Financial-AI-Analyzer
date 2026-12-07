@@ -10,6 +10,7 @@ import {resolveLexeme} from './lexicon.ts';
 import {chartTarget,paymentChoice} from './source-intent.ts';
 import {foldSource} from './source-literals.ts';
 import {contextualRate} from './contextual-rate.ts';
+import {explicitNewTaskBody,freshTaskParsingState} from './independent-composition.ts';
 import {stripLoanCapitalization,ordinaryLoanTreatment,interestTreatmentField} from './loan-interest-treatment.ts';
 
 type LoanEdit=Extract<CalculationParameters,{calculator:'loan'}>['edits'][number];
@@ -52,6 +53,11 @@ function previousPrepaymentPair(state:State,active:LoanTask){
 }
 /** A complete literal or an unambiguous reply to this chat's active loan. */
 export function localLoanIntent(question:string,state:State):SimpleIntent|null{
+ const fresh=explicitNewTaskBody(question);
+ if(fresh!==null){
+  const result=localLoanIntent(fresh,freshTaskParsingState(state));
+  return result?.binding.mode==='new'?result:null;
+ }
  const quote=question.trim();
  if(!quote||quote.length>1000)return null;
  const phrase=foldSource(quote).replace(/[?!.]+$/u,'').trimEnd();
