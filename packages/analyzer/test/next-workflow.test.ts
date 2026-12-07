@@ -4,7 +4,7 @@ import {calculateWidget,parseWidget} from '../../finance-core/src/overview.ts';
 import {PrototypeSession} from '../src/next/workflow.ts';
 import type {Provider,ProviderInput,Services,AccessContext} from '../src/next/workflow.ts';
 import type {Environment} from '../src/next/tasks.ts';
-import {intentVersion} from '../src/next/intent.ts';
+import {intentVersion,parseIntent} from '../src/next/intent.ts';
 import {AssistantError} from '../src/assistant-error.ts';
 import {id,scope,account,food,catalog,rows} from './fixtures/next-finances.ts';
 const base=(action:string,parameters:unknown,binding:unknown={mode:'new'},format='auto')=>({version:intentVersion,action,parameters,binding,presentation:{format,detail:'normal'}});
@@ -186,4 +186,37 @@ test('access revision change during understanding prevents execution under anoth
  const replay=await h.session.run({...env,accessRevision:'a2'},h.provider,h.services);
  assert.equal(replay.status,'failed');if(replay.status==='failed')assert.equal(replay.code,'ACCESS_DENIED');
  assert.equal(h.calls,1);assert.equal(h.reads,0);
+});
+
+
+test('server-proven local execution has identical state and result without provider context or calls',async()=>{
+ const model=harness(),local=harness(),question='Расходы за октябрь 2025',intent=parseIntent(read('октябрь 2025'));
+ const expected=await model.turn(question,intent),environment=local.env(question);
+ let reviews=0;
+ const services={...local.services,reviewLocal:async(reply:unknown,compiled:unknown)=>{
+  reviews++;assert.ok(compiled);assert.deepEqual(reply,financial(intent));return true;
+ }};
+ const result=await local.session.runLocal(environment,intent,services);
+ assert.equal(result.status,'completed');assert.deepEqual({...result,understandingCalls:expected.understandingCalls},expected);
+ assert.deepEqual(local.session.snapshot(),model.session.snapshot());
+ assert.equal(result.understandingCalls,0);assert.equal(local.calls,0);assert.equal(local.reads,1);assert.equal(reviews,1);
+ const replay=await local.session.runLocal(environment,intent,services);
+ assert.equal(replay.replayed,true);assert.equal(replay.understandingCalls,0);assert.equal(local.reads,1);assert.equal(reviews,1);
+ local.allowed=false;
+ const denied=await local.session.runLocal(environment,intent,services);
+ assert.equal(denied.status,'failed');assert.equal(local.reads,1);
+});
+
+test('local proof rejection, denied access and revision changes still prevent private reads',async()=>{
+ const question='Расходы за октябрь 2025',intent=parseIntent(read('октябрь 2025'));
+ for(const scenario of ['rejected','denied','stale'] as const){
+  const h=harness(),before=h.session.snapshot();let reviewed=false;
+  if(scenario==='denied')h.allowed=false;
+  const r=await h.session.runLocal(h.env(question),intent,{...h.services,reviewLocal:async()=>{
+   reviewed=true;if(scenario==='stale')h.context.dataRevision='r2';return scenario!=='rejected';
+  }});
+  assert.equal(r.status,'failed',scenario);assert.equal(r.understandingCalls,0);
+  assert.equal(h.reads,0);assert.equal(h.calls,0);assert.equal(reviewed,scenario!=='denied');
+  assert.deepEqual(h.session.snapshot(),before);
+ }
 });
