@@ -1,3 +1,4 @@
+import {independentFreshModelInput} from './analyzer-next-contract.ts';
 import {variantRevisionTarget,variantRevisionParts} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {freshScenarioSignal,unlabelledScenarioFrame} from '../../../packages/analyzer/src/next/fresh-scenarios.ts';
 import {registryProjection as registryEffect} from '../../../packages/analyzer/src/obligations.ts';
@@ -233,7 +234,7 @@ function previousNextReviewCall(input:ProviderInput,reply:Understanding,state:St
  };
  return call;
 }
-export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
+export function unprojectedNextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
  const call=previousNextReviewCall(input,reply,state,env,stored,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
  if(reply.intent?.action==='report'&&reply.intent.parameters.revision)return {...call,prompt:call.prompt+'\nЭто редактирование уже сохранённого графа. Независимо проверь точный номер раздела, исходные условия, все явно заданные изменения и отсутствие изменений соседних разделов. Не разрешай подстановку связанного поля вместо факта, смену типа калькулятора, новые связи или новые выборки, которых пользователь не просил. revision.affected — разделы, зависящие от исправленных условий; проверяй их исходные связи, а не значения результата.'+(variantRevisionTarget(input.question)||variantRevisionParts(input.question)?'\nВ независимой группе «вариант N» означает раздел N. Сверь исходные и новые массивы/вложенные объекты: только явно указанные элементы и поля могут измениться. Не принимай неполное условие или молчаливое удаление старых событий.':'')};
@@ -244,15 +245,35 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  if(!effect?.sections?.some(section=>section.kind==='explanation'))return call;
  return {...call,prompt:call.prompt+'\nСекции explanation: проверь каждую образовательную просьбу целиком, не заменяй ею вычисления. subject.kind=concept содержит точную фразу из исходного запроса; subject.kind=section ссылается только на непосредственно предыдущий раздел, который сервер выполнит. Не придумывай чисел или фактических банковских условий. При уточнении сохраняются все секции и ссылки. Не одобряй пропущенное действие или неверную ссылку.'};
 }
+/** The compiler and context consistency check use the full state. Only the
+ * outgoing review payload drops abandoned, unrelated history. */
+function freshReviewProjection(call:CompletionInput,input:ProviderInput,reply:Understanding):CompletionInput{
+ if(reply.relevance!=='financial'||reply.intent?.binding.mode!=='new'||
+  !['read','calculate','goal','budgets','source'].includes(reply.intent.action))return call;
+ const projected=independentFreshModelInput(input);
+ if(projected===input)return call;
+ const payload=call.input as {context?:ProviderInput['context'];pendingInputs?:unknown;effect?:{status?:string}};
+ if(!payload.context||!payload.effect||!['ready','waiting'].includes(payload.effect.status??''))return call;
+ return {...call,input:{...payload,context:publicFields(projected.context),pendingInputs:null},prompt:call.prompt+
+  '\nПользователь явно начал новую задачу. Прежнее активное уточнение не наследуется; проверь все условия текущего вопроса по candidate и effect.'};
+}
+export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
+ const call=unprojectedNextReviewCall(input,reply,state,env,stored,compiled);
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
+ return freshReviewProjection(call,input,reply);
+}
 /** Independent review of another model's prepared plan, not a second
  * interpretation. Never includes the malformed first verdict. */
-export function strongRecoveryReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,compiled:CompiledTask|null){
- const call=nextReviewCall(input,reply,state,env,undefined,compiled);
- return {...call,protocol:strongReviewProtocol,prompt:call.prompt+
-  '\nСамостоятельно проверь исходный вопрос и фактический effect по всем существенным условиям. Это независимая проверка чужого плана, а не повтор его интерпретации и не подтверждение вывода другого проверяющего. При пропуске, неподтверждённом условии или неоднозначности отклони. Не предлагай исправленный план. Верни только закрытый вердикт с дословными цитатами.'};
+export function strongRecoveryReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,compiled:CompiledTask|null,stored?:CallReceipt){
+ const call=unprojectedNextReviewCall(input,reply,state,env,undefined,compiled);
+ const strong=(call:CompletionInput):CompletionInput=>({...call,protocol:strongReviewProtocol,prompt:call.prompt+
+  '\nСамостоятельно проверь исходный вопрос и фактический effect по всем существенным условиям. Это независимая проверка чужого плана, а не повтор его интерпретации и не подтверждение вывода другого проверяющего. При пропуске, неподтверждённом условии или неоднозначности отклони. Не предлагай исправленный план. Верни только закрытый вердикт с дословными цитатами.'});
+ const previous=strong(call);
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
+ return strong(freshReviewProjection(call,input,reply));
 }
 export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null,index:1|2=1,deadline?:number,role:'ordinary'|'strong_recovery'='ordinary',onExplanation?:(text:string)=>void):Promise<boolean>{
- const ordinary=role==='strong_recovery'?strongRecoveryReviewCall(input,reply,state,env,compiled??null):
+ const ordinary=role==='strong_recovery'?strongRecoveryReviewCall(input,reply,state,env,compiled??null,journal.receipt.calls[index]):
   nextReviewCall(input,reply,state,env,journal.receipt.calls[index],compiled);
  const call=role==='ordinary'?openConceptReviewCall(ordinary,input,reply,compiled,journal.receipt.calls[index]):ordinary;
  const checked=await nextModelCall(model,journal,call,index,dispatch,false,deadline);
