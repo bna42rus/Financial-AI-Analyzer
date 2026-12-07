@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {calculateFinancial,parseCalculatorInput,calculatorText} from '../src/calculators.ts';
 import type {LoanInput,CalculatorResult} from '../src/calculators.ts';
+import {expandCouponSchedule,annualizedBondYield} from '../src/bond-calendar.ts';
+import {progressiveTaxDelta} from '../src/deposit-tax-rules.ts';
 const base:LoanInput={kind:'loan',principalRubles:'5 000 000',annualRatePercent:'12',months:60,payment:'annuity'};
 const loan=(input:LoanInput)=>calculateFinancial(input) as Extract<CalculatorResult,{kind:'loan'}>;
 test('published CBR example: exact annuity and differentiated first payments, no float money',()=>{
@@ -107,4 +109,89 @@ test('debt budget uses actual minimum and permits covered interest-only minimums
   assert.equal(r.debtSchedules?.length,2);
  }
  assert.throws(()=>calculateFinancial({kind:'debt_strategies',monthlyBudgetRubles:'1',debts:[{balanceRubles:'100',annualRatePercent:'0',minimumRubles:'1'},{balanceRubles:'20',annualRatePercent:'0',minimumRubles:'1'}]}),/CALCULATOR_DEBT_BUDGET_INSUFFICIENT/);
+});
+
+test('deposits and minimum savings contributions agree with an independent minor-unit recurrence',()=>{
+ const rubles=(p:bigint)=>String(p/100n)+'.'+String(p%100n).padStart(2,'0');
+ const nearest=(n:bigint,d:bigint)=>n/d+(2n*(n%d)>=d?1n:0n);
+ for(const annualRatePercent of ['0','6','12','1000'])for(const months of [1,3,12,60])for(const capitalization of [false,true]){
+  const principal=12345n,addition=567n,bps=BigInt(annualRatePercent)*100n;
+  const r=calculateFinancial({kind:'deposit',principalRubles:rubles(principal),annualRatePercent,months,capitalization,monthlyAdditionRubles:rubles(addition)});
+  if(r.kind!=='deposit')assert.fail('deposit');
+  let balance=principal,interest=0n;
+  for(const row of r.rows){
+   const gain=nearest(balance*bps,120000n);assert.equal(row.openingMinor,String(balance));
+   assert.equal(row.interestMinor,String(gain));interest+=gain;
+   balance+=addition+(capitalization?gain:0n);assert.equal(row.closingMinor,String(balance));
+  }
+  assert.equal(BigInt(r.interestMinor),interest);assert.equal(BigInt(r.endingMinor),principal+BigInt(months)*addition+interest);
+ }
+ for(const months of [1,3,12,60])for(const annualRatePercent of ['0','12','100']){
+  const target=123456n,initial=2345n,bps=BigInt(annualRatePercent)*100n;
+  const r=calculateFinancial({kind:'savings_goal',targetRubles:rubles(target),initialRubles:rubles(initial),annualRatePercent,months});
+  if(!('metrics'in r))assert.fail('goal');
+  const addition=BigInt(r.metrics[1]!.value);
+  const simulate=(a:bigint)=>{let b=initial;for(let i=0;i<months;i++)b+=nearest(b*bps,120000n)+a;return b;};
+  assert.ok(simulate(addition)>=target);if(addition)assert.ok(simulate(addition-1n)<target);
+  assert.equal(r.metrics[3]!.value,String(simulate(addition)));
+ }
+});
+test('refinance break-even is permanent, not merely the first temporary saving',()=>{
+ for(const newMonths of [6,12,24])for(const upfrontFeesRubles of ['0','100','10000']){
+  const r=calculateFinancial({kind:'refinance',principalRubles:'12000',currentRatePercent:'12',currentMonths:12,newRatePercent:'6',newMonths,upfrontFeesRubles});
+  if(!('metrics'in r))assert.fail('refinance');
+  const [old,next]=r.scenarios??[];if(old?.kind!=='loan'||next?.kind!=='loan')assert.fail('schedules');
+  let cumulative=-BigInt(upfrontFeesRubles)*100n;const history=[cumulative];
+  for(let m=0;m<Math.max(old.months,next.months);m++){cumulative+=BigInt(old.rows[m]?.paymentMinor??'0')-BigInt(next.rows[m]?.paymentMinor??'0');history.push(cumulative);}
+  assert.equal(r.metrics[3]!.value,String(cumulative));
+  const breakEven=history.findIndex((_,i)=>history.slice(i).every(x=>x>=0n));
+  if(breakEven<0)assert.equal(r.metrics.length,5);else assert.equal(r.metrics[5]?.value,String(breakEven));
+ }
+});
+test('tax bands, incremental rounded liability and insurance deductible boundaries conserve money',()=>{
+ const r=calculateFinancial({kind:'tax_by_rules',incomeRubles:'130',exemptionRubles:'10',rounding:'kopeck',bands:[{upToRubles:'100',ratePercent:'10'},{upToRubles:null,ratePercent:'20'}]});
+ if(!('metrics'in r))assert.fail('tax');assert.equal(r.metrics[3]?.value,'1400');
+ const threshold=240000000n,lower=1300n,upper=1500n;
+ const tax=(n:bigint)=>((n<=threshold?n*lower:threshold*lower+(n-threshold)*upper)+500000n)/1000000n*100n;
+ for(const other of [0n,threshold-1n,threshold,threshold+1n])for(const base of [0n,1n,99n,10000n,threshold]){
+  const x=progressiveTaxDelta(base,other,threshold,lower,upper);
+  assert.equal(x.tax,tax(other+base)-tax(other));assert.equal(x.lowerBase+x.upperBase,base);assert.ok(x.tax>=0n);
+ }
+ for(const deductibleKind of ['conditional','unconditional'])for(const lossRubles of ['99','100','101','500']){
+  const v=calculateFinancial({kind:'insurance_case',premiumRubles:'10',insuredLimitRubles:'200',deductibleRubles:'100',deductibleKind,lossRubles});
+  if(!('metrics'in v))assert.fail('insurance');
+  const loss=BigInt(lossRubles)*100n,eligible=loss<=10000n?0n:deductibleKind==='conditional'?loss:loss-10000n;
+  const expected=eligible>20000n?20000n:eligible;
+  assert.equal(v.metrics[1]?.value,String(expected));assert.equal(v.metrics[2]?.value,String(loss-expected));assert.equal(v.metrics[4]?.value,String(loss-expected+1000n));
+ }
+});
+test('bond coupon calendars preserve actual anchor years, leap months and end-of-month rules',()=>{
+ const schedule={firstDate:'0099-01-31',lastDate:'0099-04-30',interval:1,intervalUnit:'months' as const,dayRule:'anchor' as const,amountRubles:'1'};
+ const money=(s:string)=>String(BigInt(s)*100n);
+ assert.deepEqual(expandCouponSchedule(schedule,'0099-01-01','0099-05-01',money).map(e=>e.date),['0099-01-31','0099-02-28','0099-03-31','0099-04-30']);
+ assert.deepEqual(expandCouponSchedule({...schedule,firstDate:'2024-01-31',lastDate:'2024-04-30',dayRule:'end_of_month'},'2024-01-01','2024-05-01',money).map(e=>e.date),['2024-01-31','2024-02-29','2024-03-31','2024-04-30']);
+ assert.deepEqual(annualizedBondYield([{date:'2025-01-01',amountMinor:'-10000'},{date:'2026-01-01',amountMinor:'10500'}]),{basisPoints:'500'});
+ assert.deepEqual(annualizedBondYield([{date:'2025-01-01',amountMinor:'-10000'},{date:'2026-01-01',amountMinor:'9500'}]),{basisPoints:'-500'});
+});
+test('bond spread cash cost equals separately rounded bid and ask unit prices',()=>{
+ const r=calculateFinancial({kind:'bond_risk',quantity:100,nominalRubles:'0.03',referencePricePercent:'100',priceDropPercent:'0',recoveryPercent:'100',quoteSnapshot:{asOf:'2025-01-01',bidPercent:'20',askPercent:'40',bidQuantity:100,averageDailyQuantity:100,averageDays:1}});
+ if(!('metrics'in r))assert.fail('bond risk');
+ assert.equal(r.metrics.find(m=>m.label.startsWith('Разница цены покупки'))?.value,'0');
+ assert.equal(r.metrics.find(m=>m.label.startsWith('Теоретическая чистая выручка'))?.value,'100');
+});
+test('bond cash flows and cashflow calendar preserve totals, reserve stress and conditional income boundaries',()=>{
+ const r=calculateFinancial({kind:'bond_cashflow',quantity:2,nominalRubles:'1000',purchaseDate:'2025-01-01',exitDate:'2026-01-01',purchasePricePercent:'100',purchaseAccruedRubles:'0',exitKind:'redemption',exitPricePercent:'100',exitAccruedRubles:'0',entryFeesRubles:'0',exitFeesRubles:'0',coupons:[{date:'2026-01-01',amountRubles:'50'}],redemptions:[],couponTaxPercent:null,capitalTaxPercent:null});
+ if(!('metrics'in r))assert.fail('bond');
+ assert.equal(r.days?.reduce((s,d)=>s+BigInt(d.amountMinor),0n),10000n);assert.equal(r.days?.at(-1)?.closingMinor,'10000');
+ assert.equal(r.metrics.find(m=>m.label.startsWith('Расчётная годовая доходность'))?.value,'500');
+ const input={kind:'cashflow_calendar',initialRubles:'100',asOf:'2025-01-01',through:'2025-01-03',reserveRubles:'50',planCoverage:'declared_complete',entries:[
+  {label:'Платеж',kind:'mandatory',certainty:'confirmed',amountRubles:'120',firstDate:'2025-01-02',repeat:'once'},
+  {label:'Премия',kind:'income',certainty:'conditional',amountRubles:'100',firstDate:'2025-01-02',repeat:'once'},
+ ]};
+ const c=calculateFinancial(input);if(!('metrics'in c)||!c.calendar)assert.fail('calendar');
+ assert.equal(c.metrics[0]?.value,'8000');assert.equal(c.metrics[1]?.value,'-2000');assert.equal(c.metrics[2]?.value,'7000');assert.equal(c.metrics[3]?.value,'-2000');
+ assert.equal(c.calendar.firstShortageDate,'2025-01-02');assert.equal(c.calendar.conservativeFirstShortageDate,'2025-01-02');
+ assert.equal(c.calendar.conditionalFreeMinor,'0');
+ const partial=calculateFinancial({...input,planCoverage:'partial'});if(!('metrics'in partial))assert.fail('calendar');
+ assert.equal(partial.calendar?.conditionalFreeMinor,null);
 });
