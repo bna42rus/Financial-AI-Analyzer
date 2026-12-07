@@ -74,7 +74,8 @@ export async function executeAssistant(pool: Pool, userId: string, value: unknow
     const request = { body, provider: provider.binding };
     const claim = await within(async db => {
       const { workspace, timezone } = await currentScope(db);
-      if ((await db.query('SELECT 1 FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2', [userId, id])).rowCount) throw new HttpError(409, 'AI_REQUEST_CANCELLED');
+      const cancellation=(await db.query('SELECT chat_id,chat_epoch FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[userId,id])).rows[0];
+    if(cancellation)throw new HttpError(409,cancellation.chat_id===chatId&&cancellation.chat_epoch===chatEpoch?'AI_REQUEST_CANCELLED':'AI_REQUEST_CHANGED');
       const old = (await own(db)).rows[0];
       if (old) {
         if (stableJSON(old.request) !== stableJSON(request)) throw new HttpError(409, 'AI_REQUEST_CHANGED');
