@@ -3147,3 +3147,38 @@ test('R11 compatible deposit closing and net/gross transitions use one guarded s
  assert.deepEqual(await saved(withAdd),before);assert.equal(calls,used);
  assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
 });
+
+test('R11 alternative scenarios use guarded saved inputs, preserve both variants on edit and select without AI',async()=>{
+ const used=calls,b={...await body(),text:'Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация ежемесячно; пополнение 0 рублей'};
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const ask=async(text:string)=>run({...b,id:randomUUID(),text});
+ const group=await ask('Сравни варианты: ставка 0%, срок 12 месяцев; ставка 12%, срок 24 месяца');
+ assert.equal(group.json().result.status,'completed',group.body);
+ const report=group.json().answer.report.sections;assert.equal(report.length,2);
+ assert.equal(report[0].calculation.endingMinor,'10000000');assert.equal(report[1].calculation.input.months,24);
+ const snapshot=await saved(b);
+ const wrong=await ask('Пересчитай вариант 3: ставка 15%');
+ assert.equal(wrong.json().result.code,'TASK_SCENARIO_ALTERNATIVE_CONFLICT',wrong.body);assert.deepEqual(await saved(b),snapshot);
+ const corrected=await ask('Пересчитай вариант 2: ставка 0%, срок 18 месяцев, пополнение 1000 рублей');
+ assert.equal(corrected.json().result.status,'completed',corrected.body);
+ const sections=corrected.json().answer.report.sections;assert.equal(sections[0].calculation.endingMinor,'10000000');assert.equal(sections[1].calculation.endingMinor,'11800000');
+ const all=await ask('Пересчитай все варианты: пополнение 2000 рублей');
+ assert.equal(all.json().result.status,'completed',all.body);
+ assert.deepEqual(all.json().answer.report.sections.map((s:any)=>s.calculation.endingMinor),['12400000','13600000']);
+ const pick=await ask('Выбери вариант 2');
+ assert.equal(pick.json().result.status,'completed',pick.body);assert.equal(pick.json().answer.calculation.input.months,18);assert.equal(pick.json().answer.calculation.endingMinor,'13600000');
+ assert.equal(calls,used);assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
+});
+test('R11 independent alternatives retain a domain failure for correction without replacing it by zero',async()=>{
+ const used=calls,b={...await body(),text:'Срок погашения кредита: сумма 120000 рублей; ставка 0%; ежемесячный платеж 10000 рублей'};
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const ask=async(text:string)=>run({...b,id:randomUUID(),text});
+ const group=await ask('Сравни варианты: ставка 0%, ежемесячный платеж 10000 рублей; ставка 120%, ежемесячный платеж 10000 рублей');
+ assert.equal(group.json().result.status,'completed',group.body);
+ const sections=group.json().answer.report.sections;
+ assert.equal(sections[0].calculation.metrics[0].value,'12');assert.equal(sections[1].error.code,'CALCULATOR_PAYMENT_BELOW_INTEREST');
+ const revised=await ask('Пересчитай вариант 2: ставка 0%, ежемесячный платеж 20000 рублей');
+ assert.equal(revised.json().result.status,'completed',revised.body);
+ assert.deepEqual(revised.json().answer.report.sections.map((s:any)=>s.calculation.metrics[0].value),['12','6']);
+ assert.equal(calls,used);
+});

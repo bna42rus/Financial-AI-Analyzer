@@ -5,6 +5,7 @@ import {emptyState,prepareTask,executeTask,finishTask,taskProjection} from '../s
 import type {State,Environment,Prepared,Preparation} from '../src/next/tasks.ts';
 import {intentVersion} from '../src/next/intent.ts';
 import {localReportIntent} from '../src/next/local-report.ts';
+import {scenarioPlan,scenarioKey,scenarioRequest,savedScenarioInputs} from '../src/next/scenario-alternatives.ts';
 import {compatibleCalculationPairs,compatibleSwitchRequest,compatibleSwitchPlan,localCompatibleSwitch,validatesCompatibleSwitch,fullSwitchEvidence} from '../src/next/compatible-calculation.ts';
 import {calculatorCapabilities} from '../src/calculators.ts';
 
@@ -246,4 +247,60 @@ test('reviewed compatible transition requires complete distinct source evidence'
   ['комиссия 100 рублей',['комиссия 100 рублей','100 рублей']],
   ['100,50',['100','50']],
  ] as [string,string[]][])assert.equal(fullSwitchEvidence(body,quotes),false,body);
+});
+
+test('general hypothetical alternatives branch independently, revise one/all and select a stable variant',async()=>{
+ const h=harness(),p=(q:string)=>{const plan=scenarioPlan(h.state,q);assert.ok(plan&&plan.kind!=='conflict',q);return plan.intent;};
+ const q0='Вклад 100000 рублей, 12%, 12 месяцев, капитализация';
+ await h.turn(q0,envelope('calculate',{calculator:'deposit',edits:[set('principalRubles','100000','100000'),set('annualRatePercent','12','12%'),set('months',12,'12 месяцев'),set('capitalization',true,'капитализация')]}));
+ const q='Сравни варианты: ставка 0%, срок 12 месяцев; ставка 12%, срок 24 месяца';
+ const original=structuredClone(h.state),intent=p(q);
+ assert.throws(()=>h.prepare(q,envelope('calculate',{calculator:'deposit',edits:[]},pin)),/TASK_SCENARIO_ALTERNATIVE_CONFLICT/);
+ assert.deepEqual(h.state,original);
+ const result=await h.turn(q,intent);
+ assert.equal(result.outcome?.kind,'composed_report');
+ if(result.outcome?.kind!=='composed_report')assert.fail('expected alternatives');
+ assert.deepEqual(result.outcome.sections.map(s=>s.kind==='calculation'&&s.result.input.kind==='deposit'?[s.result.input.annualRatePercent,s.result.input.months]:null),[['0',12],['12',24]]);
+ const first=h.state.history.at(-1)!;assert.equal(first.kind,'composed_report');
+ const inputs=savedScenarioInputs(first)!;assert.equal(inputs.length,2);
+ const rev='Пересчитай вариант 2: ставка 6%, срок 18 месяцев';
+ await h.turn(rev,p(rev));
+ assert.deepEqual(savedScenarioInputs(h.state.history.at(-1)!)?.map(i=>i.kind==='deposit'?[i.annualRatePercent,i.months]:null),[['0',12],['6',18]]);
+ assert.deepEqual(savedScenarioInputs(first),inputs);
+ const all='Пересчитай все варианты: пополнение 1000 рублей';
+ await h.turn(all,p(all));
+ assert.deepEqual(savedScenarioInputs(h.state.history.at(-1)!)?.map(i=>i.kind==='deposit'?i.monthlyAdditionRubles:null),['1000','1000']);
+ const pick='Выбери вариант 2';
+ await h.turn(pick,p(pick));
+ const chosen=h.state.history.at(-1)!;assert.equal(chosen.kind,'calculation');
+ if(chosen.kind==='calculation')assert.equal(chosen.input.months,18);
+ assert.equal(h.reads,0);
+});
+test('scenario alternatives reject conflicts, duplicates and incompatible sources instead of guessing',async()=>{
+ const h=harness();
+ await h.turn('100000 на 12 месяцев под 10%',loan([set('principalRubles','100000','100000'),set('annualRatePercent','10','10%'),set('months',12,'12 месяцев')]));
+ assert.equal(scenarioPlan(h.state,'Сравни варианты: ставка 10%; ставка 20%')?.kind,'conflict'); // two payment types require selection
+ const pick='Выбери второй вариант',selection=scenarioPlan(h.state,pick);
+ assert.ok(selection?.kind==='selection');
+ await h.turn(pick,selection.intent);
+ const before=structuredClone(h.state);
+ for(const q of ['Сравни варианты: ставка 10%; ставка 10,00%','Сравни варианты: ставка 12% и удали операции; ставка 13%','Сравни варианты: ставка вклада 10%; ставка 12%','Сравни варианты: вариант 2: ставка 10%; вариант 1: ставка 20%','Выбери вариант 8'])assert.equal(scenarioPlan(h.state,q)?.kind,'conflict',q);
+ assert.deepEqual(h.state,before);
+ const branch='Сравни варианты: ставка 0%, срок 12 месяцев; ставка 0%, срок 24 месяца';
+ const plan=scenarioPlan(h.state,branch);assert.ok(plan?.kind==='group');
+ const answer=await h.turn(branch,plan.intent);assert.equal(answer.outcome?.kind,'composed_report');
+ if(answer.outcome?.kind==='composed_report')assert.deepEqual(answer.outcome.sections.map(s=>s.kind==='loan'?s.results[0]!.totalPaidMinor:null),['10000000','10000000']);
+ assert.equal(scenarioKey({kind:'deposit',principalRubles:'1000',annualRatePercent:'10',months:12,capitalization:true}),scenarioKey({kind:'deposit',principalRubles:'1000.00',annualRatePercent:'10.0',months:12,capitalization:true,monthlyAdditionRubles:'0.00'}));
+ assert.equal(scenarioRequest('Сравни последние два отчета'),null);
+});
+test('comparison of saved same-formula pure scenarios is registry-driven, not a five-tool whitelist',async()=>{
+ const h=harness();
+ for(const n of [10,20])await h.turn('1000 рублей '+n+'%',envelope('calculate',{calculator:'percentage',edits:[set('baseRubles','1000','1000'),set('percent',String(n),n+'%')]}));
+ const comparison=await h.turn('Сравни два расчета доли',envelope('compare',{scenarios:['t1','t2'],criterion:'value',objective:'max'}));
+ assert.equal(comparison.outcome?.kind,'calculation_comparison');
+ if(comparison.outcome?.kind==='calculation_comparison')assert.deepEqual(comparison.outcome.results.map(r=>'metrics'in r?r.metrics[1]!.value:null),['10000','20000']);
+ const selection=scenarioPlan(h.state,'Выбери вариант 1');assert.ok(selection?.kind==='selection');
+ const chosen=await h.turn('Выбери вариант 1',selection.intent);
+ assert.equal(chosen.outcome?.kind,'calculation');
+ if(chosen.outcome?.kind==='calculation')assert.equal(chosen.outcome.result.input.kind,'percentage');
 });
