@@ -7,6 +7,7 @@ import {inspectCloudTaskModel,inspectCloudTaskModels} from './task-trial.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {previousNextUnderstandingCall,extendNextUnderstandingContract} from './analyzer-next-understanding.ts';
 import {independentFreshModelInput,availableTopLevelBindings} from './analyzer-next-contract.ts';
+import {explicitNewTaskBody} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {strongReviewProtocol} from './analyzer-next-review.ts';
 import type {AssistantModel,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -14,28 +15,29 @@ import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.t
 export const strongPilotProtocol='cashneuro-strong-direct/1';
 
 
-export function unprojectedStrongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
+export function unprojectedStrongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt,legacyProjection=true):CompletionInput{
  const {version,question,date,context}=input;
  const projected={version,question,date,context};
- return extendNextUnderstandingContract(previousStrongPilotUnderstanding(projected,stored),projected,stored);
+ return extendNextUnderstandingContract(previousStrongPilotUnderstanding(projected,stored,legacyProjection),projected,stored);
 }
 export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
+ if(explicitNewTaskBody(input.question)===null)return unprojectedStrongPilotUnderstanding(input,stored);
  if(stored?.phase==='understand'){
   const previous=unprojectedStrongPilotUnderstanding(input,stored);
   if(stored.fingerprint===nextCallFingerprint(previous))return previous;
  }
  const {version,question,date,context}=input;
  const projected=independentFreshModelInput({version,question,date,context});
- const current=unprojectedStrongPilotUnderstanding(projected,stored);
+ const current=unprojectedStrongPilotUnderstanding(projected,undefined,false);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(current))return current;
  return availableTopLevelBindings(current,projected);
 }
 
 /** Keep the complete previous role and fingerprint search for paid receipts. */
-export function previousStrongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
+export function previousStrongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt,legacyProjection=true):CompletionInput{
   const {version,question,date,context}=input;
   const call=previousNextUnderstandingCall({version,question,date,context},stored,call=>({...call,protocol:strongPilotProtocol,
-    prompt:call.prompt+'\nСначала восстанови все существенные условия исходной реплики. При несовместимых трактовках заполни предусмотренное уточнение.'}));
+    prompt:call.prompt+'\nСначала восстанови все существенные условия исходной реплики. При несовместимых трактовках заполни предусмотренное уточнение.'}),legacyProjection);
   if(stored?.fingerprint===nextCallFingerprint(call))return call;
   return {...call,protocol:strongPilotProtocol,prompt:call.prompt+
     '\nВыполни независимый разбор исходной реплики. Покрой каждое запрошенное действие, условие и формат. Не подставляй предположения при неоднозначности.'};
