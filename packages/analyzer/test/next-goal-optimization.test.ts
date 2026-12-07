@@ -156,3 +156,21 @@ test('contextual adjustments preserve other categories and require a new explici
  adoptCategoryOptimization(d,{...env,question:'Да, учти эту экономию'});
  assert.equal(d.values.monthlyLivingRubles,'84000.00');
 });
+
+
+test('both optimization modes reserve observed principal before accepting category baselines',()=>{
+ const e=evidence(),d=structuredClone(draft);
+ // A 25k budget cannot cover the disjoint 20k recurring cafe base
+ // and 10k principal, even though a 10% reduction leaves more than 10k.
+ d.values.monthlyLivingRubles='25000';
+ assert.equal(expenseOptimization(d,e).scenarios.length,0);
+ d.optimizationSelection=[{label:'еда вне дома',percent:10}];
+ assert.ok('reason' in categoryExpenseOptimization(d,e));
+ d.values.monthlyLivingRubles='30000';
+ const result=categoryExpenseOptimization(d,e);
+ if('reason' in result)assert.fail(result.reason);
+ assert.equal(result.scenario.budgetMinor,'2800000');
+ assert.equal(result.scenario.savingMinor,'200000');
+ assert.ok(BigInt(result.scenario.budgetMinor)>=1000000n);
+ assert.equal(expenseOptimization(d,e).scenarios.length,3);
+});
