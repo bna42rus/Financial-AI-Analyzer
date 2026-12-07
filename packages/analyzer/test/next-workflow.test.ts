@@ -153,3 +153,22 @@ test('a late semantic review cannot launch a superseded task',async()=>{
  const pending=h.session.run(h.env('октябрь 2025'),h.provider,h.services);await started.promise;
  await h.turn('сентябрь 2025',read('сентябрь 2025'));gate.resolve(true);assert.equal((await pending).status,'discarded');assert.equal(h.reads,1);
 });
+
+
+test('transient replay rejects same request ID with another timezone, even on the same calendar date',async()=>{
+ const h=harness(),env={...h.env('октябрь 2025'),timezone:'Europe/Moscow'};
+ const original=await h.session.run(env,h.provider,h.services);assert.equal(original.status,'completed');
+ const before=h.session.snapshot();
+ const changed=await h.session.run({...env,timezone:'Europe/Riga'},h.provider,h.services);
+ assert.equal(changed.status,'failed');if(changed.status==='failed')assert.equal(changed.code,'REQUEST_ID_CONFLICT');
+ assert.equal(h.calls,1);assert.equal(h.reads,1);assert.deepEqual(h.session.snapshot(),before);
+});
+test('transient replay never returns a cached financial result under a different access revision',async()=>{
+ const h=harness(),env=h.env('октябрь 2025');
+ assert.equal((await h.session.run(env,h.provider,h.services)).status,'completed');
+ const before=h.session.snapshot();
+ h.context.accessRevision='a2';
+ const replay=await h.session.run({...env,accessRevision:'a2'},h.provider,h.services);
+ assert.equal(replay.status,'failed');if(replay.status==='failed')assert.equal(replay.code,'ACCESS_DENIED');
+ assert.ok(!('outcome'in replay));assert.equal(h.calls,1);assert.equal(h.reads,1);assert.deepEqual(h.session.snapshot(),before);
+});
