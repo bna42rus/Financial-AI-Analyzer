@@ -222,3 +222,14 @@ test('failed public lookup is not retained and guidance is date scoped',async()=
  await readFinancialSources(q,'2026-11-17',fetcher,now);await readFinancialSources(q,'2026-11-17',fetcher,now);assert.equal(calls,2);
  await readFinancialSources(q,'2026-11-18',fetcher,now);assert.equal(calls,3);
 });
+
+
+test('unavailable bank offers are returned with limitations but not cached as confirmed observations',async()=>{
+ let calls=0;
+ const fetcher:typeof fetch=async()=>{calls++;return new Response('unavailable',{status:503});};
+ const q={kind:'bank_offers',product:'deposit',banks:['sber']};
+ const first=await readFinancialSources(q,'2026-11-17',fetcher,now);
+ assert.equal(first.sources[0]!.facts[0]!.label,'Статус проверки');
+ const second=await readFinancialSources(q,'2026-11-17',fetcher,now);
+ assert.deepEqual(second,first);assert.equal(calls,2);
+});
