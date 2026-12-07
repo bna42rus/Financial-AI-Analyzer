@@ -197,8 +197,8 @@ test('explicit fresh task keeps the original text, discards implicit pending sco
  }
  assert.deepEqual(i,untouched);
  const w0=weakBytes(oldWeak),w1=weakBytes(current),s0=await strongBytes(oldStrong),s1=await strongBytes(strong);
- assert.ok(w1<w0*.75);assert.ok(s1<s0*.75);
  t.diagnostic('FRESH_SCOPE_WIRE weak '+w0+' -> '+w1+'; strong '+s0+' -> '+s1+' bytes');
+ assert.ok(w1<w0*.75,'weak '+w0+' -> '+w1);assert.ok(s1<s0*.75,'strong '+s0+' -> '+s1);
 });
 
 test('composed correction retains one calculator, preserves missing fields and rejects bound input edits on server',()=>{
