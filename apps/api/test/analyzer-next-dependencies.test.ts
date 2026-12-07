@@ -694,7 +694,7 @@ test('revision targeting resolves inflected ordinals anywhere, unique named tool
  const {resolveRevisionSection,localReportRevision}=await import('../../../packages/analyzer/src/next/composition-revision.ts');
  for(const q of ['Поменяй запас во втором разделе на 3 месяца','Установи запас в разделе № 2 равным 3 месяцам','Исправь финансовую подушку: запас 3 месяца']){
   const target=resolveRevisionSection(q,last.graph);assert.equal(target?.index,1,q);
-  const raw={...envelope('report',{revision:'edit',steps:[{key:'reserve',sourceQuote:q,after:[],bindings:[],intent:envelope('calculate',{calculator:'reserve',edits:[edit('reserveMonths',3,'3 месяца')]})}]}),binding:{mode:'continue',conditions:'pin'}};
+  const raw={...envelope('report',{revision:'edit',steps:[{key:'reserve',sourceQuote:q,after:[],bindings:[],intent:envelope('calculate',{calculator:'reserve',edits:[edit('reserveMonths',3,q.includes('месяцам')?'3 месяцам':'3 месяца')]})}]}),binding:{mode:'continue',conditions:'pin'}};
   const e={...chain,requestId:id(2112),question:q},p=compileTask(state,e,raw).preparation;assert.ok(p.status==='ready'&&p.task.kind==='composed_report',q);
   const input:ProviderInput={version:workflowPrototypeVersion,question:q,date:e.date,context:taskProjection(state,q)},c=nextUnderstandingCall(input);
   const {assertClosedSchema}=await import('../../../packages/analyzer/src/closed-schema.ts');assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:raw},c.schema),q);
@@ -705,4 +705,35 @@ test('revision targeting resolves inflected ordinals anywhere, unique named tool
  assert.equal(resolveRevisionSection('Измени раздел 2 и раздел 3',last.graph),null);
  assert.equal(resolveRevisionSection('Измени финансовую подушку',{...last.graph,sections:[...last.graph.sections,last.graph.sections[1]!]}),null);
  assert.equal(resolveRevisionSection('Измени категорию «раздел 2»',last.graph),null);
+});
+
+test('entirely failed domain graph retains its authenticated inputs and can be corrected without inventing results',async()=>{
+ const p=compileTask(emptyState(scope),chain,chained).preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('report');
+ const sections:CompositionSection[]=[
+  {kind:'calculation',key:'credit',presentation:p.task.presentation,input:{kind:'loan_term',principalRubles:'100000',annualRatePercent:'12',monthlyPaymentRubles:'1'}},
+  {kind:'calculation',key:'goal',presentation:p.task.presentation,input:{kind:'goal_term',targetRubles:'1000',initialRubles:'0',monthlyAdditionRubles:'0',annualRatePercent:'0'}},
+ ];
+ const task={...p.task,sections};
+ await assert.rejects(()=>executeTask(task,{guard:async()=>{},read:async()=>assert.fail('unexpected read')}),/CALCULATOR_PAYMENT_BELOW_INTEREST/);
+ const saved=finishTask(p.state,chain,task,{kind:'failed',code:'CALCULATOR_PAYMENT_BELOW_INTEREST'}).state;
+ assert.equal(saved.history.length,0);assert.deepEqual(saved.failedComposition?.graph.sections,sections);
+ const {localReportRevision}=await import('../../../packages/analyzer/src/next/composition-revision.ts');
+ const q='Повтори составной расчёт',retry=localReportRevision(saved,q);assert.ok(retry);
+ const repeated=compileTask(saved,{...chain,requestId:id(2114),question:q},retry).preparation;
+ assert.ok(repeated.status==='ready'&&repeated.task.kind==='composed_report');
+ assert.deepEqual(repeated.task.revisionInfo?.affected,[1,2]);
+ const a='В разделе 1: ежемесячный платёж 10000 рублей',b='В разделе 2: ежемесячное пополнение 100 рублей',question=a+'; '+b;
+ const correction={...envelope('report',{revision:'edit',steps:[
+  {key:'credit',sourceQuote:a,after:[],bindings:[],intent:envelope('calculate',{calculator:'loan_term',edits:[edit('monthlyPaymentRubles','10000','10000 рублей')]})},
+  {key:'goal',sourceQuote:b,after:[],bindings:[],intent:envelope('calculate',{calculator:'goal_term',edits:[edit('monthlyAdditionRubles','100','100 рублей')]})}
+ ]}),binding:{mode:'continue',conditions:'pin'}};
+ const next={...chain,requestId:id(2115),question},ready=compileTask(saved,next,correction).preparation;
+ assert.ok(ready.status==='ready'&&ready.task.kind==='composed_report',JSON.stringify(ready));
+ const out=await executeTask(ready.task,{guard:async()=>{},read:async()=>assert.fail('unexpected read')});
+ assert.ok(out.kind==='composed_report'&&out.sections.every(s=>s.kind!=='error'));
+ const finished=finishTask(ready.state,next,ready.task,out).state;
+ assert.equal(finished.history.length,1);assert.equal(finished.failedComposition,undefined);
+ const denied=finishTask(p.state,chain,task,{kind:'failed',code:'TASK_ACCESS_DENIED'}).state;
+ assert.equal(denied.failedComposition,undefined);
 });

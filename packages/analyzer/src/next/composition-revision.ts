@@ -18,7 +18,7 @@ const clean=(question:string)=>foldSource(question).replace(/^без ии[.!?;,:
 // Resolve all explicit ordinal mentions outside quoted names. The prefix
 // grammar is just the fast scalar path; the semantic path is order-free.
 const mask=(q:string)=>q.replace(/"[^"]*"|'[^']*'/gu,s=>' '.repeat(s.length));
-const targetPrefix=/^(?:(?:в (?:отчете|расчете) (t[1-9]\d*)[,:]?\s+))?(?:(?:измени|исправь|поменяй|пересчитай)\s+)?(?:в (?:разделе|пункте)|раздел|пункт)\s*(?:№\s*)?([1-9]\d?)(?=$|[^\p{L}\p{N}])\s*[:,]?\s*/u;
+const targetPrefix=/^(?:(?:в (?:отчете|расчете) (t[1-9]\d*)[,:]?\s+))?(?:(?:измени|исправь|поменяй|пересчитай)\s+)?(?:в (?:разделе|пункте)|раздел|пункт)\s*(?:(?:№|no)\s*)?([1-9]\d?)(?=$|[^\p{L}\p{N}])\s*[:,]?\s*/u;
 const ordinalForms=[['первый','первого','первом','первому','первым'],['второй','второго','втором','второму','вторым'],['третий','третьего','третьем','третьему','третьим'],['четвертый','четвертого','четвертом','четвертому','четвертым'],['пятый','пятого','пятом','пятому','пятым']];
 export function revisionReportHandle(question:string):string|null{
  const handles=[...new Set([...mask(clean(question)).matchAll(/(?<!\p{L})(?:отчете|отчета|расчете|расчета)\s+(t[1-9]\d*)(?![\p{L}\p{N}_])/gu)].map(m=>m[1]!))];
@@ -29,7 +29,7 @@ function ambiguousReportHandle(question:string){
 }
 export function revisionOrdinals(question:string):number[]{
  const q=mask(clean(question)),indices:number[]=[];
- for(const m of q.matchAll(/(?<![\p{L}\p{N}])(?:раздел\p{L}*|пункт\p{L}*)\s*(?:№\s*)?([1-9]\d?)(?![\p{L}\p{N}])/gu))indices.push(Number(m[1])-1);
+ for(const m of q.matchAll(/(?<![\p{L}\p{N}])(?:раздел\p{L}*|пункт\p{L}*)\s*(?:(?:№|no)\s*)?([1-9]\d?)(?![\p{L}\p{N}])/gu))indices.push(Number(m[1])-1);
  for(const m of q.matchAll(/(?<![\p{L}\p{N}])([1-9]\d?)(?:-й|-м|-го|-ый)?\s+(?:раздел|пункт)\p{L}*(?!\p{L})/gu))indices.push(Number(m[1])-1);
  for(const [i,forms]of ordinalForms.entries())if(new RegExp('(?<!\\p{L})(?:'+forms.join('|')+')\\s+(?:раздел|пункт)\\p{L}*(?!\\p{L})','u').test(q))indices.push(i);
  return [...new Set(indices)];
