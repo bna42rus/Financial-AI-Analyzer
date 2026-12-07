@@ -4,6 +4,7 @@ import type {LoanInput,CalculatorResult} from '../calculators.ts';
 import type {GoalDraft} from './goal-context.ts';
 import type {RelatedStage} from './goal-related.ts';
 import type {FinancialSourcesResult} from '../financial-sources.ts';
+import {uniqueSourceFact,sourceEvidenceChronology} from '../financial-sources.ts';
 import {foldSource} from './source-literals.ts';
 export const familyRuleUrl='https://xn--90aivcdt6dxbc.xn--p1ai/articles/news/v-programmu-semeynaya-ipoteka-vneseny-izmeneniya/';
 export const nisContributionUrl='https://rosvoenipoteka.ru/rp/lichnaya_informaciya/ejegodnie_vznosi';
@@ -51,16 +52,22 @@ export function familyRuleMissing(draft:GoalDraft):{missing:string[];message:str
  if(down*2n>=price)return {missing:['mortgage_rate'],message:'Взнос составляет не менее 50% стоимости. Для семейной ипотеки возможна отдельная базовая ставка; обычную шкалу без проверки этого исключения не подставляю. Укажите условную ставку после проверки условий банка.'};
  return null;
 }
+export function familyTierLabel(p:FamilyProfile|undefined){
+ if(!p||!Number.isInteger(p.children)||p.children!<1||p.children!>30||!['capital','other'].includes(p.region??''))return null;
+ const n=Math.min(p.children!,5);
+ return (p.region==='capital'?'Москва, МО, Санкт-Петербург, ЛО':'Другие регионы')+', '+(n===5?'5+ детей':n+' '+(n===1?'ребёнок':'детей'))+' — номинальная ставка по шкале';
+}
 export function selectFamilyRule(draft:GoalDraft,result:FinancialSourcesResult,date:string){
  if(familyRuleMissing(draft)||result.request.kind!=='market_reference'||result.request.product!=='mortgage_family'||result.version!=='cashneuro-financial-sources/1')return null;
- const matches=result.sources.filter(s=>s.url===familyRuleUrl&&s.publishedDate==='2026-09-24');
- if(matches.length!==1)return null;
+ const matches=result.sources.filter(s=>s.url===familyRuleUrl);
+ if(matches.length!==1||matches[0]!.publishedDate!=='2026-09-24')return null;
  const source=matches[0]!,effective='2026-10-01',age=Date.parse(date)-Date.parse(source.publishedDate!);
- if(date<effective||!Number.isFinite(age)||age>100*86400000||!Number.isFinite(Date.parse(source.retrievedAt)))return null;
- const exactly=(label:string,unit:'text'|'percent'|'money')=>{const facts=source.facts.filter(f=>f.label===label&&f.unit===unit);return facts.length===1?facts[0]:undefined};
+ if(!sourceEvidenceChronology(date,source.retrievedAt,source.publishedDate)||date<effective||age>100*86400000)return null;
+ const exactly=(label:string,unit:'text'|'percent'|'money')=>uniqueSourceFact(source,label,unit);
  if(exactly('Дата начала применения к новым договорам','text')?.value!==effective||exactly('Максимальный срок субсидирования','text')?.value!=='15 лет')return null;
- const p=draft.related!.familyProfile!,n=Math.min(p.children!,5),label=(p.region==='capital'?'Москва, МО, Санкт-Петербург, ЛО':'Другие регионы')+', '+(n===5?'5+ детей':n+' '+(n===1?'ребёнок':'детей'));
- const rate=exactly(label+' — номинальная ставка по шкале','percent'),cap=exactly(label+' — максимальная льготная сумма','money');
+ const label=familyTierLabel(draft.related!.familyProfile);
+ if(!label)return null;
+ const rate=exactly(label,'percent'),cap=exactly(label.replace(' — номинальная ставка по шкале',' — максимальная льготная сумма'),'money');
  const value=/^(\d{1,2}(?:[.,]\d{1,2})?)% годовых$/u.exec(rate?.value??'')?.[1]?.replace(',','.');
  if(!value||Number(value)<=0||Number(value)>30||!cap?.minor||!/^[1-9]\d{0,12}$/u.test(cap.minor))return null;
  return {value,capRubles:decimalRubles(BigInt(cap.minor)),label:rate!.label,url:source.url,publishedDate:source.publishedDate!,retrievedAt:source.retrievedAt,period:effective};
@@ -68,8 +75,8 @@ export function selectFamilyRule(draft:GoalDraft,result:FinancialSourcesResult,d
 export function selectNISContribution(result:FinancialSourcesResult,date:string):NISEvidence|null{
  if(result.version!=='cashneuro-financial-sources/1'||result.request.kind!=='market_reference'||result.request.product!=='nis_contribution'||result.sources.length!==1)return null;
  const s=result.sources[0]!,year=date.slice(0,4);
- if(!/^\d{4}-\d{2}-\d{2}$/u.test(date)||s.url!==nisContributionUrl||!Number.isFinite(Date.parse(s.retrievedAt)))return null;
- const match=(label:string,unit:'text'|'money')=>{const facts=s.facts.filter(f=>f.label===label&&f.unit===unit);return facts.length===1?facts[0]:undefined;};
+ if(s.url!==nisContributionUrl||!sourceEvidenceChronology(date,s.retrievedAt,s.publishedDate))return null;
+ const match=(label:string,unit:'text'|'money')=>uniqueSourceFact(s,label,unit);
  if(match('Год','text')?.value!==year)return null;
  const annual=match('Ежегодный накопительный взнос НИС','money')?.minor,monthly=match('Условный месячный эквивалент (1/12 годового взноса)','money')?.minor;
  if(!annual||!monthly||!/^[1-9]\d{0,10}$/u.test(annual)||!/^[1-9]\d{0,10}$/u.test(monthly)||BigInt(monthly)!==(BigInt(annual)+6n)/12n)return null;
