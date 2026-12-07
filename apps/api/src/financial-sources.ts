@@ -4,10 +4,11 @@ import {dateFact} from '../../../packages/finance-core/src/model.ts';
 import {bankOfferUrl,parseBankOfferPage,unavailableBankOffer} from './bank-offers.ts';
 export class FinancialSourceError extends Error{readonly code:string;constructor(code:string){super(code);this.code=code;}}
 function error(code='FINANCIAL_SOURCE_UNAVAILABLE'):never{throw new FinancialSourceError(code);}
-const day=(s:string)=>{dateFact({precision:'day',date:s});return s;};
+const day=(s:string)=>{try{dateFact({precision:'day',date:s});}catch{error('FINANCIAL_SOURCE_FORMAT_CHANGED');}return s;};
 const iso=(s:string)=>{const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(s);return m?day(`${m[3]}-${m[2]}-${m[1]}`):day(s);};
 const decoded=(s:string)=>s.replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&quot;','"').replaceAll('&amp;','&');
-const clean=(s:string)=>decoded(s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<!--[\s\S]*?-->/giu,' ').replace(/<[^>]*>/gu,' ')).replace(/&nbsp;|&#160;|&#xA0;|&#8239;/giu,' ').replace(/&#37;|&#x25;/giu,'%').replace(/\s+/gu,' ').trim();
+const visibleHtml=(s:string)=>s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<!--[\s\S]*?-->/giu,' ');
+const clean=(s:string)=>decoded(visibleHtml(s).replace(/<[^>]*>/gu,' ')).replace(/&nbsp;|&#160;|&#xA0;|&#8239;/giu,' ').replace(/&#37;|&#x25;/giu,'%').replace(/\s+/gu,' ').trim();
 const publicCache=new Map<string,{expires:number;promise:Promise<VerifiedSource|VerifiedSource[]>}>();
 const guidance={tax_deposits:{title:'ФНС: налогообложение доходов физических лиц',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/'},tax_deductions:{title:'ФНС: налоговые вычеты',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/nalog_vichet/'},deposit_insurance:{title:'АСВ: страхование вкладов',url:'https://www.asv.org.ru/insurance/'},credit_insurance:{title:'Банк России: страхование',url:'https://www.cbr.ru/insurance/'},investment_risks:{title:'Банк России: защита инвесторов',url:'https://www.cbr.ru/protection_rights/'}} as const;
 async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml',maxBytes=512000){
@@ -16,7 +17,8 @@ async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},forma
  const reader=response.body?.getReader();if(!reader)error();const chunks:Uint8Array[]=[];let size=0;
  try{while(true){const v=await reader.read();if(v.done)break;size+=v.value.length;if(size>maxBytes)error('FINANCIAL_SOURCE_TOO_LARGE');chunks.push(v.value);}}finally{await reader.cancel();}
  const bytes=new Uint8Array(size);let at=0;for(const b of chunks){bytes.set(b,at);at+=b.length;}const prefix=new TextDecoder().decode(bytes.slice(0,200)),text=new TextDecoder(/windows-1251/iu.test(prefix)?'windows-1251':'utf-8').decode(bytes);
- if(/<!ENTITY/iu.test(text)||format==='xml'&&/<!DOCTYPE/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');return text;
+ if(/<!ENTITY/iu.test(text)||format==='xml'&&/<!DOCTYPE/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+ return format==='html'?visibleHtml(text):text.replace(/<!--[\s\S]*?-->/gu,' ');
 }
 const marketIndex='https://www.cbr.ru/statistics/bank_sector/int_rat/';
 const monthsRu=['январь','февраль','март','апрель','май','июнь','июль','август','сентябрь','октябрь','ноябрь','декабрь'];
@@ -134,9 +136,9 @@ async function marketReference(request:Extract<FinancialSourceRequest,{kind:'mar
  const latest=candidates[0];if(!latest)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
  if(Date.parse(date)-Date.parse(latest.end)>100*86400000)error('FINANCIAL_SOURCE_STALE');
  const url=marketIndex+latest.slug+'/',html=await bounded(fetcher,url,{},'html'),text=clean(html).replace(/\u00a0|\u202f/gu,' ');
- const dateMatch=/Дата последнего обновления:\s*(\d{2}\.\d{2}\.\d{4})/iu.exec(text);
- if(!dateMatch)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
- const publishedDate=iso(dateMatch[1]!);
+ const dates=[...new Set([...text.matchAll(/Дата последнего обновления:\s*(\d{2}\.\d{2}\.\d{4})/giu)].map(m=>iso(m[1]!)))];
+ if(dates.length!==1)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+ const publishedDate=dates[0]!;
  if(publishedDate<latest.end||publishedDate>date)error('FINANCIAL_SOURCE_DATE_CHANGED');
  if(!text.toLocaleLowerCase('ru-RU').includes(monthsRu[latest.month-1]+' '+latest.year+' года')||! /операци(?:ям|ях|й|и|я)\s+в\s+рублях/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
  const facts:VerifiedSource['facts']=[{label:'Период наблюдения',value:latest.end.slice(0,7),unit:'text'}];
@@ -151,9 +153,22 @@ async function marketReference(request:Extract<FinancialSourceRequest,{kind:'mar
   notice='Статистика выданных рыночных ипотечных кредитов за указанный месяц, без субсидирования из федерального бюджета. Не индивидуальная ставка, не ПСК, не подтверждение права на льготную программу.';
  }else{
   const label=request.product==='deposit'?'Вклады физических лиц':'Кредиты физическим лицам';
-  const rows=[...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)].map(r=>[...r[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/giu)].map(c=>clean(c[1]!).replace(/\u00a0|\u202f/gu,' '))).filter(c=>c[0]===label);
-  if(rows.length!==1||rows[0]!.length!==9||!/краткосрочные\s*[–—-]\s*операции на срок до 1 года/iu.test(text)||!/долгосрочные\s*[–—-]\s*операции на срок свыше 1 года/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
-  const row=rows[0]!;
+  const tables=[...html.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/giu)].map(t=>[...t[1]!.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)].map(r=>[...r[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/giu)].map(c=>clean(c[1]!).replace(/\u00a0|\u202f/gu,' '))));
+  const selected=tables.filter(rows=>rows.some(row=>row[0]===label));
+  if(selected.length!==1||!/краткосрочные\s*[–—-]\s*операции на срок до 1 года/iu.test(text)||!/долгосрочные\s*[–—-]\s*операции на срок свыше 1 года/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+  const table=selected[0]!,matching=table.filter(row=>row[0]===label);
+  if(matching.length!==1||matching[0]!.length!==9)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+  const row=matching[0]!,header=table.slice(0,table.indexOf(row)).map(c=>c.filter(Boolean).map(v=>v.toLocaleLowerCase('ru-RU')));
+  const groups=header.filter(c=>c.includes('краткосрочные')||c.includes('долгосрочные'));
+  const month=monthsRu[latest.month-1]+' '+latest.year,avg=/^ср\. значение за предыдущие 12 мес\.?$/u;
+  const columns=header.filter(c=>c.includes(month));
+  // Table 1 groups both terms, and each group contains current month,
+  // rolling average, month-on-month and year-on-year change in that order.
+  // Never rely solely on row width: a swapped average is still a percent.
+  if(groups.length!==1||groups[0]!.join('|')!=='краткосрочные|долгосрочные'||columns.length!==1)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+  const cols=columns[0]!;
+  if(cols.length!==8||cols[0]!==month||cols[4]!==month||!avg.test(cols[1]!)||!avg.test(cols[5]!)||
+     cols[2]!=='м/м'||cols[3]!=='г/г'||cols[6]!=='м/м'||cols[7]!=='г/г')error('FINANCIAL_SOURCE_FORMAT_CHANGED');
   facts.push({label:'Средневзвешенная ставка: до 1 года',value:rate(row[1]!)+'% годовых',unit:'percent'},{label:'Средневзвешенная ставка: свыше 1 года',value:rate(row[5]!)+'% годовых',unit:'percent'});
   title='Банк России: '+(request.product==='deposit'?'рублёвые вклады физических лиц':'рублёвые кредиты физическим лицам');
   notice=request.product==='deposit'?'Исторические средневзвешенные ставки по привлечённым средствам физических лиц, краткосрочная группа включает до востребования. Пополняемость, капитализация, срок и индивидуальные условия неизвестны; не предложение банка и не прогноз доходности.':'Исторические средневзвешенные ставки по всем кредитам физическим лицам соответствующей срочности. Включают разные виды кредита и льготные программы; не средняя ставка исключительно потребительских кредитов, не ПСК и не персональное предложение.';
@@ -181,7 +196,10 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
     return {id:'s1',title:source.title,url:source.url,retrievedAt,facts:[{label:'Проверенная официальная страница',value:title.slice(0,240),unit:'text' as const}],notice:'Проверена доступность первичного источника. Сама ссылка не подтверждает применимость конкретной нормы. Для точного налога/страхового покрытия нужны период, статус и условия; числовые правила без проверки документа не подставляются.'};
    }
    if(request.kind==='currency'){
-    const url='https://www.cbr.ru/scripts/XML_daily.asp?date_req='+date.split('-').reverse().join('/'),xml=await bounded(fetcher,url),published=iso(/<ValCurs\b[^>]*Date="([^"]+)"/u.exec(xml)?.[1]??'');if(published>date)error('FINANCIAL_SOURCE_DATE_CHANGED');
+    const url='https://www.cbr.ru/scripts/XML_daily.asp?date_req='+date.split('-').reverse().join('/'),xml=await bounded(fetcher,url);
+    const roots=[...xml.matchAll(/<ValCurs\b[^>]*\bDate="([^"]+)"/gu)];
+    if(roots.length!==1)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+    const published=iso(roots[0]![1]!);if(published>date)error('FINANCIAL_SOURCE_DATE_CHANGED');
     // A previous working-day quotation is legitimate, but an arbitrarily
     // old record must not be presented as the requested day's rate.
     if(Date.parse(date)-Date.parse(published)>14*86400000)error('FINANCIAL_SOURCE_STALE');
