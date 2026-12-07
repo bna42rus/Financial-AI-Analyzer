@@ -2,7 +2,12 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {prepareTask,emptyState} from '../src/next/tasks.ts';
 import {intentVersion} from '../src/next/intent.ts';
-import {scope,catalog,id,account} from './fixtures/next-finances.ts';
+import {scope,catalog,id,account,rows} from './fixtures/next-finances.ts';
+import {createOperationSelector,queryOperations} from '../../finance-core/src/operations.ts';
+import {calculateWidget,parseWidget} from '../../finance-core/src/overview.ts';
+import {decorateAnalysis} from '../src/analysis.ts';
+import type {Query} from '../src/registry.ts';
+import type {OperationSelector} from '../../finance-core/src/operations.ts';
 import {sourceNameIndex} from '../src/next/source-literals.ts';
 import {localReportIntent} from '../src/next/local-report.ts';
 import {parseUnderstanding} from '../src/next/workflow.ts';
@@ -100,4 +105,21 @@ test('single period totals compile without a model only when every word belongs 
   'Сколько я потратил за октябрь и ноябрь 2024?', 'Сколько я потратил за ноябрь? И покажи график.',
   'Сколько я не потратил за ноябрь?', 'За неделю сколько расходов относительно прошлого месяца?',
  ])assert.equal(localReportIntent(env(question),state),null,question);
+});
+
+
+test('widget and analysis reuse the same authorized snapshot without changing totals or group statistics',()=>{
+ const before=structuredClone(rows);
+ const old:OperationSelector=filter=>queryOperations(rows,catalog,{filter,sort:'date',direction:'asc',group:'none'}).operations;
+ const select=createOperationSelector(rows,catalog);
+ for(const grouping of ['none','category','merchant','account','time'] as const)for(const statistic of ['sum','mean','median','min','max'] as const){
+  const filter={from:'2025-10-01',through:'2025-10-31'},q:Query={name:'query_finances',metric:'expenses',grouping,comparison:'previous_month',filter,options:{statistic}};
+  const w=parseWidget({id:id(975),name:'Тест',metrics:['expenses'],grouping,filter,period:'fixed',comparison:{kind:'previous_month'},chart:'table',granularity:'month'});
+  const args=[w,rows,catalog,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true,true] as const;
+  const legacy=calculateWidget(...args,old),actual=calculateWidget(...args,select);
+  const a=decorateAnalysis(q,rows,catalog,legacy,undefined,old),b=decorateAnalysis(q,rows,catalog,actual,undefined,select);
+  assert.deepEqual(actual,legacy,grouping+'/'+statistic);assert.deepEqual(b,a,grouping+'/'+statistic);
+  assert.equal(actual.totals.expenses,'16800');assert.equal(actual.previousTotals.expenses,'12000');
+ }
+ assert.deepEqual(rows,before);
 });
