@@ -43,7 +43,11 @@ export async function reserveAssistantCall(db:PoolClient,userId:string,id:string
 }
 export async function settleAssistantCall(db:PoolClient,userId:string,id:string,index:number,usage?:Usage){
  const step=assistantCallStep(index),changed=await settleCost(db,userId,id,step,usage);
+ const reservation=(await db.query('SELECT state FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2 AND step=$3',[userId,id,step])).rows[0];
+ if(!reservation)throw new HttpError(409,'AI_COST_RECONCILIATION_REQUIRED');
+ // A late timeout cannot downgrade already reported usage or release a hold.
+ if(!usage&&reservation.state!=='unknown')return changed;
  await db.query(`UPDATE commerce.analyzer_request SET state=CASE WHEN $4='received' AND NOT EXISTS(SELECT 1 FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 AND state='pending') THEN 'completed' ELSE $4 END,usage_state=$5,input_tokens=$6,output_tokens=$7,model_version=$8,updated_at=clock_timestamp()
-  WHERE user_id=$1 AND request_id=$2 AND step=$3 AND state IN ('sent','received','unknown')`,[userId,id,step,usage?'received':'unknown',usage?'reported':'unknown',usage?.inputTokens??null,usage?.outputTokens??null,usage?.modelVersion??null]);
+  WHERE user_id=$1 AND request_id=$2 AND step=$3 AND state IN ('sent','received','unknown') AND ($5='reported' OR usage_state<>'reported')`,[userId,id,step,usage?'received':'unknown',usage?'reported':'unknown',usage?.inputTokens??null,usage?.outputTokens??null,usage?.modelVersion??null]);
  return changed;
 }
