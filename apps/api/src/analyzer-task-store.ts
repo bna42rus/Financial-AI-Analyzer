@@ -86,9 +86,9 @@ export async function executeAnalyzerTask(pool: Pool, userId: string, value: unk
   const row = (db: PoolClient) => db.query('SELECT *,anchor_at::text AS "anchorExact",period_start::text AS "periodExact" FROM finance.analyzer_task_request WHERE user_id=$1 AND id=$2 FOR UPDATE', [userId, id]);
   const claim = await within(async db => {
     await authorize(db); const workspace = await prepareFinance(db, userId);
-    const cancellation=(await db.query('SELECT chat_id,chat_epoch FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[userId,id])).rows[0];
-    if(cancellation)throw new HttpError(409,cancellation.chat_id===chatId&&cancellation.chat_epoch===chatEpoch?'AI_REQUEST_CANCELLED':'AI_REQUEST_CHANGED');
     const existing = (await row(db)).rows[0];
+    const cancellation=(await db.query('SELECT chat_id,chat_epoch FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[userId,id])).rows[0];
+    if(cancellation&&existing?.state!=='completed')throw new HttpError(409,cancellation.chat_id===chatId&&cancellation.chat_epoch===chatEpoch?'AI_REQUEST_CANCELLED':'AI_REQUEST_CHANGED');
     if (existing) {
       if (stableJSON(existing.request) !== stableJSON(request)) throw new HttpError(409, 'AI_REQUEST_CHANGED');
       if (existing.state === 'cancelled') throw new HttpError(409, 'AI_REQUEST_CANCELLED');
