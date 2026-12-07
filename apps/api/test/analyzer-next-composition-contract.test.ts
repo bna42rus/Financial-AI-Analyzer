@@ -7,8 +7,8 @@ import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {account,catalog,id,scope} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
-import {nextUnderstandingCall,previousNextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
-import {strongPilotUnderstanding,previousStrongPilotUnderstanding,createStrongSyntheticModel} from '../src/analyzer-next-strong-pilot.ts';
+import {nextUnderstandingCall,previousNextUnderstandingCall,unprojectedNextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
+import {strongPilotUnderstanding,previousStrongPilotUnderstanding,unprojectedStrongPilotUnderstanding,createStrongSyntheticModel} from '../src/analyzer-next-strong-pilot.ts';
 import {nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
 import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract,typedCompositionContract} from '../src/analyzer-next-composition-contract.ts';
 import {assistantWireBody} from '../src/assistant-transport.ts';
@@ -111,7 +111,7 @@ test('both model roles reconstruct exact pre-optimization and new fingerprints',
    }
   }
  }
- for(const i of [input('Новый расчёт: посчитай кредит 300000 рублей под 12% на 24 месяца.',pending.state),input('Сравни вклад с кредитом, покажи оба расчёта.'),input('Расходы за октябрь. Посчитай 12,5% от 2800 рублей.')]){
+ for(const i of [input('Сравни вклад с кредитом, покажи оба расчёта.'),input('Расходы за октябрь. Посчитай 12,5% от 2800 рублей.')]){
   assert.deepEqual(nextUnderstandingCall(i),previousNextUnderstandingCall(i));
   assert.deepEqual(strongPilotUnderstanding(i),previousStrongPilotUnderstanding(i));
  }
@@ -174,4 +174,54 @@ test('source spans cover the entire single-sentence graph and preserve typed dep
  assert.equal(sourceQuotedClauses('Покажи «А и Б», затем рассчитай вклад',[{sourceQuote:'Покажи «А'},{sourceQuote:'Б», затем рассчитай вклад'}]),null);
  assert.equal(sourceQuotedClauses('100, 5 рублей',[{sourceQuote:'100'},{sourceQuote:'5 рублей'}]),null);
  assert.equal(compileTask(emptyState(scope),{...env,question:q},report).preparation.status,'unsupported');
+});
+
+
+test('explicit fresh task keeps the original text, discards implicit pending scope and reduces both actual HTTP bodies',async t=>{
+ const i=input('Новая задача: рассчитай кредит 300000 рублей под 12% на 24 месяца.',pending.state);
+ for(let n=1;n<=40;n++)i.context.tasks.push({handle:'t'+n,kind:'calculation',calculator:'deposit',input:{principalRubles:String(n*10000),annualRatePercent:'10.5',months:24,capitalization:true,monthlyAdditionRubles:'3000'}});
+ i.context.active='t40';
+ const untouched=structuredClone(i);
+ const oldWeak=unprojectedNextUnderstandingCall(i),oldStrong=unprojectedStrongPilotUnderstanding(i);
+ const current=nextUnderstandingCall(i),strong=strongPilotUnderstanding(i);
+ for(const [old,fresh,build] of [[oldWeak,current,nextUnderstandingCall],[oldStrong,strong,strongPilotUnderstanding]] as const){
+  assert.deepEqual((fresh.input as ProviderInput).context,{active:null,pending:null,tasks:[]});
+  assert.equal((fresh.input as ProviderInput).question,i.question);
+  const a=actions(fresh).find(a=>a.properties.action.enum[0]==='calculate');
+  assert.ok(a);assert.deepEqual(a.properties.binding.anyOf.map((b:any)=>b.properties.mode.enum[0]),['new']);
+  for(const candidate of [old,fresh])for(const state of ['sent','received','unknown'] as const){
+   const receipt={phase:'understand' as const,state,fingerprint:nextCallFingerprint(candidate)};
+   assert.deepEqual(build(i,receipt),candidate);
+   assert.notEqual(nextCallFingerprint(build({...i,question:i.question.replace('300000','400000')},receipt)),receipt.fingerprint);
+  }
+ }
+ assert.deepEqual(i,untouched);
+ const w0=weakBytes(oldWeak),w1=weakBytes(current),s0=await strongBytes(oldStrong),s1=await strongBytes(strong);
+ assert.ok(w1<w0*.75);assert.ok(s1<s0*.75);
+ t.diagnostic('FRESH_SCOPE_WIRE weak '+w0+' -> '+w1+'; strong '+s0+' -> '+s1+' bytes');
+});
+
+test('composed correction retains one calculator, preserves missing fields and rejects bound input edits on server',()=>{
+ const q='Исправь срок резерва на 9 месяцев',i=input(q,pending.state);
+ const clarification={mode:'answer',clarification:pending.state.pending!.handle,option:null};
+ const value={relevance:'financial',intent:envelope('calculate',{calculator:'reserve',edits:[{field:'reserveMonths',op:'set',value:9,quote:q}]},clarification)};
+ for(const [build,old] of [[nextUnderstandingCall,unprojectedNextUnderstandingCall],[strongPilotUnderstanding,unprojectedStrongPilotUnderstanding]] as const){
+  const before=old(i),fresh=build(i);
+  assert.throws(()=>assertClosedSchema(value,before.schema));
+  assert.doesNotThrow(()=>assertClosedSchema(value,fresh.schema));
+  assert.deepEqual(actions(fresh).map(a=>a.properties.action.enum[0]),['calculate','explain']);
+  assert.deepEqual(actions(fresh)[0].properties.parameters.anyOf.map((p:any)=>p.properties.calculator.enum[0]),['reserve']);
+  assert.equal(nextCallFingerprint(build(i,{phase:'understand',state:'received',fingerprint:nextCallFingerprint(before)})),nextCallFingerprint(before));
+ }
+ const e={...env,requestId:id(2507),question:q};
+ const resolved=compileTask(pending.state,e,value.intent).preparation;
+ assert.equal(resolved.status,'waiting');
+ if(resolved.status!=='waiting')assert.fail('missing available');
+ assert.deepEqual(resolved.missing,['availableRubles']);
+ assert.equal((resolved.state.pending!.draft as any).sections[1].input.reserveMonths,9);
+ assert.deepEqual((resolved.state.pending!.draft as any).sections[0],(pending.state.pending!.draft as any).sections[0]);
+ const invalid='Исправь ежемесячные расходы на 9000 рублей';
+ const boundEdit=envelope('calculate',{calculator:'reserve',edits:[{field:'monthlyExpensesRubles',op:'set',value:'9000',quote:invalid}]},clarification);
+ const rejected=compileTask(pending.state,{...e,question:invalid},boundEdit).preparation;
+ assert.equal(rejected.status,'unsupported');
 });
