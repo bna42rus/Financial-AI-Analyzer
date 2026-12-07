@@ -703,3 +703,19 @@ test('unrelated ledger mutations in any selected variant are not downgraded to a
   assert.equal(scenarioPlan(h.state,'Пересчитай варианты: вариант 1: ставка 6%; вариант 2: ставка 9% и '+action)?.kind,'conflict',action);
  }
 });
+
+
+test('financial completion rejects altered ordered results and inputs without repeating a successful execution',async()=>{
+ const h=harness(),p=ready(h.prepare('120000, 12%, 12 месяцев',initial()));
+ const out=await executeTask(p,h.services);
+ if(out.kind!=='loan')assert.fail('loan');
+ const before=structuredClone(h.state);
+ const original=out.results[0]!.rows[0]!.paymentMinor;
+ out.results[0]!.rows[0]!.paymentMinor='1';
+ assert.throws(()=>h.finish(p,out),/TASK_RESULT_KIND_MISMATCH/);assert.deepEqual(h.state,before);
+ out.results[0]!.rows[0]!.paymentMinor=original;
+ out.results.reverse();
+ assert.throws(()=>h.finish(p,out),/TASK_RESULT_KIND_MISMATCH/);assert.deepEqual(h.state,before);
+ out.results.reverse();
+ assert.ok(h.finish(p,out).applied);
+});

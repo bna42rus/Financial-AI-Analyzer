@@ -151,8 +151,8 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     if(existing&&(existing.unit!==fact.unit||existing.value!==fact.value))throw new TypeError('NEXT_RESULT_INVALID');
     if(!existing)facts.push(structuredClone(fact));
    }
-   if(boundFacts.some(fact=>fact.ref.endsWith('.monthly_average')))
-    narrative.push({kind:'limitation',text:'Среднемесячная сумма рассчитана по сохранённым операциям за полные месяцы; полнота импортированных данных не подтверждается этим расчётом.'});
+   const flowEvidence=[...new Map(boundFacts.flatMap(f=>f.monthlyFlowEvidence??[]).map(e=>[JSON.stringify(e),e])).values()];
+   for(const e of flowEvidence)narrative.push({kind:'limitation',text:'Среднемесячная сумма по сохранённым операциям за '+e.from+' — '+e.through+': '+e.observedMonths+' из '+e.months+' месяцев с наблюдениями. '+(e.status==='reconciled'?'Заявленные интервалы известных счетов сверены. Месяцы без операций учтены как ноль только при сверенном покрытии.':'Покрытие выписками '+(e.status==='partial'?'частичное':'не подтверждено')+'; расчёт и все зависящие от него суммы — условный сценарий, а не подтверждённый бюджет.')+' Не подтверждаются неучтённые счета, наличные и будущие обязательства.'});
    const failed=out.sections.filter(section=>section.kind==='error').length;
    if(failed===out.sections.length)throw new TypeError('NEXT_RESULT_INVALID');
    if(prepared.alternatives&&prepared.scenarioCriterion){

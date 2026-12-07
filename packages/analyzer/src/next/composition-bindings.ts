@@ -6,6 +6,9 @@ import type {Fact,ReportSection} from '../report.ts';
 import {readCapability,registryVersion,parseTool} from '../registry.ts';
 import type {Query} from '../registry.ts';
 import {parseCalculatorInput} from '../calculators.ts';
+import {assertReadResultScope} from './composition-errors.ts';
+import {assessMonthlyFlow} from '../../../finance-core/src/monthly-flow-evidence.ts';
+import type {MonthlyFlowEvidence} from '../../../finance-core/src/monthly-flow-evidence.ts';
 import {calendarScheduleFacts} from '../cashflow-calendar.ts';
 import {supportsCalendarSchedule,resolveCalendarSchedules} from './calendar-schedule-bindings.ts';
 import type {LoanInput} from '../calculators.ts';
@@ -30,7 +33,7 @@ export type BoundLoanSection={key:string;kind:'bound_loan';presentation:Presenta
 
 function completedMonths(query:Query,asOf:string):number|null{
  const {from,through,postedFrom,postedThrough}=query.filter;
- if(!from||!through||postedFrom||postedThrough||query.options?.dateBasis==='posted'||through>=asOf||!from.endsWith('-01'))return null;
+ if(!from||!through||postedFrom||postedThrough||query.filter.calendarBasis==='posted'||query.options?.dateBasis==='posted'||through>=asOf||!from.endsWith('-01'))return null;
  const year=Number(through.slice(0,4)),month=Number(through.slice(5,7));
  if(through!==new Date(Date.UTC(year,month,0)).toISOString().slice(0,10))return null;
  const months=(year-Number(from.slice(0,4)))*12+month-Number(from.slice(5,7))+1;
@@ -87,6 +90,7 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
  if(!d||result.key!==section.key||result.kind!==section.kind)return unavailable();
  const prefix='s'+index+'.';
  let report:ReportSection;
+ let evidence:MonthlyFlowEvidence[]=[];
  if(section.kind==='read'&&result.kind==='read'){
   const query=result.query??section.query;
   const value=result.result.totals[query.metric];
@@ -96,7 +100,13 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
   if(result.result.filter.from!==query.filter.from||result.result.filter.through!==query.filter.through||
    result.result.filter.postedFrom!==query.filter.postedFrom||result.result.filter.postedThrough!==query.filter.postedThrough||
    section.bindings?.length&&(result.result.filter.amountFrom!==query.filter.amountFrom||result.result.filter.amountThrough!==query.filter.amountThrough||result.result.filter.amountBasis!==query.filter.amountBasis))return unavailable();
-  if(d.monthly&&result.result.operationCount===0)return unavailable();
+  assertReadResultScope(query,result.result);
+  if(d.monthly){
+   const {from,through}=query.filter;
+   const quality=from&&through?assessMonthlyFlow({from,through},result.result.operationCount,result.result.monthlyObservations,result.result.statementCoverage):null;
+   if(!quality)return unavailable();
+   evidence=[quality];
+  }
   report={index,label:d.label,answer:{registryVersion,mode:'deterministic',text:'',query,result:result.result}};
  }else if(result.kind==='bound_loan'){
   if(section.kind!=='bound_loan')return unavailable();
@@ -108,6 +118,7 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
   if(section.kind!=='calculation'&&section.kind!=='bound_calculation'||result.result.kind!==(section.kind==='calculation'?section.input.kind:section.calculator))return unavailable();
   report={index,label:d.label,calculation:result.result};
  }else return unavailable();
+ if(result.kind==='bound_calculation'||result.kind==='bound_loan')evidence=result.facts.flatMap(f=>f.monthlyFlowEvidence??[]);
  const facts=sectionFacts(report);
  let fact:Fact|undefined;
  if(d.monthly){
@@ -118,7 +129,7 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
   if(fact.periodMonths!==1)return unavailable();
  }else fact=facts.find(f=>f.ref===prefix+d.key);
  if(!fact||fact.unit!==d.unit||! /^-?(?:0|[1-9]\d*)$/u.test(fact.value))return unavailable();
- return {...fact,ref:prefix+binding.fact,label:d.label,display:factDisplay(fact.value,d.unit)};
+ return {...fact,ref:prefix+binding.fact,label:d.label,display:factDisplay(fact.value,d.unit),...(evidence.length?{monthlyFlowEvidence:[...new Map(evidence.map(e=>[JSON.stringify(e),e])).values()]}:{})};
 }
 /** Called on already completed preceding sections only. All facts remain
  * server-owned; the final calculator uses the original closed schema. */

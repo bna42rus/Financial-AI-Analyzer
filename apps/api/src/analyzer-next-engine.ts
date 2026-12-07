@@ -50,10 +50,10 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    })});
   const cache=readCaches.get(pool)??new Map<string,CachedRead>();
   readCaches.set(pool,cache);
-  const read=async(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,dataset?:Awaited<ReturnType<typeof operationsDataset>>)=>{
+  const read=async(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,dataset?:Awaited<ReturnType<typeof operationsDataset>>,monthlyEvidence?:true)=>{
    // Only a new deterministic plain read can reuse a result. The guarded DB
    // transaction already checked user, authorization and current revisions.
-   const cacheKey=!modelVersion&&!followUp&&!dataset&&!query.options?.purpose?stableJSON({
+   const cacheKey=!modelVersion&&!followUp&&!dataset&&!monthlyEvidence&&!query.options?.purpose?stableJSON({
     scope:env.scope,data:env.dataRevision,access:env.accessRevision,global:env.global.revision,
     date:env.date,timezone:calendar.timezone,query,registryVersion,analyzerLexiconVersion,intentVersion,
    }):null;
@@ -72,7 +72,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    const result=await timed('readMs',()=>calculateAnalyzerQuery(db,userId,query,calendar.now,{
     mode:modelVersion?'ai':'deterministic',timezone:calendar.timezone,
     periodFromQuestion:query.filter.from!==env.global.filter.from||query.filter.through!==env.global.filter.through,
-    followUp,
+    followUp,...(monthlyEvidence?{monthlyEvidence}:{}),
     ...(modelVersion?{provider:{id:'cashneuro-analyzer-next/1',model:modelVersion,version:'cashneuro-next-store/1'}}:{}),
    },dataset));
    const entries=result.answer.analysis?.recurring;
@@ -88,6 +88,12 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     cache.set(cacheKey,{expires:performance.now()+cacheLimits.ttlMs,result:structuredClone(result)});
    }
    return result;
+  };
+  const attachMonthlyCoverage=async(db:PoolClient,dataset:Awaited<ReturnType<typeof operationsDataset>>,query:Query,result:Awaited<ReturnType<typeof read>>)=>{
+   const {from,through}=query.filter;
+   if(!from||!through||!result.answer.result)return;
+   const days=(Date.parse(through)-Date.parse(from))/86400000+1;
+   if(days>=1&&days<=366)result.answer.result.statementCoverage=await timed('readMs',()=>readStatementCoverage(db,userId,dataset,{from,through}));
   };
   const snapshot=session.snapshot(),pending=snapshot.pending?.draft;
   const candidateGraph=selectedRevisionGraph(snapshot,revisionReportHandle(env.question))?.graph;
@@ -109,8 +115,9 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     readReport:(queries,modelVersion,goalBudget)=>within(async db=>{
      const dataset=await timed('readMs',()=>operationsDataset(db,userId));
      const results=[];
-     for(const {query,presentation} of queries){
-      const result=await read(db,query,modelVersion,false,dataset);
+     for(const {query,presentation,monthlyEvidence} of queries){
+      const result=await read(db,query,modelVersion,false,dataset,monthlyEvidence);
+      if(monthlyEvidence)await attachMonthlyCoverage(db,dataset,query,result);
       results.push({...result,answer:{...result.answer,presentation}});
      }
      if(goalBudget){const first=results[0]?.answer.result,{from,through}=queries[0]!.query.filter;
@@ -120,8 +127,9 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     }),
     readGraph:(run,modelVersion,onRead)=>within(async db=>{
      const dataset=await timed('readMs',()=>operationsDataset(db,userId));
-     return run(async ({query,presentation})=>{
-      const result=await read(db,query,modelVersion,false,dataset);
+     return run(async ({query,presentation,monthlyEvidence})=>{
+      const result=await read(db,query,modelVersion,false,dataset,monthlyEvidence);
+      if(monthlyEvidence)await attachMonthlyCoverage(db,dataset,query,result);
       onRead({...result,answer:{...result.answer,presentation}});
       return result.answer.result!;
      });

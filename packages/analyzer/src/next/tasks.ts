@@ -33,6 +33,7 @@ import type {OperationsFilter} from '../../../finance-core/src/operations.ts';
 import type {BudgetReadResult,BudgetTaskRequest} from '../budget-read.ts';
 import {dateFact,uuid} from '../../../finance-core/src/model.ts';
 import type {WidgetResult} from '../../../finance-core/src/overview.ts';
+import {canonicalFinancial as canonical,canonicalFilter,canonicalGlobal,canonicalQuery} from './financial-equality.ts';
 import type {Catalog} from '../yandex-contract.ts';
 import {periodLiteral,questionQuote} from '../task-literals.ts';
 import {matchedMonthPeriods,periodExpression,periodFacts,requestsMatchedMonths} from './period.ts';
@@ -55,7 +56,7 @@ import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-s
 import {reportFollowUp} from './report-followup.ts';
 import {compositionReference,dependentCompositionSignal,dependentAmountFilterRoles,explicitNewCompositionTask,independentReportClauses,sourceQuotedClauses} from './independent-composition.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,supportsCompositionBinding,supportsLoanCompositionBinding,supportsReadCompositionBinding} from './composition-bindings.ts';
-import {compositionDomainError,compositionReadError,compositionDependencyFailed,compositionResultsValid,partitionReadReportResults,readReportResultsValid,compositionErrorCodes} from './composition-errors.ts';
+import {compositionDomainError,compositionReadError,assertReadResultScope,compositionDependencyFailed,compositionResultsValid,partitionReadReportResults,readReportResultsValid,compositionErrorCodes} from './composition-errors.ts';
 import type {ReadReportFailure} from './composition-errors.ts';
 import type {CompositionBinding} from './composition-bindings.ts';
 import type {CompositionErrorCode} from './composition-errors.ts';
@@ -107,7 +108,7 @@ type Work=
   {kind:'deposit_comparison';inputs:DepositInput[];scenarios:string[];criterion:'interest'|'net_return'|'value';objective:'min'|'max';differentTerms?:true;capitalizationVariants?:true}|
   {kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[];goalRelated?:GoalRelated};
 export type Prepared=Header&Work;
-export type ReportRead={query:Query;presentation:Presentation};
+export type ReportRead={query:Query;presentation:Presentation;monthlyEvidence?:true};
 export type GraphReader=(read:ReportRead)=>Promise<WidgetResult>;
 export type GraphReadSnapshot=(run:(read:GraphReader)=>Promise<CompositionResult[]>)=>Promise<CompositionResult[]>;
 export type CompositionSection=BoundCalculationSection|BoundLoanSection|EducationSection|({key:string;presentation:Presentation}&(
@@ -238,7 +239,7 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
  if(!target||draft.version!=='cashneuro-composition-draft/1')fail('TASK_COMPOSITION_DRAFT_INVALID');
  const unsupported=(code:string):Preparation=>({status:'unsupported',state:clone(state),code});
  if(draft.generation!==env.scope.generation||draft.date!==env.date||draft.timezone!==(env.timezone??null)||
-    draft.dataRevision!==env.dataRevision||draft.accessRevision!==env.accessRevision||canonical(draft.global)!==canonical(env.global))
+    draft.dataRevision!==env.dataRevision||draft.accessRevision!==env.accessRevision||canonicalGlobal(draft.global)!==canonicalGlobal(env.global))
   return unsupported('TASK_COMPOSITION_CONTEXT_CHANGED');
  if(intent.binding.mode!=='answer'||intent.binding.clarification!==state.pending?.handle||intent.binding.option!==null)
   return unsupported('TASK_COMPOSITION_CLARIFICATION_REQUIRED');
@@ -345,7 +346,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
  // Old filters never override a changed access or UI scope. A new data
  // revision is allowed only by a new explicit revision request; every read
  // will then be performed on the new guarded snapshot.
- if(graph.generation!==env.scope.generation||graph.accessRevision!==env.accessRevision||graph.timezone!==(env.timezone??null)||canonical(graph.global)!==canonical(env.global))
+ if(graph.generation!==env.scope.generation||graph.accessRevision!==env.accessRevision||graph.timezone!==(env.timezone??null)||canonicalGlobal(graph.global)!==canonicalGlobal(env.global))
   return unsupported('TASK_COMPOSITION_CONTEXT_CHANGED');
  const source=graph.sections;
  if(source.length<2||source.length>5)return unsupported('TASK_COMPOSITION_REVISION_UNAVAILABLE');
@@ -383,7 +384,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
     // A changed scope cannot widen fixed operation selection or overwrite
     // a fact-bound amount. All unchanged ordinary filters remain pinned.
     const touched=new Set(p.conditions.map(c=>c.field));
-    for(const f of Object.keys(conditionFields) as Condition[])if(!touched.has(f)&&canonical(pick(query.filter,f))!==canonical(pick(section.query.filter,f)))return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
+    for(const f of Object.keys(conditionFields) as Condition[])if(!touched.has(f)&&canonicalFilter(pick(query.filter,f))!==canonicalFilter(pick(section.query.filter,f)))return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
     sections[target.index]={...section,query};
    }else{
     const calculator=sectionCalculator(section);
@@ -451,7 +452,7 @@ function mergeDraft(filter:OperationsFilter,before:GlobalSnapshot,current:Global
  if(current.revision<before.revision)fail('TASK_GLOBAL_VERSION_INVALID');
  const result=clone(filter);
  for(const field of Object.keys(conditionFields) as Condition[]){
-  const changed=canonical(pick(before.filter,field))!==canonical(pick(current.filter,field))||(before.touched[field]??0)!==(current.touched[field]??0);
+  const changed=canonicalFilter(pick(before.filter,field))!==canonicalFilter(pick(current.filter,field))||(before.touched[field]??0)!==(current.touched[field]??0);
   if((current.touched[field]??0)<(before.touched[field]??0)||changed&&current.revision===before.revision)fail('TASK_GLOBAL_VERSION_INVALID');
   if(changed){for(const key of conditionFields[field])delete result[key];Object.assign(result,pick(current.filter,field));}
  }
@@ -937,7 +938,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    if(p.status!=='ready'||p.task.kind!=='read'||p.task.parent!==null)fail('TASK_REPORT_READ_INCOMPLETE');
    return {query:p.task.node.query,presentation:p.task.presentation};
   });
-  if(new Set(queries.map(({query})=>canonical(query))).size!==queries.length)fail('TASK_REPORT_DUPLICATE_SCOPE');
+  if(new Set(queries.map(({query})=>canonicalQuery(query))).size!==queries.length)fail('TASK_REPORT_DUPLICATE_SCOPE');
   return start(state,env,{kind:'read_report',queries},intent.presentation,null);
  }
  if(intent.action==='compare'){
@@ -1089,25 +1090,34 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  if(!metric)return wait(state,env,{kind:'read',metric:null,grouping:node.query.grouping,comparison:node.query.comparison,filter:node.query.filter,options:node.query.options??{},global:clone(env.global)},null,'TASK_INPUT_REQUIRED',['metric']);
  return start(state,env,{kind:'read',node},intent.presentation,prior?.handle??null);
 }
-function canonical(value:unknown):string{
- if(Array.isArray(value))return '['+value.map(canonical).sort().join(',')+']';
- if(value&&typeof value==='object')return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical((value as Record<string,unknown>)[k])).join(',')+'}';
- return JSON.stringify(value)??'null';
-}
 /** Caller must authorize before exposing state/aliases; guard also checks the
  * expected access/data revisions at execution. A future DB adapter must make
  * that check and its read one consistent snapshot. No permissive default. */
-export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;readGraph?:GraphReadSnapshot;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>}):Promise<Outcome>{
+type ExecutionServices={guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;readGraph?:GraphReadSnapshot;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>};
+const executedOutcomes=new WeakMap<Outcome,{task:string;outcome:string}>();
+/** A successful result can enter state only after this exact prepared plan
+ * has executed. Seal all ordered inputs, results, graphs and adapter output
+ * without repeating financial arithmetic. The seal is process-local, not
+ * a model/HTTP/checkpoint field. Durable replay uses the existing journal. */
+export async function executeTask(task:Prepared,services:ExecutionServices):Promise<Outcome>{
+ const expected=canonical(task);
+ const outcome=await executeTaskInternal(task,services);
+ if(canonical(task)!==expected)fail('TASK_RESULT_KIND_MISMATCH');
+ executedOutcomes.set(outcome,{task:expected,outcome:canonical(outcome)});
+ return outcome;
+}
+async function executeTaskInternal(task:Prepared,services:ExecutionServices):Promise<Outcome>{
  await services.guard(clone(task));
  if(task.kind==='calculation')return {kind:'calculation',result:calculateFinancial(task.input) as GeneralCalculatorResult};
  if(task.kind==='read'){
-  const result=await services.read(clone(task.node.query),clone(task));await services.guard(clone(task));
+  const result=await services.read(clone(task.node.query),clone(task));assertReadResultScope(task.node.query,result);await services.guard(clone(task));
   return {kind:'read',result:clone(result)};
  }
  if(task.kind==='read_report'){
   if(!services.readReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
   const results=await services.readReport(clone(task.queries),!!task.goalBudget);await services.guard(clone(task));
   if(results.length!==task.queries.length)fail('TASK_RESULT_KIND_MISMATCH');
+  for(const [i,result] of results.entries())assertReadResultScope(task.queries[i]!.query,result);
   // Goal budgets require the complete evidence set; no partial confirmation.
   if(task.goalBudget)return {kind:'read_report',results:clone(results)};
   const partition=partitionReadReportResults(task.queries,results);
@@ -1116,7 +1126,9 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
   return {kind:'read_report',...clone(partition)};
  }
  if(task.kind==='composed_report'){
-  const queries=task.sections.flatMap(section=>section.kind==='read'?[{query:section.query,presentation:section.presentation}]:[]);
+  const monthlySources=new Set(task.sections.flatMap(section=>section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'?(section.bindings??[]).filter(binding=>binding.fact==='monthly_average').map(binding=>binding.step):[]));
+  const graphRead=(section:Extract<CompositionSection,{kind:'read'}>,query=section.query):ReportRead=>({query,presentation:section.presentation,...(monthlySources.has(section.key)?{monthlyEvidence:true as const}:{})});
+  const queries=task.sections.flatMap(section=>section.kind==='read'?[graphRead(section)]:[]);
   const dynamic=task.sections.some(section=>section.kind==='read'&&section.bindings?.length);
   // Use one guarded snapshot for all graph reads, not just dynamic reads.
   // The legacy batch adapter remains usable for purely static read inputs.
@@ -1142,7 +1154,7 @@ export async function executeTask(task:Prepared,services:{guard:(task:Prepared)=
     const query=bound?.query??section.query;
     // Exceptions from a private read are not assumed recoverable. Only a
     // deterministic, explicitly classified unavailable result is local.
-    const result=reader?await reader({query,presentation:section.presentation}):reads[readIndex++]!;
+    const result=reader?await reader(graphRead(section,query)):reads[readIndex++]!;
     const code=compositionReadError(query,result);
     if(code){sections.push({key:section.key,kind:'error',code});continue;}
     sections.push({key:section.key,kind:'read',result:clone(result),...(bound?{query:bound.query,facts:bound.facts}:{})});continue;
@@ -1236,7 +1248,8 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
   }
   return {applied:true,state:next};
  }
- if(task.kind!==outcome.kind)fail('TASK_RESULT_KIND_MISMATCH');
+ const proof=executedOutcomes.get(outcome);
+ if(!proof||proof.task!==canonical(task)||proof.outcome!==canonical(outcome)||task.kind!==outcome.kind)fail('TASK_RESULT_KIND_MISMATCH');
  if(task.kind==='source'&&outcome.kind==='source'){
   next.failure=null;next.lastSource={requestId:task.requestId,request:clone(task.request)};
   if(outcome.application){
@@ -1297,7 +1310,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
    if((result.kind!=='calculation'&&result.kind!=='bound_calculation')||result.result.input.kind!=='cashflow_calendar')continue;
    const source=task.sections[index]!;
    const input=source.kind==='bound_calculation'?resolveBoundCompositionInput(source,task.sections.slice(0,index),outcome.sections.slice(0,index)).input:source.kind==='calculation'?source.input:null;
-   if(!input||input.kind!=='cashflow_calendar'||canonical(input)!==canonical(result.result.input)||canonical(calculateFinancial(input))!==canonical(result.result))fail('TASK_RESULT_KIND_MISMATCH');
+   if(!input||input.kind!=='cashflow_calendar'||canonical(input)!==canonical(result.result.input))fail('TASK_RESULT_KIND_MISMATCH');
    calendars.push({section:index+1,input:clone(input),...((source.kind==='calculation'||source.kind==='bound_calculation')&&source.obligationSource?{obligationSource:clone(source.obligationSource)}:{})});
   }
   stored={...common,kind:'composed_report',count:task.sections.length,graph:savedCompositionGraph(task,env,outcome.sections),...(!task.alternatives&&calendars.length===1?{calendar:calendars[0]}:{}),...(partial?{partial:true as const}:!task.alternatives&&task.sections.length>=2&&task.sections.every(section=>section.kind==='loan')?{loanGroups:task.sections.map(section=>clone((section as Extract<CompositionSection,{kind:'loan'}>).inputs))}:{})};

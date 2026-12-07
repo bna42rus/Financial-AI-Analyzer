@@ -43,9 +43,9 @@ function waiting(){
 function value(field:string,value:unknown,quote:string,handle:string,calculator='reserve'){
  return envelope('calculate',{calculator,edits:[edit(field,value,quote)]},{mode:'answer',clarification:handle,option:null});
 }
-function readResult({query}:ReportRead){
+function readResult({query,monthlyEvidence}:ReportRead){
  return calculateWidget(parseWidget({id:id(2410),name:'Учебный отчёт',metrics:[query.metric],grouping:query.grouping,filter:query.filter,
- comparison:{kind:'none'},chart:'table'}),rows,catalog,{},new Date(env.date+'T12:00:00Z'),'Europe/Moscow',true);
+ comparison:{kind:'none'},chart:'table'}),rows,catalog,{},new Date(env.date+'T12:00:00Z'),'Europe/Moscow',true,monthlyEvidence===true);
 }
 
 test('complete graph is saved before asking only the first unbound missing field',()=>{

@@ -38,9 +38,9 @@ const chain={...env,question:question+' Посчитай 25% от получен
 const chained=structuredClone(candidate);
 (chained.parameters as any).steps.push({key:'share',after:['reserve'],bindings:[{field:'baseRubles',step:'reserve',fact:'target'}],
  intent:envelope('calculate',{calculator:'percentage',edits:[edit('percent','25','25%')]})});
-function readResult({query}:ReportRead,empty=false){
+function readResult({query,monthlyEvidence}:ReportRead,empty=false){
  return calculateWidget(parseWidget({id:id(1991),name:'Учебный отчёт',metrics:[query.metric],grouping:query.grouping,filter:query.filter,
- comparison:query.comparison==='custom'?{kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},chart:'table'}),empty?[]:rows,catalog,{},new Date(env.date+'T12:00:00Z'),'Europe/Moscow',true);
+ comparison:query.comparison==='custom'?{kind:'custom',...query.options?.comparisonPeriod}:{kind:query.comparison},chart:'table'}),empty?[]:rows,catalog,{},new Date(env.date+'T12:00:00Z'),'Europe/Moscow',true,monthlyEvidence===true);
 }
 
 test('dependency contract uses a closed fact vocabulary and retains exact fingerprint',()=>{
@@ -745,4 +745,15 @@ test('legal and contractual numbered clauses never route a standalone financial 
  }
  assert.deepEqual(revisionOrdinals('В разделе № 2: налог по пункту 6 статьи 210'),[1]);
  assert.deepEqual(revisionOrdinals('Измени пункт 3: платёж 100 рублей'),[2]);
+});
+
+test('a calendar month with no observed rows cannot silently become zero in a dependent reserve',async()=>{
+ const compiled=compileTask(emptyState(scope),env,candidate).preparation;
+ if(compiled.status!=='ready'||compiled.task.kind!=='composed_report')assert.fail('report');
+ const out=await executeTask(compiled.task,{guard:async()=>{},read:async()=>assert.fail('graph only'),readGraph:run=>run(async q=>{
+  const result=readResult(q);
+  result.monthlyObservations=[{month:'2025-09',count:result.operationCount}];return result;
+ })});
+ assert.equal(out.kind,'composed_report');if(out.kind!=='composed_report')assert.fail();
+ assert.deepEqual(out.sections[1],{key:'reserve',kind:'error',code:'TASK_COMPOSITION_FACT_UNAVAILABLE'});
 });

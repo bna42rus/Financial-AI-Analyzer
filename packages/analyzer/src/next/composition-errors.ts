@@ -1,5 +1,6 @@
 import type {WidgetResult} from '../../../finance-core/src/overview.ts';
 import type {Query} from '../registry.ts';
+import {canonicalFilter} from './financial-equality.ts';
 import type {CompositionSection,CompositionResult,ReportRead} from './tasks.ts';
 import {resolveEducationSection} from './education-composition.ts';
 
@@ -40,7 +41,26 @@ export function compositionDomainError(error:unknown):CompositionErrorCode|null{
 }
 /** Derive read availability from the deterministic result, not a localized
  * warning string or an arbitrary exception. A valid zero is still a result. */
+/** Validate the adapter boundary for all reads. Time grouping may derive
+ * bounds from the available book, but may never widen an explicit bound.
+ * Non-temporal conditions and any explicit comparison period remain exact. */
+export function assertReadResultScope(query:Query,result:WidgetResult){
+ const {from,through,...scope}=query.filter,{from:actualFrom,through:actualThrough,...actualScope}=result.filter;
+ const inferred=query.grouping==='time'||query.comparison!=='none'&&(!from||!through);
+ const invalid=()=>{throw new TypeError('TASK_RESULT_KIND_MISMATCH');};
+ if(canonicalFilter(scope)!==canonicalFilter(actualScope)||
+    (!inferred&&(from!==actualFrom||through!==actualThrough))||
+    inferred&&(!!from&&(!actualFrom||actualFrom<from)||!!through&&(!actualThrough||actualThrough>through))||
+    !Number.isSafeInteger(result.operationCount)||result.operationCount<0||
+    typeof result.totals[query.metric]!=='string'||! /^-?(?:0|[1-9]\\d*)$/u.test(result.totals[query.metric]!))return invalid();
+ if(result.comparisonFilter){
+  const {from:f,through:t,...rest}=result.comparisonFilter;
+  if(query.comparison==='none'||canonicalFilter(rest)!==canonicalFilter(actualScope)||!f||!t||f>t||
+    query.comparison==='custom'&&(f!==query.options?.comparisonPeriod?.from||t!==query.options?.comparisonPeriod?.through))return invalid();
+ }
+}
 export function compositionReadError(query:Query,result:WidgetResult):typeof readComparisonError|null{
+ assertReadResultScope(query,result);
  if(query.comparison==='none'){
   if(result.comparisonFilter!==null)throw new TypeError('TASK_RESULT_KIND_MISMATCH');
   return null;
