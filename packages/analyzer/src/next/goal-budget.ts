@@ -174,3 +174,7 @@ export function goalBudgetText(e:GoalBudgetEvidence,knownIncome?:string,knownLiv
  parts.push('Исходная цель накопления сохранена.');
  return parts.filter(Boolean).join('\n\n');
 }
+
+/** The approved historical budget is a scenario tied to its source revisions. */
+export function confirmedGoalBudgetSource(e:GoalBudgetEvidence,amountRubles:string){return {from:e.from,through:e.through,dataRevision:e.dataRevision,accessRevision:e.accessRevision,globalRevision:e.globalRevision,date:e.date,timezone:e.timezone,amountRubles,coverage:e.coverageAssessment?.status??'unverified'};}
+export function confirmedGoalBudgetFresh(source:{dataRevision:string;accessRevision?:string;globalRevision?:number;date?:string;timezone?:string|null},env:Environment){return source.dataRevision===env.dataRevision&&source.accessRevision===env.accessRevision&&source.globalRevision===env.global.revision&&source.date===env.date&&source.timezone===(env.timezone??null);}

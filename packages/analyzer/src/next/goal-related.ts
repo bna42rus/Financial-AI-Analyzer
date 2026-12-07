@@ -1,3 +1,4 @@
+import {financialMetric,requiredFinancialMetric as metric} from '../financial-metrics.ts';
 /** Related scenario requests are bounded, read-free and independently
  * grounded in the saved objective. No current market rates are inferred. */
 import {calculateFinancial,calculatorRublesMinor,parseCalculatorInput,parseRelatedCalculatorInput} from '../calculators.ts';
@@ -369,7 +370,7 @@ export function relatedPlan(draft:GoalDraft,date?:string):Plan{
   if(horizon===undefined){
    try{
     const result=calculateFinancial({kind:'goal_term',targetRubles:v.targetRubles!,initialRubles:v.initialRubles!,annualRatePercent:'0',monthlyAdditionRubles:rub(contribution)});
-    if('metrics' in result){horizon=Number(result.metrics[2]!.value);s.derivedMonths=true;}
+    if('metrics' in result){horizon=Number(metric(result,'months'));s.derivedMonths=true;}
    }catch{/* ask rather than invent horizon */}
   }
   if(!horizon)return wait(['comparison_months'],'Без процентов цель не достигается в пределах 600 месяцев. Укажите горизонт сравнения, например «срок сравнения 60 месяцев».');
@@ -476,13 +477,13 @@ function relatedTextCore(related:GoalRelated,results:CalculatorResult[]){
   if(results.length!==2||results.some(r=>r.kind!=='income_stress'||!('metrics' in r)))throw new TypeError('TASK_RESULT_KIND_MISMATCH');
   const lines=results.map((r,i)=>{
    if(r.kind!=='income_stress'||!('metrics' in r))throw new TypeError('TASK_RESULT_KIND_MISMATCH');
-   const changed=BigInt(r.metrics[0]!.value),flow=BigInt(r.metrics[1]!.value),end=BigInt(r.metrics[2]!.value),needed=flow<0n?-flow*BigInt(s.months!):0n;
+   const changed=BigInt(metric(r,'monthly_income')),flow=BigInt(metric(r,'cashflow')),end=BigInt(metric(r,'ending')),needed=flow<0n?-flow*BigInt(s.months!):0n;
    return (i===0?'Без снижения дохода':'Снижение дохода на '+s.incomeDropPercent+'%')+': доход '+fmt(changed)+'/мес., '+(flow>=0n?'свободный остаток '+fmt(flow)+'/мес.':'дефицит '+fmt(-flow)+'/мес.')+', остаток свободных средств в конце периода '+fmt(end)+'. '+
     (needed>0n?'Для покрытия этого дефицита за весь период нужен отдельный резерв не менее '+fmt(needed)+'. '+(end<0n?'Имеющегося резерва не хватит на '+fmt(-end)+'.':'Заданного резерва достаточно в пределах сценария.'): 'Положительный остаток можно распределить между резервом и целью, но не направлять полностью в оба одновременно.')+
-    (r.metrics[3]?' Первый месяц нехватки свободных средств — '+r.metrics[3].value+'.':'');
+    (financialMetric(r,'first_shortage')!==null?' Первый месяц нехватки свободных средств — '+metric(r,'first_shortage')+'.':'');
   });
   const stress=results[1]!;
-  const deficit='metrics' in stress&&BigInt(stress.metrics[1]!.value)<0n;
+  const deficit='metrics' in stress&&BigInt(metric(stress,'cashflow'))<0n;
   return 'Проверка устойчивости бюджета на '+s.months+' мес. Отдельный резерв '+fmt(m(s.reserveRubles!))+'. Накопления на исходную цель в этот резерв не включены. '+(!d.netIncome&&v.incomeBasis!=='net'?'Предполагается, что указанный доход — на руки. ':'')+'\n\n'+lines.join('\n\n')+'\n\nДоходы и расходы постоянны внутри условного периода; сценарий не предсказывает увольнение или будущий доход и не проверяет даты платежей. Исходная цель не изменена. '+(deficit?'Следующий шаг — проверить сокращаемые расходы («на чем можно сэкономить?») и отдельный резерв.':'Можно отдельно проверить, как изменение ежемесячных накоплений повлияет на срок цели.');
  }
  if(related.kind==='investment'&&advancedInvestment(s)){
@@ -490,11 +491,11 @@ function relatedTextCore(related:GoalRelated,results:CalculatorResult[]){
   const target=m(v.targetRubles!);
   const lines=results.map((r,i)=>{
    if(r.kind!=='investment_change'||!('metrics'in r)||r.input.kind!=='investment_change'||!r.input.trajectory?.cashflow)throw new TypeError('TASK_RESULT_KIND_MISMATCH');
-   const end=BigInt(r.metrics[4]!.value),tax=BigInt(r.metrics[12]!.value),coupons=BigInt(r.metrics[9]!.value),cf=r.input.trajectory.cashflow;
-   return labels[i]+': итог '+fmt(end)+', финансовый результат '+fmt(BigInt(r.metrics[5]!.value))+
+   const end=BigInt(metric(r,'ending')),tax=BigInt(metric(r,'tax')),coupons=BigInt(metric(r,'coupons')),cf=r.input.trajectory.cashflow;
+   return labels[i]+': итог '+fmt(end)+', финансовый результат '+fmt(BigInt(metric(r,'net_result')))+
     (cf.instrument==='cash'?'':', налог '+(cf.taxRatePercent===undefined?'не учтён':fmt(tax)))+
-    (cf.instrument==='portfolio'?', купоны '+fmt(coupons)+', комиссии '+fmt(BigInt(r.metrics[6]!.value)+BigInt(r.metrics[7]!.value))+', максимальный дефицит относительно внесённых средств '+fmt(BigInt(r.metrics[8]!.value)):'')+
-    (cf.inflationPercent!==undefined?', итог в ценах начала периода '+fmt(BigInt(r.metrics[13]!.value))+', реальный результат '+fmt(BigInt(r.metrics[15]!.value)):'')+
+    (cf.instrument==='portfolio'?', купоны '+fmt(coupons)+', комиссии '+fmt(BigInt(metric(r,'management_fees'))+BigInt(metric(r,'exit_fee')))+', максимальный дефицит относительно внесённых средств '+fmt(BigInt(metric(r,'capital_shortfall'))):'')+
+    (cf.inflationPercent!==undefined?', итог в ценах начала периода '+fmt(BigInt(metric(r,'real_ending')))+', реальный результат '+fmt(BigInt(metric(r,'real_result'))):'')+
     (end>=target?', номинальная цель достигнута на конец срока':', до номинальной цели не хватает '+fmt(target-end))+'.';
   });
   const first=results[0];
@@ -517,8 +518,8 @@ function relatedTextCore(related:GoalRelated,results:CalculatorResult[]){
      (reached!==null?', цель достигнута на '+reached+'-м месяце':', цель не достигнута за горизонт')+'.';
    }
    if(r.kind!=='investment_change'||!('metrics' in r)||r.input.kind!=='investment_change')throw new TypeError('TASK_RESULT_KIND_MISMATCH');
-   const end=BigInt(r.metrics[4]!.value);
-   return (i===2?'Рост портфеля':'Падение портфеля')+' ('+r.input.changePercent+(r.input.trajectory?'% годовых условно':'% за весь период')+'): итог после заданных издержек '+fmt(end)+', результат '+fmt(BigInt(r.metrics[5]!.value))+
+   const end=BigInt(metric(r,'ending'));
+   return (i===2?'Рост портфеля':'Падение портфеля')+' ('+r.input.changePercent+(r.input.trajectory?'% годовых условно':'% за весь период')+'): итог после заданных издержек '+fmt(end)+', результат '+fmt(BigInt(metric(r,'net_result')))+
     (end>=target?', цель достигнута на конец горизонта':', до цели не хватает '+fmt(target-end))+'.';
   });
   const deposit=results.find(r=>r.kind==='deposit');

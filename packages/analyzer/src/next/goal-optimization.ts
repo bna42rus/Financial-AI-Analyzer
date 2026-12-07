@@ -1,8 +1,9 @@
+import {requiredFinancialMetric as metric} from '../financial-metrics.ts';
 /** Scenario calculations, not a budget mutation or promised savings. */
 import {calculateFinancial,calculatorRublesMinor} from '../calculators.ts';
 import {disposableIncome} from './goal-context.ts';
 import type {GoalDraft} from './goal-context.ts';
-import {goalBudgetFresh} from './goal-budget.ts';
+import {goalBudgetFresh,confirmedGoalBudgetSource} from './goal-budget.ts';
 import type {GoalBudgetEvidence} from './goal-budget.ts';
 import type {Environment} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
@@ -61,7 +62,7 @@ export function adoptOptimization(draft:GoalDraft,percent:10|20,env:Environment)
  if(!selected||BigInt(selected.savingMinor)<=0n)throw new TypeError('TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED');
  const amount=rub(BigInt(selected.budgetMinor));
  draft.values.monthlyLivingRubles=amount;draft.evidence.monthlyLivingRubles=env.question;
- draft.budgetSource={from:candidate.from,through:candidate.through,dataRevision:candidate.dataRevision,amountRubles:amount,optimizationPercent:percent};
+ draft.budgetSource={...confirmedGoalBudgetSource(candidate,amount),optimizationPercent:percent};
  delete draft.budgetCandidate;delete draft.optimizationBasis;
 }
 export type OptimizationScenario={percent:0|10|20;savingMinor:string;budgetMinor:string;availableMinor:string;months:number|null;deadlineShortfallMinor:string|null};
@@ -93,14 +94,14 @@ function optimizationAmounts(draft:GoalDraft,baseline:bigint,saving:bigint,incom
     if(v.months!==undefined){
      const result=calculateFinancial({kind:'savings_goal',targetRubles:v.targetRubles,initialRubles:v.initialRubles,annualRatePercent:v.annualRatePercent??'0',months:v.months});
      if('metrics' in result&&result.kind==='savings_goal'){
-      const gap=BigInt(result.metrics[1]!.value)-available;
+      const gap=BigInt(metric(result,'monthly_addition'))-available;
       deadlineShortfallMinor=(gap>0n?gap:0n).toString();
      }
     }
     if(m(v.initialRubles)>=m(v.targetRubles))months=0;
     else if(available>0n){
      const result=calculateFinancial({kind:'goal_term',targetRubles:v.targetRubles,initialRubles:v.initialRubles,annualRatePercent:v.annualRatePercent??'0',monthlyAdditionRubles:rub(available)});
-     if('metrics' in result&&result.kind==='goal_term'&&BigInt(result.metrics[3]!.value)>=m(v.targetRubles))months=Number(result.metrics[2]!.value);
+     if('metrics' in result&&result.kind==='goal_term'&&BigInt(metric(result,'ending'))>=m(v.targetRubles))months=Number(metric(result,'months'));
     }
    }catch{/* An unreachable goal is not assigned a fictitious duration. */}
   }
@@ -142,7 +143,7 @@ export function adoptCategoryOptimization(draft:GoalDraft,env:Environment){
  if('reason' in result||BigInt(result.scenario.savingMinor)<=0n)throw new TypeError('TASK_GOAL_OPTIMIZATION_CONFIRMATION_REQUIRED');
  const amount=rub(BigInt(result.scenario.budgetMinor));
  draft.values.monthlyLivingRubles=amount;draft.evidence.monthlyLivingRubles=env.question;
- draft.budgetSource={from:candidate.from,through:candidate.through,dataRevision:candidate.dataRevision,amountRubles:amount,optimizationCategories:result.categories.map(({label,percent})=>({label,percent}))};
+ draft.budgetSource={...confirmedGoalBudgetSource(candidate,amount),optimizationCategories:result.categories.map(({label,percent})=>({label,percent}))};
  delete draft.budgetCandidate;delete draft.optimizationBasis;delete draft.optimizationSelection;
 }
 export function expenseOptimizationText(draft:GoalDraft,e:GoalBudgetEvidence){

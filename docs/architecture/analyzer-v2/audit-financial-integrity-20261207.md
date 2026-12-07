@@ -7,3 +7,8 @@ Baseline 121cf2669166d36abf65a6e9c6a65ea0df2cc7d2. Scope A06–A11, A71–A72, A
 - Additional regression tests cover altered ordered loan results, missing months and reconciled/partial coverage.
 ## Next review
 Metric identity registry and remaining independent arithmetic/coverage tests are the next part of this block. CI on the exact candidate must pass; no acceptance claim based on the commit alone.
+
+## Повторный аудит
+- Исправлена регрессия нового числового валидатора (экранирование регулярного выражения). Синтетический бюджетный тест теперь проходит через executeTask, а не подставляет результат вручную.
+- Введён реестр смысловых показателей для финансовых решений: ключ, единица, точные подписи старого формата и совместимый исторический индекс. Граф, сравнение сценариев, накопления, оптимизация и связанные инвестиционные сценарии читают показатели независимо от порядка. Не изменён формат сохранённых квитанций.
+- Согласованный бюджет связан с ревизиями данных, доступа, фильтра, датой и часовым поясом. Устаревший источник требует повторного подтверждения; другие условия цели сохранены. Старые источники без полного набора ревизий требуют подтверждения.

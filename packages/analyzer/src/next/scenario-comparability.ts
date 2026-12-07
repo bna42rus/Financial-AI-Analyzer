@@ -1,3 +1,4 @@
+import {financialMetric as metric} from '../financial-metrics.ts';
 /** Comparability is a typed economic contract, not identical metric
  * labels or currencies. Never annualize a mixed-time nominal cash flow. */
 import {calculatorRublesMinor} from '../calculators.ts';
@@ -7,7 +8,6 @@ type Unit='money'|'count';
 type Descriptor={value:string;unit:Unit;basis:string;label:string;objective:'min'|'max';limitation:string};
 export type ScenarioComparison={kind:'ranked';label:string;unit:Unit;values:string[];winners:number[];spread:string;limitation:string}|{kind:'incomparable';reason:string};
 const amount=(v:string)=>calculatorRublesMinor(v);
-const metric=(r:CalculatorResult,index:number,unit:Unit)=>'metrics'in r&&r.metrics[index]?.unit===unit?r.metrics[index]!.value:null;
 const regular=(months:number,value:string)=>Array.from({length:months},()=>amount(value));
 function moneyBasis(initial:string,months:number,additions:string[],treatment:string){
  return JSON.stringify([amount(initial),months,additions,treatment]);
@@ -25,14 +25,14 @@ function describe(result:CalculatorResult,criterion:ScenarioCriterion,tradeoff:'
   const base=moneyBasis(input.initialRubles,input.months,regular(input.months,input.monthlyAdditionRubles),treatment);
   if(criterion==='real_result'){
    if(c.inflationPercent===undefined)return null;
-   return d(metric(result,15,'money'),'money',JSON.stringify([base,amount(c.inflationPercent)]),'реальный финансовый результат','max','Одинаковая сумма, горизонт, график взносов, инфляция и база издержек. Каждый взнос и итог приведены к покупательной способности начала периода. Это условная траектория, не прогноз.');
+   return d(metric(result,'real_result','money'),'money',JSON.stringify([base,amount(c.inflationPercent)]),'реальный финансовый результат','max','Одинаковая сумма, горизонт, график взносов, инфляция и база издержек. Каждый взнос и итог приведены к покупательной способности начала периода. Это условная траектория, не прогноз.');
   }
-  return d(metric(result,8,'money'),'money',base,'максимальный дефицит относительно внесённых средств','min','Дефицит рассчитан только по заданной траектории, включая конечные издержки. Это не вероятность убытка, не рыночная просадка и не гарантия сохранности капитала.');
+  return d(metric(result,'capital_shortfall','money'),'money',base,'максимальный дефицит относительно внесённых средств','min','Дефицит рассчитан только по заданной траектории, включая конечные издержки. Это не вероятность убытка, не рыночная просадка и не гарантия сохранности капитала.');
  }
  if(criterion==='liquidity_gap'||criterion==='liquid_reserve'){
   if(input.kind!=='cashflow_calendar'||input.planCoverage!=='declared_complete'||input.registrySelection!==undefined||input.scheduleAnchors?.length||input.manualEntries?.length||!('calendar'in result)||!result.calendar)return null;
   const basis=JSON.stringify([amount(input.initialRubles),input.asOf,input.through,amount(input.reserveRubles),'declared_complete']);
-  return d(criterion==='liquidity_gap'?metric(result,2,'money'):result.calendar.conditionalFreeMinor,'money',basis,
+  return d(criterion==='liquidity_gap'?metric(result,'shortfall','money'):result.calendar.conditionalFreeMinor,'money',basis,
    criterion==='liquidity_gap'?'дополнительные средства для сохранения резерва':'условно свободные средства на начало плана',criterion==='liquidity_gap'?'min':'max',
    'Одинаковые даты, начальная сумма и защищённый резерв. Все заданные оттоки сохраняются, условные поступления исключаются; списания раньше поступлений. Полнота заявлена пользователем, фактическая ликвидность и банковский остаток не подтверждены.');
  }
@@ -44,11 +44,11 @@ function describe(result:CalculatorResult,criterion:ScenarioCriterion,tradeoff:'
   }else if(input.kind==='savings_schedule'){
    const additions=new Map(input.additions.map(e=>[e.month,amount(e.amountRubles)]));
    basis=moneyBasis(input.initialRubles,input.months,Array.from({length:input.months},(_,i)=>additions.get(i+1)??'0'),'gross');
-   ending=metric(result,2,'money');gross=metric(result,1,'money');
+   ending=metric(result,'ending','money');gross=metric(result,'interest','money');
   }else if(input.kind==='deposit_net'){
    basis=moneyBasis(input.principalRubles,input.months,regular(input.months,input.monthlyAdditionRubles),'specified_net');
-   ending=metric(result,4,'money');net=metric(result,3,'money');
-   if(criterion==='gross_income'){basis=moneyBasis(input.principalRubles,input.months,regular(input.months,input.monthlyAdditionRubles),'gross');gross=metric(result,0,'money');}
+   ending=metric(result,'ending','money');net=metric(result,'net_result','money');
+   if(criterion==='gross_income'){basis=moneyBasis(input.principalRubles,input.months,regular(input.months,input.monthlyAdditionRubles),'gross');gross=metric(result,'interest','money');}
   }else if(input.kind==='portfolio_cashflow'){
    const c=input.cashflow;
    // Cash has no modeled interest or taxable gain; other instruments
@@ -56,8 +56,8 @@ function describe(result:CalculatorResult,criterion:ScenarioCriterion,tradeoff:'
    const treatment=c.instrument==='cash'||c.taxRatePercent!==undefined?'specified_net':
     amount(input.feesRubles)==='0'&&amount(input.annualFeePercent)==='0'?'gross':'fees_before_tax';
    basis=moneyBasis(input.initialRubles,input.months,regular(input.months,input.monthlyAdditionRubles),treatment);
-   ending=metric(result,4,'money');
-   if(treatment==='specified_net')net=metric(result,5,'money');
+   ending=metric(result,'ending','money');
+   if(treatment==='specified_net')net=metric(result,'net_result','money');
    // Coupon and price appreciation are not accrued bank interest.
   }
   if(!basis)return null;
@@ -71,7 +71,7 @@ function describe(result:CalculatorResult,criterion:ScenarioCriterion,tradeoff:'
    interest=result.interestMinor;total=result.totalPaidMinor;months=result.months;principal=input.principalRubles;
    peak=String(result.rows.reduce((max,row)=>{const n=BigInt(row.paymentMinor)+BigInt(row.extraMinor);return n>max?n:max;},0n));
   }else if(input.kind==='loan_term'){
-   interest=metric(result,1,'money');total=metric(result,2,'money');const term=metric(result,0,'count');months=term===null?null:Number(term);principal=input.principalRubles;
+   interest=metric(result,'interest','money');total=metric(result,'total_paid','money');const term=metric(result,'months','count');months=term===null?null:Number(term);principal=input.principalRubles;
    if('metrics'in result)peak=String(result.rows.reduce((max,row)=>{const n=BigInt(row.amountMinor);return n>max?n:max;},0n));
   }
   if(principal===null||months===null)return null;
@@ -83,7 +83,7 @@ function describe(result:CalculatorResult,criterion:ScenarioCriterion,tradeoff:'
  }
  if(criterion==='goal_months'||criterion==='goal_contribution'){
   if(input.kind!=='savings_goal'&&input.kind!=='goal_term')return null;
-  const horizon=metric(result,2,'count'),addition=metric(result,1,'money');
+  const horizon=metric(result,'months','count'),addition=metric(result,'monthly_addition','money');
   if(horizon===null||addition===null||!('metrics'in result))return null;
   const target=BigInt(amount(input.targetRubles)),initial=BigInt(amount(input.initialRubles));
   // The chosen planning horizon can exceed the actual first attainment,

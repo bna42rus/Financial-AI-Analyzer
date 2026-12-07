@@ -63,7 +63,7 @@ import type {CompositionErrorCode} from './composition-errors.ts';
 import {localLoanGroupPlan} from './loan-group.ts';
 import {preservesClarification,preservesCompositionClarification} from './clarification-guard.ts';
 import {goalRequestSignal,goalMissing,goalPlan,goalProjection,mergeGoal,disposableIncome,goalLocalEdits} from './goal-context.ts';
-import {asksGoalBudget,acceptsGoalBudget,goalBudgetQueries,buildGoalBudget,goalBudgetFresh,goalBudgetRubles,genericBudgetDelegation,asksGoalOptimization} from './goal-budget.ts';
+import {asksGoalBudget,acceptsGoalBudget,goalBudgetQueries,buildGoalBudget,goalBudgetFresh,goalBudgetRubles,confirmedGoalBudgetSource,confirmedGoalBudgetFresh,genericBudgetDelegation,asksGoalOptimization} from './goal-budget.ts';
 import type {GoalDraft,GoalExecution} from './goal-context.ts';
 import {relatedRequest,updateRelated,relatedPlan,rememberRelated} from './goal-related.ts';
 import type {GoalRelated} from './goal-related.ts';
@@ -689,6 +689,15 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   let draft:GoalDraft;
   try{draft=related||choice!==null||custom||customAccept?clone(prior!):mergeGoal(intent.parameters,env.question,prior);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
   const parent=prior&&active&&'goal' in active?active.handle:state.pending?.parent??null;
+  if(draft.budgetSource&&!confirmedGoalBudgetFresh(draft.budgetSource,env)){
+   delete draft.values.monthlyLivingRubles;delete draft.evidence.monthlyLivingRubles;delete draft.budgetSource;delete draft.budgetCandidate;delete draft.optimizationBasis;delete draft.optimizationSelection;
+   draft.questionFields=['monthlyLivingRubles'];
+   if(!custom&&!asksGoalBudget(env.question)&&!asksGoalOptimization(env.question)&&!genericBudgetDelegation(env.question)){
+    const p=wait(state,env,draft,parent,'TASK_GOAL_INPUT_REQUIRED',draft.questionFields);
+    if(p.status!=='waiting')fail('TASK_GOAL_PLAN_INVALID');
+    return {...p,goalMessage:'Ранее согласованный бюджет рассчитан по другому состоянию операций, доступа, даты или фильтров. Сумма не переносится автоматически. Укажите актуальный бюджет на жизнь или попросите заново проанализировать расходы. Остальные условия цели сохранены.'};
+   }
+  }
   if(custom){
    draft.optimizationSelection=custom;
    const candidate=draft.budgetCandidate;
@@ -709,7 +718,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(familyDelegated){draft.related!.familyRuleRequested=true;}
   else if(market){const selection=marketSelection;return start(state,env,{kind:'source',request:market,...(selection?{goalMarket:{draft,selection,date:env.date}}:{})},intent.presentation,parent);}
   if(prior&&(asksGoalBudget(env.question)||asksGoalOptimization(env.question))&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
-   if(genericBudgetDelegation(env.question)&&!(prior.questionFields??goalMissing(prior)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))fail('TASK_GOAL_CLARIFICATION_REQUIRED');
+   if(genericBudgetDelegation(env.question)&&!(draft.questionFields??goalMissing(draft)).some(f=>f==='monthlyLivingRubles'||f==='goal_budget_choice'))fail('TASK_GOAL_CLARIFICATION_REQUIRED');
    delete draft.optimizationSelection;
    const queries=goalBudgetQueries(env,asksGoalOptimization(env.question));if(!queries)fail('TASK_GOAL_BUDGET_SCOPE_REQUIRED');
    return start(state,env,{kind:'read_report',queries,goalBudget:draft},intent.presentation,parent);
@@ -717,7 +726,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(prior&&acceptsGoalBudget(env.question)&&!intent.parameters.edits.length&&intent.parameters.purpose===null){
    const candidate=draft.budgetCandidate,income=disposableIncome(draft);
    if(!candidate||!candidate.eligible||!goalBudgetFresh(candidate,env)||income===undefined||draft.values.incomeBasis==='gross'&&!draft.netIncome||BigInt(calculatorRublesMinor(income))<=BigInt(candidate.maximumOutflowMinor)||draft.values.monthlyLivingRubles!==undefined)fail('TASK_GOAL_BUDGET_CONFIRMATION_REQUIRED');
-   const amount=goalBudgetRubles(candidate);draft.values.monthlyLivingRubles=amount;draft.evidence.monthlyLivingRubles=env.question;draft.budgetSource={from:candidate.from,through:candidate.through,dataRevision:candidate.dataRevision,amountRubles:amount};delete draft.budgetCandidate;delete draft.optimizationSelection;delete draft.optimizationBasis;
+   const amount=goalBudgetRubles(candidate);draft.values.monthlyLivingRubles=amount;draft.evidence.monthlyLivingRubles=env.question;draft.budgetSource=confirmedGoalBudgetSource(candidate,amount);delete draft.budgetCandidate;delete draft.optimizationSelection;delete draft.optimizationBasis;
   }
   if(choice!==null){try{adoptOptimization(draft,choice,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
    delete draft.related;

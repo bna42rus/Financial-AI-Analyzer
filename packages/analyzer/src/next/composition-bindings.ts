@@ -1,3 +1,4 @@
+import {financialMetric} from '../financial-metrics.ts';
 /** Bounded report fact dependencies. The model names a semantic fact;
  * only the existing financial executor supplies its value. No inferred
  * bank balance, placeholder money, arbitrary formula, or runtime tool. */
@@ -127,6 +128,9 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
   // Existing exact minor-unit arithmetic and monthly period propagation.
   fact=deriveReportFact({kind:'derive',label:d.label,operation:'divide',left:total.ref,right:{ref:months.ref}},index,facts);
   if(fact.periodMonths!==1)return unavailable();
+ }else if(d.key.startsWith('metric')&&report.calculation){
+  const value=financialMetric(report.calculation,binding.fact,d.unit);
+  if(value!==null)fact={ref:prefix+d.key,label:d.label,value,unit:d.unit,display:factDisplay(value,d.unit)};
  }else fact=facts.find(f=>f.ref===prefix+d.key);
  if(!fact||fact.unit!==d.unit||! /^-?(?:0|[1-9]\d*)$/u.test(fact.value))return unavailable();
  return {...fact,ref:prefix+binding.fact,label:d.label,display:factDisplay(fact.value,d.unit),...(evidence.length?{monthlyFlowEvidence:[...new Map(evidence.map(e=>[JSON.stringify(e),e])).values()]}:{})};

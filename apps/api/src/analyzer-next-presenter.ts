@@ -1,3 +1,4 @@
+import {financialMetric} from '../../../packages/analyzer/src/financial-metrics.ts';
 import {compareScenarioResults,compareScenarioObjectives} from '../../../packages/analyzer/src/next/scenario-comparability.ts';
 import {ledgerReportDerivation} from '../../../packages/analyzer/src/next/local-report.ts';
 import {isDeepStrictEqual} from 'node:util';
@@ -237,7 +238,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    const sections=out.results.map((calculation,i)=>({index:i+1,label:'Вариант '+(i+1),calculation:structuredClone(calculation)}));
    const [first,second]=out.results;
    const totals=out.results.length===2&&first?.kind==='secured_loan'&&second?.kind==='secured_loan'&&first.input.kind==='secured_loan'&&second.input.kind==='secured_loan'&&first.input.priceRubles===second.input.priceRubles&&first.input.months===second.input.months?
-    [first.metrics[6]?.value,second.metrics[6]?.value]:[];
+    [financialMetric(first,'total_cost')??undefined,financialMetric(second,'total_cost')??undefined]:[];
    const difference=totals[0]!==undefined&&totals[1]!==undefined?BigInt(totals[1])-BigInt(totals[0]):null;
    const narrative=difference===null?[]:[{kind:'conclusion' as const,text:difference===0n?'Полная стоимость обоих вариантов одинакова.':
     'Вариант '+(difference>0n?'1':'2')+' дешевле по полной сумме выплат на '+factDisplay((difference>0n?difference:-difference).toString(),'money')+'.'}];
