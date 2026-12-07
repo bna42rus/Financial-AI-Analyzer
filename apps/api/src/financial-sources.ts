@@ -2,6 +2,7 @@ import {parseFinancialSourceRequest} from '../../../packages/analyzer/src/financ
 import type {FinancialSourcesResult,FinancialSourceRequest,VerifiedSource} from '../../../packages/analyzer/src/financial-sources.ts';
 import {dateFact} from '../../../packages/finance-core/src/model.ts';
 import {bankOfferUrl,parseBankOfferPage,unavailableBankOffer} from './bank-offers.ts';
+import {PublicSourceCache} from './public-source-cache.ts';
 export class FinancialSourceError extends Error{readonly code:string;constructor(code:string){super(code);this.code=code;}}
 function error(code='FINANCIAL_SOURCE_UNAVAILABLE'):never{throw new FinancialSourceError(code);}
 const day=(s:string)=>{try{dateFact({precision:'day',date:s});}catch{error('FINANCIAL_SOURCE_FORMAT_CHANGED');}return s;};
@@ -9,12 +10,7 @@ const iso=(s:string)=>{const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(s);return m?da
 const decoded=(s:string)=>s.replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&quot;','"').replaceAll('&amp;','&');
 const visibleHtml=(s:string)=>s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<!--[\s\S]*?-->/giu,' ');
 const clean=(s:string)=>decoded(visibleHtml(s).replace(/<[^>]*>/gu,' ')).replace(/&nbsp;|&#160;|&#xA0;|&#8239;/giu,' ').replace(/&#37;|&#x25;/giu,'%').replace(/\s+/gu,' ').trim();
-type PublicSourceEntry={created:number;expires:number;promise:Promise<VerifiedSource|VerifiedSource[]>};
-let publicCaches=new WeakMap<typeof fetch,Map<string,PublicSourceEntry>>();
-function sourceCache(fetcher:typeof fetch){
- const current=publicCaches.get(fetcher)??new Map<string,PublicSourceEntry>();
- publicCaches.set(fetcher,current);return current;
-}
+const publicCache=new PublicSourceCache<VerifiedSource|VerifiedSource[]>();
 const guidance={tax_deposits:{title:'ФНС: налогообложение доходов физических лиц',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/'},tax_deductions:{title:'ФНС: налоговые вычеты',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/nalog_vichet/'},deposit_insurance:{title:'АСВ: страхование вкладов',url:'https://www.asv.org.ru/insurance/'},credit_insurance:{title:'Банк России: страхование',url:'https://www.cbr.ru/insurance/'},investment_risks:{title:'Банк России: защита инвесторов',url:'https://www.cbr.ru/protection_rights/'}} as const;
 async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml',maxBytes=512000){
  const u=new URL(url);if(u.protocol!=='https:'||!['www.cbr.ru','www.nalog.gov.ru','www.asv.org.ru','www.sberbank.ru','www.vtb.ru','domrfbank.ru','www.rosvoenipoteka.ru','rosvoenipoteka.ru','xn--90aivcdt6dxbc.xn--p1ai'].includes(u.hostname)||u.username||u.password)error('FINANCIAL_SOURCE_DENIED');
@@ -189,17 +185,9 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
  const request=parseFinancialSourceRequest(raw),today=day(currentDate),date='date'in request&&request.date?request.date:today;if(date>today)error('FINANCIAL_SOURCE_FUTURE_DATE');
  // Only public topic/currency/date are keys. User questions, amounts and IDs never leave the process.
  const cacheKey=JSON.stringify(request.kind==='currency'?{kind:request.kind,currency:request.currency,date}:request.kind==='key_rate'?{kind:request.kind,date}:request.kind==='market_reference'?{kind:request.kind,product:request.product,date}:request.kind==='bank_offers'?{kind:request.kind,product:request.product,banks:[...request.banks].sort(),date}:{kind:request.kind,topic:request.topic,date});
- const publicCache=sourceCache(fetcher),at=now().getTime();
+ const at=now().getTime();
  if(!Number.isFinite(at))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
- // Expire on rollback as well as elapsed time; never keep an entry whose
- // retrieval clock belongs to the future of this caller.
- for(const [key,value] of publicCache)if(value.created>at||value.expires<=at)publicCache.delete(key);
- let entry=publicCache.get(cacheKey);
- if(entry){publicCache.delete(cacheKey);publicCache.set(cacheKey,entry);}
- if(!entry){
-  let complete=true;
-  const onPartial=()=>{complete=false;};
-  const promise:Promise<VerifiedSource|VerifiedSource[]>=(async()=>{
+ const promise=publicCache.get(fetcher,cacheKey,at,(request.kind==='bank_offers'?5:15)*60000,async onPartial=>{
    const retrievedAt=new Date(at).toISOString();
    if(request.kind==='market_reference')return marketReference(request,date,fetcher,retrievedAt,onPartial);
    if(request.kind==='bank_offers')return Promise.all([...request.banks].sort().map(async(bank,index)=>{
@@ -247,15 +235,9 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
    const row={date:latest[0],rate:latest[1]};
    if(row.date<start.toISOString().slice(0,10))error('FINANCIAL_SOURCE_STALE');
    return {id:'s1',title:'Ключевая ставка Банка России',url:'https://www.cbr.ru/hd_base/KeyRate/',retrievedAt,publishedDate:row.date,facts:[{label:'Ключевая ставка',value:row.rate.replace('.',',')+'% годовых',unit:'percent' as const}],notice:'Показана последняя опубликованная запись не позднее запрошенной даты. Это не ставка вашего кредитного договора.'};
-  })();entry={created:at,expires:at+(request.kind==='bank_offers'?5:15)*60000,promise};
-  publicCache.set(cacheKey,entry);if(publicCache.size>64)publicCache.delete(publicCache.keys().next().value!);
-  // Concurrent callers may share one in-flight request. Do not retain
-  // transient negative/partial bank responses for the normal quote TTL.
-  const forget=()=>{if(publicCache.get(cacheKey)?.promise===promise)publicCache.delete(cacheKey);};
-  void promise.then(()=>{if(!complete)forget();},forget);
- }
- let sources:VerifiedSource[];try{const result=structuredClone(await entry.promise);sources=Array.isArray(result)?result:[result];}catch(failure){if(failure instanceof FinancialSourceError)throw failure;throw new FinancialSourceError('FINANCIAL_SOURCE_UNAVAILABLE');}
+ });
+ let sources:VerifiedSource[];try{const result=structuredClone(await promise);sources=Array.isArray(result)?result:[result];}catch(failure){if(failure instanceof FinancialSourceError)throw failure;throw new FinancialSourceError('FINANCIAL_SOURCE_UNAVAILABLE');}
  if(request.kind==='currency'&&request.amount!==undefined){const source=sources[0]!;const value=source.facts[2]!.value.replace(',','.'),[whole,fraction='']=value.split('.'),scale=10n**BigInt(fraction.length),rate=BigInt(whole!+fraction),nominal=BigInt(source.facts[1]!.value),[a,b='']=request.amount.replace(',','.').split('.'),amount=BigInt(a!)*100n+BigInt(b.padEnd(2,'0')),den=scale*nominal,minor=(amount*rate+den/2n)/den;source.facts.push({label:request.amount+' '+request.currency+' по официальному курсу',value:money(minor),unit:'money',minor:minor.toString()});}
  return {version:'cashneuro-financial-sources/1',request,sources};
 }
-export function resetFinancialSourceCacheForTests(){publicCaches=new WeakMap();}
+export function resetFinancialSourceCacheForTests(){publicCache.clear();}
