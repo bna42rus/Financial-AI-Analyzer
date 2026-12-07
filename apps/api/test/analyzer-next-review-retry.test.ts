@@ -23,7 +23,10 @@ test('retry requires the actually rejected first response with known usage and n
  assert.doesNotThrow(()=>validateFirstReviewRetry(observed(),request,env,false));
  for(const amount of ['>100','строго больше 100 рублей'])assert.throws(()=>validateFirstReviewRetry(observed(amount),request,env,false),/PILOT_RETRY_DENIED/);
  assert.throws(()=>validateFirstReviewRetry(observed(),request,env,true),/PILOT_RETRY_DENIED/);
- const unknown=observed();unknown.receipt.calls[0]!.state='unknown';assert.throws(()=>validateFirstReviewRetry(unknown,request,env,false),/PILOT_RETRY_DENIED/);
+ const unknown=observed();unknown.receipt.calls[0]!.state='unknown';
+ assert.throws(()=>validateFirstReviewRetry(unknown,request,env,false),/ASSISTANT_JOURNAL_INVALID/);
+ delete (unknown.receipt.calls[0] as any).usage;delete (unknown.receipt.calls[0] as any).value;
+ assert.throws(()=>validateFirstReviewRetry(unknown,request,env,false),/PILOT_RETRY_DENIED/);
  const reviewed=observed();reviewed.receipt.calls.push({...reviewed.receipt.calls[0]!,phase:'check_changes'});assert.throws(()=>validateFirstReviewRetry(reviewed,request,env,false),/PILOT_RETRY_DENIED/);
 });
 test('one durable retry ID preserves the original receipt and cumulative budget IDs; reruns never create another attempt',async()=>{
