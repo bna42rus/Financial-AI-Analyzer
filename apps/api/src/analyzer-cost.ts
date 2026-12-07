@@ -73,14 +73,21 @@ export async function settleCost(db: PoolClient, userId: string, requestId: stri
   // pg Date objects truncate timestamp microseconds. Preserve exact DB keys;
   // otherwise a settlement silently updates zero user-budget rows.
   const found = (await db.query(`SELECT *,anchor_at::text AS anchor_at,period_start::text AS period_start,project_period_start::text AS project_period_start FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2 AND step=$3`, [userId, requestId, step])).rows[0];
-  if (!found) return false;
+  if (!found) {
+    // Pre-dispatch rejection has no reservation; reported usage must have one.
+    if (usage) throw new CostError('AI_COST_RECONCILIATION_REQUIRED');
+    return false;
+  }
   await lockDispatchProject(db,found.project_id);
   await db.query(`SELECT 1 FROM commerce.ai_project_budget WHERE project_id=$1 AND period_start=$2 FOR UPDATE`, [found.project_id, found.project_period_start]);
   await db.query(`SELECT 1 FROM commerce.ai_user_budget WHERE user_id=$1 AND anchor_at=$2 AND period_start=$3 FOR UPDATE`, [userId, found.anchor_at, found.period_start]);
   const r = (await db.query(`SELECT *,anchor_at::text AS anchor_at,period_start::text AS period_start,project_period_start::text AS project_period_start FROM commerce.ai_cost_reservation WHERE user_id=$1 AND request_id=$2 AND step=$3 FOR UPDATE`, [userId, requestId, step])).rows[0];
+  if (!r) throw new CostError('AI_COST_RECONCILIATION_REQUIRED');
+  const violates=(u:Usage)=>u.inputTokens>r.quoted_input_tokens||u.outputTokens>r.quoted_output_tokens||u.modelVersion!==r.quoted_model_version;
   if (['settled', 'released'].includes(r.state)) {
-    if (usage && (r.reported_input_tokens !== usage.inputTokens || r.reported_output_tokens !== usage.outputTokens || r.reported_model_version !== usage.modelVersion)) throw new CostError('AI_RECEIPT_CHANGED');
-    return false;
+    if (notSent && r.state==='settled'||usage && (r.state!=='settled'||r.reported_input_tokens !== usage.inputTokens || r.reported_output_tokens !== usage.outputTokens || r.reported_model_version !== usage.modelVersion)) throw new CostError('AI_RECEIPT_CHANGED');
+    // A repeat of the same paid receipt must return the same contract verdict.
+    return !!usage&&violates(usage);
   }
   if (!usage && !notSent) { await db.query(`UPDATE commerce.ai_cost_reservation SET state='unknown' WHERE user_id=$1 AND request_id=$2 AND step=$3`, [userId, requestId, step]); return false; }
   const actual = usage ? tokenCost(r.price, usage.inputTokens, usage.outputTokens) : 0n;
@@ -90,7 +97,7 @@ export async function settleCost(db: PoolClient, userId: string, requestId: stri
   if (r.step !== 'classification') await db.query(`UPDATE commerce.ai_user_budget SET reserved_atoms=reserved_atoms-$4,spent_atoms=spent_atoms+$5 WHERE user_id=$1 AND anchor_at=$2 AND period_start=$3`, [userId, r.anchor_at, r.period_start, r.reserved_atoms, actual.toString()]);
   await db.query(`UPDATE commerce.ai_cost_reservation SET state=$4,settled_atoms=$5,reported_input_tokens=$6,reported_output_tokens=$7,reported_model_version=$8 WHERE user_id=$1 AND request_id=$2 AND step=$3`, [userId, requestId, step, notSent ? 'released' : 'settled', actual.toString(), usage?.inputTokens ?? null, usage?.outputTokens ?? null, usage?.modelVersion ?? null]);
   if (usage) await db.query(`UPDATE commerce.analyzer_request SET input_tokens=$4,output_tokens=$5,model_version=$6,usage_state='reported' WHERE user_id=$1 AND request_id=$2 AND step=$3`, [userId, requestId, step, usage.inputTokens, usage.outputTokens, usage.modelVersion]);
-  const violation = !!usage && (usage.inputTokens > r.quoted_input_tokens || usage.outputTokens > r.quoted_output_tokens || usage.modelVersion !== r.quoted_model_version);
+  const violation = !!usage && violates(usage);
   if (violation) await db.query(`UPDATE commerce.ai_project_budget SET blocked=true WHERE project_id=$1 AND period_start=$2`, [r.project_id, r.project_period_start]);
   return violation;
 }
