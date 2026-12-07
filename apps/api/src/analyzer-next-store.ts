@@ -210,7 +210,16 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    if(!validNextReceiptRoute(receipt)||receipt.route&&!strong||receipt.result||receipt.conversation)fail('ASSISTANT_JOURNAL_INVALID');
   };
   assertReceipt();
-  const writeReceipt=async(db:PoolClient,candidate:RunReceipt)=>{
+  // Compare the exact existing slots under their row lock before an
+  // append/settlement. The SQL trigger prevents shrinking a journal and
+  // editing a completed result, not rewriting an individual pending slot.
+  const sameStoredSlots=async(db:PoolClient)=>{
+   const prior=(await db.query('SELECT workflow,receipt FROM finance.assistant_run WHERE user_id=$1 AND request_id=$2 FOR UPDATE',[userId,body.id])).rows[0];
+   return prior?prior.workflow===nextStoreVersion&&prior.receipt?.fingerprint===fingerprint&&
+    !prior.receipt.result&&!prior.receipt.conversation&&isDeepStrictEqual(prior.receipt.calls,receipt.calls):receipt.calls.length===0;
+  };
+  const writeReceipt=async(db:PoolClient,candidate:RunReceipt,priorChecked=false)=>{
+   if(!priorChecked&&!await sameStoredSlots(db))fail('AI_STATE_CHANGED');
    if(!validNextReceiptRoute(candidate)||Buffer.byteLength(JSON.stringify(candidate))>2097152)fail('ASSISTANT_JOURNAL_INVALID');
    checkedAssistantReceipt({version:assistantWorkflowVersion,receipt:candidate},fingerprint);
    await db.query(`INSERT INTO finance.assistant_run(user_id,request_id,workflow,receipt) VALUES($1,$2,$3,$4)
@@ -255,9 +264,9 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
       const {transport:_transport,...known}=call;
       terminal={...known,state:'failed',code:'ASSISTANT_PROVIDER_CHANGED'};
      }
-     if(!owner||owner.state!=='pending'||owner.execution_token!==token||!owner.leaseActive)return {recorded:false,terminal,violation};
+     if(!owner||owner.state!=='pending'||owner.execution_token!==token||!owner.leaseActive||!await sameStoredSlots(db))return {recorded:false,terminal,violation};
      const calls=receipt.calls.slice();calls[index]=terminal;
-     await writeReceipt(db,{...receipt,calls});
+     await writeReceipt(db,{...receipt,calls},true);
      return {recorded:true,terminal,violation};
     });
     receipt.calls[index]=result.terminal;
