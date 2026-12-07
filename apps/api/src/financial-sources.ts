@@ -5,9 +5,9 @@ import {bankOfferUrl,parseBankOfferPage,unavailableBankOffer} from './bank-offer
 export class FinancialSourceError extends Error{readonly code:string;constructor(code:string){super(code);this.code=code;}}
 function error(code='FINANCIAL_SOURCE_UNAVAILABLE'):never{throw new FinancialSourceError(code);}
 const day=(s:string)=>{dateFact({precision:'day',date:s});return s;};
-const iso=(s:string)=>{const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(s);return m?day(`${m[3]}-${m[2]}-${m[1]}`):day(s.slice(0,10));};
+const iso=(s:string)=>{const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(s);return m?day(`${m[3]}-${m[2]}-${m[1]}`):day(s);};
 const decoded=(s:string)=>s.replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&quot;','"').replaceAll('&amp;','&');
-const clean=(s:string)=>decoded(s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>/giu,' ').replace(/<[^>]*>/gu,' ')).replace(/&nbsp;|&#160;|&#xA0;|&#8239;/giu,' ').replace(/&#37;|&#x25;/giu,'%').replace(/\s+/gu,' ').trim();
+const clean=(s:string)=>decoded(s.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<!--[\s\S]*?-->/giu,' ').replace(/<[^>]*>/gu,' ')).replace(/&nbsp;|&#160;|&#xA0;|&#8239;/giu,' ').replace(/&#37;|&#x25;/giu,'%').replace(/\s+/gu,' ').trim();
 const publicCache=new Map<string,{expires:number;promise:Promise<VerifiedSource|VerifiedSource[]>}>();
 const guidance={tax_deposits:{title:'ФНС: налогообложение доходов физических лиц',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/'},tax_deductions:{title:'ФНС: налоговые вычеты',url:'https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/nalog_vichet/'},deposit_insurance:{title:'АСВ: страхование вкладов',url:'https://www.asv.org.ru/insurance/'},credit_insurance:{title:'Банк России: страхование',url:'https://www.cbr.ru/insurance/'},investment_risks:{title:'Банк России: защита инвесторов',url:'https://www.cbr.ru/protection_rights/'}} as const;
 async function bounded(fetcher:typeof fetch,url:string,init:RequestInit={},format:'xml'|'html'='xml',maxBytes=512000){
@@ -103,7 +103,7 @@ async function familyReferences(date:string,fetcher:typeof fetch,retrievedAt:str
  // Verify the duration guidance separately; it never becomes a future key-rate forecast.
  try{
   const cbr=clean(await bounded(fetcher,familyDurationUrl,{},'html')).replace(/\u00a0|\u202f/gu,' ');
-  if(!cbr.includes('9 октября 2026 года')||!/период государственного субсидирования ставки теперь ограничен 15 годами/iu.test(cbr)||!/увеличена не более чем на 4 процентных пункта/iu.test(cbr)||!/ключевой ставки на тот момент плюс 3 процентных пункта/iu.test(cbr))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+  if(date<'2026-10-09'||!cbr.includes('9 октября 2026 года')||!/период государственного субсидирования ставки теперь ограничен 15 годами/iu.test(cbr)||!/увеличена не более чем на 4 процентных пункта/iu.test(cbr)||!/ключевой ставки на тот момент плюс 3 процентных пункта/iu.test(cbr))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
   sources.push({id:'s2',title:'Банк России: семейная ипотека свыше 15 лет',url:familyDurationUrl,retrievedAt,publishedDate:'2026-10-09',facts:[{label:'Субсидирование',value:'до 15 лет',unit:'text'},{label:'Сценарий изменения ставки после льготного периода',value:'до +4 процентных пунктов, с ограничением по будущей ключевой ставке и условиям договора',unit:'text'}],notice:'Разъяснение от 09.10.2026. Будущая ключевая ставка неизвестна; это не прогноз и не обязательное повышение по конкретному договору.'});
  }catch{sources[0]!.notice+=' Дополнительное разъяснение Банка России не удалось подтвердить.';}
  return sources;
@@ -163,7 +163,7 @@ async function marketReference(request:Extract<FinancialSourceRequest,{kind:'mar
 
 function money(n:bigint){const a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+','+(a%100n).toString().padStart(2,'0')+' ₽';}
 export async function readFinancialSources(raw:unknown,currentDate:string,fetcher:typeof fetch=fetch,now=()=>new Date()):Promise<FinancialSourcesResult>{
- const request=parseFinancialSourceRequest(raw),date='date'in request&&request.date?request.date:day(currentDate);if(date>currentDate)error('FINANCIAL_SOURCE_FUTURE_DATE');
+ const request=parseFinancialSourceRequest(raw),today=day(currentDate),date='date'in request&&request.date?request.date:today;if(date>today)error('FINANCIAL_SOURCE_FUTURE_DATE');
  // Only public topic/currency/date are keys. User questions, amounts and IDs never leave the process.
  const cacheKey=JSON.stringify(request.kind==='currency'?{kind:request.kind,currency:request.currency,date}:request.kind==='key_rate'?{kind:request.kind,date}:request.kind==='market_reference'?{kind:request.kind,product:request.product,date}:request.kind==='bank_offers'?{kind:request.kind,product:request.product,banks:[...request.banks].sort(),date}:{kind:request.kind,topic:request.topic});
  let entry=publicCache.get(cacheKey);if(!entry||entry.expires<=now().getTime()){
@@ -182,15 +182,35 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
    }
    if(request.kind==='currency'){
     const url='https://www.cbr.ru/scripts/XML_daily.asp?date_req='+date.split('-').reverse().join('/'),xml=await bounded(fetcher,url),published=iso(/<ValCurs\b[^>]*Date="([^"]+)"/u.exec(xml)?.[1]??'');if(published>date)error('FINANCIAL_SOURCE_DATE_CHANGED');
-    const block=[...xml.matchAll(/<Valute\b[^>]*>([\s\S]*?)<\/Valute>/gu)].map(m=>m[1]!).find(b=>new RegExp('<CharCode>'+request.currency+'</CharCode>','u').test(b));if(!block)error('FINANCIAL_SOURCE_CURRENCY_UNKNOWN');
-    const nominal=/<Nominal>(\d+)<\/Nominal>/u.exec(block)?.[1],value=/<Value>(\d+(?:[.,]\d{1,6})?)<\/Value>/u.exec(block)?.[1];if(!nominal||!value||BigInt(nominal)<=0n)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+    // A previous working-day quotation is legitimate, but an arbitrarily
+    // old record must not be presented as the requested day's rate.
+    if(Date.parse(date)-Date.parse(published)>14*86400000)error('FINANCIAL_SOURCE_STALE');
+    const blocks=[...xml.matchAll(/<Valute\b[^>]*>([\s\S]*?)<\/Valute>/gu)].map(m=>m[1]!).filter(b=>new RegExp('<CharCode>'+request.currency+'</CharCode>','u').test(b));
+    if(!blocks.length)error('FINANCIAL_SOURCE_CURRENCY_UNKNOWN');
+    if(blocks.length!==1)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+    const block=blocks[0]!,codes=[...block.matchAll(/<CharCode>([^<]*)<\/CharCode>/gu)],nominals=[...block.matchAll(/<Nominal>([^<]*)<\/Nominal>/gu)],values=[...block.matchAll(/<Value>([^<]*)<\/Value>/gu)];
+    const nominal=nominals[0]?.[1],value=values[0]?.[1];
+    if(codes.length!==1||nominals.length!==1||values.length!==1||!nominal||!value||!/^\d{1,12}$/u.test(nominal)||!/^\d{1,12}(?:[.,]\d{1,6})?$/u.test(value)||BigInt(nominal)<=0n||Number(value.replace(',','.'))<=0)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
     return {id:'s1',title:'Официальный курс Банка России',url,retrievedAt,publishedDate:published,facts:[{label:nominal+' '+request.currency,value:value.replace('.',',')+' ₽',unit:'text' as const},{label:'Номинал',value:nominal,unit:'text' as const},{label:'Курс в рублях за номинал',value,unit:'text' as const}],notice:'Официальный курс не является курсом покупки/продажи банка. Комиссии и спред обмена не включены.'};
    }
    const start=new Date(date+'T00:00:00Z');start.setUTCDate(start.getUTCDate()-90);
    const url='https://www.cbr.ru/DailyInfoWebServ/DailyInfo.asmx',body='<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><KeyRateXML xmlns="http://web.cbr.ru/"><fromDate>'+start.toISOString()+'</fromDate><ToDate>'+date+'T23:59:59</ToDate></KeyRateXML></soap:Body></soap:Envelope>';
    const xml=decoded(await bounded(fetcher,url,{method:'POST',body,headers:{'Content-Type':'text/xml; charset=utf-8',SOAPAction:'"http://web.cbr.ru/KeyRateXML"'}}));
    // Published XSD calls rows Item; the live SOAP service emits KR. Both are fixed CBR formats.
-   const rows=[...xml.matchAll(/<(?:KR|Item)>([\s\S]*?)<\/(?:KR|Item)>/gu)].map(m=>({date:/<DT>([^<]+)<\/DT>/u.exec(m[1]!)?.[1]?.slice(0,10),rate:/<Rate>(\d+(?:[.,]\d{1,4})?)<\/Rate>/u.exec(m[1]!)?.[1]})).filter((r):r is {date:string;rate:string}=>!!r.date&&!!r.rate&&r.date<=date).sort((a,b)=>b.date.localeCompare(a.date));const row=rows[0];if(!row)error('FINANCIAL_SOURCE_FORMAT_CHANGED');day(row.date);
+   const records=new Map<string,string>();
+   for(const m of xml.matchAll(/<(KR|Item)>([\s\S]*?)<\/\1>/gu)){
+    const dates=[...m[2]!.matchAll(/<DT>([^<]+)<\/DT>/gu)],rates=[...m[2]!.matchAll(/<Rate>([^<]+)<\/Rate>/gu)],raw=dates[0]?.[1],rate=rates[0]?.[1];
+    if(dates.length!==1||rates.length!==1||!raw||!rate||!/^\d{4}-\d{2}-\d{2}(?:T00:00:00(?:\.0{1,3})?(?:Z|[+-]\d{2}:\d{2})?)?$/u.test(raw)||!/^\d{1,4}(?:[.,]\d{1,4})?$/u.test(rate))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+    const recordDay=day(raw.slice(0,10));
+    if(recordDay>date)continue;
+    const value=rate.replace(',','.'),previous=records.get(recordDay);
+    if(previous!==undefined&&Number(previous)!==Number(value))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+    records.set(recordDay,value);
+   }
+   const latest=[...records].sort(([a],[b])=>b.localeCompare(a))[0];
+   if(!latest)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+   const row={date:latest[0],rate:latest[1]};
+   if(row.date<start.toISOString().slice(0,10))error('FINANCIAL_SOURCE_STALE');
    return {id:'s1',title:'Ключевая ставка Банка России',url:'https://www.cbr.ru/hd_base/KeyRate/',retrievedAt,publishedDate:row.date,facts:[{label:'Ключевая ставка',value:row.rate.replace('.',',')+'% годовых',unit:'percent' as const}],notice:'Показана последняя опубликованная запись не позднее запрошенной даты. Это не ставка вашего кредитного договора.'};
   })();entry={expires:now().getTime()+(request.kind==='bank_offers'?5:15)*60000,promise};publicCache.set(cacheKey,entry);if(publicCache.size>64)publicCache.delete(publicCache.keys().next().value!);promise.catch(()=>{if(publicCache.get(cacheKey)?.promise===promise)publicCache.delete(cacheKey);});
  }
