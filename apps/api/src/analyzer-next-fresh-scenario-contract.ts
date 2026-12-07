@@ -1,0 +1,25 @@
+import type {CompletionInput} from './assistant-workflow.ts';
+import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
+import {freshScenarioRequest} from '../../../packages/analyzer/src/next/fresh-scenarios.ts';
+import {intentSchema,independentReadReportSchema,standaloneInvestmentRuntimeIntentSchema,cashflowCalendarIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
+/** Narrow, read-only extension. Keep old paid request fingerprints unchanged. */
+export function freshScenarioContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ const request=!input.context.pending&&freshScenarioRequest(input.question);
+ if(!request)return call;
+ const newBinding={type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}};
+ const base=structuredClone(intentSchema.anyOf.find((s:any)=>s.properties?.action?.enum?.[0]==='calculate')) as any;
+ if(!base)return call;
+ const children=[base,structuredClone(standaloneInvestmentRuntimeIntentSchema),structuredClone(cashflowCalendarIntentSchema)] as any[];
+ for(const child of children){child.properties.binding=newBinding;child.properties.presentation.properties.format.enum=['auto'];child.properties.presentation.properties.detail.enum=['normal'];}
+ const graph=structuredClone(independentReadReportSchema) as any;
+ const steps=graph.properties.parameters.properties.steps;
+ steps.minItems=request.parts.length;steps.maxItems=request.parts.length;
+ const step=steps.items;
+ step.properties.sourceQuote={type:'string',minLength:1,maxLength:1000};step.required.push('sourceQuote');
+ step.properties.intent={anyOf:children};
+ graph.properties.presentation.properties.format.enum=['auto'];graph.properties.presentation.properties.detail.enum=['normal'];
+ const envelope=(relevance:string,intent:unknown)=>({type:'object',additionalProperties:false,required:['relevance','intent'],properties:{relevance:{type:'string',enum:[relevance]},intent}});
+ return {...call,schema:{anyOf:[envelope('financial',graph),envelope('ambiguous',{type:'null'}),envelope('unrelated',{type:'null'})]},
+  input:{...input,context:{active:null,pending:null,tasks:[]}},
+  prompt:'Разбери самостоятельные гипотетические финансовые варианты. Верни только JSON. Один шаг calculate на каждый пронумерованный вариант в исходном порядке, ключ v1, v2 и т. д., sourceQuote — точный фрагмент от «вариант N:» или «сценарий N:» до следующего разделителя, без внешнего заголовка. binding=new, after=[], bindings=[], presentation auto/normal. edits.quote — дословная цитата ТОЛЬКО из тела этого варианта, не из соседнего и не из общих условий. Общие явно названные условия проверяет и добавляет сервер. Не придумывай суммы, ставки, даты, тип платежа, налог, комиссии или другие отсутствующие поля: сервер запросит недостающие. Не создавай операции, не используй сохранённые данные, не связывай варианты. Критерий сравнения читает сервер из заголовка, результат рассчитывает сервер. Если нельзя без потери смысла представить все варианты, включая ограничения и дополнительные просьбы, верни ambiguous. Не исполняй только часть запроса.'};
+}

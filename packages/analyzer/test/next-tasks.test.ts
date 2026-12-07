@@ -7,7 +7,9 @@ import {intentVersion} from '../src/next/intent.ts';
 import {localReportIntent} from '../src/next/local-report.ts';
 import {scenarioPlan,scenarioKey,scenarioRequest,savedScenarioInputs} from '../src/next/scenario-alternatives.ts';
 import {compatibleCalculationPairs,compatibleSwitchRequest,compatibleSwitchPlan,localCompatibleSwitch,validatesCompatibleSwitch,fullSwitchEvidence} from '../src/next/compatible-calculation.ts';
-import {calculatorCapabilities} from '../src/calculators.ts';
+import {calculatorCapabilities,calculateFinancial} from '../src/calculators.ts';
+import {freshScenarioRequest,localFreshScenarioIntent} from '../src/next/fresh-scenarios.ts';
+import {compareScenarioResults} from '../src/next/scenario-comparability.ts';
 
 import {id,scope,account,food,taxi,catalog,rows} from './fixtures/next-finances.ts';
 const envelope=(action:string,parameters:unknown,binding:unknown={mode:'new'},format='auto')=>({version:intentVersion,action,binding,parameters,presentation:{format,detail:'normal'}});
@@ -329,4 +331,59 @@ test('failed alternatives do not supersede the previous result and can be revise
  const repaired=await h.turn(rev,p(rev));
  assert.equal(repaired.outcome?.kind,'composed_report');
  assert.equal(h.state.failedComposition,undefined);
+});
+
+test('fresh heterogeneous alternatives preserve common funding and calculate without an earlier task',async()=>{
+ const h=harness(),q='Сравни новые варианты по итоговой сумме: общие условия: начальная сумма 100000 рублей, срок 12 месяцев; вариант 1: Вклад: ставка 0%; капитализация да; пополнение 0 рублей; вариант 2: График накоплений: ставка 12%; пополнения в конце месяца нет';
+ // The shared field compiler is separate from the local schedule syntax.
+ const request=freshScenarioRequest(q);assert.ok(request);assert.equal(request.parts.length,2);
+ const explicit='Сравни новые варианты по итоговой сумме: общие условия: начальная сумма 100000 рублей, срок 12 месяцев; вариант 1: Вклад: ставка 0%; капитализация да; пополнение 0 рублей; вариант 2: Чистый доход по вкладу: ставка 0%; капитализация да; пополнение 0 рублей; комиссии 0 рублей; налог 0 рублей';
+ const plan=localFreshScenarioIntent(h.state,explicit);assert.ok(plan);
+ const r=await h.turn(explicit,plan);assert.equal(r.outcome?.kind,'composed_report');
+ if(r.outcome?.kind!=='composed_report')assert.fail('expected group');
+ const stored=h.state.history.at(-1)!;assert.equal(stored.kind,'composed_report');
+ assert.deepEqual(savedScenarioInputs(stored)?.map(i=>[i.kind,'principalRubles'in i?i.principalRubles:null,'months'in i?i.months:null]),[['deposit','100000',12],['deposit_net','100000',12]]);
+ const pick=scenarioPlan(h.state,'Выбери вариант 2');assert.ok(pick?.kind==='selection');
+ const selected=await h.turn('Выбери вариант 2',pick.intent);assert.equal(selected.outcome?.kind,'calculation');
+ assert.equal(h.reads,0);
+});
+test('fresh source coverage is exact and common funding cannot be overwritten by a model',async()=>{
+ const h=harness(),q='Сравни новые варианты: общие условия: начальная сумма 100000 рублей, срок 12 месяцев; вариант 1: Вклад: ставка 0%; капитализация да; вариант 2: Вклад: ставка 12%; капитализация да';
+ const plan=localFreshScenarioIntent(h.state,q);assert.ok(plan?.action==='report');
+ const missing=structuredClone(plan);missing.parameters.steps.pop();
+ assert.equal(h.prepare(q,missing).status,'unsupported');
+ const changed=structuredClone(plan);const first=changed.parameters.steps[0]!.intent;
+ assert.equal(first.action,'calculate');if(first.action!=='calculate')assert.fail();
+ (first.parameters.edits as any[]).push(set('principalRubles','200000','ставка 0%'));
+ assert.equal(h.prepare(q,changed).status,'unsupported');
+ const wrong=structuredClone(plan);wrong.parameters.steps[0]!.sourceQuote=wrong.parameters.steps[1]!.sourceQuote;
+ assert.equal(h.prepare(q,wrong).status,'unsupported');
+ assert.equal(h.state.history.length,0);
+ assert.equal(freshScenarioRequest('Сравни новые варианты: вариант 1: вклад; вариант 3: кредит'),null);
+});
+test('typed comparison requires funding schedule, tax basis and metric semantics; preserves ties and negative net results',()=>{
+ const deposit=calculateFinancial({kind:'deposit',principalRubles:'100000',annualRatePercent:'0',months:12,capitalization:true,monthlyAdditionRubles:'0'});
+ const savings=calculateFinancial({kind:'savings_schedule',initialRubles:'100000',annualRatePercent:'12',months:12,additions:[]});
+ const r=compareScenarioResults([deposit,savings],'ending');assert.equal(r.kind,'ranked');
+ if(r.kind==='ranked'){assert.deepEqual(r.values,['10000000','11268250']);assert.deepEqual(r.winners,[2]);assert.equal(r.spread,'1268250');}
+ const unequal=calculateFinancial({kind:'savings_schedule',initialRubles:'100000',annualRatePercent:'12',months:12,additions:[{month:1,amountRubles:'1000'}]});
+ assert.equal(compareScenarioResults([deposit,unequal],'ending').kind,'incomparable');
+ const net=calculateFinancial({kind:'deposit_net',principalRubles:'100000',annualRatePercent:'0',months:12,capitalization:true,monthlyAdditionRubles:'0',feesRubles:'100',taxRubles:'0'});
+ assert.equal(compareScenarioResults([deposit,net],'ending').kind,'incomparable');
+ const cash=calculateFinancial({kind:'portfolio_cashflow',initialRubles:'100000',changePercent:'0',feesRubles:'0',months:12,monthlyAdditionRubles:'0',annualFeePercent:'0',cashflow:{instrument:'cash'}});
+ const n=compareScenarioResults([net,cash],'net_result');assert.equal(n.kind,'ranked');
+ if(n.kind==='ranked'){assert.deepEqual(n.values,['-10000','0']);assert.deepEqual(n.winners,[2]);}
+ const tie=compareScenarioResults([deposit,deposit],'ending');assert.equal(tie.kind,'ranked');if(tie.kind==='ranked')assert.deepEqual(tie.winners,[1,2]);
+ assert.equal(compareScenarioResults([deposit,null],'ending').kind,'incomparable');
+});
+test('mixed saved alternatives edit separately and preserve source group',async()=>{
+ const h=harness();
+ await h.turn('1000 рублей 10%',envelope('calculate',{calculator:'percentage',edits:[set('baseRubles','1000','1000'),set('percent','10','10%')]}));
+ await h.turn('1000 рублей 0% 12 месяцев капитализация',envelope('calculate',{calculator:'deposit',edits:[set('principalRubles','1000','1000'),set('annualRatePercent','0','0%'),set('months',12,'12 месяцев'),set('capitalization',true,'капитализация')]}));
+ const q='Сравни последние два расчета',p=scenarioPlan(h.state,q);assert.ok(p?.kind==='group');await h.turn(q,p.intent);
+ const prior=h.state.history.at(-1)!;
+ const edit='Пересчитай вариант 2: ставка 12%, срок 24 месяца',change=scenarioPlan(h.state,edit);assert.ok(change?.kind==='group');
+ await h.turn(edit,change.intent);
+ assert.deepEqual(savedScenarioInputs(h.state.history.at(-1)!)?.map(i=>i.kind),['percentage','deposit']);
+ assert.equal(savedScenarioInputs(prior)?.[1]?.kind,'deposit');assert.equal((savedScenarioInputs(prior)?.[1] as any).months,12);
 });

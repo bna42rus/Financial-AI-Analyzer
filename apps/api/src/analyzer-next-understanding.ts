@@ -1,3 +1,4 @@
+import {freshScenarioContract} from './analyzer-next-fresh-scenario-contract.ts';
 import {scalarContinuationContract} from './analyzer-next-scalar-contract.ts';
 import {compositionRevisionContract} from './analyzer-next-revision-contract.ts';
 import {sourceCompositionContract} from './analyzer-next-source-composition-contract.ts';
@@ -63,7 +64,9 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(source))return source;
  const revision=compositionRevisionContract(source,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(revision))return revision;
- return scalarContinuationContract(revision,input);
+ const scalar=scalarContinuationContract(revision,input);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(scalar))return scalar;
+ return freshScenarioContract(scalar,input);
 }
 
 /** R11 prior contract, retained verbatim for historical fingerprints. */

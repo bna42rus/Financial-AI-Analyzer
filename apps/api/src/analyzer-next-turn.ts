@@ -1,3 +1,4 @@
+import {freshScenarioSignal,freshScenarioRequest,localFreshScenarioIntent} from '../../../packages/analyzer/src/next/fresh-scenarios.ts';
 import {scenarioPlan} from '../../../packages/analyzer/src/next/scenario-alternatives.ts';
 import {compatibleSwitchRequest,compatibleSwitchPlan,localCompatibleSwitch} from '../../../packages/analyzer/src/next/compatible-calculation.ts';
 import {scalarContextIntent,scalarContextResolution} from '../../../packages/analyzer/src/next/scalar-context.ts';
@@ -166,13 +167,15 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:presentNextResult(result,undefined)};
    }
   }
-  const scenario=state?scenarioPlan(state,env.question):null;
-  if(scenario?.kind==='conflict'){
+  const fresh=!!state&&freshScenarioSignal(env.question);
+  const freshLocal=state&&fresh?localFreshScenarioIntent(state,env.question):null;
+  const scenario=state&&!fresh?scenarioPlan(state,env.question):null;
+  if(scenario?.kind==='conflict'||fresh&&(!freshScenarioRequest(env.question)||state?.pending||state?.running)){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const result:TurnResult={status:'failed',code:'TASK_SCENARIO_ALTERNATIVE_CONFLICT',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    return {result,answer:presentNextResult(result,undefined)};
   }
-  const scenarioLocal=scenario?.intent;
+  const scenarioLocal=freshLocal??scenario?.intent;
   const switchRequest=!hasRoute&&state?compatibleSwitchRequest(localText):null;
   const switchPlan=switchRequest&&state?compatibleSwitchPlan(state,localText):null;
   if(switchRequest&&(!switchPlan||switchPlan.resolution.kind==='conflict')){
@@ -181,7 +184,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    return {result,answer:presentNextResult(result,undefined)};
   }
   const switchLocal=switchPlan&&state?localCompatibleSwitch(state,localText):null;
-  const scalarResolution=!scenarioLocal&&!hasRoute&&!revisionTask&&!registryTask&&state?scalarContextResolution(state,localText):null;
+  const scalarResolution=!fresh&&!scenarioLocal&&!hasRoute&&!revisionTask&&!registryTask&&state?scalarContextResolution(state,localText):null;
   if(scalarResolution?.resolution.kind==='conflict'){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const code='TASK_CLARIFICATION_FIELD_CONFLICT';
@@ -189,7 +192,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    return {result,answer:presentNextResult(result,undefined)};
   }
   const revisionLocal=revisionTask&&state?localReportRevision(state,env.question):null;
-  if(!scenarioLocal&&revisionTask&&state&&!revisionLocal&&!state.pending&&!selectedRevisionGraph(state,revisionReportHandle(env.question))){
+  if(!fresh&&!scenarioLocal&&revisionTask&&state&&!revisionLocal&&!state.pending&&!selectedRevisionGraph(state,revisionReportHandle(env.question))){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const code='TASK_COMPOSITION_REVISION_UNAVAILABLE';
    const result:TurnResult={status:'unsupported',preparation:{status:'unsupported',code},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
@@ -202,10 +205,10 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const goalLocal:Intent|null=goalEdits?{version:intentVersion,action:'goal',binding:pendingGoal?{mode:'answer',clarification:pendingGoal.handle,option:null}:{mode:'continue',conditions:'pin'},parameters:goalEdits,presentation:{format:'auto',detail:'normal'}}:null;
   const pendingComposition=!!pendingGoal||state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
   const clarification=state&&!dependent?(localCalculatorClarification(localText,state)??localComposedLoanClarification(localText,state)??localComposedReadClarification(localText,state)):null;
-  const composed=state&&!scenarioLocal&&!revisionTask&&!pendingComposition&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
-  const directLocal=scenarioLocal??goalLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
-  const localProof=state&&!revisionTask&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
-  const local=scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined);
+  const composed=state&&!fresh&&!scenarioLocal&&!revisionTask&&!pendingComposition&&!dependent&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
+  const directLocal=fresh?scenarioLocal:scenarioLocal??goalLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
+  const localProof=state&&!fresh&&!revisionTask&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
+  const local=fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined);
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();

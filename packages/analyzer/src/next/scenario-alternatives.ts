@@ -6,6 +6,7 @@ import type {CalculatorInput} from '../calculators.ts';
 import {resolveScalarClarification} from './clarification-scalars.ts';
 import type {ScalarEdit} from './clarification-scalars.ts';
 import {foldSource} from './source-literals.ts';
+import type {ScenarioCriterion} from './fresh-scenarios.ts';
 import {intentVersion} from './intent.ts';
 import type {Intent,SimpleIntent,CalculationParameters,Presentation} from './intent.ts';
 import type {State,StoredTask,CompositionSection} from './tasks.ts';
@@ -31,7 +32,7 @@ export function graphScenarioInputs(graph:SavedCompositionGraph):CalculatorInput
   // graph for repair. Structural shape was already checked by the compiler.
   inputs.push(structuredClone(input));
  }
- return inputs.every(i=>i.kind===inputs[0]!.kind)?inputs:null;
+ return inputs;
 }
 export function savedScenarioInputs(task:StoredTask):CalculatorInput[]|null{
  if(task.kind==='composed_report'&&task.graph)return graphScenarioInputs(task.graph);
@@ -102,7 +103,7 @@ function change(input:CalculatorInput,body:string,quote:string):Change|null{
 function calculateIntent(input:CalculatorInput,edits:ScalarEdit[],handle:string|null):SimpleIntent{
  return {version:intentVersion,action:'calculate',binding:handle?{mode:'reference',handle,conditions:'pin'}:{mode:'new'},parameters:{calculator:input.kind,edits} as CalculationParameters,presentation};
 }
-type GroupPlan={kind:'group';inputs:CalculatorInput[];intent:Intent;parent:string|null;edited:number[];revision:boolean};
+type GroupPlan={kind:'group';inputs:CalculatorInput[];intent:Intent;parent:string|null;edited:number[];revision:boolean;criterion?:ScenarioCriterion};
 type SelectionPlan={kind:'selection';input:CalculatorInput;intent:Intent;parent:string};
 export type ScenarioPlan=GroupPlan|SelectionPlan|{kind:'conflict'};
 /** A local proof is rebuilt on compilation. No model is trusted to supply
@@ -116,7 +117,7 @@ export function scenarioPlan(state:State,question:string):ScenarioPlan|null{
  const quote=question.trim();
  if(req.kind==='recent'){
   const recent=state.history.slice(-req.count),inputs=recent.map(independentScenario);
-  if(recent.length!==req.count||recent.at(-1)?.handle!==state.active||inputs.some(i=>!i)||!inputs.every(i=>i!.kind===inputs[0]!.kind))return conflict;
+  if(recent.length!==req.count||recent.at(-1)?.handle!==state.active||inputs.some(i=>!i))return conflict;
   const complete=inputs as CalculatorInput[];
   if(new Set(complete.map(scenarioKey)).size!==complete.length)return conflict;
   const intent:Intent={version:intentVersion,action:'report',binding:{mode:'new'},presentation,parameters:{steps:complete.map((input,i)=>({key:'v'+(i+1),after:[],bindings:[],intent:calculateIntent(input,[],recent[i]!.handle)}))}};
@@ -134,7 +135,7 @@ export function scenarioPlan(state:State,question:string):ScenarioPlan|null{
  }
  const failed=state.failedComposition?.graph.alternatives&&(req.kind==='revise'||req.kind==='revise_many')?graphScenarioInputs(state.failedComposition.graph):null;
  const source=failed??(active?savedScenarioInputs(active):null);
- if(!source||!source.every(i=>i.kind===source[0]!.kind))return conflict;
+ if(!source)return conflict;
  if(req.kind==='revise_many'?req.changes.length<2||req.changes.some(c=>c.index>=source.length):req.index!==null&&(req.index<0||!Number.isSafeInteger(req.index)||req.index>=source.length))return conflict;
  if(req.kind==='select'){
   if(!active)return conflict;
@@ -152,7 +153,8 @@ export function scenarioPlan(state:State,question:string):ScenarioPlan|null{
  if(new Set(inputs.map(scenarioKey)).size!==inputs.length)return conflict;
  const parent=failed?null:active?.handle??null;
  const intent:Intent={version:intentVersion,action:'report',binding:{mode:'new'},presentation,parameters:{steps:changes.map((c,i)=>({key:'v'+(i+1),after:[],bindings:[],intent:calculateIntent(c.input,c.edits,parent?parent+'_v'+(i+1):null)}))}};
- return {kind:'group',inputs,intent,parent,edited:changes.flatMap((c,i)=>c.edits.length?[i+1]:[]),revision:true};
+ const criterion=failed?state.failedComposition?.graph.scenarioCriterion:active?.kind==='composed_report'?active.graph?.scenarioCriterion:undefined;
+ return {kind:'group',inputs,intent,parent,edited:changes.flatMap((c,i)=>c.edits.length?[i+1]:[]),revision:true,...(criterion?{criterion}:{})};
 }
 export function scenarioSections(inputs:readonly CalculatorInput[]):CompositionSection[]{
  return inputs.map((input,i)=>input.kind==='loan'?{key:'v'+(i+1),kind:'loan',inputs:[structuredClone(input)],presentation}:{key:'v'+(i+1),kind:'calculation',input:structuredClone(input),presentation});

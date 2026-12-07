@@ -1,3 +1,4 @@
+import {freshScenarioSignal} from '../../../packages/analyzer/src/next/fresh-scenarios.ts';
 import {registryProjection as registryEffect} from '../../../packages/analyzer/src/obligations.ts';
 /** General source/completeness review. No pilot cases, expected answers,
  * financial reads, arbitrary text verdicts or automatic repair calls. */
@@ -50,7 +51,7 @@ function effect(preparation:Preparation):unknown{
   if(task.kind==='budgets')return {status:'ready',kind:'budgets',request:task.request,presentation:task.presentation};
   if(task.kind==='source')return {status:'ready',kind:'source',request:task.request,presentation:task.presentation};
   if(task.kind==='composed_report')return {status:'ready',kind:task.kind,sections:publicFields(task.sections.map(section=>(section.kind==='calculation'||section.kind==='bound_calculation')&&section.obligationSource?{key:section.key,kind:section.kind,input:registryEffect(section.input,section.obligationSource),presentation:section.presentation,...(section.kind==='bound_calculation'?{calculator:section.calculator,bindings:section.bindings}: {})}:section.kind==='calculation'&&section.input.kind==='deposit'?
-   {...section,input:{...section.input,monthlyAdditionRubles:section.input.monthlyAdditionRubles??defaultDepositMonthlyAdditionRubles}}:section)),presentation:task.presentation,...(task.revisionInfo?{revision:task.revisionInfo}:{})};
+   {...section,input:{...section.input,monthlyAdditionRubles:section.input.monthlyAdditionRubles??defaultDepositMonthlyAdditionRubles}}:section)),presentation:task.presentation,...(task.revisionInfo?{revision:task.revisionInfo}:{}),...(task.alternatives?{alternatives:true,...(task.scenarioCriterion?{criterion:task.scenarioCriterion}:{})}:{})};
   if(task.kind==='read_report')return {status:'ready',kind:task.kind,sections:publicFields(task.queries),presentation:task.presentation,...(task.goalBudget?{goalBudget:publicFields(reviewGoal(task.goalBudget))}:{})};
   return task.kind==='read'?{status:'ready',kind:'read',query:publicFields(task.node.query),presentation:task.presentation}:
    {status:'ready',kind:task.kind,inputs:publicFields(task.inputs),...(task.kind==='loan'&&task.goalRelated?{goal:publicFields(reviewGoal(task.goalRelated.draft))}:{}),...('criterion'in task?{criterion:task.criterion,objective:task.objective}:{}),presentation:task.presentation};
@@ -59,7 +60,7 @@ function effect(preparation:Preparation):unknown{
   const draft=preparation.state.pending?.draft;
   if(draft?.kind==='goal')return {status:'waiting',kind:'goal',goal:publicFields(reviewGoal(draft)),missing:preparation.missing,code:preparation.code};
   if(draft?.kind==='composed_report')return {status:'waiting',kind:draft.kind,sections:publicFields(draft.sections.map(section=>(section.kind==='calculation'||section.kind==='bound_calculation')&&section.obligationSource?{key:section.key,kind:section.kind,input:registryEffect(section.input,section.obligationSource),presentation:section.presentation,...(section.kind==='bound_calculation'?{calculator:section.calculator,bindings:section.bindings}: {})}:section)),missing:preparation.missing,
-   composition:preparation.composition,code:preparation.code};
+   composition:preparation.composition,code:preparation.code,...(draft.alternatives?{alternatives:true,...(draft.scenarioCriterion?{criterion:draft.scenarioCriterion}:{})}:{})};
   return {status:'waiting',missing:preparation.missing,code:preparation.code};
  }
  if(preparation.status==='explanation')return {status:'explanation',subject:preparation.subject,historicalHandle:preparation.historical?.handle??null,...(preparation.detail?{detail:preparation.detail}:{})};
@@ -235,6 +236,7 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  const call=previousNextReviewCall(input,reply,state,env,stored,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
  if(reply.intent?.action==='report'&&reply.intent.parameters.revision)return {...call,prompt:call.prompt+'\nЭто редактирование уже сохранённого графа. Независимо проверь точный номер раздела, исходные условия, все явно заданные изменения и отсутствие изменений соседних разделов. Не разрешай подстановку связанного поля вместо факта, смену типа калькулятора, новые связи или новые выборки, которых пользователь не просил. revision.affected — разделы, зависящие от исправленных условий; проверяй их исходные связи, а не значения результата.'};
+ if(freshScenarioSignal(input.question)&&reply.intent?.action==='report')return {...call,prompt:call.prompt+'\nНезависимые варианты: проверь каждый пронумерованный вариант, его собственные условия и все общие условия в effect. Отсутствующее поле должно оставаться неизвестным, а не превращаться в ноль; явные условия не переносить между вариантами. Проверяй полноту расчётов и уточнения, не выбирай победителя и не вычисляй суммы — критерий и сопоставимость проверит сервер. Reject при пропущенном варианте, неподтверждённом поле, зависимости или дополнительной необработанной просьбе.'};
  if(reply.intent?.action==='report'&&reply.intent.parameters.steps.some(step=>step.sourceQuote!==undefined))return {...call,prompt:call.prompt+'\nsourceQuote: сервер проверяет буквальное непрерывное покрытие исходного запроса. Независимо проверь смысл каждого шага и всех его условий, явность и направление связей, отсутствие пропущенной задачи или переноса условия между задачами. Не принимай разбиение за доказательство смысла.'};
  const effect=(call.input as {effect?:{sections?:{kind:string}[]}}).effect;
  if(!effect?.sections?.some(section=>section.kind==='explanation'))return call;

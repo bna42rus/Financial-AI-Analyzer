@@ -3195,3 +3195,28 @@ test('R11 all-domain-error alternatives retain the failed plan and accept a mult
  assert.deepEqual(revised.json().answer.report.sections.map((s:any)=>s.calculation.metrics[0].value),['12','6']);
  assert.equal(calls,used);
 });
+
+test('R11 fresh alternatives in an empty chat use common funding, save separate tools and prevent false net ranking',async()=>{
+ const b={...await body(),text:'Сравни новые варианты по итоговой сумме: общие условия: начальная сумма 100000 рублей, срок 12 месяцев; вариант 1: Вклад: ставка 0%; капитализация да; пополнение 0 рублей; вариант 2: Чистый доход по вкладу: ставка 0%; капитализация да; пополнение 0 рублей; комиссии 100 рублей; налог 0 рублей'};
+ const result=await run(b);assert.equal(result.json().result.status,'completed',result.body);
+ const sections=result.json().answer.report.sections;assert.equal(sections.length,2);assert.equal(sections[0].calculation.endingMinor,'10000000');assert.equal(sections[1].calculation.metrics[4].value,'9990000');
+ assert.match(JSON.stringify(result.json().answer.report.narrative),/Различаются экономическая база/);
+ const edit=await run({...b,id:randomUUID(),text:'Пересчитай вариант 2: комиссия 200 рублей'});
+ assert.equal(edit.json().result.status,'completed',edit.body);assert.equal(edit.json().answer.report.sections[1].calculation.metrics[4].value,'9980000');
+ const chosen=await run({...b,id:randomUUID(),text:'Выбери вариант 2'});assert.equal(chosen.json().result.status,'completed',chosen.body);assert.equal(chosen.json().answer.calculation.input.feesRubles,'200');
+ assert.equal(calls,0);
+});
+test('R11 free-language fresh alternative contract uses independent review and no previous state',async()=>{
+ const q='Сравни новые варианты по итоговой сумме: вариант 1: положу сто тысяч на год, процентов не будет, капитализация ежемесячная; вариант 2: отложу те же сто тысяч на год без новых взносов, ставка двенадцать процентов годовых';
+ const a='положу сто тысяч на год, процентов не будет, капитализация ежемесячная',c='отложу те же сто тысяч на год без новых взносов, ставка двенадцать процентов годовых';
+ const child=(calculator:string,edits:unknown[])=>intent('calculate',{calculator,edits}).intent;
+ outputs=[intent('report',{steps:[
+  {key:'v1',sourceQuote:'вариант 1: '+a,after:[],bindings:[],intent:child('deposit',[setLoan('principalRubles','100000','сто тысяч'),setLoan('months',12,'на год'),setLoan('annualRatePercent','0','процентов не будет'),setLoan('capitalization',true,'капитализация ежемесячная')])},
+  {key:'v2',sourceQuote:'вариант 2: '+c,after:[],bindings:[],intent:child('savings_schedule',[setLoan('initialRubles','100000','сто тысяч'),setLoan('months',12,'на год'),setLoan('annualRatePercent','12','двенадцать процентов годовых'),setLoan('additions',[],'без новых взносов')])}
+ ]})];
+ const b={...await body(),text:q},r=await run(b);
+ assert.equal(r.json().result.status,'completed',r.body);assert.equal(calls,2);
+ assert.match(JSON.stringify(r.json().answer.report.narrative),/Лучшее значение по этому критерию: вариант 2/);
+ assert.equal(outgoing[0].context.tasks.length,0);
+ const snapshot=await saved(b);assert.equal(snapshot.history.at(-1)?.kind,'composed_report');
+});
