@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtemp,chmod,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {NextReadCache,nextReadCacheKey} from '../src/analyzer-next-read-cache.ts';
+import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import {PrototypeSession,workflowPrototypeVersion} from '../../../packages/analyzer/src/next/workflow.ts';
 import {taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
 import {executeNextTurn} from '../src/analyzer-next-turn.ts';
@@ -199,4 +201,44 @@ test('saved truncation recovery proves original question and eligibility before 
   if(result.result.status==='failed')assert.equal(result.result.code,'ASSISTANT_REQUEST_CHANGED');
   assert.deepEqual(session.snapshot(),before);assert.equal(journal.receipt.calls.length,1);
  }
+});
+
+test('bounded read cache keeps immutable entries, refreshes identifiers, expires without extending TTL and enforces LRU size',()=>{
+ let now=0;
+ const cache=new NextReadCache(()=>now);
+ const result={answer:{registryVersion:'test',mode:'deterministic' as const,text:'first',widget:{id:randomUUID()}},dependencyIds:[randomUUID()]} as unknown as Parameters<NextReadCache['put']>[1];
+ const expected=structuredClone(result);
+ cache.put('first',result);result.answer.text='changed outside cache';result.dependencyIds.length=0;
+ const one=cache.get('first','2026-12-07T10:00:00Z')!;
+ assert.equal(one.answer.text,expected.answer.text);assert.deepEqual(one.dependencyIds,expected.dependencyIds);
+ assert.notEqual(one.answer.widget!.id,expected.answer.widget!.id);
+ assert.equal(one.answer.computedAt,'2026-12-07T10:00:00Z');
+ one.answer.text='changed copy';now=29999;
+ assert.equal(cache.get('first','later')!.answer.text,'first');
+ now=30000;assert.equal(cache.get('first','later'),undefined);
+ for(let i=0;i<128;i++)cache.put('entry'+i,expected);
+ assert.ok(cache.get('entry0','now'));cache.put('entry128',expected);
+ assert.equal(cache.get('entry1','now'),undefined);assert.ok(cache.get('entry0','now'));assert.ok(cache.get('entry128','now'));
+ cache.put('oversized',{...expected,answer:{...expected.answer,text:'я'.repeat(9000)}});
+ assert.equal(cache.get('oversized','now'),undefined);assert.ok(cache.get('entry0','now'));
+ cache.put('entry0',{...expected,answer:{...expected.answer,text:'я'.repeat(9000)}});
+ assert.equal(cache.get('entry0','now'),undefined);
+});
+
+
+test('read cache identity separates users, chats, epochs, revisions, timezone, dictionary and read semantics',()=>{
+ const e=env(3500,'Расходы'),q={name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter:{from:'2026-10-01',through:'2026-10-31'},options:{}} as Query;
+ const options={followUp:false,periodFromQuestion:true,modelVersion:null,monthlyEvidence:false};
+ const key=(environment=e,query=q,timezone='Europe/Moscow',dictionary='d1',o:{followUp:boolean;periodFromQuestion:boolean;modelVersion:string|null;monthlyEvidence:boolean}=options)=>nextReadCacheKey(environment,query,timezone,dictionary,o);
+ const first=key();
+ for(const changed of [
+  {...e,scope:{...e.scope,ownerId:'another'}},{...e,scope:{...e.scope,chatId:id(3501)}},{...e,scope:{...e.scope,chatEpoch:id(3502)}},{...e,scope:{...e.scope,generation:id(3503)}},
+  {...e,dataRevision:'2'},{...e,accessRevision:'2'},{...e,global:{...e.global,revision:1}},{...e,date:'2026-11-29'},
+ ])assert.notEqual(key(changed),first);
+ assert.notEqual(key(e,{...q,filter:{...q.filter,through:'2026-10-30'}}),first);
+ assert.notEqual(key(e,q,'Etc/UTC'),first);assert.notEqual(key(e,q,'Europe/Moscow','d2'),first);
+ for(const o of [{...options,followUp:true},{...options,periodFromQuestion:false},{...options,monthlyEvidence:true},{...options,modelVersion:'synthetic-model'}])
+  assert.notEqual(key(e,q,'Europe/Moscow','d1',o),first);
+ assert.equal(key({...e,question:'Другая формулировка',requestId:id(3504)}),first);
+ assert.equal(key(e,{...q,filter:{through:'2026-10-31',from:'2026-10-01'}}),first);
 });
