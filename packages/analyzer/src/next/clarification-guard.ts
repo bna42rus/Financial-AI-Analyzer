@@ -3,7 +3,10 @@
  * Compare decimal money/rates by their exact canonical minor representation. */
 import type {CalculationParameters} from './intent.ts';
 import {scalarClarificationEdits,resolveScalarClarification,sameScalar as same} from './clarification-scalars.ts';
-export function preservesClarification(input:Record<string,unknown>,missing:readonly string[],edits:CalculationParameters['edits'],question?:string,fields:readonly string[]=[...Object.keys(input),...missing]){
+import {resolveStructuredEdits,matchesContextEdits} from './local-calculators.ts';
+export function preservesClarification(input:Record<string,unknown>,missing:readonly string[],edits:CalculationParameters['edits'],question?:string,fields:readonly string[]=[...Object.keys(input),...missing],calculator?:string){
+ const structured=question&&calculator?resolveStructuredEdits(calculator,question,input,fields):null;
+ if(structured&&structured.kind!=='unrecognized')return structured.kind==='resolved'&&matchesContextEdits(structured.edits,edits);
  const resolution=question?resolveScalarClarification(question,[...new Set(fields)],missing,input):null;
  if(resolution?.kind==='conflict')return false;
  const explicit=resolution?.kind==='resolved'?resolution.edits:null;
@@ -25,9 +28,11 @@ export function preservesClarification(input:Record<string,unknown>,missing:read
 
 /** Composition permits an independently proven correction of the current
  * section only. A bound field is never supplied by a clarification. */
-export function preservesCompositionClarification(input:Record<string,unknown>,missing:readonly string[],edits:CalculationParameters['edits'],question:string,fields:readonly string[],bound:readonly string[]){
+export function preservesCompositionClarification(input:Record<string,unknown>,missing:readonly string[],edits:CalculationParameters['edits'],question:string,fields:readonly string[],bound:readonly string[],calculator?:string){
  if(!edits.length||edits.some(edit=>edit.op!=='set'||bound.includes(edit.field)))return false;
- if(edits.every(edit=>missing.includes(edit.field)))return preservesClarification(input,missing,edits,question,fields);
+ const structured=calculator?resolveStructuredEdits(calculator,question,input,fields.filter(f=>!bound.includes(f))):null;
+ if(structured&&structured.kind!=='unrecognized')return structured.kind==='resolved'&&matchesContextEdits(structured.edits,edits);
+ if(edits.every(edit=>missing.includes(edit.field)))return preservesClarification(input,missing,edits,question,fields,calculator);
  const explicit=scalarClarificationEdits(question,fields,missing,input);
  if(!explicit||explicit.length!==edits.length)return false;
  return edits.every(edit=>edit.op==='set'&&fields.includes(edit.field)&&explicit.some(actual=>actual.field===edit.field&&same(edit.field,actual.value,edit.value)))&&

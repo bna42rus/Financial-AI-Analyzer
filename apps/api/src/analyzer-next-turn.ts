@@ -101,7 +101,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A source-span affordance must not suppress a complete existing local grammar.
   const dependent=dependentCompositionSignal(localText);
   const registryTask=registryReferenceSignal(localText);
-  const revisionTask=reportRevisionSignal(env.question)||namedRevisionSignal(env.question)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question));
+  const revisionTask=reportRevisionSignal(env.question)||reportRevisionSignal(env.question,true)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question));
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const obligationRequest=!hasRoute&&!revisionTask&&!needsSourceComposition(localText)&&additional?.obligations?obligationDialogRequest(localText):null;
   const savedObligations=obligationRequest?await additional!.obligations!(obligationRequest):null;

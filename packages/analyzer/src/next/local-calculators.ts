@@ -12,7 +12,7 @@ import {contextualRate} from './contextual-rate.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {asksForCapitalizationComparison} from './source-intent.ts';
 import {explicitlyWithoutDepositContributions,requiredCalculatorFields} from './calculation.ts';
-import {scalarClarificationEdits} from './clarification-scalars.ts';
+import {scalarClarificationEdits,resolveScalarClarification,sameScalar} from './clarification-scalars.ts';
 import {preservesCompositionClarification} from './clarification-guard.ts';
 
 import type {CalendarEntry,CalendarAmendment} from '../cashflow-calendar.ts';
@@ -323,6 +323,86 @@ function labelled(calculator:Calculator,body:string):Values|null{
   values[field[0]]=parsedField(value);
  }
  return claims.size||!Object.keys(values).length?null:values;
+}
+export type ContextEdit={field:string;op:'set';value:unknown;quote:string};
+export type ContextEditResolution={kind:'resolved';edits:ContextEdit[]}|{kind:'conflict'}|{kind:'unrecognized'};
+/** An explicit list/object operation is a patch of server-owned inputs,
+ * never an instruction to replace a list with the mentioned item alone.
+ * The existing field readers parse exactly the same item formats as a
+ * new calculation. The closed calculator schema validates the result. */
+const listOperation=/^(?:замени список|добавь в список|замени элемент \d+ в списке|удали элемент \d+ из списка|измени настройки)(?=$|\s)/u;
+export function structuredEditSignal(question:string){
+ return listOperation.test(foldSource(question).replace(/[.!?]+$/u,'').trim());
+}
+export function resolveStructuredEdits(calculator:string,question:string,known:Readonly<Record<string,unknown>>,allowed:readonly string[]):ContextEditResolution{
+ const quote=question.trim(),q=foldSource(quote).replace(/[.!?]+$/u,'').trim();
+ if(!structuredEditSignal(q))return {kind:'unrecognized'};
+ const bad:ContextEditResolution={kind:'conflict'};
+ if(q.length>1000)return bad;
+ const spec=calculators.find(c=>c.kind===calculator);
+ if(!spec)return bad;
+ const m=/^(замени список|добавь в список|замени элемент (\d+) в списке|удали элемент (\d+) из списка|измени настройки)\s+([^:]+?)(?:\s*:\s*(.+))?$/u.exec(q);
+ if(!m)return bad;
+ const field=spec.fields.find(([key,label])=>label===m[4]!.trim()&&allowed.includes(key));
+ if(!field||field[0]==='registrySelection'||field[0]==='scheduleAnchors'||field[0]==='manualEntries')return bad;
+ const [key,,parse]=field,existing=known[key],literal=m[5],op=m[1]!;
+ let value:unknown;
+ if(op==='измени настройки'){
+  // Portfolio's existing parser already knows the typed nested fields.
+  // Never change instrument implicitly or replace a missing object.
+  if(key!=='cashflow'||!existing||typeof existing!=='object'||Array.isArray(existing)||!literal)return bad;
+  const previous=existing as Record<string,unknown>;
+  const name=({cash:'деньги',deposit:'вклад',portfolio:'портфель'} as Record<string,string>)[String(previous.instrument)];
+  if(!name)return bad;
+  const parsed=parse(name+' | '+literal);
+  if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||Object.keys(parsed).length<2)return bad;
+  value={...structuredClone(previous),...parsed};
+ }else if(op==='замени список'){
+  if(!literal)return bad;
+  const parsed=/^(?:нет|пусто)$/u.test(literal)?[]:parse(literal);
+  if(!Array.isArray(parsed)||existing!==undefined&&!Array.isArray(existing))return bad;
+  // Empty list is only accepted for an array-valued capability.
+  const schema=calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties as Record<string,{type?:string}>|undefined;
+  if(schema?.[key]?.type!=='array')return bad;
+  value=parsed;
+ }else{
+  if(!Array.isArray(existing))return bad;
+  const next=structuredClone(existing);
+  if(m[3]){
+   const index=Number(m[3])-1;
+   if(literal||!Number.isSafeInteger(index)||index<0||index>=next.length)return bad;
+   next.splice(index,1);
+  }else{
+   if(!literal)return bad;
+   // For debt lists the complete-field parser has a minimum of two.
+   // Parse one item with the same reader via a duplicate temporary list,
+   // then keep exactly one item (never insert the temporary duplicate).
+   let items=parse(literal);
+   if(key==='debts'&&!items&&!literal.includes('/')){
+    const pair=parse(literal+' / '+literal);
+    if(Array.isArray(pair)&&pair.length===2)items=[pair[0]];
+   }
+   if(!Array.isArray(items)||items.length!==1)return bad;
+   if(m[2]){
+    const index=Number(m[2])-1;
+    if(!Number.isSafeInteger(index)||index<0||index>=next.length)return bad;
+    next[index]=items[0];
+   }else next.push(items[0]);
+  }
+  value=next;
+ }
+ if(sameScalar(key,known[key],value))return bad;
+ return {kind:'resolved',edits:[{field:key,op:'set',value,quote}]};
+}
+/** A single proof is shared by the standalone, pending and graph compilers.
+ * Unknown language can still use semantic review; a known invalid patch
+ * must not be rescued by a model choosing a different element. */
+export function resolveContextEdits(calculator:string,question:string,fields:readonly string[],missing:readonly string[],known:Readonly<Record<string,unknown>>):ContextEditResolution{
+ const structured=resolveStructuredEdits(calculator,question,known,fields);
+ return structured.kind==='unrecognized'?resolveScalarClarification(question,fields,missing,known,calculator):structured;
+}
+export function matchesContextEdits(proof:readonly ContextEdit[],edits:CalculationParameters['edits']){
+ return proof.length===edits.length&&proof.every(a=>edits.some(e=>e.op==='set'&&e.field===a.field&&sameScalar(a.field,a.value,e.value)));
 }
 function calculation(kind:CalculatorInput['kind'],values:Values,quote:string,binding:Binding={mode:'new'}):SimpleIntent{
  // Values originate only from the field-specific readers and are checked again

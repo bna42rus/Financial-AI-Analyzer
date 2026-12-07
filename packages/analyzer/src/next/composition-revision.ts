@@ -9,7 +9,7 @@ import {calculatorCapabilities} from '../calculators.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {analyzerLexicon} from './lexicon.ts';
 import {independentReportClauses,sourceQuotedClauses} from './independent-composition.ts';
-import {scalarClarificationEdits} from './clarification-scalars.ts';
+import {resolveContextEdits,structuredEditSignal} from './local-calculators.ts';
 
 export type SavedCompositionGraph={sections:CompositionSection[];presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;accessRevision:string;errors:{key:string;code:CompositionErrorCode}[];alternatives?:true;scenarioCriterion?:import('./fresh-scenarios.ts').ScenarioCriterionSelection};
 export type CompositionRevisionInfo={mode:'edit'|'retry';edited:number[];affected:number[];refreshed:boolean};
@@ -45,8 +45,15 @@ export function revisionRetry(question:string){
 const correction=/(?<!\p{L})(?:измени(?:те)?|исправь(?:те)?|поменяй(?:те)?|замени(?:те)?|увеличь(?:те)?|уменьши(?:те)?|сократи(?:те)?|пересчитай(?:те)?|установи(?:те)?)(?!\p{L})/u;
 const namedTerms=(question:string)=>{const q=mask(clean(question));return analyzerLexicon.filter(e=>['calculator','metric'].includes(e.family)&&e.forms.some(f=>sourceOccurrences(f,q).length));};
 export function namedRevisionSignal(question:string){const q=mask(clean(question));return !/^(?:новый (?:вопрос|расчет|отчет)|отдельная задача):/u.test(q)&&correction.test(q)&&namedTerms(q).length>0;}
-export function reportRevisionSignal(question:string,saved=false){return revisionRetry(question)||revisionTarget(question)!==null||saved&&namedRevisionSignal(question);}
+export function variantRevisionTarget(question:string){
+ const q=clean(question),match=/^(?:измени(?:те)?|исправь(?:те)?|поменяй(?:те)?|пересчитай(?:те)?)\s+(?:в )?(?:вариант(?:е)?|сценарий|сценарии)\s+(\d+)\s*:\s*(.+)$/u.exec(q);
+ return match?{index:Number(match[1])-1,handle:null,body:match[2]!}:null;
+}
+export function graphRevisionTarget(question:string,graph:SavedCompositionGraph){return revisionTarget(question)??(graph.alternatives?variantRevisionTarget(question):null);}
+export function reportRevisionSignal(question:string,saved=false){return revisionRetry(question)||revisionTarget(question)!==null||saved&&(!!variantRevisionTarget(question)||namedRevisionSignal(question));}
 export function revisionSectionIndexes(question:string,graph:SavedCompositionGraph){
+ const variant=graph.alternatives?variantRevisionTarget(question):null;
+ if(variant)return [variant.index];
  const numbers=revisionOrdinals(question);
  if(numbers.length)return numbers;
  if(!namedRevisionSignal(question))return [];
@@ -106,7 +113,7 @@ export function localReportRevision(state:State,question:string):Intent|null{
  if(parts.length>5||parts.length>1&&!sourceQuotedClauses(question,parts.map(sourceQuote=>({sourceQuote}))))return null;
  const steps:ReportStep[]=[];
  for(const part of parts){
-  const target=revisionTarget(part),resolved=resolveRevisionSection(part,selected.graph);
+  const target=graphRevisionTarget(part,selected.graph),resolved=resolveRevisionSection(part,selected.graph);
   if(!target||!resolved||target.index!==resolved.index||resolved.handle&&resolved.handle!==selected.handle)return null;
   const section=selected.graph.sections[target.index],calculator=section&&sectionCalculator(section);
   if(!section||!calculator||!target.body||steps.some(step=>step.key===section.key))return null;
@@ -114,8 +121,9 @@ export function localReportRevision(state:State,question:string):Intent|null{
   if(!known)return null;
   const bound=sectionBindings(section).map(b=>b.field);
   const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties??{}).filter(f=>f!=='kind'&&!bound.includes(f));
-  const edits=scalarClarificationEdits('измени '+target.body,fields,[],known,calculator);
-  if(!edits?.length)return null;
+  const proof=resolveContextEdits(calculator,structuredEditSignal(target.body)?target.body:'измени '+target.body,fields,[],known);
+  if(proof.kind!=='resolved'||!proof.edits.length)return null;
+  const edits=proof.edits;
   steps.push({key:section.key,sourceQuote:part,after:[],bindings:[],intent:{
    version:intentVersion,action:'calculate',binding:{mode:'new'},presentation:revisionPresentation,parameters:{calculator,edits:edits.map(e=>({...e,quote:part}))} as Extract<Intent,{action:'calculate'}>['parameters']
   }});

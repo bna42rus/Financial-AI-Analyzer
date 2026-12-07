@@ -2,8 +2,9 @@
  * Context values are server-owned and are never accepted from a model. */
 import {calculatorCapabilities} from '../calculators.ts';
 import {calculationMissing} from './calculation.ts';
-import {resolveScalarClarification,scalarCorrectionSignal,sameScalar} from './clarification-scalars.ts';
-import type {ScalarResolution} from './clarification-scalars.ts';
+import {scalarCorrectionSignal} from './clarification-scalars.ts';
+import {resolveContextEdits,structuredEditSignal,matchesContextEdits} from './local-calculators.ts';
+import type {ContextEditResolution} from './local-calculators.ts';
 import {intentVersion} from './intent.ts';
 import type {CalculationParameters,Intent,Binding} from './intent.ts';
 import {compositionPendingTarget} from './tasks.ts';
@@ -32,15 +33,15 @@ export function scalarContext(state:State,question:string):Context|null{
   }
   return null;
  }
- if(state.failure||!scalarCorrectionSignal(question))return null;
+ if(state.failure||!scalarCorrectionSignal(question)&&!structuredEditSignal(question))return null;
  const active=state.history.find(t=>t.handle===state.active);
  if(active?.kind==='loan'&&!active.goal&&!active.unresolvedFields?.length)return {calculator:'loan',input:active.input as Record<string,unknown>,fields:fields('loan'),missing:[],binding:{mode:'continue',conditions:'pin'},pending:false};
  if(active?.kind==='calculation'&&!active.goal&&!active.obligationSource&&!active.unresolvedFields?.length)return {calculator:active.calculator,input:active.input,fields:fields(active.calculator),missing:[],binding:{mode:'continue',conditions:'pin'},pending:false};
  return null;
 }
-export function scalarContextResolution(state:State,question:string):{context:Context;resolution:ScalarResolution}|null{
+export function scalarContextResolution(state:State,question:string):{context:Context;resolution:ContextEditResolution}|null{
  const context=scalarContext(state,question);
- return context?{context,resolution:resolveScalarClarification(question,context.fields,context.missing,context.input,context.calculator)}:null;
+ return context?{context,resolution:resolveContextEdits(context.calculator,question,context.fields,context.missing,context.input)}:null;
 }
 export function scalarContextIntent(state:State,question:string):Intent|null{
  const parsed=scalarContextResolution(state,question);
@@ -57,5 +58,5 @@ export function preservesScalarContext(state:State,question:string,intent:Intent
  const {context,resolution}=parsed,b=intent.binding;
  return intent.action==='calculate'&&intent.parameters.calculator===context.calculator&&
   (context.binding.mode==='answer'?b.mode==='answer'&&b.clarification===context.binding.clarification&&b.option===null:b.mode==='continue'&&b.conditions==='pin')&&
-  resolution.edits.length===intent.parameters.edits.length&&resolution.edits.every(actual=>intent.parameters.edits.some(edit=>edit.op==='set'&&edit.field===actual.field&&sameScalar(actual.field,actual.value,edit.value)));
+  matchesContextEdits(resolution.edits,intent.parameters.edits);
 }

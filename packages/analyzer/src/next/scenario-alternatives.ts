@@ -3,10 +3,10 @@
  * Never extract a private ledger/goal/registry-bound result as free inputs. */
 import {calculatorCapabilities,calculatorRublesMinor,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput} from '../calculators.ts';
-import {resolveScalarClarification} from './clarification-scalars.ts';
-import type {ScalarEdit} from './clarification-scalars.ts';
+import {resolveContextEdits,structuredEditSignal} from './local-calculators.ts';
+import type {ContextEdit} from './local-calculators.ts';
 import {foldSource} from './source-literals.ts';
-import {scenarioCriteriaFromPhrase} from './fresh-scenarios.ts';
+import {scenarioCriteriaFromPhrase,localFreshChild} from './fresh-scenarios.ts';
 import type {ScenarioCriterionSelection} from './fresh-scenarios.ts';
 import {intentVersion} from './intent.ts';
 import type {Intent,SimpleIntent,CalculationParameters,Presentation} from './intent.ts';
@@ -58,7 +58,7 @@ export function scenarioKey(input:CalculatorInput):string{
  return JSON.stringify(normalize(complete));
 }
 export type ScenarioRequest=
- {kind:'branch';bodies:string[]}|{kind:'revise';index:number|null;body:string}|{kind:'revise_many';changes:{index:number;body:string}[]}|{kind:'select';index:number;body:string}|{kind:'recent';count:number;criterion?:ScenarioCriterionSelection}|{kind:'rank';criterion:ScenarioCriterionSelection|null};
+ {kind:'branch';bodies:string[]}|{kind:'revise';index:number|null;body:string}|{kind:'revise_many';changes:{index:number;body:string}[]}|{kind:'select';index:number;body:string}|{kind:'recent';count:number;criterion?:ScenarioCriterionSelection}|{kind:'rank';criterion:ScenarioCriterionSelection|null}|{kind:'append';index:number|null;body:string}|{kind:'remove';indexes:number[]}|{kind:'restore';handle:string|null;group:boolean;abandon:boolean};
 function ordinal(raw:string):number{
  const words:Record<string,number>={первый:1,второй:2,третий:3,четвертый:4,пятый:5,шестой:6,два:2,три:3,четыре:4,пять:5};
  return Object.hasOwn(words,raw)?words[raw]!:Number(raw);
@@ -74,6 +74,12 @@ function labelledVariants(body:string):{index:number;body:string}[]|null{
 }
 export function scenarioRequest(question:string):ScenarioRequest|null{
  const q=foldSource(question).replace(/^без ии[.!?;,:]\s*/u,'').replace(/[.!?]+$/u,'');
+ const restore=/^(отмени уточнение и )?(?:вернись|верни меня|возвращайся) к (?:(?:предыдущему|прошлому|прежнему) )?(сравнению|расчету)(?: (t[1-9]\d*))?$/u.exec(q);
+ if(restore)return {kind:'restore',handle:restore[3]??null,group:restore[2]==='сравнению',abandon:!!restore[1]};
+ const append=/^(?:добавь(?:те)?|включи(?:те)?) (?:в сравнение )?(?:еще |новый )?(?:вариант|сценарий)(?: на основе (?:варианта|сценария) (\d+))?\s*:\s*(.+)$/u.exec(q);
+ if(append)return {kind:'append',index:append[1]?Number(append[1])-1:null,body:q.length<=1000?append[2]! :''};
+ const remove=/^(?:исключи(?:те)?|убери(?:те)?|удали(?:те)?) (?:из сравнения )?(?:вариант(?:ы)?|сценари[йи])\s+(\d+(?:(?:\s*,\s*|\s+и\s+)\d+)*)(?: из сравнения)?$/u.exec(q);
+ if(remove)return {kind:'remove',indexes:remove[1]!.split(/\s*,\s*|\s+и\s+/u).map(n=>Number(n)-1)};
  const branch=/^(?:сравни(?:те)?|рассчитай(?:те)?|посчитай(?:те)?) (?:(два|три|четыре|пять|[2-5]) )?(?:новые )?(?:вариант[аы]|вариантов|сценари[яи]|сценариев)(?: (?:на основе (?:текущего|предыдущего) расчета|с прежними условиями))?\s*:\s*(.+)$/u.exec(q);
  if(branch){
   if(q.length>1000)return {kind:'branch',bodies:[]};
@@ -95,10 +101,13 @@ export function scenarioRequest(question:string):ScenarioRequest|null{
  if(recent[3]&&!criterion)return {kind:'rank',criterion:null};
  return {kind:'recent',count:ordinal(recent[1]??recent[2]!),...(criterion?{criterion}:{})};
 }
-type Change={input:CalculatorInput;edits:ScalarEdit[]};
-function change(input:CalculatorInput,body:string,quote:string):Change|null{
+type Change={input:CalculatorInput;edits:ContextEdit[]};
+function inputEditProof(input:CalculatorInput,body:string){
  const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===input.kind)?.schema.properties??{}).filter(f=>f!=='kind'&&f!=='registrySelection');
- const proof=resolveScalarClarification('измени '+body,fields,[],input as unknown as Record<string,unknown>,input.kind);
+ return resolveContextEdits(input.kind,structuredEditSignal(body)?body:'измени '+body,fields,[],input as unknown as Record<string,unknown>);
+}
+function change(input:CalculatorInput,body:string,quote:string):Change|null{
+ const proof=inputEditProof(input,body);
  if(proof.kind!=='resolved'||!proof.edits.length)return null;
  const next={...structuredClone(input),...Object.fromEntries(proof.edits.map(e=>[e.field,e.value]))};
  try{
@@ -106,10 +115,10 @@ function change(input:CalculatorInput,body:string,quote:string):Change|null{
   return pure(parsed)?{input:parsed,edits:proof.edits.map(e=>({...e,quote}))}:null;
  }catch{return null;}
 }
-function calculateIntent(input:CalculatorInput,edits:ScalarEdit[],handle:string|null):SimpleIntent{
+function calculateIntent(input:CalculatorInput,edits:ContextEdit[],handle:string|null):SimpleIntent{
  return {version:intentVersion,action:'calculate',binding:handle?{mode:'reference',handle,conditions:'pin'}:{mode:'new'},parameters:{calculator:input.kind,edits} as CalculationParameters,presentation};
 }
-type GroupPlan={kind:'group';inputs:CalculatorInput[];intent:Intent;parent:string|null;edited:number[];revision:boolean;criterion?:ScenarioCriterionSelection};
+type GroupPlan={kind:'group';inputs:CalculatorInput[];intent:Intent;parent:string|null;edited:number[];revision:boolean;criterion?:ScenarioCriterionSelection;collection?:{kind:'append'|'remove'|'restore';previousCount:number;removed?:number[]}};
 type SelectionPlan={kind:'selection';input:CalculatorInput;intent:Intent;parent:string};
 export type ScenarioPlan=GroupPlan|SelectionPlan|{kind:'conflict'};
 /** A local proof is rebuilt on compilation. No model is trusted to supply
@@ -118,9 +127,51 @@ export function scenarioPlan(state:State,question:string):ScenarioPlan|null{
  const req=scenarioRequest(question);
  if(!req)return null;
  const conflict:ScenarioPlan={kind:'conflict'};
- if(state.pending||state.running)return conflict;
+ if(state.running||state.pending&&!(req.kind==='restore'&&req.abandon))return conflict;
  const active=state.history.find(t=>t.handle===state.active);
  const quote=question.trim();
+ if(req.kind==='restore'){
+  const eligible=(t:StoredTask)=>req.group?!!savedScenarioInputs(t):!!independentScenario(t);
+  const source=req.handle?state.history.find(t=>t.handle===req.handle&&eligible(t)):state.history.filter(t=>t.handle!==state.active&&eligible(t)).at(-1);
+  if(!source||source.handle===state.active&&!state.pending)return conflict;
+  if(!req.group){const input=independentScenario(source);return input?{kind:'selection',input,intent:calculateIntent(input,[],source.handle),parent:source.handle}:conflict;}
+  const inputs=savedScenarioInputs(source);
+  if(!inputs||inputs.length<2||inputs.length>5)return conflict;
+  const criterion=source.kind==='composed_report'?source.graph?.scenarioCriterion:undefined;
+  const intent:Intent={version:intentVersion,action:'report',binding:{mode:'new'},presentation,parameters:{steps:inputs.map((input,i)=>({key:'v'+(i+1),after:[],bindings:[],intent:calculateIntent(input,[],source.handle+'_v'+(i+1))}))}};
+  return {kind:'group',inputs,intent,parent:source.handle,edited:[],revision:false,collection:{kind:'restore',previousCount:inputs.length},...(criterion?{criterion}:{})};
+ }
+ if(req.kind==='append'||req.kind==='remove'){
+  // Explicit membership changes only affect the current independent set.
+  // Failed plans are repaired first; never silently use an older group.
+  const source=active&&savedScenarioInputs(active);
+  if(!active||!source||source.length<2||source.length>5||state.failedComposition?.graph.alternatives)return conflict;
+  const criterion=active.kind==='composed_report'?active.graph?.scenarioCriterion:undefined;
+  const changes=source.map((input,i)=>({input,edits:[] as ContextEdit[],handle:active.handle+'_v'+(i+1)}));
+  let removed:number[]|undefined;
+  if(req.kind==='remove'){
+   if(!req.indexes.length||new Set(req.indexes).size!==req.indexes.length||req.indexes.some(i=>!Number.isSafeInteger(i)||i<0||i>=source.length)||source.length-req.indexes.length<2)return conflict;
+   removed=req.indexes.map(i=>i+1).sort((a,b)=>a-b);
+   for(const i of [...req.indexes].sort((a,b)=>b-a))changes.splice(i,1);
+  }else{
+   if(source.length===5||!req.body)return conflict;
+   if(req.index!==null){
+    const original=source[req.index];if(!original)return conflict;
+    const changed=change(original,req.body,quote);if(!changed)return conflict;
+    changes.push({...changed,handle:active.handle+'_v'+(req.index+1)});
+   }else{
+    const child=localFreshChild(state,req.body);
+    if(!child||child.parameters.edits.some(e=>e.op!=='set'||e.field==='registrySelection'))return conflict;
+    const raw={kind:child.parameters.calculator,...Object.fromEntries(child.parameters.edits.flatMap(e=>e.op==='set'?[[e.field,e.value]]:[]))};
+    const input=checkedInput(raw as CalculatorInput);if(!input)return conflict;
+    changes.push({input,edits:child.parameters.edits.map(e=>({...e,quote})) as ContextEdit[],handle:''});
+   }
+  }
+  const inputs=changes.map(c=>c.input);
+  if(new Set(inputs.map(scenarioKey)).size!==inputs.length)return conflict;
+  const intent:Intent={version:intentVersion,action:'report',binding:{mode:'new'},presentation,parameters:{steps:changes.map((c,i)=>({key:'v'+(i+1),after:[],bindings:[],intent:calculateIntent(c.input,c.edits,c.handle||null)}))}};
+  return {kind:'group',inputs,intent,parent:active.handle,edited:[],revision:false,collection:{kind:req.kind,previousCount:source.length,...(removed?{removed}:{})},...(criterion?{criterion}:{})};
+ }
  if(req.kind==='recent'){
   const recent=state.history.slice(-req.count),inputs=recent.map(independentScenario);
   if(recent.length!==req.count||recent.at(-1)?.handle!==state.active||inputs.some(i=>!i))return conflict;
@@ -161,7 +212,12 @@ export function scenarioPlan(state:State,question:string):ScenarioPlan|null{
   const body=req.kind==='revise_many'?req.changes.find(c=>c.index===i)?.body:req.index===null||req.index===i?req.body:undefined;
   return body!==undefined?change(input,body,quote):{input:structuredClone(input),edits:[]};
  });
- if(variants.some(c=>!c))return conflict;
+ if(variants.some(c=>!c)){
+  // A single unknown correction can use the existing reviewed graph
+  // revision, but an independently decoded conflict never falls through.
+  if(req.kind==='revise'&&req.index!==null&&!failed&&active?.kind==='composed_report'&&active.graph?.alternatives&&inputEditProof(source[req.index]!,req.body).kind==='unrecognized')return null;
+  return conflict;
+ }
  const changes=variants as Change[],inputs=changes.map(c=>c.input);
  if(new Set(inputs.map(scenarioKey)).size!==inputs.length)return conflict;
  const parent=failed?null:active?.handle??null;

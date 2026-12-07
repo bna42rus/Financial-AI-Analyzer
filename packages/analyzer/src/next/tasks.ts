@@ -1,10 +1,11 @@
 import {resolveScalarClarification,sameScalar} from './clarification-scalars.ts';
+import {resolveContextEdits,structuredEditSignal,matchesContextEdits} from './local-calculators.ts';
 import {scenarioRequest,scenarioPlan,scenarioSections,scenarioKey,scenarioVariant,independentScenario,savedScenarioInputs} from './scenario-alternatives.ts';
 import {freshScenarioSignal,freshScenarioCandidate,localFreshChild,freshChildParameters} from './fresh-scenarios.ts';
 import type {ScenarioCriterionSelection} from './fresh-scenarios.ts';
 import {compatibleSwitchRequest,compatibleSwitchPlan,validatesCompatibleSwitch} from './compatible-calculation.ts';
 import {preservesScalarContext} from './scalar-context.ts';
-import {revisionTarget,revisionReportHandle,resolveRevisionSection,revisionSectionIndexes,revisionRetry,revisionQuotes,reportRevisionSignal,sectionCalculator,sectionBindings,revisionCalculatorInput,selectedRevisionGraph,affectedCompositionSections,savedGraphProjection} from './composition-revision.ts';
+import {revisionTarget,graphRevisionTarget,revisionReportHandle,resolveRevisionSection,revisionSectionIndexes,revisionRetry,revisionQuotes,reportRevisionSignal,sectionCalculator,sectionBindings,revisionCalculatorInput,selectedRevisionGraph,affectedCompositionSections,savedGraphProjection} from './composition-revision.ts';
 import type {SavedCompositionGraph,CompositionRevisionInfo} from './composition-revision.ts';
 import {resolveRegistryReadSubject} from './registry-read.ts';
 import {selectRegistry} from '../obligations.ts';
@@ -97,7 +98,7 @@ type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:strin
 type Work=
   {kind:'proposal';change:NextChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[];goalBudget?:GoalDraft}|
   {kind:'source';request:FinancialSourceRequest;goalMarket?:{draft:GoalDraft;selection:MarketRateSelection;date:string}}|
-  {kind:'budgets';request:BudgetTaskRequest}|{kind:'composed_report';sections:CompositionSection[];revisionInfo?:CompositionRevisionInfo;alternatives?:true;scenarioCriterion?:ScenarioCriterionSelection}|
+  {kind:'budgets';request:BudgetTaskRequest}|{kind:'composed_report';sections:CompositionSection[];revisionInfo?:CompositionRevisionInfo;alternatives?:true;scenarioCriterion?:ScenarioCriterionSelection;scenarioCollection?:{kind:'append'|'remove'|'restore';previousCount:number;removed?:number[]}}|
   {kind:'loan';input:LoanDraft;inputs:LoanInput[];goalRelated?:GoalRelated}|{kind:'calculation';input:GeneralCalculatorInput;obligationSource?:RegistrySource;goal?:{draft:GoalDraft;execution:GoalExecution};scenarioOrigin?:'manual'}|
   {kind:'loan_comparison';inputs:LoanInput[];criterion:'interest'|'total_paid'|'payment';objective:'min'|'max'}|
   {kind:'deposit_comparison';inputs:DepositInput[];scenarios:string[];criterion:'interest'|'net_return'|'value';objective:'min'|'max';differentTerms?:true;capitalizationVariants?:true}|
@@ -261,7 +262,7 @@ function resumeComposition(state:State,env:Environment,intent:Intent,draft:Compo
  const calculator=target.section.calculator;
  const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties??{}).filter(field=>field!=='kind');
  const bindings=target.section.kind==='pending_loan'?[]:target.section.bindings.map(binding=>binding.field);
- if(!preservesCompositionClarification(target.section.input as Record<string,unknown>,target.missing,intent.parameters.edits,env.question,fields,bindings))
+ if(!preservesCompositionClarification(target.section.input as Record<string,unknown>,target.missing,intent.parameters.edits,env.question,fields,bindings,calculator))
   return unsupported('TASK_COMPOSITION_CLARIFICATION_REQUIRED');
  const correction=intent.parameters.edits.some(edit=>!target.missing.includes(edit.field));
  if(target.section.kind==='pending_loan'||target.section.kind==='bound_loan'){
@@ -389,11 +390,11 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
     // A legacy materialized registry flow has no re-resolvable origin.
     if((section.kind==='calculation'||section.kind==='bound_calculation')&&section.obligationSource)return unsupported('TASK_COMPOSITION_REVISION_UNAVAILABLE');
     const bound=sectionBindings(section).map(b=>b.field),edits=change.parameters.edits;
-    const body=revisionTarget(quote)?.body;
+    const body=graphRevisionTarget(quote,graph)?.body;
     if(body){
      const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties??{}).filter(f=>f!=='kind'&&!bound.includes(f));
-     const proof=resolveScalarClarification('измени '+body,fields,[],prior,calculator);
-     if(proof.kind==='conflict'||proof.kind==='resolved'&&(proof.edits.length!==edits.length||proof.edits.some(a=>!edits.some(e=>e.op==='set'&&e.field===a.field&&sameScalar(a.field,a.value,e.value)))))
+     const proof=resolveContextEdits(calculator,structuredEditSignal(body)?body:'измени '+body,fields,[],prior);
+     if(proof.kind==='conflict'||proof.kind==='resolved'&&!matchesContextEdits(proof.edits,edits))
       return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
     }
     if(edits.some(e=>bound.includes(e.field)||e.op==='set'&&!sourceOccurrences(e.quote,quote).length||e.op==='clear'&&!Object.hasOwn(prior,e.field)))return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
@@ -407,7 +408,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
       sections[target.index]={...section,input:{...draft,payment:draft.payment}};
      }else{
       if(section.kind!=='loan')return unsupported();
-      try{sections[target.index]=missingLoanFields(draft).length?{key:section.key,kind:'pending_loan',calculator:'loan',input:draft,presentation:section.presentation}:{...section,inputs:loanInputs(draft)};}catch(error){if(error instanceof TypeError)return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');throw error;}
+      try{sections[target.index]=missingLoanFields(draft).length?{key:section.key,kind:'pending_loan',calculator:'loan',input:draft,presentation:section.presentation,...(graph.alternatives?{requirePayment:true as const}:{})}:{...section,inputs:loanInputs(draft)};}catch(error){if(error instanceof TypeError)return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');throw error;}
      }
     }else{
      const resolved=calculatorDraft(change.parameters,quote,{kind:'calculation',calculator,input:clone(prior)});
@@ -525,7 +526,7 @@ function prepareLoan(state:State,env:Environment,intent:Extract<Intent,{action:'
  if(ambiguousLoanTreatment(env.question,!!pending||!!previous))unresolved=[...new Set([...unresolved,interestTreatmentField])];
  if(ordinaryLoanTreatment(env.question))unresolved=unresolved.filter(field=>field!==interestTreatmentField);
  const draft=input as Record<string,unknown>;
- if(pending?.kind==='loan'&&!preservesClarification(draft,[...missingLoanFields(input),...unresolved],params.edits,env.question,['principalRubles','annualRatePercent','months','payment','prepayments','rateChanges']))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
+ if(pending?.kind==='loan'&&!preservesClarification(draft,[...missingLoanFields(input),...unresolved],params.edits,env.question,['principalRubles','annualRatePercent','months','payment','prepayments','rateChanges'],'loan'))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
  for(const edit of params.edits){
   unresolved=unresolved.filter(field=>field!==edit.field);
   if(edit.op==='clear')delete draft[edit.field];else {
@@ -555,7 +556,7 @@ function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{a
  const savedCalendar:CalculationDraft|undefined=calendar?{kind:'calculation',calculator:'cashflow_calendar',input:clone(calendar.input)}:undefined;
  if(savedCalendar)delete savedCalendar.input.kind;
  const prior=pending?.kind==='calculation'?pending:previous?.kind==='calculation'?previous:savedCalendar;
- if(pending?.kind==='calculation'&&!preservesClarification(pending.input,[...calculationMissing(pending.calculator,pending.input),...pending.unresolvedFields??[]],intent.parameters.edits,env.question,Object.keys(calculatorCapabilities.find(c=>c.kind===pending.calculator)?.schema.properties??{}).filter(field=>field!=='kind')))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
+ if(pending?.kind==='calculation'&&!preservesClarification(pending.input,[...calculationMissing(pending.calculator,pending.input),...pending.unresolvedFields??[]],intent.parameters.edits,env.question,Object.keys(calculatorCapabilities.find(c=>c.kind===pending.calculator)?.schema.properties??{}).filter(field=>field!=='kind'),pending.calculator))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
  let resolved;
  try{resolved=calculatorDraft(intent.parameters,env.question,prior);}catch(e){if(e instanceof TypeError&&/^TASK_[A-Z_]+$/.test(e.message))fail(e.message);throw e;}
  const parent=previous?.handle??null;
@@ -645,7 +646,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   // Size and count are bounded by the existing report/checkpoint contract.
   if(new TextEncoder().encode(JSON.stringify(sections)).length>128*1024)fail('TASK_SCENARIO_ALTERNATIVE_CONFLICT');
   const revisionInfo:CompositionRevisionInfo|undefined=alternative.revision?{mode:'edit',edited:alternative.edited,affected:alternative.edited,refreshed:false}:undefined;
-  return start(state,env,{kind:'composed_report',sections,alternatives:true,...(revisionInfo?{revisionInfo}:{}),...(alternative.criterion?{scenarioCriterion:alternative.criterion}:{})},intent.presentation,alternative.parent);
+  return start(state,env,{kind:'composed_report',sections,alternatives:true,...(revisionInfo?{revisionInfo}:{}),...(alternative.criterion?{scenarioCriterion:alternative.criterion}:{}),...(alternative.collection?{scenarioCollection:alternative.collection}:{})},intent.presentation,alternative.parent);
  }
  if(compatibleSwitchRequest(env.question)&&intent.action!=='clarify'){
   const plan=compatibleSwitchPlan(state,env.question);

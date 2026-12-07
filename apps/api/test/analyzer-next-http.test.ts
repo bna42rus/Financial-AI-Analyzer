@@ -3269,3 +3269,25 @@ test('R11 direct financial alternatives without labels or colon compare locally,
  assert.equal(next.json().result.status,'completed',next.body);assert.deepEqual(next.json().answer.report.sections.map((s:any)=>s.calculation.input.annualRatePercent),['6','9']);
  assert.equal(calls,0);
 });
+
+test('R11 scenario membership, historical restore and structured patches preserve exact snapshots locally',async()=>{
+ const b={...await body(),text:'Сравни новые варианты по итоговой сумме: вариант 1: Вклад: сумма 100000 рублей; ставка 0%; срок 12 месяцев; капитализация да; вариант 2: Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация да'};
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const ask=(text:string)=>run({...b,id:randomUUID(),text});
+ const added=await ask('Добавь вариант на основе варианта 1: ставка 6%');assert.equal(added.json().result.status,'completed',added.body);
+ assert.equal(added.json().answer.report.sections.length,3);assert.match(added.json().answer.text,/Добавлен новый вариант/);
+ const removed=await ask('Исключи вариант 2 из сравнения');assert.equal(removed.json().result.status,'completed',removed.body);
+ assert.deepEqual(removed.json().answer.report.sections.map((s:any)=>s.calculation.input.annualRatePercent),['0','6']);
+ const chosen=await ask('Выбери вариант 2');assert.equal(chosen.json().result.status,'completed',chosen.body);
+ const back=await ask('Вернись к сравнению t1');assert.equal(back.json().result.status,'completed',back.body);
+ assert.deepEqual(back.json().answer.report.sections.map((s:any)=>s.calculation.input.annualRatePercent),['0','12']);
+ assert.equal(calls,0);
+});
+test('R11 free correction of a saved alternative uses reviewed existing graph, not a new task',async()=>{
+ const b={...await body(),text:'Сравни новые варианты: вариант 1: Вклад: сумма 100000 рублей; ставка 0%; срок 12 месяцев; капитализация да; вариант 2: Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация да'};
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const q='Пересчитай вариант 2: банк начислит шесть процентов годовых вместо прежней ставки';
+ outputs=[intent('report',{revision:'edit',steps:[{key:'v2',sourceQuote:q,after:[],bindings:[],intent:intent('calculate',{calculator:'deposit',edits:[setLoan('annualRatePercent','6','шесть процентов годовых')]}).intent}]},{mode:'continue',conditions:'pin'})];
+ const r=await run({...b,id:randomUUID(),text:q});assert.equal(r.json().result.status,'completed',r.body);
+ assert.deepEqual(r.json().answer.report.sections.map((s:any)=>s.calculation.input.annualRatePercent),['0','6']);assert.equal(calls,2);
+});

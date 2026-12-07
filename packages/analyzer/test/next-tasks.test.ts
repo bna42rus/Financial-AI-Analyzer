@@ -5,6 +5,9 @@ import {emptyState,prepareTask,executeTask,finishTask,taskProjection} from '../s
 import type {State,Environment,Prepared,Preparation} from '../src/next/tasks.ts';
 import {intentVersion} from '../src/next/intent.ts';
 import {localReportIntent} from '../src/next/local-report.ts';
+import {resolveStructuredEdits} from '../src/next/local-calculators.ts';
+import {scalarContextIntent} from '../src/next/scalar-context.ts';
+import {localReportRevision} from '../src/next/composition-revision.ts';
 import {scenarioPlan,scenarioKey,scenarioRequest,savedScenarioInputs} from '../src/next/scenario-alternatives.ts';
 import {compatibleCalculationPairs,compatibleSwitchRequest,compatibleSwitchPlan,localCompatibleSwitch,validatesCompatibleSwitch,fullSwitchEvidence} from '../src/next/compatible-calculation.ts';
 import {calculatorCapabilities,calculateFinancial} from '../src/calculators.ts';
@@ -504,4 +507,68 @@ test('goal attainment is zero when the initial balance already meets the goal, n
  const comparison=compareScenarioObjectives([a,b],['goal_months','goal_contribution']);
  assert.deepEqual(comparison.frontier,[1,2]);
  for(const axis of comparison.criteria){assert.equal(axis.comparison.kind,'ranked');if(axis.comparison.kind==='ranked')assert.deepEqual(axis.comparison.values,['0','0']);}
+});
+
+test('scenario membership changes preserve source snapshots, order, criterion and exact historic selection',async()=>{
+ const h=harness(),q='Сравни новые варианты по итоговой сумме: вариант 1: Вклад: сумма 100000 рублей; ставка 0%; срок 12 месяцев; капитализация да; вариант 2: Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация да';
+ await h.turn(q,localFreshScenarioIntent(h.state,q));
+ const original=h.state.history.at(-1)!;
+ const add='Добавь вариант на основе варианта 1: ставка 6%',p=scenarioPlan(h.state,add);assert.ok(p?.kind==='group');
+ assert.equal(p.inputs.length,3);assert.equal(p.criterion,'ending');
+ await h.turn(add,p.intent);
+ const remove='Исключи вариант 2 из сравнения',r=scenarioPlan(h.state,remove);assert.ok(r?.kind==='group');
+ assert.deepEqual(r.inputs.map(i=>i.kind==='deposit'?i.annualRatePercent:null),['0','6']);
+ await h.turn(remove,r.intent);
+ assert.equal(scenarioPlan(h.state,'Исключи вариант 1')?.kind,'conflict');
+ assert.equal(scenarioPlan(h.state,'Добавь вариант на основе варианта 1: ставка 6%')?.kind,'conflict');
+ const pick=scenarioPlan(h.state,'Выбери вариант 2');assert.ok(pick?.kind==='selection');await h.turn('Выбери вариант 2',pick.intent);
+ const restore='Вернись к сравнению t1',back=scenarioPlan(h.state,restore);assert.ok(back?.kind==='group');await h.turn(restore,back.intent);
+ assert.deepEqual(savedScenarioInputs(h.state.history.at(-1)!),savedScenarioInputs(original));
+ assert.equal(savedScenarioInputs(original)?.length,2);assert.equal(h.reads,0);
+ const extra='Добавь новый вариант: Вклад 100000 рублей под 9% на 12 месяцев с капитализацией';
+ const another=scenarioPlan(h.state,extra);assert.ok(another?.kind==='group');await h.turn(extra,another.intent);
+ assert.equal(savedScenarioInputs(h.state.history.at(-1)!)?.length,3);
+});
+test('structured list patch uses the same item reader, keeps unrelated entries and rejects out-of-range operations',async()=>{
+ const h=harness(),q='График накоплений: начальная сумма 100000 рублей; ставка 0%; срок 12 месяцев; пополнения в конце месяца 1: 1000 рублей / 3: 3000 рублей';
+ const start=envelope('calculate',{calculator:'savings_schedule',edits:[set('initialRubles','100000','100000 рублей'),set('annualRatePercent','0','0%'),set('months',12,'12 месяцев'),set('additions',[{month:1,amountRubles:'1000'},{month:3,amountRubles:'3000'}],'1: 1000 рублей / 3: 3000 рублей')]});
+ await h.turn(q,start);
+ const edit='Замени элемент 2 в списке пополнения в конце месяца: 3: 5000 рублей';
+ const p=scalarContextIntent(h.state,edit);assert.ok(p?.action==='calculate');
+ const spoof=structuredClone(p);(spoof.parameters.edits[0] as any).value=[{month:3,amountRubles:'5000'}];
+ assert.throws(()=>h.prepare(edit,spoof),/TASK_CLARIFICATION_FIELD_CONFLICT/);
+ const outcome=await h.turn(edit,p);assert.equal(outcome.outcome?.kind,'calculation');
+ if(outcome.outcome?.kind==='calculation')assert.deepEqual((outcome.outcome.result.input as any).additions,[{month:1,amountRubles:'1000'},{month:3,amountRubles:'5000'}]);
+ const remove='Удали элемент 1 из списка пополнения в конце месяца';const rp=scalarContextIntent(h.state,remove);assert.ok(rp);await h.turn(remove,rp);
+ const active=h.state.history.at(-1)!;assert.equal(active.kind,'calculation');if(active.kind==='calculation')assert.deepEqual(active.input.additions,[{month:3,amountRubles:'5000'}]);
+ assert.equal(scalarContextIntent(h.state,'Удали элемент 9 из списка пополнения в конце месяца'),null);
+});
+test('portfolio nested settings update one explicit field and retain instrument and other assumptions',()=>{
+ const old={instrument:'portfolio',taxRatePercent:'13',inflationPercent:'6',couponTreatment:'reinvest',coupons:[{month:3,amountRubles:'500'}]};
+ const p=resolveStructuredEdits('portfolio_cashflow','Измени настройки условия выплат: инфляция: 8%',{cashflow:old},['cashflow']);
+ assert.equal(p.kind,'resolved');if(p.kind==='resolved')assert.deepEqual(p.edits[0]?.value,{...old,inflationPercent:'8'});
+ assert.equal(resolveStructuredEdits('portfolio_cashflow','Измени настройки условия выплат: инфляция: 8%',{cashflow:old},[]).kind,'conflict');
+ assert.equal(resolveStructuredEdits('portfolio_cashflow','Измени настройки условия выплат: вклад',{cashflow:old},['cashflow']).kind,'conflict');
+});
+test('structured variant patches and independent membership preserve multiple criteria and old inputs',async()=>{
+ const h=harness(),q='Сравни новые варианты: вариант 1: График накоплений: начальная сумма 100000 рублей; ставка 0%; срок 12 месяцев; пополнения в конце месяца 1: 1000 рублей / 3: 3000 рублей; вариант 2: График накоплений: начальная сумма 100000 рублей; ставка 6%; срок 12 месяцев; пополнения в конце месяца 1: 1000 рублей / 3: 3000 рублей';
+ const initial=localFreshScenarioIntent(h.state,q);assert.ok(initial);await h.turn(q,initial);
+ const before=h.state.history.at(-1)!;
+ const edit='Пересчитай вариант 2: замени элемент 2 в списке пополнения в конце месяца: 3: 5000 рублей',p=scenarioPlan(h.state,edit);assert.ok(p?.kind==='group');
+ await h.turn(edit,p.intent);
+ const inputs=savedScenarioInputs(h.state.history.at(-1)!);
+ assert.deepEqual(inputs?.map(i=>i.kind==='savings_schedule'?i.additions:null),[[{month:1,amountRubles:'1000'},{month:3,amountRubles:'3000'}],[{month:1,amountRubles:'1000'},{month:3,amountRubles:'5000'}]]);
+ assert.deepEqual(savedScenarioInputs(before)?.map(i=>i.kind==='savings_schedule'?i.additions[1]?.amountRubles:null),['3000','3000']);
+});
+test('explicit restore can abandon a pending draft only when requested, unknown correction can use reviewed graph revision',async()=>{
+ const h=harness(),q='Сравни новые варианты: вариант 1: Вклад: сумма 100000 рублей; ставка 0%; срок 12 месяцев; капитализация да; вариант 2: Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация да';
+ await h.turn(q,localFreshScenarioIntent(h.state,q));
+ const free='Пересчитай вариант 2: банк начислит шесть процентов годовых вместо прежней ставки';
+ assert.equal(scenarioPlan(h.state,free),null);
+ const candidate=envelope('report',{revision:'edit',steps:[{key:'v2',sourceQuote:free,after:[],bindings:[],intent:envelope('calculate',{calculator:'deposit',edits:[set('annualRatePercent','6','шесть процентов годовых')]})}]},pin);
+ const revised=await h.turn(free,candidate);assert.equal(revised.outcome?.kind,'composed_report');
+ await h.turn('Новый расчет: кредит 120000 рублей',loan([set('principalRubles','120000','120000 рублей')]));
+ assert.ok(h.state.pending);assert.equal(scenarioPlan(h.state,'Вернись к сравнению t1')?.kind,'conflict');
+ const restore='Отмени уточнение и вернись к сравнению t1',p=scenarioPlan(h.state,restore);assert.ok(p?.kind==='group');await h.turn(restore,p.intent);
+ assert.equal(h.state.pending,null);assert.equal(h.state.history.at(-1)?.kind,'composed_report');
 });
