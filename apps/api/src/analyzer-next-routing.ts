@@ -19,7 +19,7 @@ export function mayRecoverInterpretation(state:State,env:Environment){
 }
 
 export function knownInvalidWire(call:CallReceipt|undefined){
- return call?.phase==='understand'&&call.state==='failed'&&!!call.usage&&
+ return call?.phase==='understand'&&call.state==='failed'&&!!call.usage&&call.code==='ASSISTANT_RESPONSE_INVALID'&&
   call.transport?.code==='BENCH_RESPONSE_INVALID'&&['JSON','CONTENT'].includes(call.transport.responsePhase??'');
 }
 
@@ -51,7 +51,7 @@ export function assessInterpretation(raw:unknown,state:State,env:Environment):{
 }
 
 export function confirmedTruncation(call:CallReceipt|undefined){
- return call?.phase==='understand'&&call.state==='failed'&&!!call.usage&&
+ return call?.phase==='understand'&&call.state==='failed'&&!!call.usage&&call.code==='ASSISTANT_RESPONSE_INVALID'&&
   call.transport?.code==='BENCH_RESPONSE_INVALID'&&call.transport.responsePhase==='FINISH'&&call.transport.finishReason==='length';
 }
 
@@ -96,7 +96,18 @@ export function nextReceiptPhases(receipt:RunReceipt){
 
 export function validNextReceiptRoute(receipt:RunReceipt){
  const phases=nextReceiptPhases(receipt),route=receipt.route;
+ if(route){
+  const version=route.reason==='complex_scope'||route.reason==='confirmed_truncation'?'cashneuro-next-model-route/1':
+   route.reason==='semantic_contradiction'?'cashneuro-next-model-route/2':route.reason==='invalid_interpretation'?'cashneuro-next-model-route/3':
+   route.reason==='invalid_review'?'cashneuro-next-model-route/4':null;
+  if(!version||route.version!==version)return false;
+ }
  if(receipt.calls.length>phases.length||receipt.calls.some((call,i)=>call.phase!==phases[i]))return false;
+ // Every review requires an actual received interpretation. A sent or
+ // failed understanding cannot authorize a reviewer slot on recovery.
+ const interpretation=strongUnderstandingIndex(receipt)??0;
+ if(receipt.calls.some((c,i)=>c.phase==='check_changes'&&(i<=interpretation||
+   receipt.calls[interpretation]?.state!=='received'||!receipt.calls[interpretation]?.usage)))return false;
  if(route?.reason==='invalid_review'){
   const [first,review]=receipt.calls;
   // Receipt shape is necessary, not sufficient. The turn rechecks the
