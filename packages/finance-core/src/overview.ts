@@ -82,7 +82,7 @@ export function calculateWidget(w:Widget,rows:OperationRow[],catalog:OverviewCat
  // filters can still use the statement bounds as before.
  if(w.grouping==='time'&&(w.period!=='fixed'||!filter.from||!filter.through)||w.comparison.kind!=='none'&&(!filter.from||!filter.through))
   filter=timeBounds(filter,calendarRows);
- const comparison=comparisonWindow(w.comparison,filter),previousFilter=comparison?{...filter,...comparison}:null,current=selectedRows(select,filter,w.excludedCategoryIds),previous=previousFilter?selectedRows(select,previousFilter,w.excludedCategoryIds):[],g=timeGranularity(w,w.grouping==='time'?filter:timeBounds(filter,calendarRows)),category=new Map(catalog.categories.map(c=>[c.id,c.name])),accounts=new Map(catalog.accounts.map(a=>[a.id,a])),parties=new Map(catalog.counterparties.map(p=>[p.id,p.name]));
+ const comparison=comparisonWindow(w.comparison,filter),previousFilter=comparison?{...filter,...comparison}:null,current=selectedRows(select,filter,w.excludedCategoryIds),previous=previousFilter?selectedRows(select,previousFilter,w.excludedCategoryIds):[],g=timeGranularity(w,w.grouping==='time'?filter:timeBounds(filter,calendarRows)),category=new Map(catalog.categories.map(c=>[c.id,c.name])),categoryParents=new Map(catalog.categories.map(c=>[c.id,c.parentId])),accounts=new Map(catalog.accounts.map(a=>[a.id,a])),parties=new Map(catalog.counterparties.map(p=>[p.id,p.name]));
  type Bucket={key:string;label:string;rows:Map<string,OperationRow>;filter:OperationsFilter};
  const group=(input:OperationRow[],requested:OperationsFilter)=>{
   const f=requested;
@@ -92,7 +92,7 @@ export function calculateWidget(w:Widget,rows:OperationRow[],catalog:OverviewCat
   for(const op of input)for(const p of op.parts){if(!w.metrics.some(m=>metricMatches(m,p,op)))continue;let key='',label='Всего',context={...f};
    switch(w.grouping){
     case 'time':{const window=windowAt(operationDay(op.date));key=window.from;label=window.from;context={...f,from:clipped(f.from,window.from,true),through:clipped(f.through,window.through,false)};break;}
-    case 'category':key=p.categoryId??'uncategorized';label=category.get(key)??'Без категории';context={...f,...(p.categoryId?{categoryIds:f.categoryIds?f.categoryIds.filter(id=>id===p.categoryId||catalog.categories.find(c=>c.id===id)?.parentId===p.categoryId):[p.categoryId]}:{uncategorized:true})};break;
+    case 'category':key=p.categoryId??'uncategorized';label=category.get(key)??'Без категории';context={...f,...(p.categoryId?{categoryIds:f.categoryIds?f.categoryIds.filter(id=>id===p.categoryId||categoryParents.get(id)===p.categoryId):[p.categoryId]}:{uncategorized:true})};break;
     case 'subcategory':key=p.subcategoryId??'no_subcategory';label=category.get(key)??'Без подкатегории';context={...f,...(p.subcategoryId?{subcategoryIds:[p.subcategoryId]}:{noSubcategory:true})};break;
     case 'account':key=op.accountId;label=accounts.get(key)?.name??'Счёт';context={...f,accountIds:[key]};break;
     case 'bank':key=accounts.get(op.accountId)?.bankId??'';label=key;context={...f,bankId:key};delete context.accountIds;if(f.accountIds)context.accountIds=f.accountIds.filter(id=>accounts.get(id)?.bankId===key);break;
