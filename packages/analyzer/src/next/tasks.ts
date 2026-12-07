@@ -1251,6 +1251,9 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
  if(task.kind==='source'){
   if(!services.source)fail('TASK_ADAPTER_NOT_IN_PILOT');
   const result=await services.source(clone(task.request));await services.guard(clone(task));
+  // The trusted adapter must return evidence for this exact public request,
+  // not a cached reply for a different product, bank, date or amount.
+  if(result.version!=='cashneuro-financial-sources/1'||canonical(result.request)!==canonical(task.request)||!result.sources.length)fail('TASK_RESULT_KIND_MISMATCH');
   const application=task.goalMarket&&task.request.kind==='market_reference'?applyGoalMarket(task.goalMarket.draft,task.request,result,task.goalMarket.selection,task.goalMarket.date):null;
   if(application){
    const plan=relatedPlan(application,task.goalMarket!.date);
