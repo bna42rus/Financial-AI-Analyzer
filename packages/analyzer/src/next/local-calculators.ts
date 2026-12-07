@@ -1,6 +1,6 @@
 import {scalarContextIntent} from './scalar-context.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
-import {calculatorCapabilities,calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
+import {calculateFinancial,calculatorCapabilities,calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {localLoanMonths,localLoanRate,localLoanTerms} from '../local-plan.ts';
@@ -396,7 +396,7 @@ export function resolveStructuredEdits(calculator:string,question:string,known:R
  try{assertClosedSchema(value,schema?.[key]);}catch{return bad;}
  let complete=false;
  try{parseCalculatorInput({...known,kind:calculator});complete=true;}catch{/* an incomplete or already invalid draft can still be corrected */}
- if(complete){try{parseCalculatorInput({...known,[key]:value,kind:calculator});}catch{return bad;}}
+ if(complete){try{calculateFinancial({...known,[key]:value,kind:calculator});}catch{return bad;}}
  return {kind:'resolved',edits:[{field:key,op:'set',value,quote}]};
 }
 /** A single proof is shared by the standalone, pending and graph compilers.
