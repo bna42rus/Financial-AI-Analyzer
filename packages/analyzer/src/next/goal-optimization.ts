@@ -76,7 +76,7 @@ export function expenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence):{scena
  if(draft.ambiguousTerms)return {scenarios:[],reason:'Сначала нужно уточнить принадлежность ставки и срока.'};
  const baseline=v.monthlyLivingRubles===undefined?BigInt(e.maximumOutflowMinor):m(v.monthlyLivingRubles);
  const base=o.recurring.reduce((s,c)=>s+BigInt(c.minimumMinor),0n);
- if(baseline<=0n||base>baseline)return {scenarios:[],reason:'Исторические категории не согласуются с указанным бюджетом на жизнь. Уточните его состав.'};
+ if(!optimizationBudgetCompatible(e,baseline,base))return {scenarios:[],reason:'Исторические категории и наблюдавшееся погашение тела кредита не согласуются с указанным бюджетом на жизнь. Уточните его состав; платежи по телу кредита не сокращаются.'};
  const scenarios:OptimizationScenario[]=[];
  for(const percent of [0,10,20] as const){
   // Floor each amount independently; alternatives never added together.
@@ -84,6 +84,13 @@ export function expenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence):{scena
   scenarios.push({percent,...optimizationAmounts(draft,baseline,saving,income)});
  }
  return {scenarios};
+}
+/** Selected category amounts and loan principal are disjoint roles in
+ * the ledger. Conservatively reserve the largest observed principal payment
+ * before permitting savings against either default or selected categories. */
+function optimizationBudgetCompatible(e:GoalBudgetEvidence,baseline:bigint,categoryBase:bigint){
+ const principal=e.months.reduce((n,month)=>BigInt(month.principalMinor)>n?BigInt(month.principalMinor):n,0n);
+ return baseline>0n&&categoryBase>=0n&&categoryBase+principal<=baseline;
 }
 function optimizationAmounts(draft:GoalDraft,baseline:bigint,saving:bigint,income:string):OptimizationAmounts{
  const v=draft.values;
@@ -126,8 +133,7 @@ export function categoryExpenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence
   categories.push({label:item.label,percent:requested.percent,key:item.key,observedMinimumMinor:item.minimumMinor,savingMinor:reduction.toString()});
  }
  const baseline=v.monthlyLivingRubles===undefined?BigInt(e.maximumOutflowMinor):m(v.monthlyLivingRubles);
- const principal=e.months.reduce((n,month)=>BigInt(month.principalMinor)>n?BigInt(month.principalMinor):n,0n);
- if(baseline<=0n||basis>baseline||saving<=0n||baseline-saving<principal)return {reason:'Выбранная экономия не согласуется с исходным бюджетом или уменьшает его ниже наблюдавшихся платежей по телу кредита. Уточните бюджет и сумму сокращения.'};
+ if(!optimizationBudgetCompatible(e,baseline,basis)||saving<=0n||saving>basis)return {reason:'Выбранная экономия не согласуется с исходным бюджетом или уменьшает его ниже наблюдавшихся платежей по телу кредита. Уточните бюджет и сумму сокращения.'};
  return {categories,base:optimizationAmounts(draft,baseline,0n,income),scenario:optimizationAmounts(draft,baseline,saving,income)};
 }
 export function categoryExpenseOptimizationText(draft:GoalDraft,e:GoalBudgetEvidence){
