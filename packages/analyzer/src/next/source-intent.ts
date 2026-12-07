@@ -9,6 +9,7 @@ import {periodFacts,periodExpression,isCompletePeriodLiteral} from './period.ts'
 import {hasExplicitComparisonBase,comparisonPeriodOrder} from './comparison-periods.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {groundLedgerIntent} from './ledger-intent.ts';
+import {explicitNewTaskBody,freshTaskParsingState} from './independent-composition.ts';
 const fold=(v:string)=>v.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').trim();
 const same=(a:unknown,b:unknown)=>stable(a)===stable(b);
 function stable(v:unknown):string{return JSON.stringify(v,(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))):Array.isArray(value)?[...value].sort():value);}
@@ -341,6 +342,14 @@ function readReturn(intent:Intent,state:State,question:string):Intent{
  return {...intent,binding:{mode:'reference',handle:previous.handle,conditions:'pin'}};
 }
 export function normalizeSourceIntent(intent:Intent,state:State,env:Environment):Intent{
+ const body=explicitNewTaskBody(env.question);
+ if(body!==null){
+  if(intent.binding.mode!=='new')return intent;
+  const freshEnv={...env,question:body};
+  // Keep the source-only proofs (transfer direction, filters, structure),
+  // while disabling history-based return and comparison recovery.
+  return readRequestedStructure(groundLedgerIntent(intent,freshEnv),freshTaskParsingState(state),freshEnv);
+ }
  if(intent.action==='report'&&intent.parameters.revision)return intent;
  if(state.running||state.failure||!knownBinding(intent,state))return intent;
  intent=groundLedgerIntent(intent,env);
