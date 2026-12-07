@@ -7,7 +7,7 @@ import {needsSourceComposition} from '../../../packages/analyzer/src/next/educat
 /** Ordinary turn assembly, shared by HTTP and synthetic acceptance. No DB
  * driver or acceptance oracle; callers provide guarded transaction callbacks. */
 import {isDeepStrictEqual} from 'node:util';
-import {nextModelCall} from './analyzer-next-model-call.ts';
+import {nextModelCall,nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {asksToCheckPreviousTotal,previousMerchantReport,reviewNextUnderstanding} from './analyzer-next-review.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
@@ -239,7 +239,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   };
   let interpretedBy:string|null=null;
   const recordRoute=async(reason:NextModelRoute['reason'])=>{
+   if(performance.now()>=deadline)throw new AssistantError('ASSISTANT_TURN_DEADLINE');
    await authorize();
+   if(performance.now()>=deadline)throw new AssistantError('ASSISTANT_TURN_DEADLINE');
    journal.receipt.route=reason==='invalid_review'?{version:'cashneuro-next-model-route/4',reason}:
     reason==='invalid_interpretation'?{version:'cashneuro-next-model-route/3',reason}:reason==='semantic_contradiction'?{version:'cashneuro-next-model-route/2',reason}:
     {version:'cashneuro-next-model-route/1',reason};
@@ -290,6 +292,14 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     }
    }
    if(!strong)throw new AssistantError('ASSISTANT_MODEL_CHANGED');
+   // A saved recovery route must still describe the exact original
+   // request. The failed slot is not replayed through nextModelCall here.
+   const recovery=journal.receipt.route?.reason;
+   if(recovery&&recovery!=='complex_scope'&&recovery!=='invalid_review'){
+    const first=journal.receipt.calls[0];
+    if(!first||first.fingerprint!==nextCallFingerprint(nextUnderstandingCall(input,first)))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
+    if(recovery==='confirmed_truncation'&&(!confirmedTruncation(first)||!mayRecoverInterpretation(session.snapshot(),env)))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
+   }
    if(journal.receipt.route?.reason==='semantic_contradiction'&&
       !contradictsIndependentProof(journal.receipt.calls[0]?.value,session.snapshot(),env,serverProof()))throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
    if(journal.receipt.route?.reason==='invalid_interpretation'){
