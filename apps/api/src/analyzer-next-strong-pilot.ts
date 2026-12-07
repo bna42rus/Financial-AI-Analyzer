@@ -18,10 +18,10 @@ export const strongPilotProtocol='cashneuro-strong-direct/1';
 export function unprojectedStrongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt,legacyProjection=true):CompletionInput{
  const {version,question,date,context}=input;
  const projected={version,question,date,context};
- return extendNextUnderstandingContract(previousStrongPilotUnderstanding(projected,stored,legacyProjection),projected,stored);
+ return extendNextUnderstandingContract(previousStrongPilotUnderstanding(projected,stored,legacyProjection),projected,stored,!legacyProjection);
 }
 export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt):CompletionInput{
- if(explicitNewTaskBody(input.question)===null)return unprojectedStrongPilotUnderstanding(input,stored);
+ if(explicitNewTaskBody(input.question)===null&&input.context.pending?.kind!=='composed_report')return unprojectedStrongPilotUnderstanding(input,stored);
  if(stored?.phase==='understand'){
   const previous=unprojectedStrongPilotUnderstanding(input,stored);
   if(stored.fingerprint===nextCallFingerprint(previous))return previous;
