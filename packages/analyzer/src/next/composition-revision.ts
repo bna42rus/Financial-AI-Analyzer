@@ -28,7 +28,8 @@ function ambiguousReportHandle(question:string){
  return new Set([...mask(clean(question)).matchAll(/(?<!\p{L})(?:отчете|отчета|расчете|расчета)\s+(t[1-9]\d*)(?![\p{L}\p{N}_])/gu)].map(m=>m[1])).size>1;
 }
 export function revisionOrdinals(question:string):number[]{
- const q=mask(clean(question)),indices:number[]=[];
+ // Hierarchical references to a legal or contractual document are not graph addresses.
+ const q=mask(clean(question)).replace(/(?<![\p{L}\p{N}])(?:подпункт|пункт|раздел)\p{L}*\s*(?:(?:№|no)\s*)?\d+(?:[.-]\d+)*\s+(?:(?:стать|глав|раздел|закон|кодекс|договор|положени|правил)\p{L}*|нк|гк)(?!\p{L})/gu,s=>' '.repeat(s.length)),indices:number[]=[];
  for(const m of q.matchAll(/(?<![\p{L}\p{N}])(?:раздел\p{L}*|пункт\p{L}*)\s*(?:(?:№|no)\s*)?([1-9]\d?)(?![\p{L}\p{N}])/gu))indices.push(Number(m[1])-1);
  for(const m of q.matchAll(/(?<![\p{L}\p{N}])([1-9]\d?)(?:-й|-м|-го|-ый)?\s+(?:раздел|пункт)\p{L}*(?!\p{L})/gu))indices.push(Number(m[1])-1);
  for(const [i,forms]of ordinalForms.entries())if(new RegExp('(?<!\\p{L})(?:'+forms.join('|')+')\\s+(?:раздел|пункт)\\p{L}*(?!\\p{L})','u').test(q))indices.push(i);

@@ -737,3 +737,12 @@ test('entirely failed domain graph retains its authenticated inputs and can be c
  const denied=finishTask(p.state,chain,task,{kind:'failed',code:'TASK_ACCESS_DENIED'}).state;
  assert.equal(denied.failedComposition,undefined);
 });
+
+test('legal and contractual numbered clauses never route a standalone financial request into graph revision',async()=>{
+ const {revisionOrdinals,reportRevisionSignal}=await import('../../../packages/analyzer/src/next/composition-revision.ts');
+ for(const q of ['Теперь прочая налоговая база по пункту 6 статьи 210 0 рублей','Учитывай пункт 2 договора','Налог по пункту № 5 статьи 214','Рассчитай сумму по пункту 3.2 положения','Платёж по разделу 4 договора']){
+  assert.deepEqual(revisionOrdinals(q),[],q);assert.equal(reportRevisionSignal(q),false,q);
+ }
+ assert.deepEqual(revisionOrdinals('В разделе № 2: налог по пункту 6 статьи 210'),[1]);
+ assert.deepEqual(revisionOrdinals('Измени пункт 3: платёж 100 рублей'),[2]);
+});
