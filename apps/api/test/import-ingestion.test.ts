@@ -685,12 +685,20 @@ test('R11 nonempty count-only coverage requires matching account identity and co
  await command({kind:'cancel_import',batchId:extra.batchId});assert.equal(await days(a),30);
  const file=statement.files[0]!.fileId;
  const stored=(await pg.owner.query('SELECT statement_account_id FROM finance.ingestion_file WHERE user_id=$1 AND id=$2',['first',file])).rows[0];
- assert.equal(stored.statement_account_id,a);
- // Synthetic stored metadata conflict, not a user-facing mutation route.
- await pg.owner.query('UPDATE finance.ingestion_file SET statement_account_id=$3 WHERE user_id=$1 AND id=$2',['first',file,b]);
- assert.equal(await days(a),0);assert.equal(await days(b),0);
- await pg.owner.query('UPDATE finance.ingestion_file SET statement_account_id=$3 WHERE user_id=$1 AND id=$2',['first',file,a]);
- assert.equal(await days(a),30);
+ // The v2 explicit statement-account contract is intentionally empty-only.
+ // Nonempty rows instead carry immutable source account provenance.
+ assert.equal(stored.statement_account_id,null);
+ // A real authorized split moves the statement row and its assigned account,
+ // but must not transfer the bank's original coverage claim to the new account.
+ const observed=(await pg.owner.query('SELECT observation_id FROM finance.ingestion_row WHERE user_id=$1 AND file_id=$2',["first",file])).rows[0].observation_id;
+ const bindings=(await pg.owner.query('SELECT oa.observation_id,finance.canonical_operation(src.user_id,src.transaction_id) AS transaction_id,src.account_id AS original_account_id FROM finance.observation_account oa JOIN finance.source_observation src ON (src.user_id,src.id)=(oa.user_id,oa.observation_id) WHERE oa.user_id=$1 AND oa.account_id=$2',['first',a])).rows;
+ const source=bindings.find(x=>x.observation_id===observed)!;assert.equal(source.original_account_id,a);
+ const aliases=(await pg.owner.query('SELECT id FROM finance.account_alias WHERE user_id=$1 AND account_id=$2',['first',a])).rows;
+ const moved=randomUUID();
+ await command({kind:'split_account',id:a,newAccounts:[{id:moved,name:'Учебный выделенный счёт',type:'other',analyticsEnabled:true,defaultVisible:true,loanMode:null}],observations:bindings.map(x=>({id:x.observation_id,accountId:x.observation_id===observed?moved:a})),operations:[...new Set(bindings.map(x=>x.transaction_id))].map(id=>({id,accountId:id===source.transaction_id?moved:a})),aliases:aliases.map(x=>({id:x.id,accountId:a}))});
+ const assigned=(await pg.owner.query('SELECT src.account_id AS original,oa.account_id AS assigned FROM finance.source_observation src JOIN finance.observation_account oa ON (src.user_id,src.id)=(oa.user_id,oa.observation_id) WHERE src.user_id=$1 AND src.id=$2',['first',observed])).rows[0];
+ assert.deepEqual(assigned,{original:a,assigned:moved});
+ assert.equal(await days(a),0);assert.equal(await days(b),0);assert.equal(await days(moved),0);
 });
 
 test('R11 v2 empty statement links existing tenant account, rechecks contradictory activity and separates posting coverage',async()=>{
