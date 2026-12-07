@@ -8,7 +8,7 @@ import {readCapability,registryVersion,parseTool} from '../registry.ts';
 import type {Query} from '../registry.ts';
 import {parseCalculatorInput} from '../calculators.ts';
 import {assertReadResultScope} from './composition-errors.ts';
-import {assessMonthlyFlow} from '../../../finance-core/src/monthly-flow-evidence.ts';
+import {assessMonthlyFlow,fullCalendarMonths} from '../../../finance-core/src/monthly-flow-evidence.ts';
 import type {MonthlyFlowEvidence} from '../../../finance-core/src/monthly-flow-evidence.ts';
 import {calendarScheduleFacts} from '../cashflow-calendar.ts';
 import {supportsCalendarSchedule,resolveCalendarSchedules} from './calendar-schedule-bindings.ts';
@@ -16,7 +16,7 @@ import type {LoanInput} from '../calculators.ts';
 import type {GeneralCalculatorInput,GeneralCalculatorKind} from './calculation.ts';
 import type {CompositionSection,CompositionDraftSection,CompositionResult} from './tasks.ts';
 import type {Presentation,ReportStep} from './intent.ts';
-import {compositionCalculatorFacts,compositionLoanFacts,compositionFactAccepts,compositionExtraFactKeys,compositionExtraBindingFields,standaloneInvestmentFacts,standaloneInvestmentFactKeys,investmentDiagnosticFacts,investmentDiagnosticFactKeys,cashflowCalendarFacts,cashflowCalendarFactKeys,explicitCapitalFields,explicitCapitalFact} from './composition-fact-registry.ts';
+import {compositionCalculatorFacts,compositionLoanFacts,compositionFactAccepts,isMonthlyCompositionFact,compositionExtraFactKeys,compositionExtraBindingFields,standaloneInvestmentFacts,standaloneInvestmentFactKeys,investmentDiagnosticFacts,investmentDiagnosticFactKeys,cashflowCalendarFacts,cashflowCalendarFactKeys,explicitCapitalFields,explicitCapitalFact} from './composition-fact-registry.ts';
 import type {CompositionFactDescriptor as Descriptor} from './composition-fact-registry.ts';
 export {compositionExtraFactKeys,compositionExtraBindingFields} from './composition-fact-registry.ts';
 
@@ -35,10 +35,8 @@ export type BoundLoanSection={key:string;kind:'bound_loan';presentation:Presenta
 function completedMonths(query:Query,asOf:string):number|null{
  const {from,through,postedFrom,postedThrough}=query.filter;
  if(!from||!through||postedFrom||postedThrough||query.filter.calendarBasis==='posted'||query.options?.dateBasis==='posted'||through>=asOf||!from.endsWith('-01'))return null;
- const year=Number(through.slice(0,4)),month=Number(through.slice(5,7));
- if(through!==new Date(Date.UTC(year,month,0)).toISOString().slice(0,10))return null;
- const months=(year-Number(from.slice(0,4)))*12+month-Number(from.slice(5,7))+1;
- return Number.isSafeInteger(months)&&months>0&&months<=600?months:null;
+ const months=fullCalendarMonths({from,through});
+ return months!==null&&months>0&&months<=600?months:null;
 }
 /** Static fact/type/role check. Unknown output capabilities fail closed.
  * Generic money is not automatically an available balance or monthly flow. */
@@ -133,13 +131,23 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
   if(value!==null)fact={ref:prefix+d.key,label:d.label,value,unit:d.unit,display:factDisplay(value,d.unit)};
  }else fact=facts.find(f=>f.ref===prefix+d.key);
  if(!fact||fact.unit!==d.unit||! /^-?(?:0|[1-9]\d*)$/u.test(fact.value))return unavailable();
- return {...fact,ref:prefix+binding.fact,label:d.label,display:factDisplay(fact.value,d.unit),...(evidence.length?{monthlyFlowEvidence:[...new Map(evidence.map(e=>[JSON.stringify(e),e])).values()]}:{})};
+ // A calculated monthly amount has the same temporal dimension as a
+ // historical monthly average. A percentage of a flow preserves that
+ // dimension, including across several percentage nodes.
+ const base=section.kind==='bound_calculation'&&result.kind==='bound_calculation'&&section.calculator==='percentage'&&binding.fact==='share'?
+  result.facts.find((_,i)=>section.bindings[i]?.field==='baseRubles'):undefined;
+ const periodic=isMonthlyCompositionFact(d)?{flow:true as const,periodMonths:1}:base?.flow?{flow:true as const,...(base.periodMonths!==undefined?{periodMonths:base.periodMonths}:{})}:{};
+ if(binding.field==='principalRubles'&&periodic.periodMonths===1)return unavailable();
+ return {...fact,...periodic,ref:prefix+binding.fact,label:d.label,display:factDisplay(fact.value,d.unit),...(evidence.length?{monthlyFlowEvidence:[...new Map(evidence.map(e=>[JSON.stringify(e),e])).values()]}:{})};
 }
 /** Called on already completed preceding sections only. All facts remain
  * server-owned; the final calculator uses the original closed schema. */
 function boundValues(section:BoundCalculationSection|BoundLoanSection,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
  const facts:Fact[]=[],bindings:{field:string;ref:string}[]=[];
+ const fields=new Set<string>();
  for(const binding of section.bindings){
+  // Never rely on last-write-wins even when called with a saved graph.
+  if(fields.has(binding.field))return unavailable();fields.add(binding.field);
   const index=previous.findIndex(part=>part.key===binding.step);
   const source=previous[index],result=results[index];
   if(!source||!result||Object.hasOwn(section.input,binding.field))return unavailable();
@@ -152,6 +160,9 @@ function boundValues(section:BoundCalculationSection|BoundLoanSection,previous:r
 export function resolveBoundCompositionInput(section:BoundCalculationSection,previous:readonly CompositionSection[],results:readonly CompositionResult[]){
  const schedules=section.bindings.filter(binding=>binding.field==='entries');
  const scalar=section.bindings.filter(binding=>binding.field!=='entries');
+ // The same declared future deposit cannot also be opening liquid capital
+ // in the calendar that schedules its contributions or maturity payout.
+ if(section.calculator==='cashflow_calendar'&&scalar.some(b=>b.field==='initialRubles'&&b.fact==='ending'&&schedules.some(s=>s.step===b.step)))return unavailable();
  const {bindings,facts}=boundValues({...section,bindings:scalar},previous,results);
  try{
   let raw:Record<string,unknown>=bindReportValues({kind:section.calculator,...section.input},bindings,facts);
