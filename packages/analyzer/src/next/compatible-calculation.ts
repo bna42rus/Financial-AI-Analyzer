@@ -4,7 +4,7 @@
 import {calculatorCapabilities,defaultDepositMonthlyAdditionRubles} from '../calculators.ts';
 import {resolveScalarClarification,sameScalar} from './clarification-scalars.ts';
 import type {ScalarResolution} from './clarification-scalars.ts';
-import {foldSource} from './source-literals.ts';
+import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {intentVersion} from './intent.ts';
 import type {Binding,Intent,CalculationParameters} from './intent.ts';
 import type {GeneralCalculatorKind} from './calculation.ts';
@@ -46,7 +46,7 @@ export function compatibleSwitchPlan(state:State,question:string){
  if(pair.from==='deposit'&&input.monthlyAdditionRubles===undefined)input.monthlyAdditionRubles=defaultDepositMonthlyAdditionRubles;
  const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===pair.to)?.schema.properties??{}).filter(f=>f!=='kind');
  const missing=calculatorCapabilities.find(c=>c.kind===pair.to)!.requiredFields.filter(f=>input[f]===undefined);
- const resolution:ScalarResolution=request.body?resolveScalarClarification('измени '+request.body,fields,missing,input):{kind:'resolved',edits:[]};
+ const resolution:ScalarResolution=request.body?resolveScalarClarification('измени '+request.body,fields,missing,input,pair.to):{kind:'resolved',edits:[]};
  const binding:Binding=state.pending?{mode:'answer',clarification:state.pending.handle,option:null}:{mode:'continue',conditions:'pin'};
  return {calculator:pair.to,input,fields,missing,resolution,binding,parent:active?.kind==='calculation'?active.handle:null};
 }
@@ -58,11 +58,12 @@ export function localCompatibleSwitch(state:State,question:string):Intent|null{
 }
 export function validatesCompatibleSwitch(plan:NonNullable<ReturnType<typeof compatibleSwitchPlan>>,intent:Extract<Intent,{action:'calculate'}>,question:string){
  const b=intent.binding,wanted=plan.binding;
- if(intent.parameters.calculator!==plan.calculator||JSON.stringify(b)!==JSON.stringify(wanted)&&!(b.mode==='continue'&&wanted.mode==='continue'&&b.conditions==='pin')||plan.resolution.kind==='conflict')return false;
+ const matches=wanted.mode==='answer'?b.mode==='answer'&&b.clarification===wanted.clarification&&b.option===null:b.mode==='continue'&&b.conditions==='pin';
+ if(intent.parameters.calculator!==plan.calculator||!matches||plan.resolution.kind==='conflict')return false;
  if(intent.parameters.edits.some(edit=>edit.op!=='set'||!plan.fields.includes(edit.field)))return false;
  if(plan.resolution.kind==='resolved')return plan.resolution.edits.length===intent.parameters.edits.length&&plan.resolution.edits.every(a=>intent.parameters.edits.some(e=>e.op==='set'&&e.field===a.field&&sameScalar(a.field,a.value,e.value)));
  // Free wording still needs reviewed evidence. Do not copy the whole old
  // context as new evidence, or accept a literal from the tool's name.
  const body=compatibleSwitchRequest(question)?.body;
- return !!body&&intent.parameters.edits.every(e=>e.op==='set'&&foldSource(e.quote)!==foldSource(question)&&body.includes(foldSource(e.quote)));
+ return !!body&&intent.parameters.edits.length>0&&intent.parameters.edits.every(e=>e.op==='set'&&foldSource(e.quote)!==foldSource(question)&&sourceOccurrences(e.quote,body).length>0);
 }

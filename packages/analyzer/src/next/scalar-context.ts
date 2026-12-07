@@ -40,7 +40,7 @@ export function scalarContext(state:State,question:string):Context|null{
 }
 export function scalarContextResolution(state:State,question:string):{context:Context;resolution:ScalarResolution}|null{
  const context=scalarContext(state,question);
- return context?{context,resolution:resolveScalarClarification(question,context.fields,context.missing,context.input)}:null;
+ return context?{context,resolution:resolveScalarClarification(question,context.fields,context.missing,context.input,context.calculator)}:null;
 }
 export function scalarContextIntent(state:State,question:string):Intent|null{
  const parsed=scalarContextResolution(state,question);

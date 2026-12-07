@@ -81,3 +81,14 @@ test('resolved conflicts are separate from unsupported wording; contradictory va
  }
  assert.equal(resolveScalarClarification('50к',['targetRubles','initialRubles'],['targetRubles','initialRubles']).kind,'conflict');
 });
+
+test('qualified scalar roles cannot transfer values across financial instrument families',async()=>{
+ const {resolveScalarClarification}=await import('../src/next/clarification-scalars.ts');
+ const fields=['principalRubles','annualRatePercent','months'];
+ for(const [calculator,q] of [['loan','Сумма вклада 500к'],['deposit','Ставка кредита 12%'],['loan','Срок вклада 24 месяца']] as const)
+  assert.equal(resolveScalarClarification(q,fields,fields,{},calculator).kind,'conflict',q);
+ const deposit=resolveScalarClarification('Исправь сумму вклада на 500к, ставка вклада 12%',fields,[],{principalRubles:'300000',annualRatePercent:'10'},'deposit');
+ assert.equal(deposit.kind,'resolved');
+ const combined=resolveScalarClarification('Ставка кредита 12%, ставка вклада 10%',['annualRatePercent','depositRatePercent'],['annualRatePercent','depositRatePercent'],{},'deposit_or_prepay');
+ assert.ok(combined.kind==='resolved');assert.deepEqual(combined.edits.map(e=>[e.field,e.value]),[['annualRatePercent','12'],['depositRatePercent','10']]);
+});

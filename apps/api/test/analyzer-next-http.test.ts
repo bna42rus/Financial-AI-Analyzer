@@ -3101,3 +3101,25 @@ test('R11 scalar conflicts, explicit corrections and compatible calculator switc
  assert.equal(wrong.json().result.code,'TASK_CALCULATOR_SWITCH_CONFLICT',wrong.body);assert.deepEqual(await saved(c),state);
  assert.equal(calls,used);assert.equal(Number((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n),0);
 });
+
+test('R11 compatible deposit and fixed-payment loan switches preserve only source inputs, with qualified role protection',async()=>{
+ const used=calls,b={...await body(),text:'Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация ежемесячно; пополнение 0 рублей'};
+ const first=await run(b);assert.equal(first.json().result.status,'completed',first.body);
+ const before=await saved(b);
+ for(const text of ['Исправь ставку кредита на 20%','С теми же условиями рассчитай срок погашения кредита']){
+  const reply=await run({...b,id:randomUUID(),text});assert.equal(reply.json().result.status,'failed',reply.body);assert.deepEqual(await saved(b),before);
+ }
+ const net=await run({...b,id:randomUUID(),text:'С теми же условиями рассчитай чистый доход по вкладу: комиссии 100 рублей, налог 200 рублей'});
+ assert.equal(net.json().result.status,'completed',net.body);const ni=net.json().answer.calculation.input;
+ assert.equal(ni.kind,'deposit_net');assert.equal(ni.principalRubles,'100000');assert.equal(ni.annualRatePercent,'12');assert.equal(ni.months,12);assert.equal(ni.capitalization,true);assert.equal(ni.feesRubles,'100');assert.equal(ni.taxRubles,'200');
+ const gross=await run({...b,id:randomUUID(),text:'С теми же условиями рассчитай вклад до налогов и комиссий'});
+ assert.equal(gross.json().result.status,'completed',gross.body);assert.equal(gross.json().answer.calculation.input.kind,'deposit');assert.equal(gross.json().answer.calculation.input.feesRubles,undefined);
+ const c={...await body(),text:'Срок погашения кредита: сумма 120000 рублей; ставка 0%; ежемесячный платеж 10000 рублей'};
+ const loan=await run(c);assert.equal(loan.json().result.status,'completed',loan.body);
+ const capacity=await run({...c,id:randomUUID(),text:'С теми же условиями рассчитай доступную сумму кредита: срок 24 месяца'});
+ assert.equal(capacity.json().result.status,'completed',capacity.body);const ci=capacity.json().answer.calculation.input;
+ assert.equal(ci.kind,'loan_capacity');assert.equal(ci.monthlyPaymentRubles,'10000');assert.equal(ci.annualRatePercent,'0');assert.equal(ci.months,24);assert.equal(ci.principalRubles,undefined);
+ const term=await run({...c,id:randomUUID(),text:'С теми же условиями рассчитай срок погашения кредита: сумма кредита 60000 рублей'});
+ assert.equal(term.json().result.status,'completed',term.body);assert.equal(term.json().answer.calculation.input.principalRubles,'60000');
+ assert.equal(term.json().answer.calculation.input.months,undefined);assert.equal(calls,used);
+});

@@ -114,7 +114,7 @@ export function localReportRevision(state:State,question:string):Intent|null{
   if(!known)return null;
   const bound=sectionBindings(section).map(b=>b.field);
   const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties??{}).filter(f=>f!=='kind'&&!bound.includes(f));
-  const edits=scalarClarificationEdits('измени '+target.body,fields,[],known);
+  const edits=scalarClarificationEdits('измени '+target.body,fields,[],known,calculator);
   if(!edits?.length)return null;
   steps.push({key:section.key,sourceQuote:part,after:[],bindings:[],intent:{
    version:intentVersion,action:'calculate',binding:{mode:'new'},presentation:revisionPresentation,parameters:{calculator,edits:edits.map(e=>({...e,quote:part}))} as Extract<Intent,{action:'calculate'}>['parameters']

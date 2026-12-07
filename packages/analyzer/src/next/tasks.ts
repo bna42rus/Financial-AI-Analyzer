@@ -1,6 +1,7 @@
+import {resolveScalarClarification,sameScalar} from './clarification-scalars.ts';
 import {compatibleSwitchRequest,compatibleSwitchPlan,validatesCompatibleSwitch} from './compatible-calculation.ts';
 import {preservesScalarContext} from './scalar-context.ts';
-import {revisionReportHandle,resolveRevisionSection,revisionSectionIndexes,revisionRetry,revisionQuotes,reportRevisionSignal,sectionCalculator,sectionBindings,revisionCalculatorInput,selectedRevisionGraph,affectedCompositionSections,savedGraphProjection} from './composition-revision.ts';
+import {revisionTarget,revisionReportHandle,resolveRevisionSection,revisionSectionIndexes,revisionRetry,revisionQuotes,reportRevisionSignal,sectionCalculator,sectionBindings,revisionCalculatorInput,selectedRevisionGraph,affectedCompositionSections,savedGraphProjection} from './composition-revision.ts';
 import type {SavedCompositionGraph,CompositionRevisionInfo} from './composition-revision.ts';
 import {resolveRegistryReadSubject} from './registry-read.ts';
 import {selectRegistry} from '../obligations.ts';
@@ -366,6 +367,13 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
     // A legacy materialized registry flow has no re-resolvable origin.
     if((section.kind==='calculation'||section.kind==='bound_calculation')&&section.obligationSource)return unsupported('TASK_COMPOSITION_REVISION_UNAVAILABLE');
     const bound=sectionBindings(section).map(b=>b.field),edits=change.parameters.edits;
+    const body=revisionTarget(quote)?.body;
+    if(body){
+     const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties??{}).filter(f=>f!=='kind'&&!bound.includes(f));
+     const proof=resolveScalarClarification('измени '+body,fields,[],prior,calculator);
+     if(proof.kind==='conflict'||proof.kind==='resolved'&&(proof.edits.length!==edits.length||proof.edits.some(a=>!edits.some(e=>e.op==='set'&&e.field===a.field&&sameScalar(a.field,a.value,e.value)))))
+      return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
+    }
     if(edits.some(e=>bound.includes(e.field)||e.op==='set'&&!sourceOccurrences(e.quote,quote).length||e.op==='clear'&&!Object.hasOwn(prior,e.field)))return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
     const input=clone(prior) as Record<string,unknown>;
     for(const e of edits){if(e.op==='set')input[e.field]=clone(e.value);else delete input[e.field];}

@@ -7,7 +7,7 @@ import {foldSource} from './source-literals.ts';
 import {spokenDurationMonths,spokenMoneyLiteral,spokenPercentLiteral} from './spoken-numbers.ts';
 export type ScalarEdit={field:string;op:'set';value:string|number|boolean;quote:string};
 const aliases:Record<string,string[]>={
- principalRubles:['сумма кредита','сумма вклада','основной долг','начальная сумма','сумма'],
+ principalRubles:['сумма кредита','сумма займа','сумма вклада','сумма депозита','основной долг','начальная сумма','сумма'],
  targetRubles:['целевая сумма','сумма цели','цель'],initialRubles:['уже накоплено','накоплено','начальный капитал','начальный остаток','начальная сумма'],
  priceRubles:['стоимость покупки','цена покупки','цена'],downPaymentRubles:['первоначальный взнос'],
  monthlyIncomeRubles:['ежемесячные доходы','ежемесячный доход','доход в месяц','зарплата','зп'],
@@ -15,7 +15,7 @@ const aliases:Record<string,string[]>={
  monthlyAdditionRubles:['ежемесячное пополнение','пополнение в месяц','ежемесячный взнос','пополнение'],
  monthlyPaymentRubles:['ежемесячный платеж','платеж в месяц'],monthlyBudgetRubles:['бюджет на месяц'],
  availableRubles:['доступная сумма','доступно'],reserveRubles:['сохраняемый резерв','резерв'],
- annualRatePercent:['годовая ставка','процентная ставка','ставка','под'],months:['срок кредита','срок вклада','срок накопления','срок','горизонт','на'],
+ annualRatePercent:['ставка кредита','ставка вклада','ставка накоплений','годовая ставка','процентная ставка','ставка','под'],months:['срок кредита','срок вклада','срок накопления','срок','горизонт','на'],
  reserveMonths:['срок резерва','запас','горизонт резерва'],capitalization:['капитализация'],
  payment:['тип платежа','схема платежей','схема'],currentRatePercent:['текущая ставка'],newRatePercent:['новая ставка'],
  currentMonths:['оставшийся срок'],newMonths:['новый срок'],baseRubles:['исходная сумма','сумма'],percent:['процент'],
@@ -43,6 +43,18 @@ const aliases:Record<string,string[]>={
  otherAggregateBaseRubles:['прочая соответствующая налоговая база','прочая налоговая база по пункту 6 статьи 210'],
  exitKind:['выход'],planCoverage:['полнота плана'],
 };
+// Qualified aliases have financial roles, not just matching scalar types.
+const loanRoles=['loan','loan_term','loan_capacity','secured_loan','refinance','deposit_or_prepay'];
+const depositRoles=['deposit','deposit_net','deposit_early_close','deposit_bond'];
+const savingRoles=['savings_goal','goal_term','savings_schedule'];
+function aliasAllowed(calculator:string|undefined,field:string,label:string){
+ if(!calculator)return true;
+ if(['сумма кредита','сумма займа','срок кредита','ставка кредита','основной долг'].includes(label))return loanRoles.includes(calculator);
+ if(['сумма вклада','сумма депозита','срок вклада','ставка вклада'].includes(label))
+  return depositRoles.includes(calculator)||calculator==='deposit_or_prepay'&&field==='depositRatePercent';
+ if(['срок накопления','ставка накоплений'].includes(label))return savingRoles.includes(calculator);
+ return true;
+}
 export function scalarValue(field:string,literal:string,explicit:boolean):ScalarEdit['value']|null{
  if(field.endsWith('Rubles')){
   if(field==='monthlyAdditionRubles'&&(/^(?:без (?:ежемесячных |дополнительных )?пополнений|пополнений (?:нет|не будет))$/u.test(literal)||explicit&&/^(?:нет|не будет)$/u.test(literal)))return '0';
@@ -148,8 +160,8 @@ function uniqueAssignment(candidates:Candidate[][]):Candidate[]|null{
 export type ScalarResolution={kind:'resolved';edits:ScalarEdit[]}|{kind:'conflict'}|{kind:'unrecognized'};
 /** Distinguish a fully understood but inconsistent reply from a reply that
  * needs semantic interpretation. A conflict is not permission to guess. */
-export function resolveScalarClarification(question:string,fields:readonly string[],missing:readonly string[],known?:Readonly<Record<string,unknown>>):ScalarResolution{
- const q=foldSource(question).replace(/[.!?]+$/u,'').trim();
+export function resolveScalarClarification(question:string,fields:readonly string[],missing:readonly string[],known?:Readonly<Record<string,unknown>>,calculator?:string):ScalarResolution{
+ const q=foldSource(question).replace(/^без ии[.!?;,:]\s*/u,'').replace(/[.!?]+$/u,'').trim();
  const unknown:ScalarResolution={kind:'unrecognized'},conflict:ScalarResolution={kind:'conflict'};
  if(!q||q.length>1000)return unknown;
  const globalCorrection=correction.exec(q);
@@ -179,6 +191,7 @@ export function resolveScalarClarification(question:string,fields:readonly strin
     continue;
    }
    recognized=true;
+   if(!aliasAllowed(calculator,field,label))continue;
    if(contrast&&known&&known[field]!==undefined&&!sameScalar(field,known[field],contrast.old))continue;
    if(!missing.includes(field)&&!globalCorrection&&!localCorrection&&!inlineCorrection&&!contrast&&
       (!known||known[field]!==undefined&&!sameScalar(field,known[field],value)))continue;
@@ -209,7 +222,7 @@ export function resolveScalarClarification(question:string,fields:readonly strin
  const assignment=uniqueAssignment(candidates);
  return assignment?{kind:'resolved',edits:assignment.map(candidate=>({...candidate,op:'set' as const,quote:question.trim()}))}:conflict;
 }
-export function scalarClarificationEdits(question:string,fields:readonly string[],missing:readonly string[],known?:Readonly<Record<string,unknown>>):ScalarEdit[]|null{
- const result=resolveScalarClarification(question,fields,missing,known);
+export function scalarClarificationEdits(question:string,fields:readonly string[],missing:readonly string[],known?:Readonly<Record<string,unknown>>,calculator?:string):ScalarEdit[]|null{
+ const result=resolveScalarClarification(question,fields,missing,known,calculator);
  return result.kind==='resolved'?result.edits:null;
 }
