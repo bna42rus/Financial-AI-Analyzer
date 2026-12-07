@@ -2,7 +2,7 @@ import {freshScenarioSignal,freshScenarioRequest,unlabelledScenarioFrame,localFr
 import {scenarioPlan} from '../../../packages/analyzer/src/next/scenario-alternatives.ts';
 import {compatibleSwitchRequest,compatibleSwitchPlan,localCompatibleSwitch} from '../../../packages/analyzer/src/next/compatible-calculation.ts';
 import {scalarContextIntent,scalarContextResolution} from '../../../packages/analyzer/src/next/scalar-context.ts';
-import {localReportRevision,reportRevisionSignal,namedRevisionSignal,revisionReportHandle,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
+import {localReportRevision,reportRevisionSignal,revisionReportHandle,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {needsSourceComposition} from '../../../packages/analyzer/src/next/education-composition.ts';
 /** Ordinary turn assembly, shared by HTTP and synthetic acceptance. No DB
  * driver or acceptance oracle; callers provide guarded transaction callbacks. */
@@ -17,7 +17,7 @@ import {sharedReportEvidence,sharedReportVerified} from './analyzer-next-report-
 import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
-import {localCalculatorIntent,localCalculatorClarification} from '../../../packages/analyzer/src/next/local-calculators.ts';
+import {localCalculatorIntent,localCalculatorClarification,structuredEditSignal} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent,localComposedLoanClarification} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localLoanGroupIntent} from '../../../packages/analyzer/src/next/loan-group.ts';
 import {localReportIntent,localComposedReadClarification} from '../../../packages/analyzer/src/next/local-report.ts';
@@ -185,7 +185,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }
   const switchLocal=switchPlan&&state?localCompatibleSwitch(state,localText):null;
   const scalarResolution=!fresh&&!scenarioLocal&&!hasRoute&&!revisionTask&&!registryTask&&state?scalarContextResolution(state,localText):null;
-  if(scalarResolution?.resolution.kind==='conflict'){
+  if(scalarResolution?.resolution.kind==='conflict'||state&&!hasRoute&&!scenarioLocal&&!revisionTask&&structuredEditSignal(localText)&&!scalarResolution){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const code='TASK_CLARIFICATION_FIELD_CONFLICT';
    const result:TurnResult={status:'failed',code,replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};

@@ -3303,3 +3303,9 @@ test('R11 structural pending correction and subsequent clarification do not chan
  assert.deepEqual(final.json().answer.report.sections[0].calculation.input.additions,[{month:1,amountRubles:'1000'},{month:3,amountRubles:'5000'}]);
  assert.equal(final.json().answer.report.sections[1].calculation.input.annualRatePercent,'12');assert.equal(calls,0);
 });
+
+test('R11 explicit list patch without compatible financial context never routes to a model or mutates operations',async()=>{
+ const b={...await body(),text:'Удали элемент 1 из списка пополнения в конце месяца'};
+ const r=await run(b);assert.equal(r.json().result.code,'TASK_CLARIFICATION_FIELD_CONFLICT',r.body);
+ assert.equal(calls,0);
+});

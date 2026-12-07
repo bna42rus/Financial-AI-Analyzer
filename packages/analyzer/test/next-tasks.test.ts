@@ -619,3 +619,14 @@ test('structural graph revision recalculates dependent facts and preserves untou
  const forbidden='В разделе 2: исходная сумма 200000 рублей';assert.equal(localReportRevision(h.state,forbidden),null);
  assert.equal(h.reads,0);
 });
+
+test('structured patches cannot create an incompatible draft or target a non-calculation context',async()=>{
+ const h=harness(),q='Удали элемент 1 из списка пополнения в конце месяца';
+ assert.throws(()=>h.prepare(q,envelope('calculate',{calculator:'savings_schedule',edits:[]})),/TASK_CLARIFICATION_FIELD_CONFLICT/);
+ assert.equal(h.state.history.length,0);
+ const input={initialRubles:'100000',annualRatePercent:'0',months:12,additions:[{month:1,amountRubles:'1000'},{month:3,amountRubles:'3000'}]};
+ assert.equal(resolveStructuredEdits('savings_schedule','Добавь в список пополнения в конце месяца: 3: 5000 рублей',input,['additions']).kind,'conflict');
+ assert.equal(resolveStructuredEdits('savings_schedule','Добавь в список пополнения в конце месяца: 13: 5000 рублей',input,['additions']).kind,'conflict');
+ const good=resolveStructuredEdits('savings_schedule','Замени список пополнения в конце месяца: 2: 1000 рублей',input,['additions']);
+ assert.equal(good.kind,'resolved');if(good.kind==='resolved')assert.deepEqual(good.edits[0]?.value,[{month:2,amountRubles:'1000'}]);
+});

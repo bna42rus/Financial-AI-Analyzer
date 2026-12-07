@@ -53,7 +53,9 @@ export function scalarContextIntent(state:State,question:string):Intent|null{
  * task, omit a scalar, or choose one of two incompatible assignments. */
 export function preservesScalarContext(state:State,question:string,intent:Intent){
  const parsed=scalarContextResolution(state,question);
- if(!parsed||parsed.resolution.kind==='unrecognized'||intent.action==='clarify')return true;
+ if(intent.action==='clarify')return true;
+ if(!parsed)return !structuredEditSignal(question)||intent.action==='report'&&!!intent.parameters.revision;
+ if(parsed.resolution.kind==='unrecognized')return true;
  if(parsed.resolution.kind==='conflict')return false;
  const {context,resolution}=parsed,b=intent.binding;
  return intent.action==='calculate'&&intent.parameters.calculator===context.calculator&&

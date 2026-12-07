@@ -1,4 +1,5 @@
 import {scalarContextIntent} from './scalar-context.ts';
+import {assertClosedSchema} from '../closed-schema.ts';
 import {calculatorCapabilities,calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
@@ -388,6 +389,14 @@ export function resolveStructuredEdits(calculator:string,question:string,known:R
  }
  if(nested)value={...structuredClone(parent!),[nested[0]]:value};
  if(sameScalar(key,known[key],value))return bad;
+ // The whole resulting field must satisfy the capability's own bounds.
+ // If the original complete input was valid, reject a patch which would
+ // invalidate it rather than replacing it with an invalid pending draft.
+ const schema=calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties as Record<string,unknown>|undefined;
+ try{assertClosedSchema(value,schema?.[key]);}catch{return bad;}
+ let complete=false;
+ try{parseCalculatorInput({...known,kind:calculator});complete=true;}catch{/* an incomplete or already invalid draft can still be corrected */}
+ if(complete){try{parseCalculatorInput({...known,[key]:value,kind:calculator});}catch{return bad;}}
  return {kind:'resolved',edits:[{field:key,op:'set',value,quote}]};
 }
 /** A single proof is shared by the standalone, pending and graph compilers.
