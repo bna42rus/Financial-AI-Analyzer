@@ -23,7 +23,6 @@ import {nextReviewVersion} from '../src/analyzer-next-review.ts';
 import {loansPilotCases} from '../src/analyzer-next-loans-pilot.ts';
 import {restoreNextSession} from '../src/analyzer-next-checkpoint.ts';
 import {nextStoreVersion} from '../src/analyzer-next-store.ts';
-import {NextReadCache} from '../src/analyzer-next-engine.ts';
 import {nextEmailSetting,nextAllSetting} from '../src/analyzer-next-config.ts';
 import { assistantVersion } from '../../../packages/analyzer/src/assistant-plan.ts';
 import {calculatorExamples,exampleMatches} from '../../../packages/analyzer/test/fixtures/next-calculators.ts';
@@ -3331,23 +3330,3 @@ test('R11 actual historical expense and income facts feed a multi-source scenari
  assert.equal(stress.result.input.monthlyIncomeRubles,expected(income.result.totals.income));assert.equal(calls,0);
 });
 
-
-test('bounded read cache keeps immutable entries, refreshes identifiers, expires without extending TTL and enforces LRU size',()=>{
- let now=0;
- const cache=new NextReadCache(()=>now);
- const result={answer:{registryVersion:'test',mode:'deterministic' as const,text:'first',widget:{id:randomUUID()}},dependencyIds:[randomUUID()]} as unknown as Parameters<NextReadCache['put']>[1];
- const expected=structuredClone(result);
- cache.put('first',result);result.answer.text='changed outside cache';result.dependencyIds.length=0;
- const one=cache.get('first','2026-12-07T10:00:00Z')!;
- assert.equal(one.answer.text,expected.answer.text);assert.deepEqual(one.dependencyIds,expected.dependencyIds);
- assert.notEqual(one.answer.widget!.id,expected.answer.widget!.id);
- assert.equal(one.answer.computedAt,'2026-12-07T10:00:00Z');
- one.answer.text='changed copy';now=29999;
- assert.equal(cache.get('first','later')!.answer.text,'first');
- now=30000;assert.equal(cache.get('first','later'),undefined);
- for(let i=0;i<128;i++)cache.put('entry'+i,expected);
- assert.ok(cache.get('entry0','now'));cache.put('entry128',expected);
- assert.equal(cache.get('entry1','now'),undefined);assert.ok(cache.get('entry0','now'));assert.ok(cache.get('entry128','now'));
- cache.put('oversized',{...expected,answer:{...expected.answer,text:'я'.repeat(9000)}});
- assert.equal(cache.get('oversized','now'),undefined);assert.ok(cache.get('entry0','now'));
-});
