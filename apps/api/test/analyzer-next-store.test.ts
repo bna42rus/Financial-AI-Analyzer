@@ -15,7 +15,7 @@ import {nextModelCall} from '../src/analyzer-next-model-call.ts';
 import {reviewNextUnderstanding,nextReviewVersion} from '../src/analyzer-next-review.ts';
 import {restoreNextSession} from '../src/analyzer-next-checkpoint.ts';
 import {pilotPrompt,pilotSchema} from '../../../packages/analyzer/src/next/pilot.ts';
-import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
+import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {AssistantModel} from '../src/assistant-workflow.ts';
 import type {Understanding} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -349,4 +349,61 @@ test('late unknown settlement cannot downgrade known tokens and repeated contrac
  assert.deepEqual(await money(),before);
  await assert.rejects(within(db=>settleAssistantCall(db,'first',over.id,0,usage)),/AI_RECEIPT_CHANGED/);
  assert.equal((await pg.owner.query('SELECT blocked FROM commerce.ai_project_budget')).rows[0].blocked,true);
+});
+
+
+test('completed replay refuses a divergent message, reply or committed journal without another model dispatch',async()=>{
+ const b=await body(),first=await run(b);
+ const original=(await pg.owner.query('SELECT reply FROM finance.analyzer_task_request WHERE id=$1',[b.id])).rows[0].reply;
+ const journal=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+ const reject=()=>assert.rejects(run(b,async()=>assert.fail('inconsistent replay must not execute')),e=>(e as any).code==='AI_STATE_CHANGED');
+ await pg.owner.query("UPDATE finance.analyzer_task_request SET reply=jsonb_set(reply,'{answer,text}',to_jsonb('changed'::text)) WHERE id=$1",[b.id]);
+ await reject();
+ await pg.owner.query('UPDATE finance.analyzer_task_request SET reply=$2 WHERE id=$1',[b.id,JSON.stringify(original)]);
+ await pg.owner.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb('changed'::text)) WHERE id=$1",[b.id]);
+ await reject();
+ await pg.owner.query('UPDATE finance.analyzer_message SET answer=$2 WHERE id=$1',[b.id,JSON.stringify(first.answer)]);
+ await pg.owner.query("UPDATE finance.assistant_run SET receipt=jsonb_set(receipt,'{result,answer,text}',to_jsonb('changed'::text)) WHERE request_id=$1",[b.id]);
+ await reject();
+ await pg.owner.query('UPDATE finance.assistant_run SET receipt=$2 WHERE request_id=$1',[b.id,JSON.stringify(journal)]);
+ assert.equal((await run(b)).result.replayed,true);assert.equal(posts,2);
+ await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',['first',b.id]);
+ await assert.rejects(run(b,async()=>assert.fail('deleted message must not be resurrected')),e=>['AI_STATE_CHANGED','ACTION_REUSED','AI_CHAT_PROTOCOL_CHANGED'].includes((e as any).code));
+ assert.equal(posts,2);assert.equal(await count('commerce.analyzer_usage'),1);
+});
+
+test('pending recovery rejects mismatched paid response and incomplete journal before running its engine',async()=>{
+ const b=await body();
+ await assert.rejects(run(b,async ctx=>{await engine()(ctx);throw Error('SYNTHETIC_BEFORE_COMMIT');}),/SYNTHETIC_BEFORE_COMMIT/);
+ const saved=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+ assert.equal(saved.calls.length,2);assert.equal(posts,2);
+ const before=(await pg.owner.query('SELECT step,state,settled_atoms FROM commerce.ai_cost_reservation ORDER BY step')).rows;
+ for(const mutate of [(r:any)=>r.calls[0].usage.inputTokens++, (r:any)=>r.calls.pop()]){
+  const altered=structuredClone(saved);mutate(altered);
+  await pg.owner.query('UPDATE finance.assistant_run SET receipt=$2 WHERE request_id=$1',[b.id,JSON.stringify(altered)]);
+  await assert.rejects(run(b,async()=>assert.fail('mismatched monetary evidence must not reach engine')),e=>(e as any).code==='AI_COST_RECONCILIATION_REQUIRED');
+  assert.equal(posts,2);assert.equal(await count('finance.analyzer_message'),0);
+ }
+ await pg.owner.query('UPDATE finance.assistant_run SET receipt=$2 WHERE request_id=$1',[b.id,JSON.stringify(saved)]);
+ assert.equal((await run(b)).result.status,'completed');assert.equal(posts,2);
+ assert.deepEqual((await pg.owner.query('SELECT step,state,settled_atoms FROM commerce.ai_cost_reservation ORDER BY step')).rows,before);
+});
+
+test('retiring a stale unknown delivery leaves the hold intact and permits only proven local work',async()=>{
+ const b=await body();unknown=true;
+ afterDispatch=async()=>{await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");};
+ await assert.rejects(run(b),e=>(e as any).code==='AI_STATE_CHANGED');
+ unknown=false;afterDispatch=undefined;assert.equal(posts,1);
+ const money=async()=>(await pg.owner.query('SELECT state,reserved_atoms,settled_atoms FROM commerce.ai_cost_reservation WHERE request_id=$1',[b.id])).rows[0];
+ const before=await money();assert.equal(before.state,'unknown');assert.ok(BigInt(before.reserved_atoms)>0n);
+ const local=await run({...b,id:randomUUID()},async({session,environment,within})=>{
+  const result=await session.runLocal(environment,parseIntent(initial()),{current:()=>environment,
+   authorize:()=>within(async()=>{}),reviewLocal:async()=>true,tools:{guard:()=>within(async()=>{}),read:async()=>assert.fail('loan calculation must not read')}});
+  return {result,answer:{registryVersion,mode:'deterministic',text:'Локальный расчёт'}};
+ });
+ assert.equal(local.result.status,'completed');assert.equal(local.result.understandingCalls,0);
+ assert.equal((await pg.owner.query('SELECT state FROM finance.analyzer_task_request WHERE id=$1',[b.id])).rows[0].state,'cancelled');
+ assert.deepEqual(await money(),before);
+ const blocked=await run(await body());assert.equal('code' in blocked.result&&blocked.result.code,'AI_COST_RECONCILIATION_REQUIRED');
+ assert.equal(posts,1);assert.deepEqual(await money(),before);
 });
