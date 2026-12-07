@@ -92,7 +92,7 @@ function temporalMatches(o:OperationRow,f:OperationsFilter){
  if(!f.timeFrom&&!f.timeThrough)return true;const time=d.precision==='day'?d.time!.slice(0,5):new Date(Date.parse(d.instant)+d.sourceOffsetMinutes!*60000).toISOString().slice(11,16);
  return f.timeFrom&&f.timeThrough&&f.timeFrom>f.timeThrough?time>=f.timeFrom||time<=f.timeThrough:(!f.timeFrom||time>=f.timeFrom)&&(!f.timeThrough||time<=f.timeThrough);
 }
-export function queryOperations(rows:OperationRow[],catalog:OperationsCatalog,q:OperationsQuery){
+function selectOperationRows(rows:OperationRow[],catalog:OperationsCatalog,q:OperationsQuery){
  const f=q.filter,accounts=new Map(catalog.accounts.map(a=>[a.id,a])),categories=new Map(catalog.categories.map(c=>[c.id,c.name])),parties=new Map(catalog.counterparties.map(p=>[p.id,p.name])),selected=f.operationIds?new Set(f.operationIds):null;
  const matchesSearch=operationSearch(f.search),matchesMerchant=operationSearch(f.merchant),matchesComment=operationSearch(f.comment),matchesDescription=operationSearch(f.description);
  const facet=(o:OperationRow)=>o.classification[f.facet??f.facets?.[0]??'category'];
@@ -108,6 +108,31 @@ export function queryOperations(rows:OperationRow[],catalog:OperationsCatalog,q:
  const groupKey=(o:OperationRow)=>q.group==='date'?operationDay(o.date):q.group==='category'?[...new Set(o.parts.map(p=>p.categoryId?categories.get(p.categoryId)??'Без категории':'Без категории'))].sort().join(' / '):q.group==='subcategory'?[...new Set(o.parts.map(p=>p.subcategoryId?categories.get(p.subcategoryId)??'Без подкатегории':'Без подкатегории'))].sort().join(' / '):q.group==='merchant'?(o.displayName?.title??o.classification.merchant.value):q.group==='counterparty'?parties.get(o.classification.counterparty.value??'')??'Без контрагента':q.group==='account'?accounts.get(o.accountId)?.name??'Счёт':q.group==='kind'?o.classification.kind.value:'';
  const compare=(a:OperationRow,b:OperationRow)=>{if(q.sort==='amount'){const x=BigInt(a.amountMinor),y=BigInt(b.amountMinor);return x<y?-1:x>y?1:0;}if(q.sort==='confidence')return facet(a).confidence-facet(b).confidence;if(q.sort==='date'){const x=operationDay(a.date),y=operationDay(b.date);return x.localeCompare(y)||((a.date.precision==='instant'?new Date(Date.parse(a.date.instant)+(a.date.sourceOffsetMinutes??0)*60000).toISOString().slice(11,19):a.date.time??'').localeCompare(b.date.precision==='instant'?new Date(Date.parse(b.date.instant)+(b.date.sourceOffsetMinutes??0)*60000).toISOString().slice(11,19):b.date.time??''));}if(q.sort==='merchant')return (a.displayName?.compositeLabel??a.classification.merchant.value).localeCompare(b.displayName?.compositeLabel??b.classification.merchant.value,'ru');if(q.sort==='category')return [...new Set(a.parts.map(p=>categories.get(p.categoryId??'')??''))].sort().join(' / ').localeCompare([...new Set(b.parts.map(p=>categories.get(p.categoryId??'')??''))].sort().join(' / '),'ru');return (a.reviewStatus??reviewStatus(a.reviewReasons,a.classification)).localeCompare(b.reviewStatus??reviewStatus(b.reviewReasons,b.classification));};
  const ordered=found.map(o=>({...o,groupKey:groupKey(o)})).sort((a,b)=>(q.group!=='none'?a.groupKey.localeCompare(b.groupKey,'ru'):0)||(q.direction==='desc'?-1:1)*compare(a,b)||a.id.localeCompare(b.id));
+ return {found,ordered};
+}
+/** A calculation reads selection only. It does not need the operations page's
+ * independent aggregate and metric total. Use exactly the same predicates
+ * and deterministic ordering as queryOperations. */
+export type OperationSelector=(filter:OperationsFilter)=>readonly OperationRow[];
+export function createOperationSelector(rows:OperationRow[],catalog:OperationsCatalog):OperationSelector{
+ // Scope is a single immutable ledger/catalog snapshot. Never retain across
+ // requests or edits. Bounded LRU limits temporary row references for groups.
+ const memo=new Map<string,readonly OperationRow[]>();
+ return filter=>{
+  // The parsed filter is flat (scalar/array fields); preserve array order and
+  // distinguish explicit empty arrays, false and absent fields.
+  const key=JSON.stringify(Object.fromEntries(Object.keys(filter).sort().map(k=>[k,filter[k as keyof OperationsFilter]])));
+  const old=memo.get(key);
+  if(old){memo.delete(key);memo.set(key,old);return old;}
+  const selected=selectOperationRows(rows,catalog,{filter,sort:'date',direction:'asc',group:'none'}).ordered;
+  if(memo.size>=8)memo.delete(memo.keys().next().value!);
+  memo.set(key,selected);
+  return selected;
+ };
+}
+export function queryOperations(rows:OperationRow[],catalog:OperationsCatalog,q:OperationsQuery){
+ const f=q.filter,{found,ordered}=selectOperationRows(rows,catalog,q);
+ const partMatches=(p:Projection['parts'][number],o:OperationRow)=>operationPartMatches(p,o,f);
  // Filter terminal portions, after reconciliation against the entire graph. A mixed
  // operation's unmatched part must not leak into category/role/inclusion totals.
  const summary=aggregate(found.map(o=>({...o,parts:o.parts.filter(p=>partMatches(p,o))})),{includeExcluded:f.includeExcluded===true});
