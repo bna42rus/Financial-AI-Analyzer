@@ -101,7 +101,7 @@ export function validatesCompatibleSwitch(plan:NonNullable<ReturnType<typeof com
  // Free wording still needs reviewed evidence. Do not copy the whole old
  // context as new evidence, or accept a literal from the tool's name.
  const body=compatibleSwitchRequest(question)?.body;
- return !!body&&intent.parameters.edits.length>0&&fullSwitchEvidence(body,intent.parameters.edits.map(e=>e.quote));
+ return !!body&&intent.parameters.edits.length>0&&fullSwitchEvidence(body,intent.parameters.edits.map(e=>e.op==='set'?e.quote:''));
 }
 
 /** Unrecognized wording can be interpreted by the reviewed semantic route,
