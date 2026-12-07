@@ -10,6 +10,8 @@ import {scope,catalog,id} from '../../../packages/analyzer/test/fixtures/next-fi
 import {emptyConversation} from '../../../packages/analyzer/src/assistant-conversation.ts';
 import {sealNextSession,restoreNextSession,nextCheckpointVersion} from '../src/analyzer-next-checkpoint.ts';
 import {nextModelCall,nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
+import {validNextReceiptRoute,knownInvalidWire,confirmedTruncation} from '../src/analyzer-next-routing.ts';
+import type {AssistantJournal,RunReceipt,CallReceipt} from '../src/assistant-workflow.ts';
 import {withAssistantJournal} from '../src/assistant-journal.ts';
 import type {AssistantRequest,AssistantModel,CompletionInput} from '../src/assistant-workflow.ts';
 
@@ -109,4 +111,64 @@ test('review usage is settled in its own slot and provider drift cannot corrupt 
    await assert.rejects(nextModelCall(model,journal,review,1),/ASSISTANT_PROVIDER_CHANGED/);assert.deepEqual(journal.receipt.calls[0],firstReceipt);
   });assert.deepEqual(settled,[0,1]);assert.equal(transports,2);assert.equal(reserves,2);
  });
+});
+
+
+test('durable replay refuses another model or incompatible bounds without additional billing',async()=>{
+ await directory(async path=>{
+  let reserves=0,transports=0,settlements=0;
+  const accounting={async reserve(){reserves++;},async settle(){settlements++;}};
+  const model:AssistantModel={bound,async complete(_input,before){await before();transports++;return {value:{accepted:true},usage};}};
+  await withAssistantJournal(path,request,accounting,async journal=>{await nextModelCall(model,journal,first);});
+  await withAssistantJournal(path,request,accounting,async journal=>{
+   const saved=structuredClone(journal.receipt);
+   for(const incompatible of [{...bound,modelVersion:'another-model'},{...bound,inputTokens:99},{...bound,outputTokens:49}]){
+    await assert.rejects(nextModelCall({...model,bound:incompatible},journal,first,0,'allow'),/ASSISTANT_MODEL_CHANGED/);
+    assert.deepEqual(journal.receipt,saved);
+   }
+   assert.equal((await nextModelCall(model,journal,first,0,'replay_only')).replayed,true);
+  });
+  assert.deepEqual([reserves,transports,settlements],[1,1,1]);
+ });
+});
+test('recovery journal rejects wrong route version, premature review and non-response failure',()=>{
+ const received:CallReceipt={fingerprint:nextCallFingerprint(first),phase:'understand',state:'received',value:{},usage};
+ const failed:CallReceipt={fingerprint:received.fingerprint,phase:'understand',state:'failed',usage,code:'ASSISTANT_RESPONSE_INVALID',transport:{code:'BENCH_RESPONSE_INVALID',responsePhase:'JSON'}};
+ const truncated:CallReceipt={...failed,transport:{code:'BENCH_RESPONSE_INVALID',responsePhase:'FINISH',finishReason:'length'}};
+ const verdict:CallReceipt={fingerprint:nextCallFingerprint(review),phase:'check_changes',state:'received',value:{},usage};
+ const receipt:RunReceipt={fingerprint:'0'.repeat(64),calls:[received,verdict]};
+ assert.ok(validNextReceiptRoute(receipt));
+ for(const state of ['sent','unknown','failed'] as const)assert.equal(validNextReceiptRoute({...receipt,calls:[{...received,state},verdict]}),false);
+ assert.ok(knownInvalidWire(failed));assert.ok(confirmedTruncation(truncated));
+ for(const code of ['ASSISTANT_PROVIDER_CHANGED','ASSISTANT_DELIVERY_UNKNOWN','ASSISTANT_MODEL_ERROR']){
+  assert.equal(knownInvalidWire({...failed,code}),false);assert.equal(confirmedTruncation({...truncated,code}),false);
+  assert.equal(validNextReceiptRoute({fingerprint:receipt.fingerprint,calls:[{...truncated,code}],route:{version:'cashneuro-next-model-route/1',reason:'confirmed_truncation'}}),false);
+ }
+ assert.equal(validNextReceiptRoute({...receipt,calls:[received],route:{version:'cashneuro-next-model-route/1',reason:'invalid_interpretation'} as never}),false);
+ assert.equal(validNextReceiptRoute({...receipt,calls:[failed,{...received,state:'sent'},verdict],route:{version:'cashneuro-next-model-route/3',reason:'invalid_interpretation'}}),false);
+});
+test('independent interpretation cannot reuse primary model identity or dispatch past deadline',async()=>{
+ let reserves=0,posts=0;
+ const model:AssistantModel={bound,async complete(_input,before){await before();posts++;return {value:{accepted:true},usage};}};
+ const journal:AssistantJournal={receipt:{fingerprint:'0'.repeat(64),calls:[]},async persist(){},async reserve(){reserves++;},async settle(){}};
+ await nextModelCall(model,journal,first);
+ journal.receipt.route={version:'cashneuro-next-model-route/2',reason:'semantic_contradiction'};
+ await assert.rejects(nextModelCall(model,journal,first,1),/ASSISTANT_MODEL_CHANGED/);
+ const strongBound={...bound,modelVersion:'strong-independent-model'};
+ const strong:AssistantModel={bound:strongBound,async complete(_input,before){await before();posts++;return {value:{accepted:true},usage:{...usage,modelVersion:strongBound.modelVersion}};}};
+ await assert.rejects(nextModelCall(strong,journal,first,1,'allow',false,performance.now()-1),/ASSISTANT_TURN_DEADLINE/);
+ assert.deepEqual([reserves,posts],[1,1]);
+ assert.equal((await nextModelCall(strong,journal,first,1)).usage.modelVersion,strongBound.modelVersion);
+ assert.deepEqual([reserves,posts],[2,2]);
+ assert.equal(journal.receipt.calls.length,2);
+});
+test('failed transport with usage outside the reserved bound is not a recoverable decode failure',async()=>{
+ const journal:AssistantJournal={receipt:{fingerprint:'0'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}};
+ const model:AssistantModel={bound,async complete(_input,before){
+  await before();throw Object.assign(new Error('synthetic malformed response'),{usage:{...usage,modelVersion:'wrong-model'}});
+ }};
+ await assert.rejects(nextModelCall(model,journal,first),/ASSISTANT_PROVIDER_CHANGED/);
+ const receipt=journal.receipt.calls[0]!;
+ assert.equal(receipt.state,'failed');assert.equal(receipt.code,'ASSISTANT_PROVIDER_CHANGED');
+ assert.equal(receipt.transport,undefined);assert.equal(knownInvalidWire(receipt),false);assert.equal(confirmedTruncation(receipt),false);
 });
