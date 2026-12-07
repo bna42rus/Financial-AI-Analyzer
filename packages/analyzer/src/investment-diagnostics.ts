@@ -90,7 +90,9 @@ export function calculateInvestmentDiagnostic(input:InvestmentDiagnosticInput,mo
   assumptions.push('Котировки и объёмы предоставлены пользователем на '+t.snap.asOf+'; не получены с биржи и не подтверждены на текущий момент. Объёмы в штуках бумаг, средний дневной объём за '+t.snap.averageDays+' указанных торговых дней.');
   if(t.bid!==null&&t.ask!==null){
    metric('Относительный спред bid/ask к середине',round((t.ask-t.bid)*20000n,t.ask+t.bid),'percent');
-   metric('Разница цены покупки и продажи на всю позицию (теоретически)',round(t.nominal*(t.ask-t.bid),10000n)*t.quantity);
+   // Each quoted unit price is rounded before multiplying by quantity,
+   // consistent with the cashflow and executable bid valuation models.
+   metric('Разница цены покупки и продажи на всю позицию (теоретически)',(round(t.nominal*t.ask,10000n)-round(t.nominal*t.bid,10000n))*t.quantity);
   }else assumptions.push('Спред не рассчитан: нет обеих котировок.');
   if(t.bid!==null&&t.snap.bidQuantity!==null){
    const depth=BigInt(t.snap.bidQuantity),covered=min(depth,t.quantity);
