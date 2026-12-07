@@ -1,5 +1,5 @@
 import {scalarContextIntent} from './scalar-context.ts';
-import {independentReportClauses} from './independent-composition.ts';
+import {independentReportClauses,explicitNewTaskBody,freshTaskParsingState} from './independent-composition.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
 import {calculateFinancial,calculatorCapabilities,calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
@@ -602,6 +602,11 @@ export function localCalculatorClarification(question:string,state:State):Simple
 }
 
 export function localCalculatorIntent(question:string,state:State):SimpleIntent|null{
+ const fresh=explicitNewTaskBody(question);
+ if(fresh!==null){
+  const result=localCalculatorIntent(fresh,freshTaskParsingState(state));
+  return result?.binding.mode==='new'?result:null;
+ }
  const quote=question.trim();
  if(!quote||quote.length>1000)return null;
  const phrase=foldSource(quote).replace(/[.!?]+$/u,'').trimEnd().replace(/^(?:посчитай|рассчитай) /u,'');
