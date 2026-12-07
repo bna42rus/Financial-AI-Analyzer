@@ -666,6 +666,8 @@ test('explicit typed multi-level calculation graph proves every source, field an
  const h=harness(),q='Вклад 100000 рублей под 0% на 12 месяцев с капитализацией. График накоплений: начальная сумма из раздела 1 (итог вклада), ставка 0%, срок 12 месяцев, пополнения в конце месяца 1: 2000 рублей. Процент от суммы: сумма из раздела 2 (итог накоплений), процент 10%.';
  const plan=explicitDependencyIntent(h.state,{...h.env,question:q});assert.ok(plan);
  const before=structuredClone(h.state),wrong=structuredClone(plan);
+ const forged=structuredClone(plan) as any;forged.parameters.steps[1].bindings[0].explicitCapital=true;
+ assert.throws(()=>h.prepare(q,forged),/INTENT_PROTOTYPE_INVALID/);assert.deepEqual(h.state,before);
  wrong.parameters.steps[2]!.bindings[0]!.step='s1';wrong.parameters.steps[2]!.after=['s1'];
  assert.equal(h.prepare(q,wrong).status,'unsupported');assert.deepEqual(h.state,before);
  const result=await h.turn(q,plan);assert.ok(result.outcome?.kind==='composed_report');
@@ -692,4 +694,12 @@ test('explicit dependencies reject forward references, missing actions and misma
  const unsafe='Расходы за октябрь 2025. График накоплений: начальная сумма из раздела 1 (сумма по операциям), ставка 0%, срок 12 месяцев, пополнения в конце месяца 1: 100 рублей.';
  const plan=explicitDependencyIntent(h.state,{...h.env,question:unsafe});assert.ok(plan);
  assert.equal(h.prepare(unsafe,plan).status,'unsupported');
+});
+
+test('unrelated ledger mutations in any selected variant are not downgraded to a semantic correction',async()=>{
+ const h=harness(),q='Сравни новые варианты: вариант 1: Вклад: сумма 100000 рублей; ставка 0%; срок 12 месяцев; капитализация да; вариант 2: Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация да';
+ await h.turn(q,localFreshScenarioIntent(h.state,q));
+ for(const action of ['удали операции','исключи эти транзакции','назначь выбранные категории','измени правило','покажи расходы за октябрь']){
+  assert.equal(scenarioPlan(h.state,'Пересчитай варианты: вариант 1: ставка 6%; вариант 2: ставка 9% и '+action)?.kind,'conflict',action);
+ }
 });

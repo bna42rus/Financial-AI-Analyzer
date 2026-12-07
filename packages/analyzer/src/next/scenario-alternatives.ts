@@ -5,6 +5,7 @@ import {calculatorCapabilities,calculatorRublesMinor,parseCalculatorInput} from 
 import type {CalculatorInput} from '../calculators.ts';
 import {resolveContextEdits,structuredEditSignal} from './local-calculators.ts';
 import type {ContextEdit} from './local-calculators.ts';
+import {sourceCompositionSignal} from './independent-composition.ts';
 import {foldSource} from './source-literals.ts';
 import {scenarioCriteriaFromPhrase,localFreshChild} from './fresh-scenarios.ts';
 import type {ScenarioCriterionSelection} from './fresh-scenarios.ts';
@@ -102,7 +103,15 @@ export function scenarioRequest(question:string):ScenarioRequest|null{
  return {kind:'recent',count:ordinal(recent[1]??recent[2]!),...(criterion?{criterion}:{})};
 }
 type Change={input:CalculatorInput;edits:ContextEdit[]};
-function inputEditProof(input:CalculatorInput,body:string){
+/** A scenario revision must not silently execute or discard another
+ * financial action, especially a request to modify the actual ledger.
+ * Structured list edits address elements, not the user's saved records. */
+function incompatibleScenarioAction(body:string){
+ const q=foldSource(body).replace(/"[^"]*"|'[^']*'/gu,' ');
+ return /(?:^|[;,.]\s*|\s(?:и|затем|а также|потом)\s+)(?:удали|исключи|включи|объедини|назначь|перенеси|скрой|сохрани|создай|пометь|измени|поменяй|исправь)\p{L}*\s+(?:(?:все|эти|выбранные|старые|найденные|новые)\s+)?(?:операци|транзакци|категори|подкатегори|контрагент|правил|счет|бюджет|реестр)\p{L}*(?!\p{L})/u.test(q)||sourceCompositionSignal(body);
+}
+function inputEditProof(input:CalculatorInput,body:string):ReturnType<typeof resolveContextEdits>{
+ if(incompatibleScenarioAction(body))return {kind:'conflict'};
  const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===input.kind)?.schema.properties??{}).filter(f=>f!=='kind'&&f!=='registrySelection');
  return resolveContextEdits(input.kind,structuredEditSignal(body)?body:'измени '+body,fields,[],input as unknown as Record<string,unknown>);
 }

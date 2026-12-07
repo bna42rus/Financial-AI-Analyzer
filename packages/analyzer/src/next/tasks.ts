@@ -839,11 +839,14 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     if((financialDependency||quoted)&&reference(question)!==!!step.bindings.length)
      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
     if(step.after.length||step.bindings.length){
+     // The proof marker is created exclusively after the complete local
+     // graph has been matched against the source. It is not a wire field.
+     const checkedBindings:CompositionBinding[]=step.bindings.map(b=>explicitGraph&&(explicitCapitalFields as readonly string[]).includes(b.field)?{...b,explicitCapital:true as const}:b);
      const dependencies=[...new Set(step.bindings.map(binding=>binding.step))];
      if(!step.bindings.length||dependencies.length!==step.after.length||step.after.some(key=>!dependencies.includes(key))||
        !['calculate','read'].includes(step.intent.action)||
        step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal'||
-       step.bindings.some(binding=>{
+       checkedBindings.some(binding=>{
         const source=sections.find(section=>section.key===binding.step);
         return !source||!(step.intent.action==='read'?supportsReadCompositionBinding(source,binding,env.date):step.intent.action==='calculate'&&step.intent.parameters.calculator==='loan'?
          supportsLoanCompositionBinding(source,binding,env.date):supportsCompositionBinding(source,binding,env.date));
@@ -886,7 +889,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
      if(!draft||draft.calculator!==step.intent.parameters.calculator||
        boundFields.some(field=>!Object.hasOwn(fields,field)||Object.hasOwn(draft!.input,field)))
       return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_INPUT_REQUIRED'};
-     sections.push({key:step.key,kind:'bound_calculation',calculator:draft.calculator,input:draft.input,bindings:clone(step.bindings),asOf:env.date,presentation:step.intent.presentation,...(registrySource?{obligationSource:registrySource}:{})});
+     sections.push({key:step.key,kind:'bound_calculation',calculator:draft.calculator,input:draft.input,bindings:clone(checkedBindings),asOf:env.date,presentation:step.intent.presentation,...(registrySource?{obligationSource:registrySource}:{})});
      continue;
     }
     const p=prepareTask(state,{...env,question},step.intent);

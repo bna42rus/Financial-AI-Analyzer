@@ -3320,7 +3320,8 @@ test('R11 explicit multi-level typed graph, revision and historical restore requ
  assert.equal(calls,0);
 });
 test('R11 actual historical expense and income facts feed a multi-source scenario without a model',async()=>{
- const b={...await body(),text:'Расходы за октябрь 2025. Доходы за октябрь 2025. Сценарий снижения дохода: начальная сумма 100000 рублей, ежемесячные доходы из раздела 2 (среднемесячные доходы), ежемесячные расходы из раздела 1 (среднемесячные расходы), снижение дохода 10%, срок 3 месяца.'};
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b={...await body(),text:'Расходы за октябрь 2026. Доходы за октябрь 2026. Сценарий снижения дохода: начальная сумма 100000 рублей, ежемесячные доходы из раздела 2 (среднемесячные доходы), ежемесячные расходы из раздела 1 (среднемесячные расходы), снижение дохода 10%, срок 3 месяца.'};
  const r=await run(b);assert.equal(r.json().result.status,'completed',r.body);
  const [expenses,income,stress]=r.json().result.outcome.sections;
  assert.equal(expenses.kind,'read');assert.equal(income.kind,'read');assert.equal(stress.kind,'bound_calculation');

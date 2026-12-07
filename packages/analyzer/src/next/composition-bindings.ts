@@ -21,7 +21,7 @@ export const compositionReadBindingFields=['amountAtLeast','amountAtMost','amoun
 export type ReadBindingField=typeof compositionReadBindingFields[number];
 export const compositionLoanBindingFields=['principalRubles'] as const;
 export const compositionFactKeys=['total','monthly_average','ending','interest','contributed','principal','payment','total_paid','target','shortfall','share'] as const;
-export type CompositionBinding=ReportStep['bindings'][number];
+export type CompositionBinding=ReportStep['bindings'][number]&{explicitCapital?:true};
 export type BoundCalculationSection={key:string;kind:'bound_calculation';presentation:Presentation;calculator:GeneralCalculatorKind;
  input:Record<string,unknown>;bindings:CompositionBinding[];asOf:string;obligationSource?:import('../obligations.ts').RegistrySource};
 
@@ -67,7 +67,7 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
  const kind=section.kind==='bound_calculation'?section.calculator:section.input.kind;
  const supported=compositionCalculatorFacts[kind]??standaloneInvestmentFacts[kind]??investmentDiagnosticFacts[kind]??cashflowCalendarFacts[kind];
  const result=supported&&Object.hasOwn(supported,fact)?supported[fact]!:null;
- if(result&&explicitCapitalFact(kind,fact,field))return section.obligationSource?null:result;
+ if(result&&explicitCapitalFact(kind,fact,field))return binding.explicitCapital===true&&!section.obligationSource?result:null;
  return result&&compositionFactAccepts(result,field)?result:null;
 }
 export function supportsCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
