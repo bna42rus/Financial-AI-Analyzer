@@ -1,5 +1,6 @@
 import {reportRevisionSignal,revisionReportHandle,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {randomUUID} from 'node:crypto';
+import {merchantDictionaryRevision} from '../../../packages/finance-core/src/merchant-dictionary.ts';
 import {nextModelDeadlineMs} from './analyzer-next-routing.ts';
 import type {Pool,PoolClient} from 'pg';
 import type {AssistantProvider} from './analyzer-assistant-provider.ts';
@@ -26,9 +27,41 @@ import {FinancialSourceError,readFinancialSources} from './financial-sources.ts'
 import {PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
 import {asksToReviewSubscriptions} from '../../../packages/analyzer/src/next/source-intent.ts';
 
-type CachedRead={expires:number;result:Awaited<ReturnType<typeof calculateAnalyzerQuery>>};
-const readCaches=new WeakMap<Pool,Map<string,CachedRead>>();
-const cacheLimits={entries:128,bytes:16384,ttlMs:30000} as const;
+type ReadResult=Awaited<ReturnType<typeof calculateAnalyzerQuery>>;
+type CachedRead={expires:number;bytes:number;result:ReadResult};
+const cacheLimits={entries:128,bytes:16384,totalBytes:2*1024*1024,ttlMs:30000} as const;
+/** Bounded LRU of calculation values, never model decisions, requests or
+ * permissions. Callers must acquire the authorized workspace guard first. */
+export class NextReadCache{
+ private entries=new Map<string,CachedRead>();
+ private sizeBytes=0;
+ constructor(private readonly clock:()=>number=()=>performance.now()){}
+ private remove(key:string){
+  const old=this.entries.get(key);
+  if(old){this.sizeBytes-=old.bytes;this.entries.delete(key);}
+ }
+ private expire(now:number){for(const [key,value] of this.entries)if(value.expires<=now)this.remove(key);}
+ get(key:string,computedAt:string):ReadResult|undefined{
+  const now=this.clock();this.expire(now);
+  const old=this.entries.get(key);if(!old)return;
+  this.entries.delete(key);this.entries.set(key,old);
+  const copy=structuredClone(old.result);
+  if(copy.answer.widget)copy.answer.widget.id=randomUUID();
+  copy.answer.computedAt=computedAt;
+  return copy;
+ }
+ put(key:string,result:ReadResult){
+  const now=this.clock();this.expire(now);
+  const bytes=Buffer.byteLength(key)+Buffer.byteLength(JSON.stringify(result));
+  if(bytes>cacheLimits.bytes)return;
+  this.remove(key);
+  while(this.entries.size>=cacheLimits.entries||this.sizeBytes+bytes>cacheLimits.totalBytes){
+   const oldest=this.entries.keys().next().value;if(oldest===undefined)return;this.remove(oldest);
+  }
+  this.entries.set(key,{expires:now+cacheLimits.ttlMs,bytes,result:structuredClone(result)});this.sizeBytes+=bytes;
+ }
+}
+const readCaches=new WeakMap<Pool,NextReadCache>();
 
 /** The only HTTP engine assembly: mandatory semantic review before private read,
  * existing deterministic tools, no pilot oracle or permissive test callbacks. */
@@ -48,30 +81,37 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     try{return await model.complete(input,async()=>{await beforeDispatch();reserved=true;},value=>{bytes=value;},deadline);}
     finally{timings.calls.push({phase:input.phase,model:model.bound.modelVersion,bytes,reserved,ms:Math.round(performance.now()-started)});}
    })});
-  const cache=readCaches.get(pool)??new Map<string,CachedRead>();
+  const cache=readCaches.get(pool)??new NextReadCache();
   readCaches.set(pool,cache);
+  // A report/graph keeps its own snapshot cache; never share its evidence
+  // with another request, and never cache a model's semantic verdict.
+  const snapshotCaches=new WeakMap<NonNullable<Awaited<ReturnType<typeof operationsDataset>>>,NextReadCache>();
   const read=async(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,dataset?:Awaited<ReturnType<typeof operationsDataset>>,monthlyEvidence?:true)=>{
-   // Only a new deterministic plain read can reuse a result. The guarded DB
-   // transaction already checked user, authorization and current revisions.
-   const cacheKey=!modelVersion&&!followUp&&!dataset&&!monthlyEvidence&&!query.options?.purpose?stableJSON({
-    scope:env.scope,data:env.dataRevision,access:env.accessRevision,global:env.global.revision,
-    date:env.date,timezone:calendar.timezone,query,registryVersion,analyzerLexiconVersion,intentVersion,
-   }):null;
-   const lookup=cacheKey?cache.get(cacheKey):undefined;
-   if(cacheKey&&lookup){
-    cache.delete(cacheKey);
-    if(lookup.expires>performance.now()){
-     cache.set(cacheKey,lookup);timings.readCache='hit';
-     const copy=structuredClone(lookup.result);
-     if(copy.answer.widget)copy.answer.widget.id=randomUUID();
-     copy.answer.computedAt=calendar.now.toISOString();
-     return copy;
-    }
+   const dictionary=merchantDictionaryRevision();
+   const periodFromQuestion=query.filter.from!==env.global.filter.from||query.filter.through!==env.global.filter.through;
+   // The guarded transaction already checked authorization, workspace,
+   // chat epoch and global revision. Keep history-derived follow-ups and
+   // model attribution distinct; no cache is a substitute for that guard.
+   const shared=!modelVersion&&!dataset&&!monthlyEvidence&&!query.options?.purpose;
+   const local=!!dataset&&!query.options?.purpose;
+   let selected=shared?cache:undefined;
+   if(local&&dataset){
+    selected=snapshotCaches.get(dataset)??new NextReadCache();snapshotCaches.set(dataset,selected);
    }
-   if(cacheKey)timings.readCache='miss';
+   const cacheKey=selected?stableJSON({
+    scope:env.scope,data:env.dataRevision,access:env.accessRevision,global:env.global.revision,
+    date:env.date,timezone:calendar.timezone,query,periodFromQuestion,followUp,modelVersion,monthlyEvidence:!!monthlyEvidence,
+    dictionary,registryVersion,analyzerLexiconVersion,intentVersion,
+   }):null;
+   const lookup=cacheKey?selected!.get(cacheKey,calendar.now.toISOString()):undefined;
+   if(lookup&&lookup.answer.generation===env.scope.generation&&lookup.answer.revision===env.dataRevision){
+    if(shared)timings.readCache='hit';
+    return lookup;
+   }
+   if(shared)timings.readCache='miss';
    const result=await timed('readMs',()=>calculateAnalyzerQuery(db,userId,query,calendar.now,{
     mode:modelVersion?'ai':'deterministic',timezone:calendar.timezone,
-    periodFromQuestion:query.filter.from!==env.global.filter.from||query.filter.through!==env.global.filter.through,
+    periodFromQuestion,
     followUp,...(monthlyEvidence?{monthlyEvidence}:{}),
     ...(modelVersion?{provider:{id:'cashneuro-analyzer-next/1',model:modelVersion,version:'cashneuro-next-store/1'}}:{}),
    },dataset));
@@ -83,10 +123,9 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
       'Среди показанных операций я не нашёл устойчивых списаний в категории подписок. Остальные повторные платежи можно проверить в таблице.';
     }
    }
-   if(cacheKey&&Buffer.byteLength(cacheKey)+Buffer.byteLength(JSON.stringify(result))<=cacheLimits.bytes){
-    if(cache.size>=cacheLimits.entries)cache.delete(cache.keys().next().value!);
-    cache.set(cacheKey,{expires:performance.now()+cacheLimits.ttlMs,result:structuredClone(result)});
-   }
+   if(cacheKey&&dictionary===merchantDictionaryRevision()&&
+      result.answer.generation===env.scope.generation&&result.answer.revision===env.dataRevision)
+    selected!.put(cacheKey,result);
    return result;
   };
   const attachMonthlyCoverage=async(db:PoolClient,dataset:Awaited<ReturnType<typeof operationsDataset>>,query:Query,result:Awaited<ReturnType<typeof read>>)=>{
