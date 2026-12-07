@@ -588,6 +588,14 @@ export function compileTask(state:State,env:Environment,raw:unknown):CompiledTas
  check(state,env);
  let intent=parseIntent(raw);
  try{if(!explicitNewCompositionTask(env.question)&&!freshScenarioSignal(env.question)&&!scenarioRequest(env.question)&&!explicitDependencyGraphSignal(env.question))intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
+ if(explicitNewCompositionTask(env.question)){
+  if(intent.binding.mode!=='new')fail('TASK_CONTEXT_DECISION_CONFLICT');
+  // Drop only the implicit selection, not the historical archive. Commit
+  // abandonment only when the replacement actually compiles.
+  const isolated={...state,active:null,pending:null,failure:null,failedComposition:undefined};
+  const preparation=prepareResolvedTask(isolated,env,intent);
+  return {intent,preparation:preparation.status==='ready'||preparation.status==='waiting'?preparation:{...preparation,state:clone(state)}};
+ }
  return {intent,preparation:prepareResolvedTask(state,env,intent)};
 }
 export function prepareTask(state:State,env:Environment,raw:unknown):Preparation{
@@ -647,6 +655,10 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
  const open=state.pending?.draft;
+ const metricReply=localComposedReadClarification(env.question,state);
+ if(metricReply?.action==='read'&&intent.action!=='clarify'&&
+    (intent.action!=='read'||intent.binding.mode!=='answer'||intent.binding.clarification!==state.pending?.handle||
+     intent.parameters.metric!==metricReply.parameters.metric))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
  const explicitGraph=explicitDependencyGraphSignal(env.question);
  if(explicitGraph&&intent.action!=='clarify'){
   const proved=explicitDependencyIntent(state,env);
