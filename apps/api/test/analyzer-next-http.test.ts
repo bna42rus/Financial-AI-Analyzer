@@ -3334,7 +3334,7 @@ test('R11 actual historical expense and income facts feed a multi-source scenari
 
 test('a repeated deterministic multi-section report reuses all plain reads without loading the ledger again',async()=>{
  const b=await body(),question='Покажи валовые расходы и возвраты отдельно за сентябрь 2026';
- const sample=async(id:string)=>{
+ const sample=async(id:typeof b.id)=>{
   const reply=await run({...b,id,text:question});
   assert.equal(reply.json().result.status,'completed',reply.body);
   assert.equal(reply.json().result.understandingCalls,0);
