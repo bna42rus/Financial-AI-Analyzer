@@ -6,7 +6,7 @@ import {workflowPrototypeVersion} from '../../../packages/analyzer/src/next/work
 import type {ProviderInput,Understanding} from '../../../packages/analyzer/src/next/workflow.ts';
 import {parseIntent,intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
 import {scope,catalog,account,food,taxi,id,rows} from '../../../packages/analyzer/test/fixtures/next-finances.ts';
-import {nextReviewInput,nextReviewCall,nextReviewPrompt,nextReviewSchema,reviewNextUnderstanding,nextReviewVersion} from '../src/analyzer-next-review.ts';
+import {nextReviewInput,nextReviewCall,unprojectedNextReviewCall,strongRecoveryReviewCall,nextReviewPrompt,nextReviewSchema,reviewNextUnderstanding,nextReviewVersion,strongReviewProtocol} from '../src/analyzer-next-review.ts';
 import {nextModelCall,nextCallFingerprint} from '../src/analyzer-next-model-call.ts';
 import {expandedUnderstandingCall,nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import type {AssistantModel,AssistantJournal,CompletionInput} from '../src/assistant-workflow.ts';
@@ -147,4 +147,28 @@ test('deposit review exposes the applied default and preserves a positive contri
   const oldReceipt={...old.journal.receipt.calls[0]!,fingerprint:nextCallFingerprint(oldUnderstanding)};
   assert.deepEqual(nextUnderstandingCall(providerInput,oldReceipt),oldUnderstanding);
  }
+});
+
+
+test('fresh task review omits abandoned inputs but retains the full compiled effect and exact old verdict wire',()=>{
+ const initialQuestion='Кредит 100000 рублей на 12 месяцев';
+ const prepared=prepareTask(emptyState(scope),{...env,question:initialQuestion,requestId:id(3320)},
+  {version:intentVersion,action:'calculate',binding:{mode:'new'},parameters:{calculator:'loan',edits:[{field:'principalRubles',op:'set',value:'100000',quote:'100000 рублей'},{field:'months',op:'set',value:12,quote:'12 месяцев'}]},presentation:{format:'auto',detail:'normal'}});
+ if(prepared.status!=='waiting')assert.fail('expected pending loan');
+ const saved=prepared.state,question='Новая задача: покажи доходы за октябрь 2025',environment={...env,question,requestId:id(3321)};
+ const original={version:workflowPrototypeVersion,question,date:environment.date,context:taskProjection(saved,question)} as const;
+ const candidate:Understanding={relevance:'financial',intent:parseIntent({version:intentVersion,action:'read',binding:{mode:'new'},parameters:{metric:'income',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2025'}],options:{}},presentation:{format:'auto',detail:'normal'}})};
+ const previous=unprojectedNextReviewCall(original,candidate,saved,environment),fresh=nextReviewCall(original,candidate,saved,environment);
+ const before=previous.input as any,after=fresh.input as any;
+ assert.ok(before.pendingInputs);assert.equal(after.pendingInputs,null);
+ assert.deepEqual(after.context,{active:null,pending:null,tasks:[]});assert.deepEqual(after.effect,before.effect);assert.deepEqual(after.candidate,before.candidate);
+ assert.equal(after.question,question);assert.ok(Buffer.byteLength(JSON.stringify(fresh.input))<Buffer.byteLength(JSON.stringify(previous.input)));
+ assert.deepEqual(nextReviewCall(original,candidate,saved,environment,{phase:'check_changes',state:'received',fingerprint:nextCallFingerprint(previous)}),previous);
+ assert.deepEqual(nextReviewCall(original,candidate,saved,environment,{phase:'check_changes',state:'received',fingerprint:nextCallFingerprint(fresh)}),fresh);
+ const independent=strongRecoveryReviewCall(original,candidate,saved,environment,null);
+ assert.deepEqual(independent.input,fresh.input);assert.equal(independent.protocol,strongReviewProtocol);
+ const oldStrong={...previous,protocol:strongReviewProtocol,prompt:independent.prompt.replace(fresh.prompt,previous.prompt)};
+ assert.deepEqual(strongRecoveryReviewCall(original,candidate,saved,environment,null,{phase:'check_changes',state:'received',fingerprint:nextCallFingerprint(oldStrong)}),oldStrong);
+ assert.deepEqual(strongRecoveryReviewCall(original,candidate,saved,environment,null,{phase:'check_changes',state:'received',fingerprint:nextCallFingerprint(independent)}),independent);
+ assert.equal(saved.pending?.draft.kind,'loan');
 });
