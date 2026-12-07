@@ -15,7 +15,7 @@ import {periodFacts,requestsMatchedMonths} from '../../../packages/analyzer/src/
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 import {sharedReportEvidence} from './analyzer-next-report-proof.ts';
-import {projectExplicitNewTask,specializedUnderstanding,understandingFamily} from './analyzer-next-contract.ts';
+import {projectExplicitNewTask,specializedUnderstanding,understandingFamily,independentFreshModelInput,availableTopLevelBindings} from './analyzer-next-contract.ts';
 import {dependentCompositionSignal,dependentAmountFilterSignal,independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {compositionBindingFields,compositionFactKeys,compositionReadBindingFields} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 
@@ -23,11 +23,10 @@ import {compactCompositionContract,extendedCompositionFactContract,boundLoanComp
 
 import {goalUnderstandingContract} from './analyzer-next-goal-contract.ts';
 
-export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
- const previous=previousNextUnderstandingCall(input,stored,profile);
+/** Reconstruct every historical stage before applying the current scope
+ * projection. Used by both model profiles with the same extension chain. */
+export function extendNextUnderstandingContract(previous:CompletionInput,input:ProviderInput,stored?:CallReceipt):CompletionInput{
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
- // The strong builder finalizes its own role prompt before compaction.
- if(profile)return previous;
  const compacted=compactCompositionContract(previous,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(compacted))return compacted;
  const extended=extendedCompositionFactContract(compacted,input);
@@ -54,8 +53,10 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(diagnostic))return diagnostic;
  const bank=bankOfferContract(diagnostic,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(bank))return bank;
- const oldCashflow=cashflowCalendarContract(bank,input,true);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(oldCashflow))return oldCashflow;
+ if(stored?.phase==='understand'){
+  const oldCashflow=cashflowCalendarContract(bank,input,true);
+  if(stored.fingerprint===nextCallFingerprint(oldCashflow))return oldCashflow;
+ }
  const cashflow=cashflowCalendarContract(bank,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(cashflow))return cashflow;
  const registry=registryUnderstandingContract(cashflow,input);
@@ -69,6 +70,24 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
  const fresh=freshScenarioContract(scalar,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(fresh))return fresh;
  return unlabelledScenarioContract(fresh,input);
+}
+
+/** The complete pre-scope-optimization wire, also needed by historical probes. */
+export function unprojectedNextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
+ const previous=previousNextUnderstandingCall(input,stored,profile);
+ // Profiled callers finalize their own role prompt.
+ return profile?previous:extendNextUnderstandingContract(previous,input,stored);
+}
+export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,profile?:(call:CompletionInput)=>CompletionInput):CompletionInput{
+ if(profile)return unprojectedNextUnderstandingCall(input,stored,profile);
+ if(stored?.phase==='understand'){
+  const previous=unprojectedNextUnderstandingCall(input,stored);
+  if(stored.fingerprint===nextCallFingerprint(previous))return previous;
+ }
+ const projected=independentFreshModelInput(input);
+ const current=unprojectedNextUnderstandingCall(projected,stored);
+ if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(current))return current;
+ return availableTopLevelBindings(current,projected);
 }
 
 /** R11 prior contract, retained verbatim for historical fingerprints. */
