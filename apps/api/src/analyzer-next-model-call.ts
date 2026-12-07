@@ -5,7 +5,11 @@ import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 import type {AssistantJournal,AssistantModel,CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {Usage} from '../../../packages/analyzer/src/cost.ts';
 import {transportDiagnostic} from './benchmark-transport.ts';
-import {nextReceiptPhases,validNextReceiptRoute} from './analyzer-next-routing.ts';
+import {nextReceiptPhases,validNextReceiptRoute,strongDispatchIndex} from './analyzer-next-routing.ts';
+function usageFitsBound(usage:Usage,bound:AssistantModel['bound']){
+ return usage.modelVersion===bound.modelVersion&&Number.isSafeInteger(usage.inputTokens)&&usage.inputTokens>=0&&usage.inputTokens<=bound.inputTokens&&
+  Number.isSafeInteger(usage.outputTokens)&&usage.outputTokens>=0&&usage.outputTokens<=bound.outputTokens;
+}
 export function nextCallFingerprint(input:CompletionInput){
  // PostgreSQL jsonb may reorder object keys. Array order and explicit nulls
  // retain their meaning; equivalent object key order never means a new call.
@@ -21,7 +25,9 @@ export async function nextModelCall(model:AssistantModel,journal:AssistantJourna
  const interpretation=journal.receipt.calls[recoveryReview?0:index-1];
  if(input.phase==='check_changes'&&(interpretation?.state!=='received'||interpretation.phase!=='understand'||
     !interpretation.usage))throw new AssistantError('ASSISTANT_REVIEW_PREREQUISITE');
- if(recoveryReview&&model.bound.modelVersion===interpretation?.usage?.modelVersion)
+ const independentSlot=strongDispatchIndex(journal.receipt);
+ if((recoveryReview&&model.bound.modelVersion===interpretation?.usage?.modelVersion)||
+   (index===1&&independentSlot===1&&model.bound.modelVersion===journal.receipt.calls[0]?.usage?.modelVersion))
   throw new AssistantError('ASSISTANT_MODEL_CHANGED');
  const fingerprint=legacyPilot?createHash('sha256').update(JSON.stringify(input)).digest('hex'):nextCallFingerprint(input),old=journal.receipt.calls[index];
  if(old){
@@ -29,6 +35,9 @@ export async function nextModelCall(model:AssistantModel,journal:AssistantJourna
   if(old.state==='sent'||old.state==='unknown')throw new AssistantError('ASSISTANT_DELIVERY_UNKNOWN');
   if(old.state!=='received')throw new AssistantError(old.code??'ASSISTANT_MODEL_ERROR');
   if(!old.usage)throw new AssistantError('ASSISTANT_JOURNAL_INVALID');
+  // Never attribute another model's stored interpretation to this model.
+  // This is a replay failure, not grounds for another paid call.
+  if(!usageFitsBound(old.usage,model.bound))throw new AssistantError('ASSISTANT_MODEL_CHANGED');
   return {value:structuredClone(old.value),usage:structuredClone(old.usage),replayed:true};
  }
  if(dispatch==='replay_only')throw new AssistantError('PILOT_REPLAY_MISSING');
@@ -56,7 +65,7 @@ export async function nextModelCall(model:AssistantModel,journal:AssistantJourna
   },undefined,deadline);
   if(!sent)throw new AssistantError('ASSISTANT_DISPATCH_NOT_RECORDED');
   usage=structuredClone(result.usage);const value=structuredClone(result.value);
-  const changed=usage.modelVersion!==model.bound.modelVersion||usage.inputTokens>model.bound.inputTokens||usage.outputTokens>model.bound.outputTokens;
+  const changed=!usageFitsBound(usage,model.bound);
   await recordSettlement({...journal.receipt.calls[index]!,state:changed?'failed':'received',
    value,usage:structuredClone(usage),...(changed?{code:'ASSISTANT_PROVIDER_CHANGED'}:{})});
   if(changed)throw new AssistantError('ASSISTANT_PROVIDER_CHANGED');
@@ -64,9 +73,11 @@ export async function nextModelCall(model:AssistantModel,journal:AssistantJourna
  }catch(error){
   if(sent&&journal.receipt.calls[index]!.state==='sent'){
    usage??=(error as {usage?:Usage})?.usage;
-   const transport=transportDiagnostic(error);
+   const changed=usage!==undefined&&!usageFitsBound(usage,model.bound);
+   const transport=changed?undefined:transportDiagnostic(error);
    await recordSettlement({...journal.receipt.calls[index]!,state:usage?'failed':'unknown',...(usage?{usage:structuredClone(usage)}:{}),
-    ...(transport?{transport}:{}),code:usage?'ASSISTANT_RESPONSE_INVALID':'ASSISTANT_DELIVERY_UNKNOWN'});
+    ...(transport?{transport}:{}),code:changed?'ASSISTANT_PROVIDER_CHANGED':usage?'ASSISTANT_RESPONSE_INVALID':'ASSISTANT_DELIVERY_UNKNOWN'});
+   if(changed)throw new AssistantError('ASSISTANT_PROVIDER_CHANGED');
   }
   throw new AssistantError(sent&&journal.receipt.calls[index]?.state==='unknown'?'ASSISTANT_DELIVERY_UNKNOWN':error instanceof AssistantError?error.code:error instanceof Error&&/^(?:AI_|ASSISTANT_|PILOT_)[A-Z0-9_]{1,70}$/.test(error.message)?error.message:'ASSISTANT_MODEL_ERROR');
  }
