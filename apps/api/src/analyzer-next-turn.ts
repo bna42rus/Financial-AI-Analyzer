@@ -1,4 +1,4 @@
-import {localReportRevision,reportRevisionSignal,revisionTarget,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
+import {localReportRevision,reportRevisionSignal,namedRevisionSignal,revisionReportHandle,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {needsSourceComposition} from '../../../packages/analyzer/src/next/education-composition.ts';
 /** Ordinary turn assembly, shared by HTTP and synthetic acceptance. No DB
  * driver or acceptance oracle; callers provide guarded transaction callbacks. */
@@ -97,7 +97,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A source-span affordance must not suppress a complete existing local grammar.
   const dependent=dependentCompositionSignal(localText);
   const registryTask=registryReferenceSignal(localText);
-  const revisionTask=reportRevisionSignal(env.question);
+  const revisionTask=reportRevisionSignal(env.question)||namedRevisionSignal(env.question)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question));
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const obligationRequest=!hasRoute&&!revisionTask&&!needsSourceComposition(localText)&&additional?.obligations?obligationDialogRequest(localText):null;
   const savedObligations=obligationRequest?await additional!.obligations!(obligationRequest):null;
@@ -164,7 +164,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    }
   }
   const revisionLocal=revisionTask&&state?localReportRevision(state,env.question):null;
-  if(revisionTask&&state&&!revisionLocal&&!state.pending&&!selectedRevisionGraph(state,revisionTarget(env.question)?.handle??null)){
+  if(revisionTask&&state&&!revisionLocal&&!state.pending&&!selectedRevisionGraph(state,revisionReportHandle(env.question))){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const code='TASK_COMPOSITION_REVISION_UNAVAILABLE';
    const result:TurnResult={status:'unsupported',preparation:{status:'unsupported',code},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};

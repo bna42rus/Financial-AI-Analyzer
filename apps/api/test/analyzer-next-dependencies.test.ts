@@ -687,3 +687,22 @@ test('multi-section correction is atomic, keeps unedited fields and exact read s
  assert.equal(compileTask(state,e,moved).preparation.status,'unsupported');
  assert.deepEqual(session.snapshot(),state);
 });
+
+test('revision targeting resolves inflected ordinals anywhere, unique named tools, and refuses duplicate names or mixed targets',async()=>{
+ const {session}=await run({chained:true}),state=session.snapshot(),last=state.history.at(-1);
+ assert.ok(last?.kind==='composed_report'&&last.graph);
+ const {resolveRevisionSection,localReportRevision}=await import('../../../packages/analyzer/src/next/composition-revision.ts');
+ for(const q of ['Поменяй запас во втором разделе на 3 месяца','Установи запас в разделе № 2 равным 3 месяцам','Исправь финансовую подушку: запас 3 месяца']){
+  const target=resolveRevisionSection(q,last.graph);assert.equal(target?.index,1,q);
+  const raw={...envelope('report',{revision:'edit',steps:[{key:'reserve',sourceQuote:q,after:[],bindings:[],intent:envelope('calculate',{calculator:'reserve',edits:[edit('reserveMonths',3,'3 месяца')]})}]}),binding:{mode:'continue',conditions:'pin'}};
+  const e={...chain,requestId:id(2112),question:q},p=compileTask(state,e,raw).preparation;assert.ok(p.status==='ready'&&p.task.kind==='composed_report',q);
+  const input:ProviderInput={version:workflowPrototypeVersion,question:q,date:e.date,context:taskProjection(state,q)},c=nextUnderstandingCall(input);
+  const {assertClosedSchema}=await import('../../../packages/analyzer/src/closed-schema.ts');assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:raw},c.schema),q);
+ }
+ const multi='В разделе 2: запас 3 месяца; В разделе 3: процент 50%';
+ const local=localReportRevision(state,multi);assert.ok(local?.action==='report'&&local.parameters.steps.length===2);
+ assert.equal(compileTask(state,{...chain,requestId:id(2113),question:multi},local).preparation.status,'ready');
+ assert.equal(resolveRevisionSection('Измени раздел 2 и раздел 3',last.graph),null);
+ assert.equal(resolveRevisionSection('Измени финансовую подушку',{...last.graph,sections:[...last.graph.sections,last.graph.sections[1]!]}),null);
+ assert.equal(resolveRevisionSection('Измени категорию «раздел 2»',last.graph),null);
+});

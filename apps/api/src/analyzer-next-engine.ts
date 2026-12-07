@@ -1,4 +1,4 @@
-import {reportRevisionSignal,revisionTarget,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
+import {reportRevisionSignal,revisionReportHandle,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {randomUUID} from 'node:crypto';
 import {nextModelDeadlineMs} from './analyzer-next-routing.ts';
 import type {Pool,PoolClient} from 'pg';
@@ -90,7 +90,8 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    return result;
   };
   const snapshot=session.snapshot(),pending=snapshot.pending?.draft;
-  const revisionGraph=reportRevisionSignal(env.question)?selectedRevisionGraph(snapshot,revisionTarget(env.question)?.handle??null)?.graph:undefined;
+  const candidateGraph=selectedRevisionGraph(snapshot,revisionReportHandle(env.question))?.graph;
+  const revisionGraph=reportRevisionSignal(env.question,!!candidateGraph)?candidateGraph:undefined;
   const revisionRegistry=revisionGraph?.sections.some(s=>(s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource?.registryDraft);
   const pendingRegistry=pending?.kind==='calculation'&&pending.input.registrySelection!==undefined||pending?.kind==='composed_report'&&pending.sections.some(s=>s.kind==='bound_calculation'&&s.input.registrySelection!==undefined);
   const localRegistryRequest=obligationDialogRequest(env.question);

@@ -1,4 +1,4 @@
-import {revisionTarget,revisionRetry,revisionQuotes,reportRevisionSignal,sectionCalculator,sectionBindings,revisionCalculatorInput,selectedRevisionGraph,affectedCompositionSections,savedGraphProjection} from './composition-revision.ts';
+import {revisionReportHandle,resolveRevisionSection,revisionSectionIndexes,revisionRetry,revisionQuotes,reportRevisionSignal,sectionCalculator,sectionBindings,revisionCalculatorInput,selectedRevisionGraph,affectedCompositionSections,savedGraphProjection} from './composition-revision.ts';
 import type {SavedCompositionGraph,CompositionRevisionInfo} from './composition-revision.ts';
 import {resolveRegistryReadSubject} from './registry-read.ts';
 import {selectRegistry} from '../obligations.ts';
@@ -307,7 +307,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
  const unsupported=(code='TASK_COMPOSITION_REVISION_TARGET'):Preparation=>({status:'unsupported',state:clone(state),code});
  const {revision,steps}=intent.parameters,binding=intent.binding;
  if(state.pending||state.running||binding.mode!=='continue'&&binding.mode!=='reference'||binding.conditions!=='pin')return unsupported();
- const named=revisionTarget(env.question)?.handle??null;
+ const named=revisionReportHandle(env.question);
  if(binding.mode==='reference'&&named!==binding.handle||binding.mode==='continue'&&named)return unsupported();
  const saved=selectedRevisionGraph(state,binding.mode==='reference'?binding.handle:null);
  if(!saved)return unsupported('TASK_COMPOSITION_REVISION_UNAVAILABLE');
@@ -338,7 +338,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
   const quotes=revisionQuotes(env.question,steps);
   if(!quotes||!steps.length)return unsupported();
   for(const [i,step] of steps.entries()){
-   const quote=quotes[i]!,target=revisionTarget(quote),original=target&&source[target.index],section=target&&sections[target.index];
+   const quote=quotes[i]!,target=resolveRevisionSection(quote,graph),original=target&&source[target.index],section=target&&sections[target.index];
    if(!target||!original||!section||target.handle&&target.handle!==saved.handle||step.key!==section.key||step.after.length||step.bindings.length||step.intent.binding.mode!=='new'||step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal')return unsupported();
    const change=step.intent;
    if(section.kind==='read'){
@@ -554,7 +554,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
  const open=state.pending?.draft;
  if(intent.action==='report'&&intent.parameters.revision)return prepareCompositionRevision(state,env,intent);
- if(!open&&reportRevisionSignal(env.question)&&selectedRevisionGraph(state,revisionTarget(env.question)?.handle??null)&&intent.action!=='clarify')return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_REVISION_TARGET'};
+ if(!open&&selectedRevisionGraph(state,revisionReportHandle(env.question))&&reportRevisionSignal(env.question,true)&&intent.action!=='clarify')return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_REVISION_TARGET'};
  if(intent.action==='calculate'&&intent.parameters.calculator!=='loan'&&ambiguousLoanTreatment(env.question,open?.kind==='loan'))fail('TASK_LOAN_INTEREST_TREATMENT_REQUIRED');
  if(open?.kind==='loan'&&open.unresolvedFields?.includes(interestTreatmentField)&&intent.action==='calculate'&&intent.binding.mode==='new'&&!explicitNewCompositionTask(env.question))fail('TASK_LOAN_INTEREST_TREATMENT_REQUIRED');
  if(intent.action==='goal'){
@@ -1171,14 +1171,15 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
  return {applied:true,state:next};
 }
 export function taskProjection(state:State,question?:string){
- const revision=question!==undefined&&reportRevisionSignal(question),target=question?revisionTarget(question):null;
+ const selectedGraph=question?selectedRevisionGraph(state,revisionReportHandle(question)):null;
+ const revision=question!==undefined&&reportRevisionSignal(question,!!selectedGraph),targets=revision&&question&&selectedGraph?revisionSectionIndexes(question,selectedGraph.graph):[];
  const pending=state.pending;
  const composition=pending?.draft.kind==='composed_report'?compositionPendingTarget(pending.draft):null;
  const missing=composition?composition.missing:pending?.draft.kind==='goal'?(pending.draft.questionFields??goalMissing(pending.draft)):pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...calculationMissing(pending.draft.calculator,pending.draft.input),...pending.draft.unresolvedFields??[]])]:['metric'];
  const pendingProjection:{handle:string;kind:Draft['kind'];missing:string[];calculator?:CalculationDraft['calculator']|'loan';composition?:CompositionQuestion;goal?:ReturnType<typeof goalProjection>}|null=
   pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='goal'?{goal:goalProjection(pending.draft)}:pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:composition?{...(composition.section.kind==='pending_read'?{}:{calculator:composition.section.calculator}),composition:compositionQuestion(composition)}:{})}:null;
- return {active:state.active,pending:pendingProjection,...(revision&&state.failedComposition?{failedComposition:savedGraphProjection(state.failedComposition.graph,target?.index)}:{}),tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
-  task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count,...(revision&&task.graph?{graph:savedGraphProjection(task.graph,(target?.handle??state.active)===task.handle?target?.index:undefined)}:{}),...(task.partial?{partial:true as const}:{}),...(task.calendar?{calendar:{section:task.calendar.section,...(task.handle===state.active?{input:clone(task.calendar.obligationSource?.selectedCount!==undefined?registryProjection(task.calendar.input,task.calendar.obligationSource):task.calendar.input)}:{})}}:{})}:
+ return {active:state.active,pending:pendingProjection,...(revision&&state.failedComposition?{failedComposition:savedGraphProjection(state.failedComposition.graph,selectedGraph?.handle===null?targets:[])}:{}),tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
+  task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count,...(revision&&task.graph?{graph:savedGraphProjection(task.graph,selectedGraph?.handle===task.handle?targets:[])}:{}),...(task.partial?{partial:true as const}:{}),...(task.calendar?{calendar:{section:task.calendar.section,...(task.handle===state.active?{input:clone(task.calendar.obligationSource?.selectedCount!==undefined?registryProjection(task.calendar.input,task.calendar.obligationSource):task.calendar.input)}:{})}}:{})}:
   task.kind==='read_report'?{handle:task.handle,kind:task.kind,...(task.partial?{partial:true as const}:{})}:
   task.kind==='proposal'?{handle:task.handle,kind:task.kind}:
   task.kind==='deposit_comparison'||task.kind==='calculation_comparison'?{handle:task.handle,kind:task.kind,scenarios:[...task.scenarios],...(task.kind==='calculation_comparison'&&task.goal?{goal:goalProjection(task.goal)}:{})}:

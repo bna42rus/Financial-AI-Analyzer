@@ -1,11 +1,11 @@
 import type {CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
-import {reportRevisionSignal,revisionTarget} from '../../../packages/analyzer/src/next/composition-revision.ts';
+import {reportRevisionSignal,revisionReportHandle} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {reportRevisionSchema,reportRevisionChildSchemas} from '../../../packages/analyzer/src/next/intent.ts';
 export function compositionRevisionContract(call:CompletionInput,input:ProviderInput):CompletionInput{
- if(input.context.pending||!reportRevisionSignal(input.question))return call;
- const target=revisionTarget(input.question),selected=input.context.tasks.find(t=>t.handle===(target?.handle??input.context.active));
- const graph=selected?.kind==='composed_report'&&selected.graph?selected.graph:!target?.handle?input.context.failedComposition:undefined;
+ if(input.context.pending||!reportRevisionSignal(input.question,true))return call;
+ const handle=revisionReportHandle(input.question),selected=input.context.tasks.find(t=>t.handle===(handle??input.context.active));
+ const graph=selected?.kind==='composed_report'&&selected.graph?selected.graph:!handle?input.context.failedComposition:undefined;
  if(!graph?.length)return call;
  const schema=structuredClone(call.schema) as any,financial=schema.anyOf?.[0]?.properties?.intent;
  if(!financial?.anyOf)return call;
@@ -34,7 +34,7 @@ export function compositionRevisionContract(call:CompletionInput,input:ProviderI
  }
  if(!variants.length)return call;
  frame.properties.parameters.properties.steps.items={anyOf:variants};
- frame.properties.binding=target?.handle?{type:'object',additionalProperties:false,required:['mode','handle','conditions'],properties:{mode:{type:'string',enum:['reference']},handle:{type:'string',enum:[target.handle]},conditions:{type:'string',enum:['pin']}}}:{type:'object',additionalProperties:false,required:['mode','conditions'],properties:{mode:{type:'string',enum:['continue']},conditions:{type:'string',enum:['pin']}}};
+ frame.properties.binding=handle?{type:'object',additionalProperties:false,required:['mode','handle','conditions'],properties:{mode:{type:'string',enum:['reference']},handle:{type:'string',enum:[handle]},conditions:{type:'string',enum:['pin']}}}:{type:'object',additionalProperties:false,required:['mode','conditions'],properties:{mode:{type:'string',enum:['continue']},conditions:{type:'string',enum:['pin']}}};
  schema.anyOf[0].properties.intent=frame;
- return {...call,schema,prompt:call.prompt+'\nПродолжение составного отчёта. Используй report с parameters.revision=edit и steps только для явно изменяемых разделов. key — ключ указанного номера из graph; sourceQuote — точная полная часть question со своим номером раздела. При одном шаге sourceQuote — весь question, при нескольких — все исходные слова в порядке без потерь. after и bindings пусты: старый граф и связи остаются на сервере. Для read используй только изменяемые условия, null для прежних metric/grouping/comparison, пустые options для сохранения. Для calculate выбери тот же calculator, edits только явно изменяемых параметров, точные цитаты. Не подставляй boundFields и не меняй значения независимых разделов. Если цель или новое значение неоднозначно — ambiguous. Не исполняй новую задачу вместо корректировки.'};
+ return {...call,schema,prompt:call.prompt+'\nПродолжение составного отчёта. Используй report с parameters.revision=edit и steps только для явно изменяемых разделов. key — ключ указанного номера либо однозначно названного инструмента из graph; sourceQuote — точная полная часть question с указанием своего раздела. При двух однотипных разделах без номера верни ambiguous. При одном шаге sourceQuote — весь question, при нескольких — все исходные слова в порядке без потерь. after и bindings пусты: старый граф и связи остаются на сервере. Для read используй только изменяемые условия, null для прежних metric/grouping/comparison, пустые options для сохранения. Для calculate выбери тот же calculator, edits только явно изменяемых параметров, точные цитаты. Не подставляй boundFields и не меняй значения независимых разделов. Если цель или новое значение неоднозначно — ambiguous. Не исполняй новую задачу вместо корректировки.'};
 }

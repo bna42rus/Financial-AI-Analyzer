@@ -6,23 +6,57 @@ import type {GlobalSnapshot} from '../task-context.ts';
 import type {Intent,Presentation,ReportStep} from './intent.ts';
 import {intentVersion} from './intent.ts';
 import {calculatorCapabilities} from '../calculators.ts';
-import {foldSource} from './source-literals.ts';
-import {sourceQuotedClauses} from './independent-composition.ts';
+import {foldSource,sourceOccurrences} from './source-literals.ts';
+import {analyzerLexicon} from './lexicon.ts';
+import {independentReportClauses,sourceQuotedClauses} from './independent-composition.ts';
 import {scalarClarificationEdits} from './clarification-scalars.ts';
 
 export type SavedCompositionGraph={sections:CompositionSection[];presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;accessRevision:string;errors:{key:string;code:CompositionErrorCode}[]};
 export type CompositionRevisionInfo={mode:'edit'|'retry';edited:number[];affected:number[];refreshed:boolean};
 export const revisionPresentation={format:'auto',detail:'normal'} as const;
 const clean=(question:string)=>foldSource(question).replace(/^без ии[.!?;,:]\s*/u,'').replace(/[.!?]+$/u,'').trim();
-const target=/^(?:(?:в (?:отчете|расчете) (t[1-9]\d*)[,:]?\s+))?(?:(?:измени|исправь|поменяй|пересчитай)\s+)?(?:в (?:разделе|пункте)|раздел|пункт)\s*(?:№\s*)?([1-9]\d?)(?=$|[^\p{L}\p{N}])\s*[:,]?\s*/u;
+// Resolve all explicit ordinal mentions outside quoted names. The prefix
+// grammar is just the fast scalar path; the semantic path is order-free.
+const mask=(q:string)=>q.replace(/"[^"]*"|'[^']*'/gu,s=>' '.repeat(s.length));
+const targetPrefix=/^(?:(?:в (?:отчете|расчете) (t[1-9]\d*)[,:]?\s+))?(?:(?:измени|исправь|поменяй|пересчитай)\s+)?(?:в (?:разделе|пункте)|раздел|пункт)\s*(?:№\s*)?([1-9]\d?)(?=$|[^\p{L}\p{N}])\s*[:,]?\s*/u;
+const ordinalForms=[['первый','первого','первом','первому','первым'],['второй','второго','втором','второму','вторым'],['третий','третьего','третьем','третьему','третьим'],['четвертый','четвертого','четвертом','четвертому','четвертым'],['пятый','пятого','пятом','пятому','пятым']];
+export function revisionReportHandle(question:string):string|null{
+ const handles=[...new Set([...mask(clean(question)).matchAll(/(?<!\p{L})(?:отчете|отчета|расчете|расчета)\s+(t[1-9]\d*)(?![\p{L}\p{N}_])/gu)].map(m=>m[1]!))];
+ return handles.length===1?handles[0]!:null;
+}
+function ambiguousReportHandle(question:string){
+ return new Set([...mask(clean(question)).matchAll(/(?<!\p{L})(?:отчете|отчета|расчете|расчета)\s+(t[1-9]\d*)(?![\p{L}\p{N}_])/gu)].map(m=>m[1])).size>1;
+}
+export function revisionOrdinals(question:string):number[]{
+ const q=mask(clean(question)),indices:number[]=[];
+ for(const m of q.matchAll(/(?<![\p{L}\p{N}])(?:раздел\p{L}*|пункт\p{L}*)\s*(?:№\s*)?([1-9]\d?)(?![\p{L}\p{N}])/gu))indices.push(Number(m[1])-1);
+ for(const m of q.matchAll(/(?<![\p{L}\p{N}])([1-9]\d?)(?:-й|-м|-го|-ый)?\s+(?:раздел|пункт)\p{L}*(?!\p{L})/gu))indices.push(Number(m[1])-1);
+ for(const [i,forms]of ordinalForms.entries())if(new RegExp('(?<!\\p{L})(?:'+forms.join('|')+')\\s+(?:раздел|пункт)\\p{L}*(?!\\p{L})','u').test(q))indices.push(i);
+ return [...new Set(indices)];
+}
 export function revisionTarget(question:string){
- const q=clean(question),match=target.exec(q);
- return match?{index:Number(match[2])-1,handle:match[1]??null,body:q.slice(match[0].length).trim()}:null;
+ const q=clean(question),match=targetPrefix.exec(q),indices=revisionOrdinals(q);
+ return indices.length?{index:match?Number(match[2])-1:indices[0]!,handle:revisionReportHandle(q),body:match&&indices.length===1?q.slice(match[0].length).trim():''}:null;
 }
 export function revisionRetry(question:string){
- return /^(?:(?:повтори|пересчитай|обнови)(?: весь)? составной (?:расчет|отчет|план)|(?:повтори|пересчитай) (?:нерассчитанные|неудавшиеся|ошибочные) разделы)(?: заново)?$/u.test(clean(question));
+ return /^(?:(?:повтори|пересчитай|обнови)(?: весь| этот| последний| прежний)? составной (?:расчет|отчет|план)|(?:повтори|пересчитай) (?:нерассчитанные|неудавшиеся|ошибочные) разделы)(?: заново)?$/u.test(clean(question));
 }
-export function reportRevisionSignal(question:string){return revisionRetry(question)||revisionTarget(question)!==null;}
+const correction=/(?<!\p{L})(?:измени(?:те)?|исправь(?:те)?|поменяй(?:те)?|замени(?:те)?|увеличь(?:те)?|уменьши(?:те)?|сократи(?:те)?|пересчитай(?:те)?|установи(?:те)?)(?!\p{L})/u;
+const namedTerms=(question:string)=>{const q=mask(clean(question));return analyzerLexicon.filter(e=>['calculator','metric'].includes(e.family)&&e.forms.some(f=>sourceOccurrences(f,q).length));};
+export function namedRevisionSignal(question:string){const q=mask(clean(question));return !/^(?:новый (?:вопрос|расчет|отчет)|отдельная задача):/u.test(q)&&correction.test(q)&&namedTerms(q).length>0;}
+export function reportRevisionSignal(question:string,saved=false){return revisionRetry(question)||revisionTarget(question)!==null||saved&&namedRevisionSignal(question);}
+export function revisionSectionIndexes(question:string,graph:SavedCompositionGraph){
+ const numbers=revisionOrdinals(question);
+ if(numbers.length)return numbers;
+ if(!namedRevisionSignal(question))return [];
+ const terms=namedTerms(question);
+ return graph.sections.flatMap((s,i)=>terms.some(e=>s.kind==='read'?e.family==='metric'&&e.key===s.query.metric:e.family==='calculator'&&e.key===sectionCalculator(s))?[i]:[]);
+}
+export function resolveRevisionSection(question:string,graph:SavedCompositionGraph){
+ if(ambiguousReportHandle(question))return null;
+ const matches=revisionSectionIndexes(question,graph);
+ return matches.length===1?{index:matches[0]!,handle:revisionReportHandle(question)}:null;
+}
 export function revisionQuotes(question:string,steps:readonly ReportStep[]){
  if(steps.length===1){const q=steps[0]!.sourceQuote;return q===question.trim()?[q]:null;}
  return sourceQuotedClauses(question,steps);
@@ -46,8 +80,8 @@ export function revisionCalculatorInput(section:CompositionSection){
  if(section.kind==='loan')return commonLoanInput(section);
  return null;
 }
-export function savedGraphProjection(graph:SavedCompositionGraph,target?:number){
- return graph.sections.map((s,index)=>({key:s.key,section:index+1,kind:s.kind,calculator:sectionCalculator(s),...(s.kind==='read'?{metric:s.query.metric,grouping:s.query.grouping,period:{from:s.query.filter.from,through:s.query.filter.through}}:{}),boundFields:sectionBindings(s).map(b=>b.field),dependsOn:[...new Set([...sectionBindings(s).map(b=>b.step),...(s.kind==='explanation'&&s.subject.kind==='section'?[s.subject.step]:[])])],...(target===index&&s.kind!=='read'&&s.kind!=='explanation'&&!((s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource)?{input:revisionCalculatorInput(s)}:{}),...(graph.errors.find(e=>e.key===s.key)?{error:graph.errors.find(e=>e.key===s.key)!.code}:{}),...(s.kind==='loan'&&s.inputs.length>1?{variants:s.inputs.length}:{})}));
+export function savedGraphProjection(graph:SavedCompositionGraph,targets:readonly number[]=[]){
+ return graph.sections.map((s,index)=>({key:s.key,section:index+1,kind:s.kind,calculator:sectionCalculator(s),...(s.kind==='read'?{metric:s.query.metric,grouping:s.query.grouping,period:{from:s.query.filter.from,through:s.query.filter.through}}:{}),boundFields:sectionBindings(s).map(b=>b.field),dependsOn:[...new Set([...sectionBindings(s).map(b=>b.step),...(s.kind==='explanation'&&s.subject.kind==='section'?[s.subject.step]:[])])],...(targets.includes(index)&&s.kind!=='read'&&s.kind!=='explanation'?{input:(s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource?Object.fromEntries(Object.entries(s.obligationSource.registryDraft??{}).filter(([field])=>['asOf','through','initialRubles','reserveRubles','planCoverage','registrySelection'].includes(field))):revisionCalculatorInput(s)}:{}),...(graph.errors.find(e=>e.key===s.key)?{error:graph.errors.find(e=>e.key===s.key)!.code}:{}),...(s.kind==='loan'&&s.inputs.length>1?{variants:s.inputs.length}:{})}));
 }
 export function affectedCompositionSections(sections:readonly CompositionSection[],keys:readonly string[]){
  const dirty=new Set(keys);
@@ -61,22 +95,29 @@ export function selectedRevisionGraph(state:State,handle:string|null){
 /** Use the same scalar role matcher as ordinary clarification. If any part
  * is not fully proven, defer the whole edit to semantic understanding. */
 export function localReportRevision(state:State,question:string):Intent|null{
- if(state.pending||state.running)return null;
- const retry=revisionRetry(question),target=revisionTarget(question);
- if(!retry&&!target)return null;
- const selected=selectedRevisionGraph(state,target?.handle??null);
- const binding=target?.handle?{mode:'reference' as const,conditions:'pin' as const,handle:target.handle}:{mode:'continue' as const,conditions:'pin' as const};
+ if(state.pending||state.running||ambiguousReportHandle(question))return null;
+ const retry=revisionRetry(question),handle=revisionReportHandle(question);
+ const selected=selectedRevisionGraph(state,handle);
+ const binding=handle?{mode:'reference' as const,conditions:'pin' as const,handle}:{mode:'continue' as const,conditions:'pin' as const};
  if(retry)return {version:intentVersion,action:'report',binding,presentation:revisionPresentation,parameters:{revision:'retry',steps:[]}};
  if(!selected)return null;
- const section=selected.graph.sections[target!.index],calculator=section&&sectionCalculator(section);
- if(!section||!calculator||!target!.body)return null;
- const known=revisionCalculatorInput(section);
- if(!known)return null;
- const bound=sectionBindings(section).map(b=>b.field);
- const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties??{}).filter(f=>f!=='kind'&&!bound.includes(f));
- const edits=scalarClarificationEdits('измени '+target!.body,fields,[],known);
- if(!edits?.length)return null;
- return {version:intentVersion,action:'report',binding,presentation:revisionPresentation,parameters:{revision:'edit',steps:[{key:section.key,sourceQuote:question.trim(),after:[],bindings:[],intent:{
-  version:intentVersion,action:'calculate',binding:{mode:'new'},presentation:revisionPresentation,parameters:{calculator,edits:edits.map(e=>({...e,quote:question.trim()}))} as Extract<Intent,{action:'calculate'}>['parameters']
- }}]}};
+ const parts=independentReportClauses(question)??[question.trim()];
+ if(parts.length>5||parts.length>1&&!sourceQuotedClauses(question,parts.map(sourceQuote=>({sourceQuote}))))return null;
+ const steps:ReportStep[]=[];
+ for(const part of parts){
+  const target=revisionTarget(part),resolved=resolveRevisionSection(part,selected.graph);
+  if(!target||!resolved||target.index!==resolved.index||resolved.handle&&resolved.handle!==selected.handle)return null;
+  const section=selected.graph.sections[target.index],calculator=section&&sectionCalculator(section);
+  if(!section||!calculator||!target.body||steps.some(step=>step.key===section.key))return null;
+  const known=revisionCalculatorInput(section);
+  if(!known)return null;
+  const bound=sectionBindings(section).map(b=>b.field);
+  const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties??{}).filter(f=>f!=='kind'&&!bound.includes(f));
+  const edits=scalarClarificationEdits('измени '+target.body,fields,[],known);
+  if(!edits?.length)return null;
+  steps.push({key:section.key,sourceQuote:part,after:[],bindings:[],intent:{
+   version:intentVersion,action:'calculate',binding:{mode:'new'},presentation:revisionPresentation,parameters:{calculator,edits:edits.map(e=>({...e,quote:part}))} as Extract<Intent,{action:'calculate'}>['parameters']
+  }});
+ }
+ return {version:intentVersion,action:'report',binding,presentation:revisionPresentation,parameters:{revision:'edit',steps}};
 }
