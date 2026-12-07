@@ -352,20 +352,36 @@ test('late unknown settlement cannot downgrade known tokens and repeated contrac
 });
 
 
+// Fault injection only in the disposable local PostgreSQL fixture. Restore
+// the exact immutability trigger atomically before any runtime request runs.
+async function corruptFixture(table:'analyzer_task_request'|'assistant_run',sql:string,params:unknown[]){
+ const trigger=table==='analyzer_task_request'?'fixed_claim':'fixed_run';
+ const db=await pg.owner.connect();
+ try{
+  await db.query('BEGIN');
+  await db.query('ALTER TABLE finance.'+table+' DISABLE TRIGGER '+trigger);
+  await db.query(sql,params);
+  await db.query('ALTER TABLE finance.'+table+' ENABLE TRIGGER '+trigger);
+  await db.query('COMMIT');
+ }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+}
+
 test('completed replay refuses a divergent message, reply or committed journal without another model dispatch',async()=>{
  const b=await body(),first=await run(b);
  const original=(await pg.owner.query('SELECT reply FROM finance.analyzer_task_request WHERE id=$1',[b.id])).rows[0].reply;
  const journal=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
  const reject=()=>assert.rejects(run(b,async()=>assert.fail('inconsistent replay must not execute')),e=>(e as any).code==='AI_STATE_CHANGED');
- await pg.owner.query("UPDATE finance.analyzer_task_request SET reply=jsonb_set(reply,'{answer,text}',to_jsonb('changed'::text)) WHERE id=$1",[b.id]);
+ const badReply="UPDATE finance.analyzer_task_request SET reply=jsonb_set(reply,'{answer,text}',to_jsonb('changed'::text)) WHERE id=$1";
+ await assert.rejects(pg.owner.query(badReply,[b.id]),/IMMUTABLE_TASK_REQUEST/);
+ await corruptFixture('analyzer_task_request',badReply,[b.id]);
  await reject();
- await pg.owner.query('UPDATE finance.analyzer_task_request SET reply=$2 WHERE id=$1',[b.id,JSON.stringify(original)]);
+ await corruptFixture('analyzer_task_request','UPDATE finance.analyzer_task_request SET reply=$2 WHERE id=$1',[b.id,JSON.stringify(original)]);
  await pg.owner.query("UPDATE finance.analyzer_message SET answer=jsonb_set(answer,'{text}',to_jsonb('changed'::text)) WHERE id=$1",[b.id]);
  await reject();
  await pg.owner.query('UPDATE finance.analyzer_message SET answer=$2 WHERE id=$1',[b.id,JSON.stringify(first.answer)]);
- await pg.owner.query("UPDATE finance.assistant_run SET receipt=jsonb_set(receipt,'{result,answer,text}',to_jsonb('changed'::text)) WHERE request_id=$1",[b.id]);
+ await corruptFixture('assistant_run',"UPDATE finance.assistant_run SET receipt=jsonb_set(receipt,'{result,answer,text}',to_jsonb('changed'::text)) WHERE request_id=$1",[b.id]);
  await reject();
- await pg.owner.query('UPDATE finance.assistant_run SET receipt=$2 WHERE request_id=$1',[b.id,JSON.stringify(journal)]);
+ await corruptFixture('assistant_run','UPDATE finance.assistant_run SET receipt=$2 WHERE request_id=$1',[b.id,JSON.stringify(journal)]);
  assert.equal((await run(b)).result.replayed,true);assert.equal(posts,2);
  await pg.owner.query('DELETE FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',['first',b.id]);
  await assert.rejects(run(b,async()=>assert.fail('deleted message must not be resurrected')),e=>['AI_STATE_CHANGED','ACTION_REUSED','AI_CHAT_PROTOCOL_CHANGED'].includes((e as any).code));
@@ -380,11 +396,13 @@ test('pending recovery rejects mismatched paid response and incomplete journal b
  const before=(await pg.owner.query('SELECT step,state,settled_atoms FROM commerce.ai_cost_reservation ORDER BY step')).rows;
  for(const mutate of [(r:any)=>r.calls[0].usage.inputTokens++, (r:any)=>r.calls.pop()]){
   const altered=structuredClone(saved);mutate(altered);
-  await pg.owner.query('UPDATE finance.assistant_run SET receipt=$2 WHERE request_id=$1',[b.id,JSON.stringify(altered)]);
+  const sql='UPDATE finance.assistant_run SET receipt=$2 WHERE request_id=$1';
+  await assert.rejects(pg.owner.query(sql,[b.id,JSON.stringify(altered)]),/IMMUTABLE_ASSISTANT_RECEIPT/);
+  await corruptFixture('assistant_run',sql,[b.id,JSON.stringify(altered)]);
   await assert.rejects(run(b,async()=>assert.fail('mismatched monetary evidence must not reach engine')),e=>(e as any).code==='AI_COST_RECONCILIATION_REQUIRED');
   assert.equal(posts,2);assert.equal(await count('finance.analyzer_message'),0);
  }
- await pg.owner.query('UPDATE finance.assistant_run SET receipt=$2 WHERE request_id=$1',[b.id,JSON.stringify(saved)]);
+ await corruptFixture('assistant_run','UPDATE finance.assistant_run SET receipt=$2 WHERE request_id=$1',[b.id,JSON.stringify(saved)]);
  assert.equal((await run(b)).result.status,'completed');assert.equal(posts,2);
  assert.deepEqual((await pg.owner.query('SELECT step,state,settled_atoms FROM commerce.ai_cost_reservation ORDER BY step')).rows,before);
 });
