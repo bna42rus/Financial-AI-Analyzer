@@ -89,7 +89,11 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    if(!locked)fail('AI_REQUEST_IN_PROGRESS');
    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['analyzer-chat:'+userId+':'+body.chatId]);
    const now=await current(db),old=(await own(db)).rows[0];
-   if((await db.query('SELECT 1 FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rowCount)fail('AI_REQUEST_CANCELLED');
+   // Check the cancellation's chat lifetime, not just its global request ID.
+   // Legacy late cancellations may already have a tombstone: a committed
+   // reply remains authoritative, subject to all original access fences.
+   const cancellation=(await db.query('SELECT chat_id,chat_epoch FROM finance.analyzer_task_cancel WHERE user_id=$1 AND request_id=$2',[userId,body.id])).rows[0];
+   if(cancellation&&old?.state!=='completed')fail(cancellation.chat_id===body.chatId&&cancellation.chat_epoch===body.chatEpoch?'AI_REQUEST_CANCELLED':'AI_REQUEST_CHANGED');
    if(old){
     if(old.request.version!==nextStoreVersion||stableJSON(old.request.body)!==stableJSON(body))fail('AI_REQUEST_CHANGED');
     // Only an already committed answer can cross a release or catalog
