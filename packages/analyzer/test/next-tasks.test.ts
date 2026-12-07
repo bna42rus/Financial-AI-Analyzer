@@ -630,3 +630,33 @@ test('structured patches cannot create an incompatible draft or target a non-cal
  const good=resolveStructuredEdits('savings_schedule','Замени список пополнения в конце месяца: 2: 1000 рублей',input,['additions']);
  assert.equal(good.kind,'resolved');if(good.kind==='resolved')assert.deepEqual(good.edits[0]?.value,[{month:2,amountRubles:'1000'}]);
 });
+
+test('atomic mixed structured changes validate the final horizon and preserve all unrelated assumptions',async()=>{
+ const h=harness(),q='График накоплений: начальная сумма 100000 рублей; ставка 0%; срок 12 месяцев; пополнения в конце месяца 1: 1000 рублей / 3: 3000 рублей';
+ await h.turn(q,envelope('calculate',{calculator:'savings_schedule',edits:[set('initialRubles','100000','100000 рублей'),set('annualRatePercent','0','0%'),set('months',12,'12 месяцев'),set('additions',[{month:1,amountRubles:'1000'},{month:3,amountRubles:'3000'}],'1: 1000 рублей / 3: 3000 рублей')]}));
+ const change='Добавь в список пополнения в конце месяца: 15: 5000 рублей; измени срок на 18 месяцев; затем замени элемент 2 в списке пополнения в конце месяца: 3: 6000 рублей';
+ const plan=scalarContextIntent(h.state,change);assert.ok(plan?.action==='calculate');
+ const before=structuredClone(h.state);
+ const bad='Добавь в список пополнения в конце месяца: 15: 5000 рублей; измени срок на 18 месяцев; удали операции';
+ assert.equal(scalarContextIntent(h.state,bad),null);
+ assert.throws(()=>h.prepare(bad,plan),/TASK_CLARIFICATION_FIELD_CONFLICT/);assert.deepEqual(h.state,before);
+ const result=await h.turn(change,plan);assert.ok(result.outcome?.kind==='calculation');
+ assert.equal(result.outcome.result.input.kind,'savings_schedule');
+ if(result.outcome.result.input.kind==='savings_schedule'){assert.equal(result.outcome.result.input.months,18);assert.deepEqual(result.outcome.result.input.additions,[{month:1,amountRubles:'1000'},{month:3,amountRubles:'6000'},{month:15,amountRubles:'5000'}]);}
+});
+test('reviewed multi-variant revisions preserve exact coverage and reject dropping a known or conflicting edit',async()=>{
+ const h=harness(),q='Сравни новые варианты: вариант 1: Вклад: сумма 100000 рублей; ставка 0%; срок 12 месяцев; капитализация да; вариант 2: Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация да';
+ await h.turn(q,localFreshScenarioIntent(h.state,q));
+ const a='Пересчитай варианты: вариант 1: ставка 6%',b='вариант 2: банк начислит девять процентов годовых вместо прежней ставки',question=a+'; '+b;
+ assert.equal(scenarioPlan(h.state,question),null);
+ const step=(key:string,sourceQuote:string,rate:string,quote:string)=>({key,sourceQuote,after:[],bindings:[],intent:envelope('calculate',{calculator:'deposit',edits:[set('annualRatePercent',rate,quote)]})});
+ const candidate=envelope('report',{revision:'edit',steps:[step('v1',a,'6','6%'),step('v2',b,'9','девять процентов годовых')]},pin);
+ const before=structuredClone(h.state);
+ const missing=structuredClone(candidate) as any;missing.parameters.steps.pop();
+ assert.equal(h.prepare(question,missing).status,'unsupported');assert.deepEqual(h.state,before);
+ const wrong=structuredClone(candidate) as any;wrong.parameters.steps[0].intent.parameters.edits[0].value='7';
+ assert.equal(h.prepare(question,wrong).status,'unsupported');assert.deepEqual(h.state,before);
+ const result=await h.turn(question,candidate);assert.equal(result.outcome?.kind,'composed_report');
+ assert.deepEqual(savedScenarioInputs(h.state.history.at(-1)!)?.map(i=>i.kind==='deposit'?i.annualRatePercent:null),['6','9']);
+ assert.equal(scenarioPlan(h.state,'Пересчитай варианты: вариант 1: ставка 6% или 7%; вариант 2: банк начислит девять процентов годовых')?.kind,'conflict');
+});

@@ -1,4 +1,5 @@
 import {scalarContextIntent} from './scalar-context.ts';
+import {independentReportClauses} from './independent-composition.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
 import {calculateFinancial,calculatorCapabilities,calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
@@ -328,12 +329,14 @@ export type ContextEditResolution={kind:'resolved';edits:ContextEdit[]}|{kind:'c
  * The existing field readers parse exactly the same item formats as a
  * new calculation. The closed calculator schema validates the result. */
 const listOperation=/^(?:замени список|добавь в список|замени элемент \d+ в списке|удали элемент \d+ из списка|измени настройки)(?=$|\s)/u;
+function structuredPhrase(question:string){return foldSource(question).replace(/^без ии[.!?;,:]\s*/u,'').replace(/[.!?]+$/u,'').trim().replace(/^(?:а |и )?затем\s+/u,'');}
+function singleStructuredSignal(question:string){return listOperation.test(structuredPhrase(question));}
 export function structuredEditSignal(question:string){
- return listOperation.test(foldSource(question).replace(/^без ии[.!?;,:]\s*/u,'').replace(/[.!?]+$/u,'').trim());
+ return singleStructuredSignal(question)||!!independentReportClauses(question)?.some(singleStructuredSignal);
 }
-export function resolveStructuredEdits(calculator:string,question:string,known:Readonly<Record<string,unknown>>,allowed:readonly string[]):ContextEditResolution{
- const quote=question.trim(),q=foldSource(quote).replace(/^без ии[.!?;,:]\s*/u,'').replace(/[.!?]+$/u,'').trim();
- if(!structuredEditSignal(q))return {kind:'unrecognized'};
+function singleStructuredEdit(calculator:string,question:string,known:Readonly<Record<string,unknown>>,allowed:readonly string[]):ContextEditResolution{
+ const quote=question.trim(),q=structuredPhrase(quote);
+ if(!singleStructuredSignal(q))return {kind:'unrecognized'};
  const bad:ContextEditResolution={kind:'conflict'};
  if(q.length>1000)return bad;
  const spec=calculators.find(c=>c.kind===calculator);
@@ -390,20 +393,47 @@ export function resolveStructuredEdits(calculator:string,question:string,known:R
  if(nested)value={...structuredClone(parent!),[nested[0]]:value};
  if(sameScalar(key,known[key],value))return bad;
  // The whole resulting field must satisfy the capability's own bounds.
- // If the original complete input was valid, reject a patch which would
- // invalidate it rather than replacing it with an invalid pending draft.
  const schema=calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties as Record<string,unknown>|undefined;
  try{assertClosedSchema(value,schema?.[key]);}catch{return bad;}
- let complete=false;
- try{parseCalculatorInput({...known,kind:calculator});complete=true;}catch{/* an incomplete or already invalid draft can still be corrected */}
- if(complete){try{calculateFinancial({...known,[key]:value,kind:calculator});}catch{return bad;}}
  return {kind:'resolved',edits:[{field:key,op:'set',value,quote}]};
+}
+/** A batch is an ordered, atomic edit of server-owned inputs. Validate
+ * the final full input, not intermediate values (a changed horizon may
+ * make a formerly invalid event valid). Only an explicit "затем" permits
+ * repeated edits of the same top-level field; otherwise require a single
+ * unambiguous change per field. No unknown clause is silently discarded. */
+export function resolveStructuredEdits(calculator:string,question:string,known:Readonly<Record<string,unknown>>,allowed:readonly string[],missing:readonly string[]=[]):ContextEditResolution{
+ if(!structuredEditSignal(question))return {kind:'unrecognized'};
+ const bad:ContextEditResolution={kind:'conflict'};
+ if(question.length>1000)return bad;
+ const parts=independentReportClauses(question)??[question.trim()];
+ const next=structuredClone(known) as Record<string,unknown>,edits=new Map<string,ContextEdit>();
+ for(const part of parts){
+  const sequential=/^(?:а |и )?затем\s+/u.test(foldSource(part));
+  const body=structuredPhrase(part);
+  const proof=singleStructuredSignal(body)?singleStructuredEdit(calculator,body,next,allowed):resolveScalarClarification(
+   /^(?:измени|исправь|поменяй|замени|на самом деле|поправка|теперь)\b/u.test(body)?body:'измени '+body,allowed,missing.filter(f=>next[f]===undefined),next,calculator);
+  if(proof.kind!=='resolved'||!proof.edits.length)return bad;
+  for(const edit of proof.edits){
+   if(edits.has(edit.field)&&!sequential)return bad;
+   next[edit.field]=structuredClone(edit.value);
+   edits.set(edit.field,{...edit,quote:question.trim()});
+  }
+ }
+ if(!edits.size)return bad;
+ // Closed field schemas already checked; full calculation checks schedule
+ // relationships only after every requested change has been applied.
+ let complete=false;
+ try{parseCalculatorInput({...known,kind:calculator});complete=true;}catch{/* incomplete drafts remain incomplete */}
+ if(complete){try{calculateFinancial({...next,kind:calculator});}catch{return bad;}}
+ const changed=[...edits.values()].filter(e=>!sameScalar(e.field,known[e.field],e.value));
+ return changed.length?{kind:'resolved',edits:changed}:bad;
 }
 /** A single proof is shared by the standalone, pending and graph compilers.
  * Unknown language can still use semantic review; a known invalid patch
  * must not be rescued by a model choosing a different element. */
 export function resolveContextEdits(calculator:string,question:string,fields:readonly string[],missing:readonly string[],known:Readonly<Record<string,unknown>>):ContextEditResolution{
- const structured=resolveStructuredEdits(calculator,question,known,fields);
+ const structured=resolveStructuredEdits(calculator,question,known,fields,missing);
  return structured.kind==='unrecognized'?resolveScalarClarification(question,fields,missing,known,calculator):structured;
 }
 export function matchesContextEdits(proof:readonly ContextEdit[],edits:CalculationParameters['edits']){

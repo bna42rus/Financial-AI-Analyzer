@@ -213,9 +213,10 @@ export function scenarioPlan(state:State,question:string):ScenarioPlan|null{
   return body!==undefined?change(input,body,quote):{input:structuredClone(input),edits:[]};
  });
  if(variants.some(c=>!c)){
-  // A single unknown correction can use the existing reviewed graph
-  // revision, but an independently decoded conflict never falls through.
-  if(req.kind==='revise'&&req.index!==null&&!failed&&active?.kind==='composed_report'&&active.graph?.alternatives&&inputEditProof(source[req.index]!,req.body).kind==='unrecognized')return null;
+  // A reviewed revision can cover several explicitly separated variants.
+  // Never fall through after a known conflict or an invalid resolved patch.
+  const targets=req.kind==='revise_many'?req.changes:req.index!==null?[{index:req.index,body:req.body}]:[];
+  if(targets.length&&!failed&&active?.kind==='composed_report'&&active.graph?.alternatives&&targets.every(c=>variants[c.index]||inputEditProof(source[c.index]!,c.body).kind==='unrecognized')&&targets.some(c=>!variants[c.index]))return null;
   return conflict;
  }
  const changes=variants as Change[],inputs=changes.map(c=>c.input);

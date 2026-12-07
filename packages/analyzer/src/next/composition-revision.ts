@@ -20,7 +20,11 @@ const clean=(question:string)=>foldSource(question).replace(/^без ии[.!?;,:
 const mask=(q:string)=>q.replace(/"[^"]*"|'[^']*'/gu,s=>' '.repeat(s.length));
 const targetPrefix=/^(?:(?:в (?:отчете|расчете) (t[1-9]\d*)[,:]?\s+))?(?:(?:измени|исправь|поменяй|пересчитай)\s+)?(?:в (?:разделе|пункте)|раздел|пункт)\s*(?:(?:№|no)\s*)?([1-9]\d?)(?=$|[^\p{L}\p{N}])\s*[:,]?\s*/u;
 const ordinalForms=[['первый','первого','первом','первому','первым'],['второй','второго','втором','второму','вторым'],['третий','третьего','третьем','третьему','третьим'],['четвертый','четвертого','четвертом','четвертому','четвертым'],['пятый','пятого','пятом','пятому','пятым']];
+function historicalReportHandle(question:string){
+ return /^(?:вернись|возвращайся|верни меня) к (?:(?:сохраненному|прежнему|предыдущему) )?(?:составному )?(?:отчету|плану)\s+(t[1-9]\d*)$/u.exec(clean(question))?.[1]??null;
+}
 export function revisionReportHandle(question:string):string|null{
+ const historical=historicalReportHandle(question);if(historical)return historical;
  const handles=[...new Set([...mask(clean(question)).matchAll(/(?<!\p{L})(?:отчете|отчета|расчете|расчета)\s+(t[1-9]\d*)(?![\p{L}\p{N}_])/gu)].map(m=>m[1]!))];
  return handles.length===1?handles[0]!:null;
 }
@@ -40,18 +44,34 @@ export function revisionTarget(question:string){
  return indices.length?{index:match?Number(match[2])-1:indices[0]!,handle:revisionReportHandle(q),body:match&&indices.length===1?q.slice(match[0].length).trim():''}:null;
 }
 export function revisionRetry(question:string){
- return /^(?:(?:повтори|пересчитай|обнови)(?: весь| этот| последний| прежний)? составной (?:расчет|отчет|план)|(?:повтори|пересчитай) (?:нерассчитанные|неудавшиеся|ошибочные) разделы)(?: заново)?$/u.test(clean(question));
+ return !!historicalReportHandle(question)||/^(?:(?:повтори|пересчитай|обнови)(?: весь| этот| последний| прежний)? составной (?:расчет|отчет|план)|(?:повтори|пересчитай) (?:нерассчитанные|неудавшиеся|ошибочные) разделы)(?: заново)?$/u.test(clean(question));
 }
 const correction=/(?<!\p{L})(?:измени(?:те)?|исправь(?:те)?|поменяй(?:те)?|замени(?:те)?|увеличь(?:те)?|уменьши(?:те)?|сократи(?:те)?|пересчитай(?:те)?|установи(?:те)?)(?!\p{L})/u;
 const namedTerms=(question:string)=>{const q=mask(clean(question));return analyzerLexicon.filter(e=>['calculator','metric'].includes(e.family)&&e.forms.some(f=>sourceOccurrences(f,q).length));};
 export function namedRevisionSignal(question:string){const q=mask(clean(question));return !/^(?:новый (?:вопрос|расчет|отчет)|отдельная задача):/u.test(q)&&correction.test(q)&&namedTerms(q).length>0;}
+const variantEditHeader=/^(?:(?:измени(?:те)?|исправь(?:те)?|поменяй(?:те)?|пересчитай(?:те)?)\s+)(?:варианты|сценарии)\s*:\s*/iu;
+/** Preserve the exact source spans, including the first common command.
+ * Subsequent labels are boundaries, not ordinary semicolons inside a patch. */
+export function variantRevisionParts(question:string):string[]|null{
+ const q=question.trim(),head=variantEditHeader.exec(q);
+ if(!head||q.length>1000)return null;
+ const body=q.slice(head[0].length),matches=[...body.matchAll(/(?:^|;\s*)(?:вариант|сценарий)\s+([1-5])\s*:\s*/giu)];
+ if(matches.length<2||matches.length>5||matches[0]?.index!==0||new Set(matches.map(m=>m[1])).size!==matches.length)return null;
+ const parts=matches.map((m,i)=>{
+  const at=head[0].length+m.index!,start=i===0?0:at+m[0].indexOf(m[0].trimStart().replace(/^;\s*/u,''));
+  return q.slice(start,i+1<matches.length?head[0].length+matches[i+1]!.index!:q.length).trim();
+ });
+ return parts.every(p=>!!variantRevisionTarget(p))?parts:null;
+}
 export function variantRevisionTarget(question:string){
- const q=clean(question),match=/^(?:измени(?:те)?|исправь(?:те)?|поменяй(?:те)?|пересчитай(?:те)?)\s+(?:в )?(?:вариант(?:е)?|сценарий|сценарии)\s+(\d+)\s*:\s*(.+)$/u.exec(q);
- return match&&Number.isSafeInteger(Number(match[1]))&&Number(match[1])>=1&&Number(match[1])<=5?{index:Number(match[1])-1,handle:null,body:match[2]!}:null;
+ const q=clean(question),match=/^(?:(?:измени(?:те)?|исправь(?:те)?|поменяй(?:те)?|пересчитай(?:те)?)\s+(?:(?:варианты|сценарии)\s*:\s*)?)?(?:в )?(?:вариант(?:е)?|сценарий|сценарии)\s+([1-5])\s*:\s*(.+)$/u.exec(q);
+ return match&&!/;\s*(?:вариант|сценарий)\s+\d+\s*:/u.test(match[2]!)?{index:Number(match[1])-1,handle:null,body:match[2]!}:null;
 }
 export function graphRevisionTarget(question:string,graph:SavedCompositionGraph){return revisionTarget(question)??(graph.alternatives?variantRevisionTarget(question):null);}
-export function reportRevisionSignal(question:string,saved=false){return revisionRetry(question)||revisionTarget(question)!==null||saved&&(!!variantRevisionTarget(question)||namedRevisionSignal(question));}
+export function reportRevisionSignal(question:string,saved=false){return revisionRetry(question)||revisionTarget(question)!==null||saved&&(!!variantRevisionTarget(question)||!!variantRevisionParts(question)||namedRevisionSignal(question));}
 export function revisionSectionIndexes(question:string,graph:SavedCompositionGraph){
+ const parts=graph.alternatives?variantRevisionParts(question):null;
+ if(parts)return parts.map(p=>variantRevisionTarget(p)!.index);
  const variant=graph.alternatives?variantRevisionTarget(question):null;
  if(variant)return [variant.index];
  const numbers=revisionOrdinals(question);
@@ -66,6 +86,8 @@ export function resolveRevisionSection(question:string,graph:SavedCompositionGra
  return matches.length===1?{index:matches[0]!,handle:revisionReportHandle(question)}:null;
 }
 export function revisionQuotes(question:string,steps:readonly ReportStep[]){
+ const parts=variantRevisionParts(question);
+ if(parts)return parts.length===steps.length&&parts.every((p,i)=>p===steps[i]?.sourceQuote)?parts:null;
  if(steps.length===1){const q=steps[0]!.sourceQuote;return q===question.trim()?[q]:null;}
  return sourceQuotedClauses(question,steps);
 }
@@ -109,8 +131,9 @@ export function localReportRevision(state:State,question:string):Intent|null{
  const binding=handle?{mode:'reference' as const,conditions:'pin' as const,handle}:{mode:'continue' as const,conditions:'pin' as const};
  if(retry)return {version:intentVersion,action:'report',binding,presentation:revisionPresentation,parameters:{revision:'retry',steps:[]}};
  if(!selected)return null;
- const parts=independentReportClauses(question)??[question.trim()];
- if(parts.length>5||parts.length>1&&!sourceQuotedClauses(question,parts.map(sourceQuote=>({sourceQuote}))))return null;
+ const variants=selected.graph.alternatives?variantRevisionParts(question):null;
+ const parts=variants??independentReportClauses(question)??[question.trim()];
+ if(parts.length>5||parts.length>1&&!variants&&!sourceQuotedClauses(question,parts.map(sourceQuote=>({sourceQuote}))))return null;
  const steps:ReportStep[]=[];
  for(const part of parts){
   const target=graphRevisionTarget(part,selected.graph),resolved=resolveRevisionSection(part,selected.graph);

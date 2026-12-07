@@ -421,7 +421,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
    edited.push(section.key);
   }
  }else return unsupported();
- const dirty=refreshed||revision==='retry'&&!graph.errors.length?source.map(s=>s.key):revision==='retry'?graph.errors.map(e=>e.key):edited;
+ const dirty=refreshed||revision==='retry'&&(!!named||!graph.errors.length)?source.map(s=>s.key):revision==='retry'?graph.errors.map(e=>e.key):edited;
  const revisionInfo:CompositionRevisionInfo={mode:revision,edited:source.flatMap((s,i)=>edited.includes(s.key)?[i+1]:[]),affected:affectedCompositionSections(source,dirty),refreshed};
  const draft:CompositionDraft={kind:'composed_report',version:'cashneuro-composition-draft/1',sections,presentation:graph.presentation,date:env.date,timezone:env.timezone??null,generation:env.scope.generation,global:clone(env.global),dataRevision:env.dataRevision,accessRevision:env.accessRevision,parent:saved.handle,revisionInfo,...(graph.alternatives?{alternatives:true as const}:{}),...(graph.scenarioCriterion?{scenarioCriterion:graph.scenarioCriterion}:{})};
  if(!compositionBindingsValid(draft))return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
