@@ -44,7 +44,7 @@ export function goalMarketEvidenceFresh(e:GoalMarketEvidence,date:string){
     !/^\d{1,3}(?:\.\d{1,2})?$/u.test(e.ratePercent)||Number(e.ratePercent)>100)return false;
  const today=Date.parse(date),publication=Date.parse(e.publishedDate);
  if(e.selection==='family_rule')return e.product==='mortgage_family'&&e.url===familyRuleUrl&&e.publishedDate==='2026-09-24'&&e.period==='2026-10-01'&&date>=e.period&&today-publication<=100*86400000&&Number(e.ratePercent)>0&&Number(e.ratePercent)<=30&&typeof e.familyCapRubles==='string'&&/^[1-9]\d{0,10}\.\d{2}$/u.test(e.familyCapRubles);
- if(!['mortgage','short','long'].includes(e.selection)||!/^https:\/\/www\.cbr\.ru\/statistics\/bank_sector\/int_rat\/(?:0[1-9]|1[0-2])\d{2}\/$/u.test(e.url)||!/^\d{4}-(?:0[1-9]|1[0-2])$/u.test(e.period))return false;
+ if(!['mortgage','short','long'].includes(e.selection)||!/^https:\/\/www\.cbr\.ru\/statistics\/bank_sector\/int_rat\/(?:0[1-9]|1[0-2])\d{2}\/$/u.test(e.url)||!/^20\d{2}-(?:0[1-9]|1[0-2])$/u.test(e.period))return false;
  if(e.selection==='mortgage'?e.product!=='mortgage_market':e.product!=='deposit')return false;
  if(e.label!==marketRateLabel(e.selection))return false;
  const [year,month]=e.period.split('-').map(Number),end=Date.UTC(year!,month!,0);
