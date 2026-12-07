@@ -221,6 +221,7 @@ function finishComposition(state:State,env:Environment,draft:CompositionDraft):P
   if(input.kind==='loan')fail('TASK_COMPOSITION_DRAFT_INVALID');
   return {key:section.key,kind:'calculation',input,presentation:section.presentation,...(source?{obligationSource:source}:{})};
  });
+ if(!compositionBindingsValid({...draft,sections}))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
  if(draft.alternatives){
   const inputs=sections.map(s=>s.kind==='calculation'&&!s.obligationSource?s.input:s.kind==='loan'&&s.inputs.length===1?s.inputs[0]!:null);
   if(inputs.some(i=>!i)||new Set((inputs as CalculatorInput[]).map(scenarioKey)).size!==inputs.length)
