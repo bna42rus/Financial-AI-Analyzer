@@ -1,7 +1,7 @@
 import {assertClosedSchema} from './closed-schema.ts';
 import {dateFact,operationDay} from '../../finance-core/src/model.ts';
-import {queryOperations,operationPartMatches,temporalInformationKnown} from '../../finance-core/src/operations.ts';
-import type {OperationRow,OperationsCatalog} from '../../finance-core/src/operations.ts';
+import {createOperationSelector,operationPartMatches,temporalInformationKnown} from '../../finance-core/src/operations.ts';
+import type {OperationRow,OperationsCatalog,OperationSelector} from '../../finance-core/src/operations.ts';
 import {metricAmount,metricMatches} from '../../finance-core/src/metrics.ts';
 import type {Metric} from '../../finance-core/src/metrics.ts';
 import type {Query} from './registry.ts';
@@ -55,9 +55,9 @@ export const countMetric=(m:Metric)=>m==='attention'||m==='operation_count';
 /** Review candidates, not a declaration that all purchases are optional. */
 const reviewableExpenseCategories=new Set(['еда вне дома','кафе и рестораны','рестораны и кафе','развлечения и хобби','развлечения']);
 export function reviewableExpenseCategory(label:string){return reviewableExpenseCategories.has(label.normalize('NFKC').trim().toLocaleLowerCase('ru-RU'));}
-export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string):AnalysisResult{
+export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog)):AnalysisResult{
  const options=query.options??{},metric=query.metric,filter=result.filter,statistic=options.statistic??'sum';
- const selected=queryOperations(rows,catalog,{filter,sort:'date',direction:'asc',group:'none'}).operations;
+ const selected=select(filter);
  const values:bigint[]=[],qualifying:OperationRow[]=[];
  for(const o of selected){const parts=o.parts.filter(p=>operationPartMatches(p,o,filter)&&(p.included||filter.includeExcluded||countMetric(metric))&&metricMatches(metric,p,o));if(!parts.length)continue;values.push(countMetric(metric)?1n:parts.reduce((n,p)=>n+metricAmount(metric,p,o),0n));qualifying.push(o);}
  const sum=values.reduce((a,b)=>a+b,0n),n=values.length;
@@ -67,8 +67,8 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
  if(sum!==BigInt(result.totals[metric]??'0'))throw new TypeError('ANALYSIS_TOTAL_MISMATCH');
  const value=statistic==='sum'?stats.sum:statistic==='min'?stats.minimum:statistic==='max'?stats.maximum:stats[statistic];
  const answer:AnalysisResult={version:'cashneuro-analysis/1',statistic,unit:countMetric(metric)?'count':'money',value,...stats,notes:[]};
- if(result.comparisonFilter&&statistic!=='sum')answer.previousValue=analyzeFinancialRows({...query,comparison:'none',options:{statistic}},rows,catalog,{...result,filter:result.comparisonFilter,comparisonFilter:null,totals:result.previousTotals}).value;
- if(filter.weekdays?.length||filter.timeFrom||filter.timeThrough){const relaxed={...filter,metric:query.metric};delete relaxed.weekdays;delete relaxed.timeFrom;delete relaxed.timeThrough;answer.missingTemporalCount=queryOperations(rows,catalog,{filter:relaxed,sort:'date',direction:'asc',group:'none'}).operations.filter(o=>!temporalInformationKnown(o,filter)).length;if(answer.missingTemporalCount)answer.notes.push('У '+answer.missingTemporalCount+' подходящих операций нет достаточных данных о времени/часовом поясе: они не назначены произвольно времени суток или дню недели. Использовано время, указанное банком.');}
+ if(result.comparisonFilter&&statistic!=='sum')answer.previousValue=analyzeFinancialRows({...query,comparison:'none',options:{statistic}},rows,catalog,{...result,filter:result.comparisonFilter,comparisonFilter:null,totals:result.previousTotals},asOf,select).value;
+ if(filter.weekdays?.length||filter.timeFrom||filter.timeThrough){const relaxed={...filter,metric:query.metric};delete relaxed.weekdays;delete relaxed.timeFrom;delete relaxed.timeThrough;answer.missingTemporalCount=select(relaxed).filter(o=>!temporalInformationKnown(o,filter)).length;if(answer.missingTemporalCount)answer.notes.push('У '+answer.missingTemporalCount+' подходящих операций нет достаточных данных о времени/часовом поясе: они не назначены произвольно времени суток или дню недели. Использовано время, указанное банком.');}
  if(statistic!=='sum')answer.notes.push('Статистика считается по значениям выбранного показателя на операцию, после распределения частей. Среднее = сумма / число подходящих операций; чётная медиана — среднее двух центральных значений. Округление до ближайшей копейки.');
  if(metric==='turnover')answer.notes.push('Оборот — сумма абсолютных значений движений. Каждая сторона перевода между своими счетами учитывается как отдельная операция, без повторного учёта её частей. Оборот не является доходом.');
  if(metric==='unresolved')answer.notes.push('Показаны только части, финансовый смысл которых не определён. Они не входят ни в расходы, ни в доходы.');
@@ -88,7 +88,7 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
    .sort((a,b)=>BigInt(a.values.expenses!)===BigInt(b.values.expenses!)?a.key.localeCompare(b.key):BigInt(a.values.expenses!)>BigInt(b.values.expenses!)?-1:1)
    .slice(0,5).map(p=>{
     const baseMinor=p.values.expenses!,amount=BigInt(baseMinor);
-    const operationCount=queryOperations(rows,catalog,{filter:{...p.filter,metric:'expenses'},sort:'date',direction:'asc',group:'none'}).total;
+    const operationCount=select({...p.filter,metric:'expenses'}).length;
     return {label:p.label,baseMinor,reductionPercent:percent,savingMinor:rounded(amount*BigInt(percent),100n).toString(),filter:p.filter,
      operationCount,...(options.reductionPercent===undefined?{strictSavingMinor:rounded(amount*20n,100n).toString()}:{})};
    });
@@ -203,8 +203,8 @@ export function operationExtremum(query:Query){
 }
 
 /** Group-level statistics use the exact drill-down filter, including comparison-only buckets. */
-export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string){
- const analysis=analyzeFinancialRows(query,rows,catalog,result,asOf),stat=query.options?.statistic;
+export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:OperationsCatalog,result:WidgetResult,asOf?:string,select:OperationSelector=createOperationSelector(rows,catalog)){
+ const analysis=analyzeFinancialRows(query,rows,catalog,result,asOf,select),stat=query.options?.statistic;
  if(operationExtremum(query)&&result.tablePoints){
   const extrema=analysis.value===null?[]:result.tablePoints.filter(point=>point.values[query.metric]===analysis.value);
   const previewSize=50;
@@ -216,9 +216,9 @@ export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:Operati
   return analysis;
  }
  if(stat&&stat!=='sum')for(const p of new Set([...(result.points??[]),...(result.tablePoints??[])])){
-  const current=analyzeFinancialRows({...query,comparison:'none',options:{statistic:stat}},rows,catalog,{...result,filter:p.filter,comparisonFilter:null,totals:p.values});
+  const current=analyzeFinancialRows({...query,comparison:'none',options:{statistic:stat}},rows,catalog,{...result,filter:p.filter,comparisonFilter:null,totals:p.values},undefined,select);
   p.values={...p.values,[query.metric]:current.value??'0'};
-  if(p.previousFilter){const previous=analyzeFinancialRows({...query,comparison:'none',options:{statistic:stat}},rows,catalog,{...result,filter:p.previousFilter,comparisonFilter:null,totals:p.previous});p.previous={...p.previous,[query.metric]:previous.value??'0'};}
+  if(p.previousFilter){const previous=analyzeFinancialRows({...query,comparison:'none',options:{statistic:stat}},rows,catalog,{...result,filter:p.previousFilter,comparisonFilter:null,totals:p.previous},undefined,select);p.previous={...p.previous,[query.metric]:previous.value??'0'};}
  }
  if(result.comparisonFilter&&analysis.value!==null){
   const previous=analysis.previousValue===undefined?result.previousTotals[query.metric]??'0':analysis.previousValue;
