@@ -62,23 +62,23 @@ export function calculateInvestmentCashflow(input:CashflowInput,parseMoney:(v:st
  const taxable=positive(beforeTax-contributed),tax=c.taxRatePercent===undefined?0n:rounded(taxable*money(c.taxRatePercent),10000n);
  const net=beforeTax-tax;
  maxShortfall=maxShortfall>contributed-net?maxShortfall:positive(contributed-net);
- const metric=(label:string,value:bigint,unit:'money'|'percent'='money')=>({label,value:value.toString(),unit});
+ const metric=(metricId:string|null,label:string,value:bigint,unit:'money'|'percent'='money')=>({...(metricId?{metricId}:{}),label,value:value.toString(),unit});
  const metrics=[
-  metric('Всего внесено',contributed),
-  metric(c.returnBasis==='price'?'Условное годовое изменение цены без купонов':'Условная годовая номинальная ставка',rate,'percent'),
-  metric('Стоимость до всех издержек (внесено + результат)',contributed+priceResult+couponTotal),
-  metric('Все заданные издержки и налоги',managementFees+exitFee+tax),
-  metric('Итог после заданных издержек и налогов',net),
-  metric('Финансовый результат',net-contributed),
-  metric('Регулярные комиссии',managementFees),
-  metric('Комиссия при выходе',exitFee),
-  metric('Максимальный дефицит относительно внесённых средств',maxShortfall),
-  metric('Выплаты купонов за срок',couponTotal),
-  metric('Деньги от купонов вне инвестиций',cash),
-  metric('Изменение стоимости или начисленные проценты',priceResult),
-  metric('Расчётный налог',tax),
+  metric("contributed",'Всего внесено',contributed),
+  metric(null,c.returnBasis==='price'?'Условное годовое изменение цены без купонов':'Условная годовая номинальная ставка',rate,'percent'),
+  metric(null,'Стоимость до всех издержек (внесено + результат)',contributed+priceResult+couponTotal),
+  metric("cost",'Все заданные издержки и налоги',managementFees+exitFee+tax),
+  metric("ending",'Итог после заданных издержек и налогов',net),
+  metric("net_result",'Финансовый результат',net-contributed),
+  metric("management_fees",'Регулярные комиссии',managementFees),
+  metric("exit_fee",'Комиссия при выходе',exitFee),
+  metric("capital_shortfall",'Максимальный дефицит относительно внесённых средств',maxShortfall),
+  metric("coupons",'Выплаты купонов за срок',couponTotal),
+  metric(null,'Деньги от купонов вне инвестиций',cash),
+  metric(null,'Изменение стоимости или начисленные проценты',priceResult),
+  metric("tax",'Расчётный налог',tax),
  ];
- if(inflation!==null)metrics.push(metric('Итог в покупательной способности начала периода',real(net)),metric('Взносы в покупательной способности начала периода',realContributions),metric('Реальный финансовый результат',real(net)-realContributions));
+ if(inflation!==null)metrics.push(metric("real_ending",'Итог в покупательной способности начала периода',real(net)),metric(null,'Взносы в покупательной способности начала периода',realContributions),metric("real_result",'Реальный финансовый результат',real(net)-realContributions));
  const assumptions=[
   'Условная годовая ставка / 12 применяется к капиталу на начало месяца. Затем заданное изменение цены, купон, комиссия за управление от стоимости после изменения и реинвестирования, взнос в конце месяца. Округление до копейки.',
   c.coupons?.length?'Купоны — заданные абсолютные выплаты по месяцам, не расчёт купонной ставки от рыночной цены. '+(c.couponTreatment==='reinvest'?'Купоны реинвестируются.':'Выплаченные купоны хранятся отдельно без процентов и включены в общий итог.'):'Отдельные купонные выплаты не заданы.',

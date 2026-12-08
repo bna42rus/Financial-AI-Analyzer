@@ -1,9 +1,9 @@
 /** Semantic calculator metric inventory. Legacy positions are compatibility
  * aliases only; no financial decision reads a metric by array position.
- * Existing persisted metric arrays and labels remain unchanged. */
+ * New results carry stable IDs; historical arrays without IDs use exact legacy labels. */
 type Unit='money'|'count'|'percent';
 type Definition={legacy:string;labels:readonly string[];unit:Unit};
-type MetricResult={kind:string;input?:{kind:string};metrics:readonly {label:string;value:string;unit:string}[]};
+type MetricResult={kind:string;input?:{kind:string};metrics:readonly {metricId?:string;label:string;value:string;unit:string}[]};
 const metric=(position:number,labels:string|readonly string[],unit:Unit='money'):Definition=>({legacy:'metric'+position,labels:typeof labels==='string'?[labels]:labels,unit});
 export const financialMetrics:Readonly<Record<string,Readonly<Record<string,Definition>>>>={
  reserve:{target:metric(1,"Целевой резерв"),shortfall:metric(3,"Осталось накопить")},
@@ -42,7 +42,8 @@ export function financialMetric(result:unknown,key:string,unit?:Unit):string|nul
  const inventory=Object.hasOwn(financialMetrics,r.kind)?financialMetrics[r.kind]:undefined;
  const d=inventory&&Object.hasOwn(inventory,key)?inventory[key]:undefined;
  if(!d||unit&&d.unit!==unit)return null;
- const found=r.metrics.filter(m=>d.labels.includes(m.label));
+ const tagged=r.metrics.some(m=>m.metricId!==undefined);
+ const found=r.metrics.filter(m=>tagged?m.metricId===key:d.labels.includes(m.label));
  return found.length===1&&found[0]!.unit===d.unit&&/^-?(?:0|[1-9][0-9]*)$/u.test(found[0]!.value)?found[0]!.value:null;
 }
 export function requiredFinancialMetric(result:unknown,key:string,unit?:Unit):string{

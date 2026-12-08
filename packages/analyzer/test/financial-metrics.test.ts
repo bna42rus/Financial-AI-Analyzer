@@ -16,6 +16,12 @@ test('metric reorder is safe; missing, duplicate and wrong units fail closed',()
  r.metrics.reverse();assert.equal(financialMetric(r,'monthly_addition'),'1000000');
  const m=r.metrics.find(m=>m.label==='Пополнение в конце месяца')!;
  r.metrics.push({...m});assert.equal(financialMetric(r,'monthly_addition'),null);r.metrics.pop();
+ assert.equal(m.metricId,'monthly_addition');
+ const old=structuredClone(r);for(const row of old.metrics)delete row.metricId;
+ assert.equal(financialMetric(old,'monthly_addition'),'1000000');
+ m.label='Переведённая подпись';assert.equal(financialMetric(r,'monthly_addition'),'1000000');
+ const incomplete=structuredClone(r);delete incomplete.metrics.find(x=>x.metricId==='monthly_addition')!.metricId;
+ assert.equal(financialMetric(incomplete,'monthly_addition'),null);
  m.unit='count';assert.equal(financialMetric(r,'monthly_addition'),null);assert.throws(()=>requiredFinancialMetric(r,'monthly_addition'),/TASK_RESULT_KIND_MISMATCH/);
 });
 
@@ -29,7 +35,7 @@ test('semantic descriptors agree with independent calculator acceptance vectors'
    if(!d.key.startsWith('metric'))continue;
    const index=Number(d.key.slice(6))-1;
    const value=result.metrics[index]?.value;
-   assert.ok(value!==undefined,example.id+'.'+key);
+   assert.ok(value!==undefined,example.id+'.'+key);assert.equal(result.metrics[index]?.metricId,key,example.id+'.'+key);
    assert.equal(financialMetric(result,key),value,example.id+'.'+key);
    const expected=example.numbers['metrics.'+index+'.value'];
    if(expected!==undefined)assert.equal(financialMetric(result,key),String(expected),example.id+'.'+key);

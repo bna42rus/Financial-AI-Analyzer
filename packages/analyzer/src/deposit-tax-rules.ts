@@ -54,18 +54,18 @@ export function calculateDepositTax(input:DepositTaxInput,money:(v:string)=>stri
  const without=progressive?delta.without:0n;
  const tax=combined-without;
  const lowerBase=progressive?delta.lowerBase:0n,upperBase=base-lowerBase;
- const metric=(label:string,value:bigint)=>({label,value:value.toString(),unit:'money' as const});
+ const metric=(metricId:string|null,label:string,value:bigint)=>({...(metricId?{metricId}:{}),label,value:value.toString(),unit:'money' as const});
  return {version:'cashneuro-scenario/1',kind:input.kind,input,title:'Оценка НДФЛ с процентов по российским банковским вкладам за '+rule.year+' год',rows:[],metrics:[
-  metric('Указанный учитываемый процентный доход по всем банкам',interest),
-  metric('Необлагаемый минимум за налоговый год',allowance),
-  metric('Использованный подтверждённый остаток превышения по долгосрочным вкладам',eligibleCarry),
-  metric('Налоговая база по процентам',base),
-  metric(progressive?'Часть базы процентов в пределах ставки 13%':'Часть базы процентов по ставке 13% (не применяется)',lowerBase),
-  metric('Часть базы процентов по ставке 15%',upperBase),
-  metric('Оценка прироста НДФЛ из-за процентного дохода',tax),
-  metric('Учитываемые проценты после оценочного налога',interest-tax),
-  ...(progressive?[metric('Оценка налога на совокупную соответствующую базу',combined),metric('Оценка налога на прочую соответствующую базу без процентов',without)]:[]),
-  ...(rule.year<2025?[metric('Подтверждённая применённая сумма налоговых вычетов',deduction)]:[])
+  metric(null,'Указанный учитываемый процентный доход по всем банкам',interest),
+  metric(null,'Необлагаемый минимум за налоговый год',allowance),
+  metric(null,'Использованный подтверждённый остаток превышения по долгосрочным вкладам',eligibleCarry),
+  metric("tax_base",'Налоговая база по процентам',base),
+  metric(null,progressive?'Часть базы процентов в пределах ставки 13%':'Часть базы процентов по ставке 13% (не применяется)',lowerBase),
+  metric(null,'Часть базы процентов по ставке 15%',upperBase),
+  metric("tax",'Оценка прироста НДФЛ из-за процентного дохода',tax),
+  metric("net_result",'Учитываемые проценты после оценочного налога',interest-tax),
+  ...(progressive?[metric(null,'Оценка налога на совокупную соответствующую базу',combined),metric(null,'Оценка налога на прочую соответствующую базу без процентов',without)]:[]),
+  ...(rule.year<2025?[metric(null,'Подтверждённая применённая сумма налоговых вычетов',deduction)]:[])
  ],assumptions:[
   'Версия исторических правил '+rule.version+', проверена '+rule.verifiedAsOf+'. Необлагаемый минимум 1 млн ₽ × '+rule.maxFirstDayKeyRatePercent+'% (максимальная ключевая ставка на первое число месяцев налогового года). Не применяется к другому году.',
   'Вводятся фактически полученные учитываемые проценты по всем российским банкам в рублях. Исключаются счета эскроу и рублёвые счета/вклады со ставкой не выше 1% в течение всего налогового периода. Валютные выплаты должны быть пересчитаны по официальному курсу на даты получения. Остаток превышения за прежние годы вводится только в сумме, действительно применимой по условиям долгосрочных вкладов (срок более 15 месяцев, проценты в конце). Из истории операций не выводится.',

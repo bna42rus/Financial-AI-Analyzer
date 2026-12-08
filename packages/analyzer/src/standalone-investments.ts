@@ -121,21 +121,21 @@ export function calculateStandaloneInvestment(raw:unknown,money:(v:string)=>stri
  else grossFlows.push({date:input.exitDate,amountMinor:t.exitGross.toString()});
  const finalCash=t.initialCost+cash;
  const metrics:ScenarioResult['metrics']=[];
- const metric=(label:string,value:bigint,unit:'money'|'count'|'percent'='money')=>metrics.push({label,value:value.toString(),unit});
- metric('Первоначальные затраты с НКД и комиссией',t.initialCost);
- metric('Чистая цена покупки всех бумаг',t.cleanCost);
- metric('НКД при покупке',t.dirtyCost-t.cleanCost);
- metric('Купоны до заданного налога',grossCoupons);
- metric('Возврат части номинала до выхода',amortized);
- metric('Выплата при выходе с НКД',t.exitGross);
- metric('Все комиссии',t.entryFee+t.exitFee);
- metric('Условный налог с купонов',couponTax);
- metric('Условный налог с результата продажи или погашения',capitalTax);
- metric('Чистая сумма всех выплат после заданных удержаний',finalCash);
- metric('Финансовый результат',cash);
- metric('Результат к первоначальным затратам за весь срок',rounded(cash*10000n,t.initialCost),'percent');
- metric('Дней владения',BigInt(t.days),'count');
- metric('Оставшийся номинал перед выходом', (t.nominal-t.amortized)*q);
+ const metric=(metricId:string|null,label:string,value:bigint,unit:'money'|'count'|'percent'='money')=>metrics.push({...(metricId?{metricId}:{}),label,value:value.toString(),unit});
+ metric("initial_cost",'Первоначальные затраты с НКД и комиссией',t.initialCost);
+ metric(null,'Чистая цена покупки всех бумаг',t.cleanCost);
+ metric(null,'НКД при покупке',t.dirtyCost-t.cleanCost);
+ metric("coupons",'Купоны до заданного налога',grossCoupons);
+ metric(null,'Возврат части номинала до выхода',amortized);
+ metric("payout",'Выплата при выходе с НКД',t.exitGross);
+ metric("cost",'Все комиссии',t.entryFee+t.exitFee);
+ metric(null,'Условный налог с купонов',couponTax);
+ metric(null,'Условный налог с результата продажи или погашения',capitalTax);
+ metric("ending",'Чистая сумма всех выплат после заданных удержаний',finalCash);
+ metric("net_result",'Финансовый результат',cash);
+ metric(null,'Результат к первоначальным затратам за весь срок',rounded(cash*10000n,t.initialCost),'percent');
+ metric(null,'Дней владения',BigInt(t.days),'count');
+ metric(null,'Оставшийся номинал перед выходом', (t.nominal-t.amortized)*q);
  const assumptions=[
   'Количество неизменно. Чистая цена каждой бумаги округляется до копейки от процента номинала, НКД задан рублями на бумагу, комиссии — общей суммой. Купоны и амортизация заданы на одну бумагу по датам после покупки; при выходе цена считается от оставшегося номинала. В дату выхода купон суммируется с выходом; отдельное погашение номинала в эту дату запрещено.',
   'Все выплаты сохраняются без реинвестирования. Календарь показывает денежные потоки и накопленный результат относительно первоначальных затрат, а не рыночную стоимость портфеля.',
@@ -147,7 +147,7 @@ export function calculateStandaloneInvestment(raw:unknown,money:(v:string)=>stri
   const d=input.depositComparison,interest=rounded(t.initialCost*t.money(d.annualRatePercent)*BigInt(t.days),3650000n),fee=t.money(d.feesRubles);
   const tax=d.taxPercent===null?0n:rounded(positive(interest-fee)*t.money(d.taxPercent),10000n);
   const total=t.initialCost+interest-fee-tax;
-  metric('Проценты сравниваемого вклада',interest);metric('Чистый итог сравниваемого вклада',total);metric('Разница итога в пользу облигаций',finalCash-total);
+  metric(null,'Проценты сравниваемого вклада',interest);metric(null,'Чистый итог сравниваемого вклада',total);metric(null,'Разница итога в пользу облигаций',finalCash-total);
   assumptions.push('Сравниваемый вклад: те же первоначальные затраты, точный календарный срок '+t.days+' дней, простые проценты ACT/365, без капитализации. Комиссия и заданный условный налог с положительных процентов за вычетом комиссии в конце. '+(d.taxPercent===null?'Налог вклада не учтён.':'Налог вклада '+d.taxPercent+'%.')+' Не сравнивает доступность денег до конца срока, гарантии или риск потерь.');
   const omitted=[d.taxPercent,input.couponTaxPercent,input.capitalTaxPercent].filter(rate=>rate===null).length;
   if(omitted!==0&&omitted!==3)assumptions.push('Налоги учтены несимметрично: разница не является полным сравнением чистой доходности.');
@@ -156,9 +156,9 @@ export function calculateStandaloneInvestment(raw:unknown,money:(v:string)=>stri
  // composition and persisted answers.
  const gross=annualizedBondYield(grossFlows),net=annualizedBondYield(days);
  const describe=(r:ReturnType<typeof annualizedBondYield>)=>'unavailable'in r?(r.unavailable==='no_payout'?'нет положительных выплат':r.unavailable==='nonconventional'?'после покупки есть отрицательный денежный поток, единственность корня не доказана':'доходность вне числового диапазона модели'):'';
- if('basisPoints'in gross)metric(input.exitKind==='redemption'?'Расчётная годовая доходность к погашению до комиссий и налогов':'Годовая доходность сценария продажи до комиссий и налогов',BigInt(gross.basisPoints),'percent');
+ if('basisPoints'in gross)metric(null,input.exitKind==='redemption'?'Расчётная годовая доходность к погашению до комиссий и налогов':'Годовая доходность сценария продажи до комиссий и налогов',BigInt(gross.basisPoints),'percent');
  else assumptions.push('Годовая доходность до комиссий и налогов не рассчитана: '+describe(gross)+'.');
- if('basisPoints'in net)metric('Годовая XIRR после заданных удержаний',BigInt(net.basisPoints),'percent');
+ if('basisPoints'in net)metric(null,'Годовая XIRR после заданных удержаний',BigInt(net.basisPoints),'percent');
  else assumptions.push('XIRR не рассчитана: '+describe(net)+'.');
  assumptions.push('XIRR: единственный корень дисконтированных денежных потоков по ACT/365, округление до 0,01 процентного пункта. Доходность к погашению — расчёт по указанному полному графику, не официальная биржевая YTM; для продажи это сценарная доходность владения. Не гарантирует доходность или возможность реинвестировать по этой ставке.');
  if(input.couponSchedule)assumptions.push('Периодический график купонов развёрнут от первой до последней явно заданной даты, с выбранным календарным правилом; включены только даты после покупки и не позднее выхода. Суммы фиксированы на бумагу, а не прогноз плавающего купона; принадлежность выплат в дату расчёта сделки определяется условиями сценария.');

@@ -57,17 +57,17 @@ export function validateInvestmentDiagnostic(input:InvestmentDiagnosticInput,mon
 }
 export function calculateInvestmentDiagnostic(input:InvestmentDiagnosticInput,money:(v:string)=>string):ScenarioResult{
  const metrics:ScenarioResult['metrics']=[];
- const metric=(label:string,value:bigint,unit:'money'|'count'|'percent'='money')=>metrics.push({label,value:value.toString(),unit});
+ const metric=(metricId:string|null,label:string,value:bigint,unit:'money'|'count'|'percent'='money')=>metrics.push({...(metricId?{metricId}:{}),label,value:value.toString(),unit});
  if(input.kind==='ru_securities_tax'){
   const t=taxTerms(input,money);
   const x=progressiveTaxDelta(t.base,t.other,240000000n,1300n,1500n);
-  metric('Подтверждённая или рассчитанная по документированным компонентам налоговая база',t.base);
-  metric('Часть базы по ставке 13%',x.lowerBase);metric('Часть базы по ставке 15%',x.upperBase);
-  metric('Оценка прироста НДФЛ от этой базы',x.tax);
-  metric('Налог на общую указанную соответствующую базу',x.combined);
-  metric('Налог без этой базы',x.without);
-  if(t.raw!==null){metric('Финансовый результат до переносимых убытков и вычетов',t.raw);metric('Применённый подтверждённый переносимый убыток',t.loss);metric('Применённый подтверждённый вычет',t.deduction);}
-  if(t.withheld!==null){metric('Указанный удержанный налог по этой базе',t.withheld);metric('Оценочная разница между приростом налога и удержанием',x.tax-t.withheld);}
+  metric("tax_base",'Подтверждённая или рассчитанная по документированным компонентам налоговая база',t.base);
+  metric(null,'Часть базы по ставке 13%',x.lowerBase);metric(null,'Часть базы по ставке 15%',x.upperBase);
+  metric("tax",'Оценка прироста НДФЛ от этой базы',x.tax);
+  metric(null,'Налог на общую указанную соответствующую базу',x.combined);
+  metric(null,'Налог без этой базы',x.without);
+  if(t.raw!==null){metric(null,'Финансовый результат до переносимых убытков и вычетов',t.raw);metric(null,'Применённый подтверждённый переносимый убыток',t.loss);metric(null,'Применённый подтверждённый вычет',t.deduction);}
+  if(t.withheld!==null){metric(null,'Указанный удержанный налог по этой базе',t.withheld);metric(null,'Оценочная разница между приростом налога и удержанием',x.tax-t.withheld);}
   return {version:'cashneuro-scenario/1',kind:input.kind,input,title:'Оценка НДФЛ по соответствующей базе операций с ценными бумагами за '+input.taxYear+' год',rows:[],metrics,assumptions:[
    'Резидент РФ, обычная соответствующая совокупность налоговых баз по п. 6 ст. 210 НК РФ без дивидендов. 13% до 2,4 млн ₽, 15% выше. Источники проверены 06.12.2026: https://www.nalog.gov.ru/new2025/ ; https://www.nalog.gov.ru/nu/ ; https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/ndfl_fl/ ; https://www.nalog.gov.ru/rn77/fl/interest/tax_deduction/fl_cb/',
    input.taxYear===2026?'2026 год ещё не завершён на дату проверки правил. Это предварительная оценка по введённой базе, а не итог налогового периода.':'Исторический налоговый период 2025 года.',
@@ -77,11 +77,11 @@ export function calculateInvestmentDiagnostic(input:InvestmentDiagnosticInput,mo
   ]};
  }
  const t=riskTerms(input,money),stress=round(t.value*(10000n-t.drop),10000n),recovered=round(t.nominal*t.recovery,10000n)*t.quantity;
- metric('Базовая чистая стоимость позиции',t.value);
- metric('Чистая стоимость после заданного падения цены',stress);
- metric('Убыток от падения цены',t.value-stress);
- metric('Условное возмещение в сценарии дефолта',recovered);
- metric('Убыток в сценарии дефолта относительно базовой стоимости',positive(t.value-recovered));
+ metric("principal",'Базовая чистая стоимость позиции',t.value);
+ metric("ending",'Чистая стоимость после заданного падения цены',stress);
+ metric("shortfall",'Убыток от падения цены',t.value-stress);
+ metric("payout",'Условное возмещение в сценарии дефолта',recovered);
+ metric(null,'Убыток в сценарии дефолта относительно базовой стоимости',positive(t.value-recovered));
  const assumptions=[
   'Сценарии падения цены и дефолта независимы, не суммируются. Возмещение — введённый процент оставшегося номинала, не вероятность дефолта. Без НКД, купонов, комиссий, налогов и времени взыскания.',
   'Не является кредитным рейтингом, прогнозом риска или рекомендацией о покупке. Для оценки эмитента дополнительно нужны финансовая отчётность, долговая нагрузка, оферты, ковенанты и независимый рейтинг.'
@@ -89,20 +89,20 @@ export function calculateInvestmentDiagnostic(input:InvestmentDiagnosticInput,mo
  if(t.snap){
   assumptions.push('Котировки и объёмы предоставлены пользователем на '+t.snap.asOf+'; не получены с биржи и не подтверждены на текущий момент. Объёмы в штуках бумаг, средний дневной объём за '+t.snap.averageDays+' указанных торговых дней.');
   if(t.bid!==null&&t.ask!==null){
-   metric('Относительный спред bid/ask к середине',round((t.ask-t.bid)*20000n,t.ask+t.bid),'percent');
+   metric(null,'Относительный спред bid/ask к середине',round((t.ask-t.bid)*20000n,t.ask+t.bid),'percent');
    // Each quoted unit price is rounded before multiplying by quantity,
    // consistent with the cashflow and executable bid valuation models.
-   metric('Разница цены покупки и продажи на всю позицию (теоретически)',(round(t.nominal*t.ask,10000n)-round(t.nominal*t.bid,10000n))*t.quantity);
+   metric(null,'Разница цены покупки и продажи на всю позицию (теоретически)',(round(t.nominal*t.ask,10000n)-round(t.nominal*t.bid,10000n))*t.quantity);
   }else assumptions.push('Спред не рассчитан: нет обеих котировок.');
   if(t.bid!==null&&t.snap.bidQuantity!==null){
    const depth=BigInt(t.snap.bidQuantity),covered=min(depth,t.quantity);
-   metric('Количество бумаг, покрытое указанным лучшим bid',covered,'count');
-   metric('Доля позиции, покрытая указанным лучшим bid',round(covered*10000n,t.quantity),'percent');
-   metric('Теоретическая чистая выручка покрытой части по bid',round(t.nominal*t.bid,10000n)*covered);
+   metric(null,'Количество бумаг, покрытое указанным лучшим bid',covered,'count');
+   metric(null,'Доля позиции, покрытая указанным лучшим bid',round(covered*10000n,t.quantity),'percent');
+   metric(null,'Теоретическая чистая выручка покрытой части по bid',round(t.nominal*t.bid,10000n)*covered);
   }else assumptions.push('Глубина лучшего bid не подтверждена; объём исполнимой сделки не оценивается.');
   if(t.snap.averageDailyQuantity!==null&&t.snap.averageDailyQuantity>0){
    const avg=BigInt(t.snap.averageDailyQuantity);
-   metric('Позиция относительно среднего дневного объёма торгов',round(t.quantity*10000n,avg),'percent');
+   metric(null,'Позиция относительно среднего дневного объёма торгов',round(t.quantity*10000n,avg),'percent');
   }else assumptions.push('Отношение позиции к среднему дневному объёму не рассчитано: объём неизвестен или равен нулю.');
   assumptions.push('Спред, глубина и объём не гарантируют исполнение: заявки меняются, остаток позиции может потребовать иной цены, дневной объём не является доступной ликвидностью для одного инвестора.');
  }else assumptions.push('Нет предоставленного снимка котировок и объёмов: ликвидность не оценивается.');

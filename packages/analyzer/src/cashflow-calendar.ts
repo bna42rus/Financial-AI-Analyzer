@@ -144,7 +144,7 @@ export function calculateCashflowCalendar(input:CashflowCalendarInput,money:(v:s
   conservativeFirstShortageDate:string|null=null,conservativeFirstReserveBreachDate:string|null=initial<reserve?input.asOf:null;
  let confirmed=0n,conditional=0n,mandatory=0n,discretionary=0n,savings=0n;
  const rows:CashflowCalendarRow[]=[],result:ScenarioResult={version:'cashneuro-scenario/1',kind:input.kind,input,title:'Календарь денежных потоков и защищённого резерва',metrics:[],rows:[],days:[],assumptions:[]};
- const metric=(label:string,value:bigint,unit:'money'|'count'='money')=>result.metrics.push({label,value:String(value),unit});
+ const metric=(metricId:string|null,label:string,value:bigint,unit:'money'|'count'='money')=>result.metrics.push({...(metricId?{metricId}:{}),label,value:String(value),unit});
  const dates=[...new Set([input.asOf,...days.keys(),input.through])].sort();
  for(const date of dates){
   const v=days.get(date)??empty(),out=v.mandatory+v.discretionary+v.savings;
@@ -165,20 +165,20 @@ export function calculateCashflowCalendar(input:CashflowCalendarInput,money:(v:s
  for(const e of changes.events){const key=JSON.stringify([e.date,e.kind==='income'?'income':'outflow',String(e.amount)]);sameMoney.set(key,(sameMoney.get(key)??0)+1);}
  const possibleDuplicateGroups=[...sameMoney.values()].filter(n=>n>1).length;
  const free=input.planCoverage==='declared_complete'&&!possibleDuplicateGroups?max(0n,stressLowest-reserve):null;
- metric('Остаток к концу срока (все заданные доходы)',balance);
- metric('Минимальный остаток при списаниях до поступлений',lowest);
- metric('Дополнительные средства для сохранения резерва без условных доходов',max(0n,reserve-stressLowest));
- metric('Итог без условных доходов',conservative);
- metric('Минимум без условных доходов при списаниях до поступлений',stressLowest);
- metric('Заданный защищённый резерв',reserve);
- metric('Подтверждённые пользователем поступления',confirmed);
- metric('Условные поступления',conditional);
- metric('Заданные обязательные расходы',mandatory);
- metric('Заданные необязательные расходы',discretionary);
- metric('Вывод средств в накопления',savings);
- metric('Минимальный остаток на конец дня (все заданные доходы)',endOfDayLowest);
- metric('Развёрнутых событий',BigInt(expanded),'count');
- if(free!==null)metric('Условно можно изъять в начале плана без нарушения резерва',free);
+ metric("ending",'Остаток к концу срока (все заданные доходы)',balance);
+ metric(null,'Минимальный остаток при списаниях до поступлений',lowest);
+ metric("shortfall",'Дополнительные средства для сохранения резерва без условных доходов',max(0n,reserve-stressLowest));
+ metric(null,'Итог без условных доходов',conservative);
+ metric(null,'Минимум без условных доходов при списаниях до поступлений',stressLowest);
+ metric("reserve",'Заданный защищённый резерв',reserve);
+ metric(null,'Подтверждённые пользователем поступления',confirmed);
+ metric(null,'Условные поступления',conditional);
+ metric(null,'Заданные обязательные расходы',mandatory);
+ metric(null,'Заданные необязательные расходы',discretionary);
+ metric(null,'Вывод средств в накопления',savings);
+ metric(null,'Минимальный остаток на конец дня (все заданные доходы)',endOfDayLowest);
+ metric(null,'Развёрнутых событий',BigInt(expanded),'count');
+ if(free!==null)metric(null,'Условно можно изъять в начале плана без нарушения резерва',free);
  result.calendar={version:'cashflow-calendar/1',rows,firstShortageDate,firstReserveBreachDate,conservativeFirstShortageDate,conservativeFirstReserveBreachDate,conditionalFreeMinor:free===null?null:String(free),expandedEntries:expanded};
  result.assumptions=[
   'Начальная сумма — явно заданные ликвидные средства до событий первой даты, не вычисленный банковский остаток. Даты включены с обеих сторон. Накопления — отдельный отток, не повторные потребительские расходы.',
@@ -199,13 +199,13 @@ export function calculateCashflowCalendar(input:CashflowCalendarInput,money:(v:s
   }
   const required=max(0n,initial+reserve-stressLowest),before=max(0n,initial+reserve-originalMinimum);
   result.calendar.amendments={affectedEvents:changes.affectedEvents,addedEvents:changes.addedEvents,cancelledEvents:changes.cancelledEvents,baselineClosingMinor:String(originalBalance),baselineStressClosingMinor:String(originalStress),baselineRequiredOpeningMinor:String(before),requiredOpeningMinor:String(required),closingDeltaMinor:String(balance-originalBalance),stressClosingDeltaMinor:String(conservative-originalStress),requiredOpeningDeltaMinor:String(required-before)};
-  metric('Исходный итог без изменений (все доходы)',originalBalance);
-  metric('Изменение итогового остатка',balance-originalBalance);
-  metric('Исходный итог без условных доходов',originalStress);
-  metric('Изменение итога без условных доходов',conservative-originalStress);
-  metric('Минимальная начальная сумма для резерва без условных доходов, исходный план',before);
-  metric('Минимальная начальная сумма для резерва без условных доходов, изменённый план',required);
-  metric('Изменение необходимой начальной суммы',required-before);
+  metric(null,'Исходный итог без изменений (все доходы)',originalBalance);
+  metric(null,'Изменение итогового остатка',balance-originalBalance);
+  metric(null,'Исходный итог без условных доходов',originalStress);
+  metric(null,'Изменение итога без условных доходов',conservative-originalStress);
+  metric(null,'Минимальная начальная сумма для резерва без условных доходов, исходный план',before);
+  metric(null,'Минимальная начальная сумма для резерва без условных доходов, изменённый план',required);
+  metric(null,'Изменение необходимой начальной суммы',required-before);
   result.assumptions.push('Изменения применены к исходным событиям одновременно. Перенос не изменяет остальные повторы, потеря дохода на 100% отменяет выбранные поступления. Сценарий не меняет реальные договоры и платежи. Минимальная начальная сумма рассчитана только для указанных потоков и резерва; при неполном плане это не полноценная финансовая подушка.');
  }
  return result;
