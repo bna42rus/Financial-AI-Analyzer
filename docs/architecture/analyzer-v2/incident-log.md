@@ -496,3 +496,8 @@ HEAD 0d0264311ff50aab20a9221ab3b318e843edf61b: isolated 48096695985 success, ful
 ### 08.12.2026 — cumulative HTTP limits in acceptance batch
 
 HEAD a32483f652bfb19b8364c8fe4ebc2b2b4330d9ae: isolated 48100914857 success; full 48100914629 failed only HTTP job 147599877228. Four cases blocked by HTTP 429 before financial calculation. Isolated test resets only disposable identity.rate_limit between independent scenarios, not between dialogue turns. Live runner uses conservative per-route and aggregate sliding windows, no retry after rejection; production server limits untouched. New CI pending. No paid calls.
+
+
+### 08.12.2026 — verified HTTP and calculator corpus expansion
+
+1c129e4364a264b95abf7fd85532dbc0af5abbe2 full 48103184924 success: HTTP 111 pass, 1 skipped, 0 fail; S44/S45 confirmed 0 model calls. Isolated 48103185309 reported syntax error in the new .mjs pacing test (TS annotation); fixed. Expanded public empty fixture with independent integer arithmetic scenarios for loan capacity/term, savings goals, irregular contributions, reserve, cash runway, affordability, refinance, deposit and other active calculators; educational checks require substantive text facts and absence of mutation/calculation. These are DEV fixtures, not independent holdout. New results pending. Paid calls 0.

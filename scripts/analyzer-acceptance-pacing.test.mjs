@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createAcceptancePacer} from './analyzer-acceptance-pacing.ts';
 test('large fixture batches respect route and shared write windows without request retries',async()=>{
- let time=0;const delays:number[]=[];
+ let time=0;const delays=[];
  const pace=createAcceptancePacer(()=>time,async ms=>{delays.push(ms);time+=ms;});
  for(let i=0;i<50;i++)await pace('/finance/analyzer-chat');
  assert.equal(time,0);await pace('/finance/analyzer-chat');assert.equal(time,61000);

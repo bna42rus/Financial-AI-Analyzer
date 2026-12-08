@@ -3421,7 +3421,8 @@ test('R11 frozen empty-workspace fixture verifies actual local, weak and strong 
  await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
  const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-calculators-and-routes.json',import.meta.url),'utf8'));
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
- const cases=await acceptanceFixtureCases(fixture,async()=>{const b=await body();chats.set(b.chatId,b);return b;});
+ const resetTestRate=()=>pg.owner.query('DELETE FROM identity.rate_limit');
+ const cases=await acceptanceFixtureCases(fixture,async()=>{await resetTestRate();const b=await body();chats.set(b.chatId,b);return b;});
  let strongCalls=0,strongReply:unknown;
  const target=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,fetcher,
   {projectId:'test/frozen-acceptance',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,async(_url,options)=>{
@@ -3434,6 +3435,7 @@ test('R11 frozen empty-workspace fixture verifies actual local, weak and strong 
  try{
   for(const c of cases){
    if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
+   if(c.independent)await resetTestRate();
    outputs=c.acceptance.scenario==='weak-report'?[planReport(['expenses','income'],'за октябрь 2026 года','none')]:[];
    strongReply=c.acceptance.scenario==='direct-strong-report'?planReport(['expenses','refunds'],'сентябрь 2026 года','category'):null;
    const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now(),before=calls+strongCalls;

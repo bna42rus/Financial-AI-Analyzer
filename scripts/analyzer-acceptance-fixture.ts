@@ -10,7 +10,7 @@ type Variant=typeof variantNames[number];
 export const requiredRouteClasses=['server','weak_one','weak_review','strong_direct','strong_direct_review','recovery_truncation','recovery_invalid_interpretation','recovery_semantic','recovery_invalid_review'] as const;
 type RouteClass=typeof requiredRouteClasses[number];
 type RouteExpectation=RouteClass|'weak'|'strong'|'any_safe';
-type Check={id:string;path:string;op:'eq'|'absent'|'length';value?:unknown};
+type Check={id:string;path:string;op:'eq'|'absent'|'length'|'contains';value?:unknown};
 type SectionSelection={path:string;labels:number[]};
 type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];sectionSelections?:SectionSelection[]};
 type Scenario={id:string;links:string[];variant:Variant;turns:Turn[]};
@@ -40,8 +40,9 @@ function safeValue(v:unknown,depth=0):boolean{
 function check(raw:unknown):Check{
  const v=obj(raw,['id','path','op','value']),id=str(v.id,idPattern),path=str(v.path,/^(?:answer|result)(?:\.(?:[A-Za-z][A-Za-z0-9_]*|0|[1-9]\d?)){1,12}$/u);
  if(path.split('.').some(p=>['__proto__','constructor','prototype'].includes(p)))invalid();
- if(v.op!=='eq'&&v.op!=='absent'&&v.op!=='length')return invalid();
+ if(v.op!=='eq'&&v.op!=='absent'&&v.op!=='length'&&v.op!=='contains')return invalid();
  if(v.op==='absent'?Object.hasOwn(v,'value'):!Object.hasOwn(v,'value')||!safeValue(v.value))invalid();
+ if(v.op==='contains'&&(typeof v.value!=='string'||!v.value.trim()||v.value.length>2000))invalid();
  if(v.op==='length'&&(!Number.isSafeInteger(v.value)||Number(v.value)<0))invalid();
  return {id,path,op:v.op,...(v.op!=='absent'?{value:v.value}:{})};
 }
@@ -120,7 +121,7 @@ export function acceptanceValueAt(root:unknown,path:string){
 export function evaluateChecks(response:unknown,checks:readonly Check[]){
  return checks.flatMap(c=>{
   const actual=acceptanceValueAt(response,c.path);
-  const ok=c.op==='absent'?actual===undefined:c.op==='length'?Array.isArray(actual)&&actual.length===c.value:isDeepStrictEqual(actual,c.value);
+  const ok=c.op==='absent'?actual===undefined:c.op==='length'?Array.isArray(actual)&&actual.length===c.value:c.op==='contains'?typeof actual==='string'&&actual.includes(c.value as string):isDeepStrictEqual(actual,c.value);
   // Only test IDs/path/operation are exported automatically; expected and
   // actual contents remain in protected synthetic fixture/manual inspection.
   return ok?[]:[{check:c.id,path:c.path,op:c.op}];
