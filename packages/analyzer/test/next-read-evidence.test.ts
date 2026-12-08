@@ -123,3 +123,41 @@ test('widget and analysis reuse the same authorized snapshot without changing to
  }
  assert.deepEqual(rows,before);
 });
+
+
+test('physical debit and credit remain distinct from financial roles; absence of category and top retain their exact filters',()=>{
+ const state=emptyState(scope);
+ for(const [text,metric,extra,grouping,topN] of [
+  ['Сколько всего поступило за октябрь 2026?','turnover',{amountFrom:'1',amountBasis:'signed_operation'},'none',undefined],
+  ['Сколько всего списано за октябрь 2026?','turnover',{amountThrough:'-1',amountBasis:'signed_operation'},'none',undefined],
+  ['Какие расходы без категории за октябрь 2026?','expenses',{uncategorized:true},'none',undefined],
+  ['Топ-2 категорий за октябрь 2026','expenses',{},'category',2],
+ ] as const){
+  const e=env(text),intent=localReportIntent(e,state);assert.equal(intent?.action,'read',text);
+  const p=prepareTask(state,e,intent);
+  if(p.status!=='ready'||p.task.kind!=='read')assert.fail(text);
+  assert.equal(p.task.node.query.metric,metric);assert.equal(p.task.node.query.grouping,grouping);
+  assert.equal(p.task.node.query.options?.topN,topN);
+  assert.deepEqual(p.task.node.query.filter,{accountIds:[account],from:'2026-10-01',through:'2026-10-31',...extra});
+ }
+ for(const text of ['Сколько поступило за октябрь 2026 без переводов?','Топ-2 категорий доходов за октябрь 2026','Топ-51 категорий за октябрь 2026','Расходы без категории за октябрь 2026 и перенеси их в кафе'])assert.equal(localReportIntent(env(text),state),null,text);
+});
+test('standard relative-date questions use a fixed clock, including cross-year and leap-day boundaries',()=>{
+ const state=emptyState(scope);
+ for(const [question,date,from,through] of [
+  ['Сколько потратил сегодня?','2026-12-03','2026-12-03','2026-12-03'],
+  ['Сколько потратил вчера?','2026-12-03','2026-12-02','2026-12-02'],
+  ['Сколько потратил позавчера?','2026-12-03','2026-12-01','2026-12-01'],
+  ['Сколько потратил за этот месяц?','2026-12-03','2026-12-01','2026-12-03'],
+  ['Сколько потратил за прошлый месяц?','2026-12-03','2026-11-01','2026-11-30'],
+  ['Сколько потратил позавчера?','2027-01-01','2026-12-30','2026-12-30'],
+  ['Сколько потратил позавчера?','2024-03-02','2024-02-29','2024-02-29'],
+ ] as const){
+  const e={...env(question),date},intent=localReportIntent(e,state);
+  assert.equal(intent?.action,'read',question);
+  const p=prepareTask(state,e,intent);
+  if(p.status!=='ready'||p.task.kind!=='read')assert.fail(question);
+  assert.deepEqual(p.task.node.query.filter,{accountIds:[account],from,through});
+  assert.equal(p.task.node.query.metric,'expenses');
+ }
+});

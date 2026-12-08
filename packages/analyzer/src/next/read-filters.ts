@@ -15,6 +15,7 @@ export function literalReadFilter(field:Condition,expression:string):OperationsF
   const bank=banks.find(entry=>entry.name.test(name));
   return bank?(exclude?{excludedBank:bank.id}:{bankId:bank.id}):null;
  }
+ if(field==='categories'&&/^(?:без категории|без назначенной категории|нет категории)$/u.test(text))return {uncategorized:true};
  if(field==='categories'&&/^(?:без подкатегории|есть категория, но нет подкатегории)$/u.test(text))
   return {noSubcategory:true,...(text.startsWith('есть')?{uncategorized:false}:{})};
  if(field==='counterparties'&&/^(?:без (?:(?:привязанного|выбранного|указанного|назначенного) )?контрагента|нет контрагента|без привязки к контрагенту|контрагент (?:еще )?не (?:указан|привязан|назначен)|без карточки контрагента)$/u.test(text))return {noCounterparty:true};
@@ -25,7 +26,8 @@ export function literalReadFilter(field:Condition,expression:string):OperationsF
  if(field==='role'&&/^(?:не определен[аыо]? как доход или расход|с неопределенным финансовым смыслом|финансовый смысл которых (?:мы )?(?:еще )?не определили|неразобранные (?:операции|движения))$/u.test(text))return {role:'unresolved'};
  if(field==='inclusion'&&/^(?:исключен(?:о|ные|ных) из аналитики|по отключенному(?: от аналитики)?(?: счету)?|отключенный от аналитики счет)$/u.test(text))return {inclusion:'excluded',includeExcluded:true};
  if(field==='kind'&&/^покуп(?:ка|ку|ки|ок)$/u.test(text))return {kind:'purchase'};
- if(field==='amount'&&/^(?:платежи|списания)$/u.test(text))return {amountThrough:'-1',amountBasis:'signed_operation'};
+ if(field==='amount'&&/^(?:платежи|списания|списано|списали)$/u.test(text))return {amountThrough:'-1',amountBasis:'signed_operation'};
+ if(field==='amount'&&/^(?:поступления|зачисления|поступило|зачислено)$/u.test(text))return {amountFrom:'1',amountBasis:'signed_operation'};
  return null;
 }
 

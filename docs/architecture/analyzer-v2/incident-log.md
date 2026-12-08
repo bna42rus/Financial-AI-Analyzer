@@ -516,3 +516,8 @@ Added per-commit synthetic HTTP evidence report with exact fixture SHA and full 
 ### 08.12.2026 — five inflection regressions discovered by expanded ledger
 
 ed544dc3 full 48124690387 HTTP 147684426778 failed in five newly authored ordinary forms; other frozen cases passed. Root causes: typed metric lexicon omitted accusative forms of sum; purchase-statistics grammar accepted only nominative adjective/noun and omitted explicit ranges beginning with с. Generalized grammar and added typed forms in synchronized lexicon/doc; numeric and selection oracles unchanged. Missing answer/query now records actual failed outcome instead of masking it by an assertion inside the selection helper. Latest CI pending; no paid calls.
+
+
+### 08.12.2026 — missing standard physical flow, category and calendar coverage
+
+Added general, bounded local read grammar for explicit physical signed credits/debits using turnover (not economic income/expenses), uncategorized known expenses, and ranked groups; exact selection and full-total-preserving top oracle. Added relative date позавчера with fixed-clock tests including leap/year boundaries and all S34–S38 dates at local compilation. Finance arithmetic untouched. CI pending.

@@ -116,6 +116,20 @@ function expensesAndRefunds(phrase:string,date:string){
 }
 
 function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Intent,{action:'report'}>|null{
+ // Physical credits/debits are the signed halves of turnover, not
+ // income/expenses. The source must state the physical movement explicitly.
+ const movement=/^(?:сколько (?:всего )?(поступило|зачислено|списано|списали)|(?:покажи|посчитай) (?:сумму |все )?(поступления|зачисления|списания))(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ if(movement&&(!movement[3]||isExactPeriodLiteral(movement[3],date))){
+  return baseRead('turnover',[{field:'amount',op:'set',expression:movement[1]??movement[2]!},...(movement[3]?[setPeriod(movement[3])]:[])]);
+ }
+ const noCategory=/^(?:(?:покажи|посчитай) |какие )?(расходы|траты|доходы) (без (?:назначенной )?категории)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ if(noCategory&&(!noCategory[3]||isExactPeriodLiteral(noCategory[3],date)))
+  return baseRead(noCategory[1]==='доходы'?'income':'expenses',[{field:'categories',op:'set',expression:noCategory[2]!},...(noCategory[3]?[setPeriod(noCategory[3])]:[])]);
+ const top=/^(?:покажи )?топ[- ]?(\d{1,2}) (категорий|магазинов|банков|счетов)(?: (?:по расходам|расходов))? (за .+|с .+|в .+|\p{L}+ \d{4})$/u.exec(phrase);
+ if(top&&Number(top[1])>=1&&Number(top[1])<=50&&isExactPeriodLiteral(top[3]!,date)){
+  const group=({категорий:'category',магазинов:'merchant',банков:'bank',счетов:'account'} as const)[top[2] as 'категорий'|'магазинов'|'банков'|'счетов'];
+  return baseRead('expenses',[setPeriod(top[3]!)],{topN:Number(top[1])},group);
+ }
  const days=/^(?:сколько (?:ушло денег|(?:я )?потратил[а]?)|покажи расходы) (сегодня|вчера) и (сегодня|вчера)$/u.exec(phrase);
  if(days&&days[1]!==days[2])return report(days.slice(1).map(day=>baseRead('expenses',[setPeriod(day)])));
  const week=/^(?:разбей|покажи) расходы по (будням|выходным) и (будням|выходным)(?: (за .+))?$/u.exec(phrase);
@@ -327,7 +341,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
    return {...next,binding:{mode:'continue',conditions:'pin'}};
   }
  }
- const hasTemporalPrefix=(s:string)=>/^(?:за |в |с |сегодня$|вчера$)/u.test(s);
+ const hasTemporalPrefix=(s:string)=>/^(?:за |в |с |сегодня$|вчера$|позавчера$)/u.test(s);
  const validPeriod=(s:string,prior:typeof reference)=>{
   if(!isExactPeriodLiteral(s,env.date,prior))return false;
   // A named account or category can also be a calendar word.

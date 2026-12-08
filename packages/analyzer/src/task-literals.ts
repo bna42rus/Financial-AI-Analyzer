@@ -27,7 +27,7 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
   let m = /^(?:с\s+)?(\d{4}-\d{2}-\d{2})\s+(?:по|до|—)\s+(\d{4}-\d{2}-\d{2})(?:\s+включительно)?$/u.exec(s);
   if (m) return parseOperationsFilter({ from: m[1], through: m[2] });
   if (s === 'сегодня') return { from: today, through: today };
-  if (s === 'вчера') { const yesterday = plusDays(today, -1); return { from: yesterday, through: yesterday }; }
+  if (s === 'вчера' || s === 'позавчера') { const day = plusDays(today, s === 'вчера' ? -1 : -2); return { from: day, through: day }; }
   const weekOffset = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7;
   if (/^(?:(?:от|с) понедельника (?:этой|нынешней|текущей) недели (?:до|по) (?:ее )?воскресень[яе]|(?:вся|полная) (?:текущая|нынешняя|эта) (?:календарная )?неделя|(?:всю|полную) (?:текущую|нынешнюю|эту) (?:календарную )?неделю)(?:[,]? (?:включая воскресенье|воскресенье включительно|включительно))?$/u.test(s)||
       /^(?:текущую|нынешнюю|эту) (?:календарную )?неделю[,]? (?:включая воскресенье|воскресенье включительно)$/u.test(s))
