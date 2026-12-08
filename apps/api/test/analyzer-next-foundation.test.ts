@@ -307,3 +307,14 @@ test('run metrics reconcile every billed slot, distinguish quoted and reported i
  const unknown=summarizeAnalyzerRun([pending],1,'synthetic');assert.equal(unknown.byQuotedModel.weak?.heldAtoms,'1000000000');assert.equal(unknown.projections.length,0);assert.equal(unknown.correctAnswerProjections.length,0);
  for(const invalid of [{...paid,spentAtoms:'1'},{...paid,billing:[{...slot,slot:'assistant_1'}]},{...paid,billing:[{...slot,reportedModel:'private invalid text'}]}])assert.throws(()=>summarizeAnalyzerRun([invalid],1,'synthetic'),/METRIC_RECEIPT_INVALID/);
 });
+
+
+test('account project-period economics includes classification but never asserts entitlement or complete monthly forecast',async()=>{
+ const {accountProjectPeriodCost}=await import('../../../scripts/analyzer-run-metrics.ts');
+ const cost=accountProjectPeriodCost({accountAssistantSpentAtoms:'80000000000',accountAssistantHeldAtoms:'5000000000',accountClassificationSpentAtoms:'10000000000',accountClassificationHeldAtoms:'1000000000'});
+ assert.equal(cost.settledAtoms,'90000000000');assert.equal(cost.heldAtoms,'6000000000');assert.equal(cost.occupiedAtoms,'96000000000');assert.equal(cost.remainingToBusinessTargetAtoms,'4000000000');assert.equal(cost.accountingComplete,false);assert.equal(cost.overBusinessTarget,false);
+ assert.match(cost.scope,/not_global_user_budget/u);
+ const over=accountProjectPeriodCost({accountAssistantSpentAtoms:'90000000000',accountAssistantHeldAtoms:'0',accountClassificationSpentAtoms:'12000000000',accountClassificationHeldAtoms:'0'});
+ assert.equal(over.overBusinessTarget,true);assert.equal(over.remainingToBusinessTargetAtoms,'0');assert.equal(over.accountingComplete,true);
+ assert.throws(()=>accountProjectPeriodCost({accountAssistantSpentAtoms:'-1',accountAssistantHeldAtoms:'0',accountClassificationSpentAtoms:'0',accountClassificationHeldAtoms:'0'}),/METRIC_RECEIPT_INVALID/);
+});

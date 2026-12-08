@@ -123,7 +123,8 @@ test('read-only cost diagnostic separates one run from monthly totals and report
  const results:any=await pg.owner.query(sql),report=(Array.isArray(results)?results:[results]).flatMap((r:any)=>r.rows).find((r:any)=>r.json_build_object)?.json_build_object;
  assert.equal(report.version,'analyzer-cost-diagnostic/1');assert.equal(report.paidCalls,0);assert.equal(report.requests.length,1);assert.equal(report.requests[0].calls,2);assert.equal(report.requests[0].inputTokens,1000);assert.equal(report.requests[0].outputTokens,100);
  assert.equal(report.accountFound,true);assert.equal(report.requests[0].requestFound,true);assert.equal(report.requests[0].modelCalls,2);
- assert.equal(report.requests[0].spentAtoms,'21960000');assert.equal(report.spentAtoms,'21960000');assert.equal(report.heldAtoms,'0');assert.ok(report.requests[0].timings);assert.equal(calls,2,'Diagnosis must not dispatch');
+ assert.equal(report.requests[0].spentAtoms,'21960000');assert.equal(report.spentAtoms,'21960000');assert.equal(report.heldAtoms,'0');
+ assert.ok(report.requests[0].billing.every((slot:any)=>slot.reportedModel===slot.model));assert.ok(report.requests[0].timings);assert.equal(calls,2,'Diagnosis must not dispatch');
 });
 
 test('off-topic is free, ordinary AI explanation consumes one unit and neither reads the financial catalog', async () => {

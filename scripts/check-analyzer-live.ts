@@ -14,7 +14,7 @@ import {inspectRoutingWorkspace,verifyRoutingSession} from './analyzer-routing-p
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
 import {knownRoutingResponseFailure,routingLedgerSafe,routingResumeResults,selectRoutingCases,stopsRoutingRun} from './analyzer-routing-selection.ts';
 import {performance} from 'node:perf_hooks';
-import {summarizeAnalyzerRun} from './analyzer-run-metrics.ts';
+import {summarizeAnalyzerRun,accountProjectPeriodCost} from './analyzer-run-metrics.ts';
 import type {RouteSample} from './analyzer-run-metrics.ts';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
 const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
@@ -229,4 +229,4 @@ try{
  process.exitCode=failed||stopped?1:0;
 }catch(e){if(total&&!completedSummary){try{console.log('RUN_METRICS '+JSON.stringify(summarizeAnalyzerRun(routeSamples,total,'staging_live')));}catch{console.error('RUN_METRICS_UNAVAILABLE');}}if((novel||routing)&&total&&!completedSummary)console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}`);console.error(e instanceof Error&&/^[A-Z0-9_]+$/.test(e.message)?e.message:'LIVE_CHECK_STOPPED');process.exitCode=1;}
 finally{if(requestIds.length){try{const r=cost();console.log(`ACCOUNTING: run ${rub(runSpent(r))} RUB, monthly available ${rub(BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms)>0n?BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms):0n)} RUB`);
- console.log('ACCOUNT_PROJECT_PERIOD '+JSON.stringify({assistantSpentAtoms:r.accountAssistantSpentAtoms,assistantHeldAtoms:r.accountAssistantHeldAtoms,classificationSpentAtoms:r.accountClassificationSpentAtoms,classificationHeldAtoms:r.accountClassificationHeldAtoms,scope:'selected_account_project_period_not_global_user_budget'}));}catch{console.error('COST_DIAGNOSTIC_FAILED');process.exitCode=1;}}if(cookies.size)await post('/auth/sign-out',{}).catch(()=>{});cookies.clear();}
+ console.log('ACCOUNT_PROJECT_PERIOD '+JSON.stringify(accountProjectPeriodCost(r)));}catch{console.error('COST_DIAGNOSTIC_FAILED');process.exitCode=1;}}if(cookies.size)await post('/auth/sign-out',{}).catch(()=>{});cookies.clear();}

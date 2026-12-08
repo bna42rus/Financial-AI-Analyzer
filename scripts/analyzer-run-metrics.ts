@@ -20,7 +20,7 @@ function validate(s:RouteSample){
      b.reportedModel!=null&&(typeof b.reportedModel!=='string'||!/^[A-Za-z0-9._/-]{1,160}$/u.test(b.reportedModel))||
      b.inputTokens!==null&&!natural(b.inputTokens)||b.outputTokens!==null&&!natural(b.outputTokens))throw Error('METRIC_RECEIPT_INVALID');
    const reserved=atoms(b.reservedAtoms),settled=atoms(b.settledAtoms??'0'),pending=b.state==='reserved'||b.state==='unknown';
-   if(pending&&settled!==0n||b.state==='settled'&&(!natural(b.inputTokens)||!natural(b.outputTokens))||b.state==='released'&&settled!==0n)throw Error('METRIC_RECEIPT_INVALID');
+   if(pending&&settled!==0n||b.state==='settled'&&(b.settledAtoms===null||!natural(b.inputTokens)||!natural(b.outputTokens))||b.state==='released'&&settled!==0n||b.state!=='settled'&&((b.inputTokens??0)!==0||(b.outputTokens??0)!==0))throw Error('METRIC_RECEIPT_INVALID');
    billed+=settled;if(pending)heldTotal+=reserved;input+=b.inputTokens??0;output+=b.outputTokens??0;
   }
   if(billed!==spent||heldTotal!==held||input!==s.inputTokens||output!==s.outputTokens)throw Error('METRIC_RECEIPT_INVALID');
@@ -71,4 +71,17 @@ export function summarizeAnalyzerRun(samples:readonly RouteSample[],planned:numb
  const recovery=Object.fromEntries(['confirmed_truncation','invalid_interpretation','semantic_contradiction','invalid_review'].map(key=>[key,group(fresh.filter(s=>s.route==='strong_escalated'&&s.routeReason===key))]));
  return {version:'cashneuro-analyzer-run-metrics/1',kind,planned,tested:samples.length,notRun:planned-samples.length,complete,
   fresh:summary,replay,routes,cache,recovery,billingComplete,byQuotedModel,projectionBasis:'observed_sample_mix_not_population',projectionScope:'assistant_turns_only_excludes_classification_other_ai_and_contingency',baseMonthlyAtoms:baseMonthlyCost.toString(),projections,correctAnswerProjections};
+}
+
+/** This is a selected account's project-period observation, NOT its global
+ * entitlement balance. Classification is system funded but still costs money.
+ * No assumed future classification volume or population-level forecast. */
+export function accountProjectPeriodCost(report:{accountAssistantSpentAtoms:string;accountAssistantHeldAtoms:string;accountClassificationSpentAtoms:string;accountClassificationHeldAtoms:string}){
+ const assistantSpent=atoms(report.accountAssistantSpentAtoms),assistantHeld=atoms(report.accountAssistantHeldAtoms),classificationSpent=atoms(report.accountClassificationSpentAtoms),classificationHeld=atoms(report.accountClassificationHeldAtoms);
+ const settled=assistantSpent+classificationSpent,held=assistantHeld+classificationHeld,occupied=settled+held;
+ return {assistantSpentAtoms:assistantSpent.toString(),assistantHeldAtoms:assistantHeld.toString(),classificationSpentAtoms:classificationSpent.toString(),classificationHeldAtoms:classificationHeld.toString(),
+  scope:'selected_account_project_period_not_global_user_budget',settledAtoms:settled.toString(),heldAtoms:held.toString(),
+  baseBusinessTargetAtoms:baseMonthlyCost.toString(),occupiedAtoms:occupied.toString(),
+  remainingToBusinessTargetAtoms:(occupied<baseMonthlyCost?baseMonthlyCost-occupied:0n).toString(),overBusinessTarget:occupied>baseMonthlyCost,
+  accountingComplete:held===0n};
 }

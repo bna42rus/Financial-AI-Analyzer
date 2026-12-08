@@ -2917,7 +2917,7 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
     const ids=tasks.map(task=>task.body.id);
     const receipts=(await pg.owner.query("SELECT request_id,receipt FROM finance.assistant_run WHERE request_id=ANY($1::uuid[])",[ids])).rows;
     assert.equal(receipts.length,tasks.length);
-    const settled=(await pg.owner.query("SELECT request_id,step,state,settled_atoms,reported_input_tokens,reported_output_tokens FROM commerce.ai_cost_reservation WHERE project_id=$1 AND request_id=ANY($2::uuid[])",[project,ids])).rows;
+    const settled=(await pg.owner.query("SELECT request_id,step,state,settled_atoms,reserved_atoms,quoted_model_version,reported_model_version,reported_input_tokens,reported_output_tokens FROM commerce.ai_cost_reservation WHERE project_id=$1 AND request_id=ANY($2::uuid[]) ORDER BY step",[project,ids])).rows;
     assert.equal(settled.length,assistantPosts-beforeAssistant);assert.ok(settled.every(r=>r.state==='settled'&&BigInt(r.settled_atoms)>0n));
     const modeledMs:number[]=[],overheadMs:number[]=[],failedAdmissionMs:number[]=[];
     for(const row of receipts){
@@ -2966,14 +2966,17 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
     const fresh=replies.map(({task,response,ms})=>{
      const row=receipts.find(r=>r.request_id===task.body.id)!;const slots=settled.filter(s=>s.request_id===task.body.id),timing=row.receipt.result.timings;
      return {ok:response.json().result.status==='completed',ms,calls:slots.length,inputTokens:slots.reduce((n,s)=>n+Number(s.reported_input_tokens),0),outputTokens:slots.reduce((n,s)=>n+Number(s.reported_output_tokens),0),
-      spentAtoms:slots.reduce((n,s)=>n+BigInt(s.settled_atoms),0n).toString(),heldAtoms:'0',route:timing.route,routeReason:timing.routeReason,reviewDecision:timing.reviewDecision,readCache:timing.readCache};
+      spentAtoms:slots.reduce((n,s)=>n+BigInt(s.settled_atoms),0n).toString(),heldAtoms:'0',route:timing.route,routeReason:timing.routeReason,reviewDecision:timing.reviewDecision,readCache:timing.readCache,
+      billing:slots.map(s=>({slot:s.step,state:s.state,model:s.quoted_model_version,reportedModel:s.reported_model_version,inputTokens:s.reported_input_tokens,outputTokens:s.reported_output_tokens,reservedAtoms:s.reserved_atoms,settledAtoms:s.settled_atoms}))};
     });
     const localIds=local.map(t=>t.body.id);
     assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE request_id=ANY($1::uuid[])',[localIds])).rows[0].n,0);
     const localReceipts=(await pg.owner.query('SELECT request_id,receipt FROM finance.assistant_run WHERE request_id=ANY($1::uuid[])',[localIds])).rows;
     const localSamples=local.map((task,i)=>{const timing=localReceipts.find(r=>r.request_id===task.body.id)!.receipt.result.timings;return {ok:true,ms:localMs[i]!,calls:0,inputTokens:0,outputTokens:0,spentAtoms:'0',heldAtoms:'0',route:timing.route,routeReason:timing.routeReason,reviewDecision:timing.reviewDecision,readCache:timing.readCache};});
     const sampleRows=[...fresh,...localSamples,{ok:replay.json().result.status==='completed',ms:replayMs,calls:0,inputTokens:0,outputTokens:0,spentAtoms:'0',heldAtoms:'0',replayed:true}];
-    const metrics=summarizeAnalyzerRun(sampleRows,sampleRows.length,'synthetic');assert.equal(metrics.fresh.calls,assistantPosts-beforeAssistant);assert.equal(metrics.replay.calls,0);
+    const metrics=summarizeAnalyzerRun(sampleRows,sampleRows.length,'synthetic');assert.equal(metrics.fresh.calls,assistantPosts-beforeAssistant);assert.equal(metrics.replay.calls,0);assert.equal(metrics.billingComplete,true);
+    assert.equal(Object.values(metrics.byQuotedModel).reduce((n,m)=>n+m.calls,0),assistantPosts-beforeAssistant);
+    assert.equal(Object.values(metrics.byQuotedModel).reduce((n,m)=>n+BigInt(m.settledAtoms),0n).toString(),metrics.fresh.settledAtoms);
     t.diagnostic('R11_ROUTE_METRICS '+JSON.stringify({scenario:round.name,...metrics}));
     t.diagnostic('R11_REAL_LOAD '+JSON.stringify({delay,mode,projectLimit:dispatchLimits.activeProject,scenario:round.name,requests:tasks.length,outcomes,posts:sent-before,assistantPosts:assistantPosts-beforeAssistant,classificationPosts:classificationPosts-beforeClass,
      peakProvider:peak,peakUser,peakPoolWaiting:poolWaiting,peakPoolBusy:poolBusy,poolTotal,peakQueueDepth:queueDepth,idleWhileModelSamples:quietSamples,
