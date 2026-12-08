@@ -1,5 +1,5 @@
 import {setTimeout as delay} from 'node:timers/promises';
-import type {PoolClient} from 'pg';
+import type {Pool,PoolClient} from 'pg';
 import {AssistantError} from '../../../packages/analyzer/src/assistant-plan.ts';
 import type {CostPolicy} from './analyzer-cost.ts';
 
@@ -23,14 +23,23 @@ export async function dispatchProjectState(db:PoolClient,policy:CostPolicy){
   [policy.projectId,policy.projectPeriodStart,policy.projectPeriodEnd])).rows[0]!;
 }
 
-type Waiter={owner:string;stopAt:number;attempt:()=>Promise<void>;resolve:()=>void;reject:(error:unknown)=>void};
-type Queue={waiters:Waiter[];blocked:Map<string,number>};
+type Waiter={owner:string;stopAt:number;attempt:(stopAt:number)=>Promise<void>;resolve:()=>void;reject:(error:unknown)=>void;timer?:ReturnType<typeof setTimeout>};
+type Queue={waiters:Waiter[];blocked:Map<string,number>;active:Waiter|null};
 const queues=new Map<string,Queue>();
 const pollMs=50;
 /** Aggregate process-local backlog, without exposing user or request data. */
 export function dispatchQueueDepth(project:string){return queues.get(project)?.waiters.length??0;}
 
-function remove(queue:Queue,waiter:Waiter){queue.waiters.splice(queue.waiters.indexOf(waiter),1);}
+function remove(queue:Queue,waiter:Waiter){
+ const index=queue.waiters.indexOf(waiter);if(index>=0)queue.waiters.splice(index,1);
+ if(waiter.timer!==undefined)clearTimeout(waiter.timer);
+}
+function expireWaiter(queue:Queue,waiter:Waiter){
+ if(queue.active===waiter||!queue.waiters.includes(waiter))return;
+ const remaining=waiter.stopAt-performance.now();
+ if(remaining>0){waiter.timer=setTimeout(()=>expireWaiter(queue,waiter),Math.ceil(remaining));return;}
+ remove(queue,waiter);waiter.reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));
+}
 function rotateOwner(queue:Queue,owner:string){
  const rest=queue.waiters.filter(w=>w.owner!==owner),own=queue.waiters.filter(w=>w.owner===owner);
  queue.waiters.splice(0,queue.waiters.length,...rest,...own);
@@ -56,7 +65,9 @@ async function drain(project:string,queue:Queue){
     continue;
    }
    try{
-    await waiter.attempt();
+    queue.active=waiter;
+    assertDispatchTime(waiter.stopAt);
+    await waiter.attempt(waiter.stopAt);
     remove(queue,waiter);
     rotateOwner(queue,waiter.owner);
     waiter.resolve();
@@ -69,23 +80,73 @@ async function drain(project:string,queue:Queue){
     }else{
      remove(queue,waiter);waiter.reject(error);
     }
-   }
+   }finally{queue.active=null;}
   }
  }catch(error){
-  for(const w of queue.waiters.splice(0))w.reject(error);
+  for(const w of [...queue.waiters]){remove(queue,w);w.reject(error);}
  }finally{
   if(queues.get(project)===queue)queues.delete(project);
  }
 }
 
-export function awaitDispatchAdmission(project:string,attempt:()=>Promise<void>,deadline:number|undefined,scope:{owner:string}):Promise<void>{
+export function awaitDispatchAdmission(project:string,attempt:(stopAt:number)=>Promise<void>,deadline:number|undefined,scope:{owner:string}):Promise<void>{
  const existing=queues.get(project);
  if(existing&&existing.waiters.length>=dispatchLimits.queueSize)return Promise.reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));
  const stopAt=Math.min(performance.now()+dispatchLimits.queueMs,deadline??Infinity);
  if(stopAt<=performance.now())return Promise.reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));
- const queue=existing??{waiters:[],blocked:new Map<string,number>()};
+ const queue:Queue=existing??{waiters:[],blocked:new Map<string,number>(),active:null};
  return new Promise<void>((resolve,reject)=>{
-  queue.waiters.push({owner:scope.owner,attempt,stopAt,resolve,reject});
+  const waiter:Waiter={owner:scope.owner,attempt,stopAt,resolve,reject};
+  queue.waiters.push(waiter);
+  waiter.timer=setTimeout(()=>expireWaiter(queue,waiter),Math.max(1,Math.ceil(stopAt-performance.now())));
   if(!existing){queues.set(project,queue);void drain(project,queue);}
  });
+}
+
+/** Never race a mutating DB transaction against a detached timeout. A queued
+ * connection can be abandoned safely, but a started transaction must finish
+ * its rollback (or leave its ambiguous receipt for reconciliation). */
+export function assertDispatchTime(stopAt:number){
+ if(!Number.isFinite(stopAt)||performance.now()>=stopAt)throw new AssistantError('ASSISTANT_DISPATCH_BUSY');
+}
+function dispatchConnection(pool:Pool,stopAt:number):Promise<PoolClient>{
+ assertDispatchTime(stopAt);
+ return new Promise((resolve,reject)=>{
+  let expired=false;
+  const timer=setTimeout(()=>{expired=true;reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));},Math.max(1,Math.ceil(stopAt-performance.now())));
+  void pool.connect().then(db=>{
+   clearTimeout(timer);
+   if(expired||performance.now()>=stopAt){
+    db.release();
+    if(!expired)reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));
+   }else resolve(db);
+  },error=>{clearTimeout(timer);if(!expired)reject(error);});
+ });
+}
+/** PostgreSQL 18: transaction timeout is cumulative, unlike statement and
+ * lock timeout. The final fence is BEFORE COMMIT, never after a successful
+ * commit: a durable sent marker must not be discarded or retried. */
+export async function dispatchTransaction<T>(pool:Pool,userId:string,stopAt:number,action:(db:PoolClient)=>Promise<T>):Promise<T>{
+ const db=await dispatchConnection(pool,stopAt);
+ let destroy=false,committing=false;
+ try{
+  assertDispatchTime(stopAt);
+  await db.query('BEGIN');
+  const remaining=Math.max(1,Math.floor(stopAt-performance.now()));
+  assertDispatchTime(stopAt);
+  await db.query("SELECT set_config('app.user_id',$1,true),set_config('jit','off',true),set_config('transaction_timeout',$2,true),set_config('lock_timeout',$3,true),set_config('statement_timeout',$4,true)",
+   [userId,remaining+'ms',Math.min(5000,remaining)+'ms',Math.min(12000,remaining)+'ms']);
+  assertDispatchTime(stopAt);
+  const result=await action(db);
+  assertDispatchTime(stopAt);
+  committing=true;
+  await db.query('COMMIT');
+  return result;
+ }catch(error){
+  try{await db.query('ROLLBACK');}catch{destroy=true;}
+  // COMMIT delivery can be unknown. Never turn that into retryable busy.
+  const code=(error as {code?:string})?.code;
+  if(!committing&&(code==='25P04'||performance.now()>=stopAt))throw new AssistantError('ASSISTANT_DISPATCH_BUSY');
+  throw error;
+ }finally{db.release(destroy);}
 }

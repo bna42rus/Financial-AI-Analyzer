@@ -58,3 +58,24 @@ test('queue remains bounded and short admission attempts are serialized',async()
  await assert.rejects(enqueue(project,'overflow',attempt),/ASSISTANT_DISPATCH_BUSY/);
  release();await Promise.all(waiting);assert.equal(calls,64);assert.equal(peak,1);assert.equal(dispatchQueueDepth(project),0);
 });
+
+test('waiters expire even behind a slow active transaction, without starting expired work',async()=>{
+ const project='unit/active-deadline';let release!:()=>void;
+ const gate=new Promise<void>(r=>{release=r;});
+ const head=enqueue(project,'head',async()=>{await gate;});
+ let entered=0;
+ try{
+  const until=performance.now()+30;
+  await assert.rejects(enqueue(project,'expired',async()=>{entered++;},until),/ASSISTANT_DISPATCH_BUSY/);
+  assert.equal(entered,0);assert.equal(dispatchQueueDepth(project),1);
+ }finally{release();await head;}
+ assert.equal(dispatchQueueDepth(project),0);
+});
+test('admission provides the original absolute fence to each retry',async()=>{
+ const project='unit/deadline-fence',deadline=performance.now()+300,seen:number[]=[];
+ await awaitDispatchAdmission(project,async stopAt=>{
+  seen.push(stopAt);
+  if(seen.length===1)throw Error('AI_DISPATCH_CAPACITY');
+ },deadline,{owner:'a'});
+ assert.deepEqual(seen,[deadline,deadline]);
+});

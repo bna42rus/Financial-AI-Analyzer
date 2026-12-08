@@ -52,7 +52,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
   type Dataset=Awaited<ReturnType<typeof operationsDataset>>;
   const reportSnapshot=(db:PoolClient,localOnly=false)=>{
    let promise:Promise<Dataset>|undefined;
-   return {localOnly,cache:new NextReadCache(),dataset:()=>promise??=timed('readMs',()=>operationsDataset(db,userId))};
+   return {localOnly,cache:new NextReadCache(()=>performance.now(),null),dataset:()=>promise??=timed('readMs',()=>operationsDataset(db,userId))};
   };
   const read=async(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,snapshot?:ReturnType<typeof reportSnapshot>,monthlyEvidence?:true)=>{
    const dictionary=merchantDictionaryRevision();

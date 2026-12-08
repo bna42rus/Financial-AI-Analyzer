@@ -1,4 +1,4 @@
-import {awaitDispatchAdmission,dispatchLimits} from './analyzer-dispatch-admission.ts';
+import {awaitDispatchAdmission,dispatchLimits,dispatchTransaction,assertDispatchTime} from './analyzer-dispatch-admission.ts';
 import {assertUserDispatchCapacity} from './assistant-db-accounting.ts';
 import {refreshMerchantDictionary} from './merchant-dictionary.ts';
 import {tokenCost,rubAmount} from '../../../packages/analyzer/src/cost.ts';
@@ -109,13 +109,16 @@ export async function runClassificationStage(pool:Pool,provider:AssistantProvide
    [userId,token,dispatchLimits.holdSeconds])).rowCount;
  });
  if(!acquired)return false;
- const owned=<T>(fn:(db:PoolClient)=>Promise<T>)=>transaction(pool,userId,async db=>{
+ const owned=<T>(fn:(db:PoolClient)=>Promise<T>,stopAt?:number)=>{
+  const run=async(db:PoolClient)=>{
   await prepareFinance(db,userId);
   const active=(await db.query(`SELECT 1 FROM finance.classification_dispatch WHERE user_id=$1 AND execution_token=$2
    AND execution_until>clock_timestamp() FOR UPDATE`,[userId,token])).rowCount;
   if(!active)throw Error('CLASSIFICATION_LEASE_LOST');
   return fn(db);
- });
+  };
+  return stopAt===undefined?transaction(pool,userId,run):dispatchTransaction(pool,userId,stopAt,run);
+ };
  try{
   const planned=await owned(async db=>{
    const workspace=await scope(db,userId,provider),loaded=await loadFinance(db,userId);
@@ -140,7 +143,7 @@ export async function runClassificationStage(pool:Pool,provider:AssistantProvide
   try{
    const completed=await model.complete({phase:'understand',protocol:classificationVersion,prompt:classificationPrompt,input,schema:classificationRequestSchema(planned.plan,planned.groups)},async()=>{
     if(sent)throw Error('CLASSIFICATION_DUPLICATE_DISPATCH');
-    await awaitDispatchAdmission(provider.policy.projectId,()=>owned(async db=>{
+    await awaitDispatchAdmission(provider.policy.projectId,stopAt=>owned(async db=>{
      const workspace=await scope(db,userId,provider);
      if(workspace.generation!==planned.generation||workspace.key_version!==planned.keyVersion||workspace.revision!==planned.revision)throw Error('CLASSIFICATION_CONTEXT_CHANGED');
      await assertUserDispatchCapacity(db,userId,true);
@@ -152,7 +155,8 @@ export async function runClassificationStage(pool:Pool,provider:AssistantProvide
      VALUES($1,$2,'classification',$3,'sent','cashneuro-categories/1',$4,$5,$5,'not_sent')`,[userId,id,digest(input),model.bound.modelVersion,policy.projectPeriodStart]);
      await reserveCost(db,{userId,requestId:id,step:'classification',anchorAt:policy.projectPeriodStart,periodStart:policy.projectPeriodStart},policy,model.bound,true);
      await provider.authorizeDispatch(db,policy,true);
-    }),undefined,{owner:userId});sent=true;
+     assertDispatchTime(stopAt);
+    },stopAt),undefined,{owner:userId});sent=true;
    });
    if(!sent)throw Error('CLASSIFICATION_DISPATCH_NOT_RECORDED');knownUsage=completed.usage;
    if(await settle(knownUsage))throw Error('CLASSIFICATION_PROVIDER_CHANGED');

@@ -10,19 +10,31 @@ import {stableJSON} from './finance-history.ts';
 type ReadResult=Awaited<ReturnType<typeof calculateAnalyzerQuery>>;
 type CachedRead={expires:number;bytes:number;result:ReadResult};
 const cacheLimits={entries:128,bytes:16384,totalBytes:2*1024*1024,ttlMs:30000} as const;
+type ScheduleExpiry=(run:()=>void,ms:number)=>()=>void;
+const scheduleExpiry:ScheduleExpiry=(run,ms)=>{const timer=setTimeout(run,ms);timer.unref();return ()=>clearTimeout(timer);};
 /** Bounded LRU of calculation values, never model decisions, requests or
  * permissions. Callers must acquire the authorized workspace guard first. */
 export class NextReadCache{
  private entries=new Map<string,CachedRead>();
  private sizeBytes=0;
- constructor(private readonly clock:()=>number=()=>performance.now()){}
+ private cancelExpiry:(()=>void)|undefined;
+ constructor(private readonly clock:()=>number=()=>performance.now(),private readonly schedule:ScheduleExpiry|null=scheduleExpiry){}
+ private arm(){
+  this.cancelExpiry?.();this.cancelExpiry=undefined;
+  if(!this.schedule||!this.entries.size)return;
+  const next=Math.min(...[...this.entries.values()].map(entry=>entry.expires));
+  this.cancelExpiry=this.schedule(()=>{this.cancelExpiry=undefined;this.expire(this.clock());this.arm();},Math.max(1,Math.ceil(next-this.clock())));
+ }
+ /** Counts only: no private keys or values exposed. */
+ size(){return {entries:this.entries.size,bytes:this.sizeBytes};}
+ clear(){this.cancelExpiry?.();this.cancelExpiry=undefined;this.entries.clear();this.sizeBytes=0;}
  private remove(key:string){
   const old=this.entries.get(key);
   if(old){this.sizeBytes-=old.bytes;this.entries.delete(key);}
  }
  private expire(now:number){for(const [key,value] of this.entries)if(value.expires<=now)this.remove(key);}
  get(key:string,computedAt:string):ReadResult|undefined{
-  const now=this.clock();this.expire(now);
+  const now=this.clock();this.expire(now);this.arm();
   const old=this.entries.get(key);if(!old)return;
   this.entries.delete(key);this.entries.set(key,old);
   const copy=structuredClone(old.result);
@@ -34,11 +46,11 @@ export class NextReadCache{
   const now=this.clock();this.expire(now);
   const bytes=Buffer.byteLength(key)+Buffer.byteLength(JSON.stringify(result));
   this.remove(key);
-  if(bytes>cacheLimits.bytes)return;
+  if(bytes>cacheLimits.bytes){this.arm();return;}
   while(this.entries.size>=cacheLimits.entries||this.sizeBytes+bytes>cacheLimits.totalBytes){
-   const oldest=this.entries.keys().next().value;if(oldest===undefined)return;this.remove(oldest);
+   const oldest=this.entries.keys().next().value;if(oldest===undefined){this.arm();return;}this.remove(oldest);
   }
-  this.entries.set(key,{expires:now+cacheLimits.ttlMs,bytes,result:structuredClone(result)});this.sizeBytes+=bytes;
+  this.entries.set(key,{expires:now+cacheLimits.ttlMs,bytes,result:structuredClone(result)});this.sizeBytes+=bytes;this.arm();
  }
 }
 

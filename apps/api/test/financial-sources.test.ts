@@ -255,3 +255,18 @@ test('public cache bounds LRU and a late failed or partial lookup cannot evict i
  partial();assert.equal(await pending,'partial');assert.equal(await cache.get(fetcher,'partial',100,100,load),'value');
  cache.clear();assert.equal(await cache.get(fetcher,'race',100,100,load),'value');
 });
+
+test('partial family rules never cache failed supplemental guidance, then complete results coalesce normally',async()=>{
+ let main=0,cbr=0,available=false;
+ const fetcher:typeof fetch=async u=>{
+  if(String(u).includes('cbr.ru')){cbr++;return available?new Response(cbrFamilyFixture):new Response('unavailable',{status:503});}
+  main++;return new Response(familyFixture);
+ };
+ const request={kind:'market_reference',product:'mortgage_family'};
+ const partial=await readFinancialSources(request,'2026-11-17',fetcher,now);
+ assert.equal(partial.sources.length,1);assert.match(partial.sources[0]!.notice!,/не удалось подтвердить/);
+ available=true;
+ const complete=await readFinancialSources(request,'2026-11-17',fetcher,now);
+ assert.equal(complete.sources.length,2);assert.deepEqual([main,cbr],[2,2]);
+ assert.deepEqual(await readFinancialSources(request,'2026-11-17',fetcher,now),complete);assert.deepEqual([main,cbr],[2,2]);
+});

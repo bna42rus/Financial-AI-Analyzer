@@ -21,7 +21,7 @@ import {isAssistantProvider,syntheticStrongWorkspace} from './analyzer-assistant
 import type {AssistantProvider,StrongNextProvider} from './analyzer-assistant-provider.ts';
 import type {NextDiagnosticCode,NextReviewDecision} from './analyzer-next-turn.ts';
 import type {DispatchBound} from '../../../packages/analyzer/src/cost.ts';
-import {awaitDispatchAdmission,dispatchLimits} from './analyzer-dispatch-admission.ts';
+import {awaitDispatchAdmission,dispatchLimits,dispatchTransaction,assertDispatchTime} from './analyzer-dispatch-admission.ts';
 import {prepareFinance} from './finance.ts';
 import {analyzerTaskContext} from './analyzer-task-store.ts';
 import {analyzerCycle,analyzerQuota} from './analyzer.ts';
@@ -243,10 +243,9 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    async settle(index,usage){const changed=await within(db=>settleAssistantCall(db,userId,body.id,index,usage));if(changed)throw new AssistantError('ASSISTANT_PROVIDER_CHANGED');},
    async recordDispatch(index,bound,call,deadline){
     if(call.state!=='sent'||call.phase!==nextReceiptPhases(receipt)[index]||call.usage!==undefined||'value' in call)fail('ASSISTANT_JOURNAL_INVALID');
-    await awaitDispatchAdmission(provider.policy.projectId,()=>within(async db=>{
-     if(deadline!==undefined&&performance.now()>=deadline)throw new AssistantError('ASSISTANT_TURN_DEADLINE');
+    await awaitDispatchAdmission(provider.policy.projectId,stopAt=>dispatchTransaction(pool,userId,stopAt,async db=>{
      await reserve(db,index,bound);
-     if(deadline!==undefined&&performance.now()>=deadline)throw new AssistantError('ASSISTANT_TURN_DEADLINE');
+     assertDispatchTime(stopAt);
      await writeReceipt(db,{...receipt,calls:[...receipt.calls,call]});
     }),deadline,{owner:userId});
     receipt.calls.push(call);

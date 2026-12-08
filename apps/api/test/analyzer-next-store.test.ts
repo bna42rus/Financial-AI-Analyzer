@@ -485,3 +485,15 @@ test('safe diagnostics separate sampled requests from all monetary receipts, inc
  await assert.rejects(pg.control.query('SELECT * FROM commerce.ai_cost_reservation'),/permission denied/);
  await assert.rejects(within(db=>db.query('SELECT control.analyzer_diagnostics(1,false)')),/permission denied/);
 });
+
+test('dispatch transaction rolls back every precommit write on cumulative expiry and frees the connection',async()=>{
+ const {dispatchTransaction}=await import('../src/analyzer-dispatch-admission.ts');
+ await assert.rejects(dispatchTransaction(pg.finance,'first',performance.now()+150,async db=>{
+  await db.query("UPDATE finance.assistant_profile SET timezone='Europe/Riga' WHERE user_id='first'");
+  // Two individually short statements exceed the same cumulative transaction budget.
+  await db.query('SELECT pg_sleep(0.09)');
+  await db.query('SELECT pg_sleep(0.09)');
+ }),/ASSISTANT_DISPATCH_BUSY/);
+ assert.equal((await pg.owner.query("SELECT timezone FROM finance.assistant_profile WHERE user_id='first'")).rows[0].timezone,'Europe/Moscow');
+ assert.equal((await pg.finance.query('SELECT 1 AS n')).rows[0].n,1);
+});

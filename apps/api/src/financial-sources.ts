@@ -85,7 +85,7 @@ const familyRuleUrl='https://xn--90aivcdt6dxbc.xn--p1ai/articles/news/v-programm
 const familyDurationUrl='https://www.cbr.ru/press/event/?id=32901';
 /** The dated public announcement is a rule reference, not an issuance-weighted
  * average or an offer. Reject missing rows and ambiguous geography. */
-async function familyReferences(date:string,fetcher:typeof fetch,retrievedAt:string):Promise<VerifiedSource[]>{
+async function familyReferences(date:string,fetcher:typeof fetch,retrievedAt:string,onPartial:()=>void):Promise<VerifiedSource[]>{
  const html=await bounded(fetcher,familyRuleUrl,{},'html'),text=clean(html).replace(/\u00a0|\u202f/gu,' ');
  const publication='2026-09-24',effective='2026-10-01';
  if(date<effective||!text.includes('24 сентября 2026')||!/новые договоры,\s*выданные с 1 октября 2026 года/iu.test(text))error('FINANCIAL_SOURCE_DATE_CHANGED');
@@ -111,12 +111,12 @@ async function familyReferences(date:string,fetcher:typeof fetch,retrievedAt:str
   const cbr=clean(await bounded(fetcher,familyDurationUrl,{},'html')).replace(/\u00a0|\u202f/gu,' ');
   if(date<'2026-10-09'||!cbr.includes('9 октября 2026 года')||!/период государственного субсидирования ставки теперь ограничен 15 годами/iu.test(cbr)||!/увеличена не более чем на 4 процентных пункта/iu.test(cbr)||!/ключевой ставки на тот момент плюс 3 процентных пункта/iu.test(cbr))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
   sources.push({id:'s2',title:'Банк России: семейная ипотека свыше 15 лет',url:familyDurationUrl,retrievedAt,publishedDate:'2026-10-09',facts:[{label:'Субсидирование',value:'до 15 лет',unit:'text'},{label:'Сценарий изменения ставки после льготного периода',value:'до +4 процентных пунктов, с ограничением по будущей ключевой ставке и условиям договора',unit:'text'}],notice:'Разъяснение от 09.10.2026. Будущая ключевая ставка неизвестна; это не прогноз и не обязательное повышение по конкретному договору.'});
- }catch{sources[0]!.notice+=' Дополнительное разъяснение Банка России не удалось подтвердить.';}
+ }catch{onPartial();sources[0]!.notice+=' Дополнительное разъяснение Банка России не удалось подтвердить.';}
  return sources;
 }
 async function marketReference(request:Extract<FinancialSourceRequest,{kind:'market_reference'}>,date:string,fetcher:typeof fetch,retrievedAt:string,onPartial:()=>void):Promise<VerifiedSource|VerifiedSource[]>{
  if(request.product==='nis_contribution')return nisContribution(date,fetcher,retrievedAt);
- if(request.product==='mortgage_family')return familyReferences(date,fetcher,retrievedAt);
+ if(request.product==='mortgage_family')return familyReferences(date,fetcher,retrievedAt,onPartial);
  if(request.product==='mortgage_military'||request.product==='mortgage_military_family')return militaryReferences(request.product,fetcher,retrievedAt,onPartial);
  // A program cannot inherit a pooled market or retail rate. Until a
  // comparable official weighted dataset is connected, only verified
@@ -193,7 +193,9 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
    if(request.kind==='bank_offers')return Promise.all([...request.banks].sort().map(async(bank,index)=>{
     try{
      const html=await bounded(fetcher,bankOfferUrl(bank,request.product),{},'html',2_000_000);
-     return parseBankOfferPage(bank,request.product,html,retrievedAt,index);
+     const source=parseBankOfferPage(bank,request.product,html,retrievedAt,index);
+     if(!source.facts.some(f=>f.unit==='percent'))onPartial();
+     return source;
     }catch{onPartial();return unavailableBankOffer(bank,request.product,retrievedAt,index);}
    }));
    if(request.kind==='official_guidance'){

@@ -258,3 +258,17 @@ test('saved receipts reject contradictory states and malformed reported model id
   {...sent,state:'received',usage:{...usage,modelVersion:'x\nprivate'},value:{}},{...sent,state:'received',usage:{...usage,modelVersion:'a'.repeat(257)},value:{}},
   {...sent,state:'received',usage:null,value:{}},{...sent,state:'failed',code:'arbitrary private error'}])assert.throws(()=>read(bad));
 });
+
+test('private read values are physically expired without another cache request; LRU and clear cancel timers',()=>{
+ let now=0,scheduled:(()=>void)|undefined,armed=0;
+ const cache=new NextReadCache(()=>now,(fn,ms)=>{
+  assert.ok(ms>=1&&ms<=30000);armed++;scheduled=fn;
+  return ()=>{if(scheduled===fn)scheduled=undefined;};
+ });
+ const result={answer:{registryVersion:'test',mode:'deterministic' as const,text:'first',widget:{id:randomUUID()}},dependencyIds:[randomUUID()]} as unknown as Parameters<NextReadCache['put']>[1];
+ cache.put('first',result);now=10000;cache.put('second',result);
+ assert.equal(cache.size().entries,2);
+ now=30000;scheduled!();assert.equal(cache.size().entries,1);
+ now=40000;scheduled!();assert.deepEqual(cache.size(),{entries:0,bytes:0});assert.equal(scheduled,undefined);
+ cache.put('third',result);assert.ok(armed>0);cache.clear();assert.deepEqual(cache.size(),{entries:0,bytes:0});assert.equal(scheduled,undefined);
+});
