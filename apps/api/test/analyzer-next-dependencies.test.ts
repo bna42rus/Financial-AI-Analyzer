@@ -782,3 +782,28 @@ test('read result rejects changed comparison dates and non-temporal scope',()=>{
  assert.throws(()=>compositionReadError(query,{...result,comparisonFilter:{...result.comparisonFilter!,from:'2020-01-01'}}),/TASK_RESULT_KIND_MISMATCH/);
  assert.throws(()=>compositionReadError(query,{...result,filter:{...result.filter,accountIds:[]}}),/TASK_RESULT_KIND_MISMATCH/);
 });
+
+
+test('a period total and its percentage remain a one-time sum; a monthly rate cannot become principal through percentages',()=>{
+ const p=compileTask(emptyState(scope),env,candidate).preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report'||p.task.sections[0]?.kind!=='read')assert.fail('read');
+ const ledger:Extract<CompositionSection,{kind:'read'}>={...p.task.sections[0],query:{...p.task.sections[0].query,filter:{...p.task.sections[0].query.filter,from:'2025-10-01',through:'2025-10-31'}}};
+ const r=readResult({query:ledger.query,presentation:ledger.presentation,monthlyEvidence:true});
+ const first:CompositionResult={kind:'read',key:ledger.key,result:r};
+ const deposit=(step:string,fact:string)=>({key:'deposit',kind:'bound_calculation' as const,calculator:'deposit' as const,asOf:env.date,presentation:ledger.presentation,input:{annualRatePercent:'0',months:12,capitalization:true},bindings:[{field:'principalRubles',step,fact}]});
+ const share=(key:string,step:string,fact:string)=>({key,kind:'bound_calculation' as const,calculator:'percentage' as const,asOf:env.date,presentation:ledger.presentation,input:{percent:'100'},bindings:[{field:'baseRubles',step,fact}]});
+ const direct=resolveBoundCompositionInput(deposit(ledger.key,'total'),[ledger],[first]);
+ assert.equal(direct.facts[0]?.flowRole,'period_total');assert.equal(direct.facts[0]?.periodMonths,1);
+ for(const source of ['total','monthly_average'] as const){
+  const s=share('share',ledger.key,source),resolved=resolveBoundCompositionInput(s,[ledger],[first]);
+  const actual=calculateFinancial(resolved.input);if(actual.kind==='loan')assert.fail('percentage');
+  const sr:CompositionResult={key:s.key,kind:'bound_calculation',result:actual,facts:resolved.facts};
+  const s2=share('share2',s.key,'share'),second=resolveBoundCompositionInput(s2,[ledger,s],[first,sr]);
+  const actual2=calculateFinancial(second.input);if(actual2.kind==='loan')assert.fail('percentage');
+  const sr2:CompositionResult={key:s2.key,kind:'bound_calculation',result:actual2,facts:second.facts};
+  if(source==='total'){
+   const next=resolveBoundCompositionInput(deposit(s2.key,'share'),[ledger,s,s2],[first,sr,sr2]);
+   assert.deepEqual(next.input,direct.input);assert.equal(next.facts[0]?.flowRole,'period_total');
+  }else assert.throws(()=>resolveBoundCompositionInput(deposit(s2.key,'share'),[ledger,s,s2],[first,sr,sr2]),/TASK_COMPOSITION_FACT_UNAVAILABLE/);
+ }
+});

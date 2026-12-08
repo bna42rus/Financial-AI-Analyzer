@@ -84,3 +84,22 @@ test('runtime coverage inputs require actual boolean evidence and stable nonempt
  assert.throws(()=>assessStatementCoverage({...covered,accounts:[{...covered.accounts[1]!,uncovered:[null]}]} as unknown as typeof covered,range),/INVALID_COVERAGE_EVIDENCE/);
  assert.equal(assessStatementCoverage(statementCoverage(range,accounts,[{...good,reconciled:false}]),range).status,'unverified');
 });
+
+
+test('multi-year coverage and sparse balance continuity reconcile empty months without day-by-file expansion',async()=>{
+ const {conflictingStatementBalances}=await import('../src/statement-balance-continuity.ts');
+ const r={from:'2020-01-01',through:'2025-12-31'},a={...r,accountId:'a',fileId:'long',reconciled:true};
+ const b={accountId:'a',fileId:'short',from:'2023-02-01',through:'2023-03-31',reconciled:true};
+ const coverage=statementCoverage(r,[accounts[0]!],[a,b]);
+ assert.equal(coverage.days,2192);assert.equal(coverage.accounts[0]!.coveredDays,2192);assert.equal(coverage.accounts[0]!.overlapDays,59);
+ assert.equal(assessStatementCoverage(coverage,r).status,'reconciled');
+ const long={...a,openingMinor:'100',closingMinor:'200',flows:[{date:'2023-02-15',amountMinor:'40'},{date:'2023-02-15',amountMinor:'60'}]};
+ const short={...b,openingMinor:'100',closingMinor:'200',flows:[{date:'2023-02-15',amountMinor:'100'}]};
+ assert.equal(conflictingStatementBalances(r,[long,short]).size,0);
+ const shifted={...short,flows:[{date:'2023-02-16',amountMinor:'100'}]};
+ assert.deepEqual([...conflictingStatementBalances(r,[long,shifted])].sort(),['long','short']);
+ const adjacent={...b,fileId:'adjacent',from:'2026-01-01',through:'2026-01-31',openingMinor:'200',closingMinor:'200',flows:[]};
+ const extended={from:r.from,through:adjacent.through};
+ assert.equal(conflictingStatementBalances(extended,[long,adjacent]).size,0);
+ assert.equal(conflictingStatementBalances(extended,[long,{...adjacent,openingMinor:'201',closingMinor:'201'}]).size,2);
+});

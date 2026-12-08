@@ -6,12 +6,15 @@ export type StatementInterval=DayRange&{accountId:string;fileId:string;reconcile
 export type CoverageAccount={accountId:string;label:string;declaredFiles:number;reconciledFiles:number;coveredDays:number;overlapDays:number;uncovered:DayRange[];balanceConflictFiles?:number};
 export type StatementCoverage=DayRange&{version:'statement-coverage/1';basis?:CalendarBasis;days:number;accounts:CoverageAccount[];limited:boolean};
 const dayMs=86400000;
+/** Internal monthly history is bounded to 600 calendar months. Existing
+ * public coverage and budget endpoints retain their own shorter windows. */
+export const maxStatementCoverageDays=18300;
 function index(value:string){dateFact({precision:'day',date:value});return Date.parse(value+'T00:00:00Z')/dayMs;}
 const iso=(n:number)=>new Date(n*dayMs).toISOString().slice(0,10);
 export function statementCoverage(range:DayRange,accounts:readonly {id:string;name:string}[],intervals:readonly StatementInterval[],limited=false,basis:CalendarBasis='operation'):StatementCoverage{
  if((basis!=='operation'&&basis!=='posted')||typeof limited!=='boolean'||!Array.isArray(accounts)||!Array.isArray(intervals)||accounts.some(a=>!a||typeof a.id!=='string'||!a.id.trim()||typeof a.name!=='string'))throw new TypeError('INVALID_COVERAGE_SCOPE');
  const a=index(range.from),b=index(range.through),days=b-a+1;
- if(!Number.isInteger(days)||days<1||days>366||new Set(accounts.map(x=>x.id)).size!==accounts.length)throw new TypeError('INVALID_COVERAGE_SCOPE');
+ if(!Number.isInteger(days)||days<1||days>maxStatementCoverageDays||new Set(accounts.map(x=>x.id)).size!==accounts.length)throw new TypeError('INVALID_COVERAGE_SCOPE');
  // Bounded presentation and work. A truncated set must never prove full coverage.
  const selected=accounts.slice(0,100);limited=limited||accounts.length>selected.length||intervals.length>1000;
  const candidates=limited?[]:intervals;
@@ -24,13 +27,15 @@ export function statementCoverage(range:DayRange,accounts:readonly {id:string;na
   const list=grouped.get(v.accountId)??[];list.push(v);grouped.set(v.accountId,list);
  }
  return {...range,version:'statement-coverage/1',...(basis==='posted'?{basis}:{}),days,limited,accounts:selected.map(account=>{
-  const counts=Array<number>(days).fill(0);
+  const counts=new Int32Array(days+1);
   let declaredFiles=0,reconciledFiles=0,balanceConflictFiles=0;
   for(const v of grouped.get(account.id)??[]){
    const left=Math.max(a,index(v.from)),right=Math.min(b,index(v.through));if(left>right)continue;
    declaredFiles++;if(v.balanceConflict){balanceConflictFiles++;continue;}if(!v.reconciled)continue;reconciledFiles++;
-   for(let i=left;i<=right;i++)counts[i-a]!++;
+   counts[left-a]!++;counts[right-a+1]!--;
   }
+  // Prefix sums, not one increment per day per imported file.
+  for(let i=1;i<days;i++)counts[i]!+=counts[i-1]!;
   const uncovered:DayRange[]=[];
   for(let i=0;i<days;i++)if(counts[i]===0){
    const start=i;while(i+1<days&&counts[i+1]===0)i++;
@@ -58,13 +63,13 @@ export type StatementCoverageAssessment=DayRange&{basis?:CalendarBasis;status:St
 const invalid=():never=>{throw new TypeError('INVALID_COVERAGE_EVIDENCE');};
 export function assessStatementCoverage(c:StatementCoverage|undefined,range:DayRange,basis:CalendarBasis='operation'):StatementCoverageAssessment{
  const from=index(range.from),through=index(range.through),days=through-from+1;
- if(days<1||days>366)return invalid();
+ if(days<1||days>maxStatementCoverageDays)return invalid();
  if(basis!=='operation'&&basis!=='posted')return invalid();
  const marker=basis==='posted'?{basis}:{};
  const unknown={...range,...marker,status:'unverified' as const,knownAccounts:0,reconciledAccounts:0,coveredAccountDays:0,requiredAccountDays:0};
  if(!c)return unknown;
  const start=index(c.from),end=index(c.through);
- if(c.version!=='statement-coverage/1'||(c.basis===undefined?'operation':c.basis)!==basis||c.days!==end-start+1||c.days<1||c.days>366||from<start||through>end||typeof c.limited!=='boolean'||!Array.isArray(c.accounts)||c.accounts.length>100)return invalid();
+ if(c.version!=='statement-coverage/1'||(c.basis===undefined?'operation':c.basis)!==basis||c.days!==end-start+1||c.days<1||c.days>maxStatementCoverageDays||from<start||through>end||typeof c.limited!=='boolean'||!Array.isArray(c.accounts)||c.accounts.length>100)return invalid();
  const ids=new Set<string>();
  let coveredAccountDays=0,reconciledAccounts=0;
  const count=(n:number,max:number)=>Number.isSafeInteger(n)&&n>=0&&n<=max;

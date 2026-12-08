@@ -32,3 +32,14 @@ test('impossible or noncanonical dates cannot become valid historical months by 
 test('a total outside safe integer precision cannot establish historical evidence',()=>{
  assert.equal(assessMonthlyFlow(range,Number.MAX_SAFE_INTEGER,[{month:'2025-01',count:Number.MAX_SAFE_INTEGER-1},{month:'2025-02',count:1},{month:'2025-03',count:1}]),null);
 });
+
+
+test('two-year monthly evidence treats only reconciled empty months as zero',()=>{
+ const long={from:'2024-01-01',through:'2025-12-31'};
+ const rows=[{month:'2024-01',count:1},{month:'2025-12',count:2}];
+ const full=statementCoverage(long,accounts,[{...long,accountId:'a',fileId:'long',reconciled:true}]);
+ assert.deepEqual(assessMonthlyFlow(long,3,rows,full),{...long,status:'reconciled',months:24,observedMonths:2});
+ const partial=statementCoverage(long,accounts,[{...long,through:'2025-11-30',accountId:'a',fileId:'partial',reconciled:true}]);
+ assert.equal(assessMonthlyFlow(long,3,rows,partial)?.status,'partial');
+ assert.equal(assessMonthlyFlow(long,1,[rows[0]!],partial),null);
+});

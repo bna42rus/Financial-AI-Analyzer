@@ -34,7 +34,7 @@ export function assessMonthlyFlow(range:DayRange,operationCount:number,observati
  }
  try{
   const status=coverage?assessStatementCoverage(coverage,range).status:'unverified';
-  for(const w of windows)if(!counts.has(w.from.slice(0,7))&&(!coverage||assessStatementCoverage(coverage,w).status!=='reconciled'))return null;
+  if(status!=='reconciled')for(const w of windows)if(!counts.has(w.from.slice(0,7))&&(!coverage||assessStatementCoverage(coverage,w).status!=='reconciled'))return null;
   return {...range,status,months,observedMonths:counts.size};
  }catch{return null;}
 }

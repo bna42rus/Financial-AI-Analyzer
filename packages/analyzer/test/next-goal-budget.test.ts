@@ -46,6 +46,11 @@ test('historical budget uses three full months, net expenses plus principal, and
  assert.throws(()=>buildGoalBudget(incorrect,make(),env),/TASK_GOAL_BUDGET_RESULT_INVALID/);
  assert.throws(()=>buildGoalBudget(queries,make(),{...env,date:'2027-01-01'}),/TASK_GOAL_BUDGET_RESULT_INVALID/);
  values.unresolved=['0','0','0'];values.operation_count=['0','12','9'];assert.equal(buildGoalBudget(queries,make(),env).eligible,false);
+ values.income=['0','20000000','20000000'];values.expenses=['0','9000000','8000000'];values.loan_principal=['0','1000000','1000000'];values.gross_expenses=['0','9200000','8300000'];
+ const missing=make();assert.equal(buildGoalBudget(queries,missing,env).stress,undefined);
+ const verified=make();verified[0]!.statementCoverage=statementCoverage(range,[{id:'a',name:'Счёт'}],[{...range,accountId:'a',fileId:'f',reconciled:true}]);
+ const zero=buildGoalBudget(queries,verified,env);assert.equal(zero.issues.length,0);assert.equal(zero.eligible,false);assert.equal(zero.stress?.minimumIncomeMinor,'0');assert.equal(zero.stress?.conservativeRemainingMinor,'-10000000');assert.match(goalBudgetQualityText(zero),/месяц без учтённого дохода/);
+ values.expenses=['1','9000000','8000000'];const impossible=make();impossible[0]!.statementCoverage=verified[0]!.statementCoverage;assert.equal(buildGoalBudget(queries,impossible,env).stress,undefined);
  assert.equal(goalBudgetQueries({...env,global:{...env.global,filter:{search:'test'}}}),null);
  assert.ok(asksGoalBudget('Проанализируй мои расходы'));assert.ok(!asksGoalBudget('Проанализируй мои расходы и удали операции'));
 });

@@ -18,6 +18,7 @@ import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
 import {operationsDataset} from './operations.ts';
 import {readStatementCoverage} from './import-statement-coverage.ts';
+import {maxStatementCoverageDays} from '../../../packages/finance-core/src/statement-coverage.ts';
 import type {Query} from '../../../packages/analyzer/src/registry.ts';
 import {FinancialSourceError,readFinancialSources} from './financial-sources.ts';
 import {PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -95,7 +96,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    const {from,through}=query.filter;
    if(!from||!through||!result.answer.result)return;
    const days=(Date.parse(through)-Date.parse(from))/86400000+1;
-   if(days>=1&&days<=366)result.answer.result.statementCoverage=await timed('readMs',()=>readStatementCoverage(db,userId,dataset,{from,through}));
+   if(days>=1&&days<=maxStatementCoverageDays)result.answer.result.statementCoverage=await timed('readMs',()=>readStatementCoverage(db,userId,dataset,{from,through}));
   };
   const snapshot=session.snapshot(),pending=snapshot.pending?.draft;
   const candidateGraph=selectedRevisionGraph(snapshot,revisionReportHandle(env.question))?.graph;

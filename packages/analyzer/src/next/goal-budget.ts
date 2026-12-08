@@ -131,8 +131,6 @@ export function buildGoalBudget(queries:ReportRead[],results:WidgetResult[],env:
   optimization={recurring:recurring.slice(0,5),observedOnly:observedOnly.slice(0,5),allRecurring,allObserved,allTruncated:truncated,truncated:truncated||recurring.length>5||observedOnly.length>5};
  }
  const issues:string[]=[];
- if(months.some(m=>BigInt(m.operationCount)<=0n))issues.push('В одном или нескольких месяцах нет операций; это не подтверждает нулевые расходы.');
- if(months.some(m=>BigInt(m.incomeMinor)<=0n))issues.push('Не во всех месяцах есть учтённый положительный доход.');
  if(months.some(m=>BigInt(m.expensesMinor)<0n||BigInt(m.outflowMinor)<0n))issues.push('Возвраты превышают учтённые расходы хотя бы в одном месяце; погашение тела кредита не скрывает отрицательные чистые расходы.');
  if(months.some(m=>BigInt(m.unresolvedMinor)>0n))issues.push('Есть операции с неопределённым финансовым смыслом.');
  if(months.some(m=>BigInt(m.otherTransfersMinor)>0n||BigInt(m.cashOutMinor)>0n))issues.push('Есть внешние исходящие переводы или снятия наличных; их назначение и фактические расходы нужно проверить.');
@@ -146,6 +144,10 @@ export function buildGoalBudget(queries:ReportRead[],results:WidgetResult[],env:
   coverageAssessment=assessStatementCoverage(coverage,{from,through});
   monthlyCoverage=windows.map(window=>assessStatementCoverage(coverage,window));
  }catch{throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');}
+ // Separate a reconciled zero from missing data or an internally
+ // contradictory aggregation. A real zero is still not stable income.
+ if(months.some((m,i)=>BigInt(m.operationCount)<=0n&&(monthlyCoverage[i]?.status!=='reconciled'||[m.incomeMinor,m.expensesMinor,m.principalMinor,m.unresolvedMinor,m.otherTransfersMinor,m.cashOutMinor].some(n=>BigInt(n)!==0n))))issues.push('В одном или нескольких месяцах нет подтверждённых операций или итоги противоречат их количеству; нулевые расходы не доказаны.');
+ if(months.some((m,i)=>BigInt(m.incomeMinor)<0n||BigInt(m.incomeMinor)===0n&&monthlyCoverage[i]?.status!=='reconciled'))issues.push('Не во всех месяцах есть учтённый положительный доход; нулевой доход без сверки не подтверждён.');
  const positiveOutflows=outflows.every(n=>n>=0n),peak=max(outflows),medianOutflow=[...outflows].sort((a,b)=>a<b?-1:a>b?1:0)[1]!;
  const stress:GoalBudgetStress|undefined=positiveOutflows&&incomes.every(n=>n>=0n)&&issues.length===0?{
   minimumIncomeMinor:String(min(incomes)),maximumOutflowMinor:String(peak),conservativeRemainingMinor:String(min(incomes)-peak),medianOutflowMinor:String(medianOutflow),peakAboveMedianMinor:String(peak-medianOutflow),
@@ -164,6 +166,7 @@ export function goalBudgetQualityText(e:GoalBudgetEvidence){
   e.statementCoverage?statementCoverageText(e.statementCoverage):'Периоды выписок не проверены; покрытие по счетам неизвестно.',
   e.coverageAssessment?statementCoverageAssessmentText(e.coverageAssessment):'',
   e.monthlyCoverage?'Сверка по месяцам: '+e.monthlyCoverage.map(a=>a.from.slice(0,7)+' — '+(a.status==='reconciled'?'заявленные интервалы сверены':a.status==='partial'?'частичное покрытие':'покрытие не подтверждено')).join('; ')+'.':'',
+  e.months.some((m,i)=>m.incomeMinor==='0'&&e.monthlyCoverage?.[i]?.status==='reconciled')?'В сверенном периоде есть месяц без учтённого дохода. Ноль сохранён в стресс-сценарии; стабильный положительный доход не предполагается.':'',
   'Диапазон учтённых доходов: '+fmt(min(incomes))+' — '+fmt(max(incomes))+' в месяц. Диапазон расходов с телом кредита: '+fmt(min(outflows))+' — '+fmt(peak)+'. Медианный месяц по расходам: '+fmt(median)+'.',
   excess>0n?'Самый затратный месяц выше медианы на '+fmt(excess)+'. Это сигнал проверить крупные или нерегулярные расходы, но не доказательство, что разницу можно исключить из бюджета.':'',
   max(principal)>0n?'Погашение тела кредита: '+fmt(sum(principal))+' за период; максимальная месячная сумма '+fmt(max(principal))+'. Эти платежи не считаются свободными средствами.':'',

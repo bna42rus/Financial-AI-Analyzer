@@ -9,7 +9,7 @@ import type {AssistantPlan,PlanChange} from './assistant-plan.ts';
 import type {AssistantChange} from './assistant-changes.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from './financial-sources.ts';
 import type {Answer} from './types.ts';
-export type Fact={monthlyFlowEvidence?:import('../../finance-core/src/monthly-flow-evidence.ts').MonthlyFlowEvidence[];flow?:boolean;periodMonths?:number;ref:string;label:string;value:string;display:string;unit:'money'|'count'|'percent'|'text'};
+export type Fact={monthlyFlowEvidence?:import('../../finance-core/src/monthly-flow-evidence.ts').MonthlyFlowEvidence[];flow?:boolean;flowRole?:'period_total'|'monthly_rate';periodMonths?:number;ref:string;label:string;value:string;display:string;unit:'money'|'count'|'percent'|'text'};
 export type Binding={field:string;ref:string};
 export type ReportStep={kind:'budgets';label:string;request:BudgetReadRequest}|{kind:'read';label:string;context:NonNullable<AssistantPlan['context']>;changes:PlanChange[];options?:AssistantPlan['options']}|{kind:'calculate';label:string;calculation:CalculatorInput;bindings?:Binding[]}|{kind:'derive';label:string;operation:'sum'|'difference'|'multiply'|'divide'|'ratio'|'percentage';left:string;right:{ref:string}|{literal:string;unit:'money'|'count'|'percent'}}|{kind:'external';label:string;external:FinancialSourceRequest}|{kind:'change';label:string;change:AssistantChange;fromStep?:number;bindings?:Binding[]};
 export type ReportRequest={steps:ReportStep[];narration?:'short'|'simple'|'detailed'};
