@@ -491,3 +491,8 @@ HEAD 0d0264311ff50aab20a9221ab3b318e843edf61b: isolated 48096695985 success, ful
 ### 08.12.2026 — корневой допуск синтетического S-A в обычный HTTP
 
 Добавлен отдельный root-owned seal: версия исходника, user ID, generation/revision, 20 точных ID операций, SHA256 полного синтетического финансового снимка и каталога, TTL 24h. При несовпадении не выдаётся допуск; перед резервированием обоих модельных маршрутов выполняется повторная проверка. Нормальные заполненные аккаунты не получают strong. Существующий empty gate сохранён. Подготовка только явно указанного свежего выделенного аккаунта Staging с действующим доступом и настроенным strong email, точный starter catalog, без удаления/сбросов/смены тарифов, no AI. Добавлен root CLI provision/verify и runtime-проверка exact selection/section selections в live runner. Статус фактического серверного provisioning NOT_VERIFIED, до установки нового SHA и команды владельца ничего не изменено на сервере. Независимая приёмка и полнота корпуса отдельно не подтверждены.
+
+
+### 08.12.2026 — cumulative HTTP limits in acceptance batch
+
+HEAD a32483f652bfb19b8364c8fe4ebc2b2b4330d9ae: isolated 48100914857 success; full 48100914629 failed only HTTP job 147599877228. Four cases blocked by HTTP 429 before financial calculation. Isolated test resets only disposable identity.rate_limit between independent scenarios, not between dialogue turns. Live runner uses conservative per-route and aggregate sliding windows, no retry after rejection; production server limits untouched. New CI pending. No paid calls.

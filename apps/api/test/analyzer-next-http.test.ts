@@ -3381,10 +3381,15 @@ test('R11 frozen public acceptance fixture executes real HTTP with exact ledger 
  const revision=await within(async db=>(await financeView(db,'first')).revision);
  const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-variants.json',import.meta.url),'utf8'));
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
- const cases=await acceptanceFixtureCases(fixture,async()=>{const b=await body();chats.set(b.chatId,b);return b;});
+ // This suite tests financial answers, not cumulative HTTP throttling. Its
+ // PostgreSQL cluster is disposable and contains no real requests. Keep
+ // the independent production rate-limit tests unchanged.
+ const resetTestRate=()=>pg.owner.query('DELETE FROM identity.rate_limit');
+ const cases=await acceptanceFixtureCases(fixture,async()=>{await resetTestRate();const b=await body();chats.set(b.chatId,b);return b;});
  const failures:string[]=[],blocked=new Set<string>();
  for(const c of cases){
   if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
+  if(c.independent)await resetTestRate();
   const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now(),before=calls;
   try{
    const response=await run(b);assert.equal(response.statusCode,200,response.body);

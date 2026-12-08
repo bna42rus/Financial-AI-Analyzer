@@ -14,6 +14,8 @@ import {inspectRoutingWorkspace,verifyRoutingSession,assertUnchangedRoutingWorks
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
 import {knownRoutingResponseFailure,routingLedgerSafe,routingResumeResults,selectRoutingCases,stopsRoutingRun} from './analyzer-routing-selection.ts';
 import {performance} from 'node:perf_hooks';
+import {setTimeout as delay} from 'node:timers/promises';
+import {createAcceptancePacer} from './analyzer-acceptance-pacing.ts';
 import {summarizeAnalyzerRun,accountProjectPeriodCost} from './analyzer-run-metrics.ts';
 import type {RouteSample} from './analyzer-run-metrics.ts';
 import {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence,liveAcceptanceDatasets,acceptanceValueAt} from './analyzer-acceptance-fixture.ts';
@@ -67,7 +69,9 @@ delete process.env.CASHNEURO_SMOKE_EMAIL;delete process.env.CASHNEURO_SMOKE_PASS
 if(!email||!password)throw Error('LOGIN_REQUIRED');
 if(routingAccount&&email.toLowerCase()!==routingAccount.toLowerCase())throw Error('ROUTING_ACCOUNT_MISMATCH');
 const origin='https://test.cashneuro.ru',base='http://127.0.0.1:3000',cookies=new Map<string,string>();
+const pace=createAcceptancePacer(()=>performance.now(),ms=>delay(ms));
 async function request(method:'GET'|'POST',path:string,body?:unknown){
+ if(method==='POST'&&acceptanceFixture)await pace(path);
  const headers=new Headers({origin,cookie:[...cookies].map(([k,v])=>k+'='+v).join('; ')});
  if(method==='POST')headers.set('content-type','application/json');
  const r=await fetch(base+path,{method,headers,body:JSON.stringify(body),signal:AbortSignal.timeout(180000),redirect:'error'});
