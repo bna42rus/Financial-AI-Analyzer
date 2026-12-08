@@ -1,0 +1,844 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-calendar",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "previous-month-baseline",
+      "links": [
+        "A02-03",
+        "S38"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько потратил за прошлый месяц?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "previous_month",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "current-week-baseline",
+      "links": [
+        "A02-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы за эту неделю",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "current_week",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rolling-days-baseline",
+      "links": [
+        "A02-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы за последние 90 дней",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "last_90_days",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "full-months-baseline",
+      "links": [
+        "A02-04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы за последние три полных месяца",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rolling-income-baseline",
+      "links": [
+        "A01-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи доходы за последние три месяца",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "last_three_months",
+            "metric": "income"
+          }
+        }
+      ]
+    },
+    {
+      "id": "day-pair-baseline",
+      "links": [
+        "A02-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы за сегодня",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "today",
+            "metric": "expenses"
+          }
+        },
+        {
+          "text": "Покажи расходы за вчера",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "yesterday",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "previous-month-conversational",
+      "links": [
+        "A02-03",
+        "S38"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Расходы за предыдущий месяц",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "previous_month",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "current-week-conversational",
+      "links": [
+        "A02-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Расходы за текущую неделю",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "current_week",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rolling-days-conversational",
+      "links": [
+        "A02-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сколько потратил за последние 90 дней?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "last_90_days",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "full-months-conversational",
+      "links": [
+        "A02-04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Расходы за последние 3 полных месяца",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rolling-income-conversational",
+      "links": [
+        "A01-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сколько заработал за последние 3 месяца?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "last_three_months",
+            "metric": "income"
+          }
+        }
+      ]
+    },
+    {
+      "id": "day-pair-conversational",
+      "links": [
+        "A02-01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Расходы за сегодня",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "today",
+            "metric": "expenses"
+          }
+        },
+        {
+          "text": "Расходы за вчера",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "yesterday",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "previous-month-structural",
+      "links": [
+        "A02-03",
+        "S38"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы за прошлый календарный месяц",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "previous_month",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "current-week-structural",
+      "links": [
+        "A02-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сколько потратил за эту неделю?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "current_week",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rolling-days-structural",
+      "links": [
+        "A02-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Расходы за последние 90 календарных дней",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "last_90_days",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "full-months-structural",
+      "links": [
+        "A02-04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы за три завершившихся календарных месяца",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rolling-income-structural",
+      "links": [
+        "A01-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Доходы за последние 3 месяца",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "last_three_months",
+            "metric": "income"
+          }
+        }
+      ]
+    },
+    {
+      "id": "day-pair-structural",
+      "links": [
+        "A02-01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сколько потратил сегодня?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "today",
+            "metric": "expenses"
+          }
+        },
+        {
+          "text": "Сколько потратил вчера?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "yesterday",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "previous-month-boundary",
+      "links": [
+        "A02-03",
+        "S38"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы за предыдущий календарный месяц",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "previous_month",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "current-week-boundary",
+      "links": [
+        "A02-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Расходы за эту неделю",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "current_week",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rolling-days-boundary",
+      "links": [
+        "A02-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы за последние 90 дней, включая сегодня",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "last_90_days",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "full-months-boundary",
+      "links": [
+        "A02-04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сколько потратил за последние три полных месяца?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "expenses"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rolling-income-boundary",
+      "links": [
+        "A01-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи доходы за последние 3 месяца",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "last_three_months",
+            "metric": "income"
+          }
+        }
+      ]
+    },
+    {
+      "id": "day-pair-boundary",
+      "links": [
+        "A02-01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Расходы сегодня",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "today",
+            "metric": "expenses"
+          }
+        },
+        {
+          "text": "Расходы вчера",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "calendarOracle": {
+            "period": "yesterday",
+            "metric": "expenses"
+          }
+        }
+      ]
+    }
+  ]
+}

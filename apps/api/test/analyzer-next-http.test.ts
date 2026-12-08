@@ -3426,6 +3426,8 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
  const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,acceptanceValueAt}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
  const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+fixtureName+'.json',import.meta.url),'utf8'));
  const {seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ const {acceptanceClockDay}=await import('../../../scripts/analyzer-calendar-oracle.ts');
+ await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
  const transactions=fixture.dataSet==='credit_ledger'?await within(db=>seedAnalyzerCreditLedger(db,'first')):await within(db=>seedAnalyzerStandardLedger(db,'first'));
  if(fixture.dataSet==='standard_ledger')await within(db=>seedAnalyzerStandardBudgets(db,'first'));
  const revision=await within(async db=>(await financeView(db,'first')).revision);
@@ -3439,7 +3441,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
  for(const c of cases){
   if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
   if(c.independent)await resetTestRate();
-  const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now(),before=calls;
+  const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now(),before=calls,calendarStarted=c.acceptance.expected.calendarOracle?acceptanceClockDay():undefined;
   let emitted=false;
   try{
    const response=await run(b);assert.equal(response.statusCode,200,response.body);
@@ -3452,13 +3454,14 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     assert.equal(response.statusCode,200,response.body);
     return response.json().operationIds.map((id:string)=>reverse.get(id)??-1);
    };
-   const selected=c.acceptance.expected.selection===undefined?undefined:await select(payload.answer?.query);
+   const selected=c.acceptance.expected.selection===undefined&&!c.acceptance.expected.calendarOracle?undefined:await select(payload.answer?.query);
    const sections=new Map<string,number[]>();
    for(const expected of c.acceptance.expected.sectionSelections??[]){const labels=await select(acceptanceValueAt(payload,expected.path));if(labels)sections.set(expected.path,labels);}
    const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
-   const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},selected,sections,reverse);
+   const calendarAnchor=calendarStarted===acceptanceClockDay()?calendarStarted:undefined;
+   const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},selected,sections,reverse,calendarAnchor);
    const ok=result.statusOk&&result.routeOk&&!result.checks.length&&calls===before;
-   t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:calls-before,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
+   t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),...(c.acceptance.expected.calendarOracle?{calendarAnchor}:{}),calls:calls-before,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
    emitted=true;assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
   }catch(error){if(!emitted)t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
  }
@@ -3469,6 +3472,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
 test('R11 frozen public acceptance fixture executes real HTTP with exact ledger selections and route evidence',async t=>runLocalLedgerFixture(t,'standard-ledger-variants'));
 test('R11 frozen public acceptance fixture preserves explicit category and bank context and refuses invented balances',async t=>runLocalLedgerFixture(t,'standard-ledger-followups'));
 test('R11 frozen public acceptance fixture verifies credit ledger accounting and actual payments',async t=>runLocalLedgerFixture(t,'credit-ledger-variants'));
+test('R11 frozen public acceptance fixture verifies rolling and calendar date oracles',async t=>runLocalLedgerFixture(t,'standard-ledger-calendar'));
 
 async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,emptyFixtureName:string,generatedBytes?:string){
  const {readFileSync}=await import('node:fs');

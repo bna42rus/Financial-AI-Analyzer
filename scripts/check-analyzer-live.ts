@@ -20,6 +20,7 @@ import {summarizeAnalyzerRun,accountProjectPeriodCost} from './analyzer-run-metr
 import type {RouteSample} from './analyzer-run-metrics.ts';
 import {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence,liveAcceptanceDatasets,acceptanceValueAt} from './analyzer-acceptance-fixture.ts';
 import type {FixtureLiveCase} from './analyzer-acceptance-fixture.ts';
+import {acceptanceClockDay} from './analyzer-calendar-oracle.ts';
 import {verifyOfflineAcceptanceEvidence} from './analyzer-offline-evidence.mjs';
 import {loadPublicAcceptanceFixtures} from './analyzer-v2-coverage.mjs';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
@@ -223,7 +224,7 @@ try{
   if(runSpent(accounting)>=stopAtoms||BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms)-initialOccupied>=stopAtoms){stopped=true;console.log('STOP: RUN_COST_THRESHOLD; remaining questions were not sent.');break;}
   if(novel)checkNovelBudget(cost());
   if(routing)await assertUnchangedRoutingWorkspace(post,summary,prepared?.seal);
-  const id=randomUUID();requestIds.push(id);const started=performance.now();activeCase={name:c.name,id,started};const r=await post('/finance/analyzer-task',{id,...c.chat,generation:summary.generation,globalRevision:context.revision,text:c.text});
+  const id=randomUUID();requestIds.push(id);const calendarStarted=c.acceptance?.expected.calendarOracle?acceptanceClockDay():undefined;const started=performance.now();activeCase={name:c.name,id,started};const r=await post('/finance/analyzer-task',{id,...c.chat,generation:summary.generation,globalRevision:context.revision,text:c.text});
   const ms=Math.round(performance.now()-started);accounting=cost();
   const receipt=accounting.requests.find((v:any)=>v.id===id);if(!receipt)throw Error('COST_RECEIPT_MISSING');
   if(routing)await assertUnchangedRoutingWorkspace(post,summary,prepared?.seal);
@@ -243,14 +244,15 @@ try{
     if(!Array.isArray(value.operationIds))throw Error('ACCEPTANCE_SELECTION_INVALID');
     return value.operationIds.map((id:string)=>labels.get(id)??-1);
    };
-   if(c.acceptance.expected.selection!==undefined)selection=await selected(r.answer?.query);
+   if(c.acceptance.expected.selection!==undefined||c.acceptance.expected.calendarOracle)selection=await selected(r.answer?.query);
    for(const expected of c.acceptance.expected.sectionSelections??[]){
     const ids=await selected(acceptanceValueAt(r,expected.path));
     if(ids)sectionSelections.set(expected.path,ids);
    }
    await assertUnchangedRoutingWorkspace(post,summary,prepared.seal);
   }
-  const fixtureResult=c.acceptance?evaluateFixtureTurn(c.acceptance,r,receipt,selection,sectionSelections,rowLabels):null;
+  const calendarAnchor=calendarStarted===acceptanceClockDay()?calendarStarted:undefined;
+  const fixtureResult=c.acceptance?evaluateFixtureTurn(c.acceptance,r,receipt,selection,sectionSelections,rowLabels,calendarAnchor):null;
   const modelOk=!routing||billingSafe&&(fixtureResult?fixtureResult.routeOk:path?path.ok:Number(receipt.calls)<=2);
   const answerOk=c.check(r.answer)&&(!fixtureResult||fixtureResult.checks.length===0&&r.answer?.proposal===undefined),statusOk=(!c.status||r.result?.status===c.status)&&(!fixtureResult||fixtureResult.statusOk);
   const ok=answerOk&&routeOk&&modelOk&&statusOk;failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
@@ -262,7 +264,7 @@ try{
   const actual=observedAcceptanceRoute(receipt);
   acceptanceRows.set(c.name,{expected:c.acceptance?.expected.route??c.path,actual,ok});caseStatuses.set(c.name,ok?'PASS':'FAIL');
   console.log('ACCEPTANCE_CASE '+JSON.stringify({runId,case:c.name,requestId:id,status:ok?'PASS':'FAIL',links:c.acceptance?.links??[],variant:c.acceptance?.variant,scenario:c.acceptance?.scenario,turn:c.acceptance?.turn,
-   expectedRoute:c.acceptance?.expected.route??c.path??c.route,actualStatus:r.result?.status??null,actualRoute:actual,route:receipt.timings?.route,routeReason:receipt.timings?.routeReason,reviewDecision:receipt.timings?.reviewDecision,
+   ...(c.acceptance?.expected.calendarOracle?{calendarAnchor}:{}),expectedRoute:c.acceptance?.expected.route??c.path??c.route,actualStatus:r.result?.status??null,actualRoute:actual,route:receipt.timings?.route,routeReason:receipt.timings?.routeReason,reviewDecision:receipt.timings?.reviewDecision,
    firstFailure:receipt.timings?.firstFailure??null,code:code??null,billingChecked:routing,checks:{answer:answerOk,status:statusOk,route:routeOk&&modelOk,billing:routing?billingSafe:null},failedAssertions:fixtureResult?.checks??[],
    failureClass:ok?null:!billingSafe?'BILLING_OR_RECEIPT':!statusOk?'OUTCOME_MISMATCH':!routeOk||!modelOk?'ROUTE_MISMATCH':'ANSWER_ORACLE_MISMATCH',
    ms,calls:receipt.calls,inputTokens:receipt.inputTokens,outputTokens:receipt.outputTokens,spentAtoms:receipt.spentAtoms,heldAtoms:receipt.heldAtoms,models:receipt.models,billing:receipt.billing,timings:receipt.timings,replayed:false}));

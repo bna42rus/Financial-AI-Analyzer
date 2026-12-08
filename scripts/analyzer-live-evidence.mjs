@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {observedAcceptanceRoute,fixtureRouteMatches,selectAcceptanceScenarios,parseAcceptanceFixture} from './analyzer-acceptance-fixture.ts';
+import {validOracleDay} from './analyzer-calendar-oracle.ts';
 import {routingLedgerSafe} from './analyzer-routing-selection.ts';
 import {verifyOfflineAcceptanceEvidence} from './analyzer-offline-evidence.mjs';
 import {deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
@@ -19,7 +20,7 @@ const counts=rows=>Object.fromEntries(statuses.map(s=>[s,rows.filter(r=>r.status
 export function liveAcceptanceEvidence(fixture,log,{runnerSha,deployedSha,offlineEvidenceSha}){
  if(!revision.test(runnerSha)||!revision.test(deployedSha)||!sha.test(offlineEvidenceSha))throw Error('LIVE_EVIDENCE_REVISION_REQUIRED');
  const violations=new Set(),bad=x=>violations.add(x);
- const plan=fixture.scenarios.flatMap(s=>s.turns.map((t,i)=>({name:s.id+'-t'+String(i+1).padStart(2,'0'),expected:t.route,scenario:s.id,turn:i+1,links:s.links,variant:s.variant,outcome:t.status})));
+ const plan=fixture.scenarios.flatMap(s=>s.turns.map((t,i)=>({name:s.id+'-t'+String(i+1).padStart(2,'0'),expected:t.route,scenario:s.id,turn:i+1,links:s.links,variant:s.variant,outcome:t.status,calendarOracle:t.calendarOracle})));
  const expected=new Map(plan.map(c=>[c.name,c]));
  const records=new Map();
  for(const line of log.split(/\r?\n/u)){
@@ -59,7 +60,7 @@ export function liveAcceptanceEvidence(fixture,log,{runnerSha,deployedSha,offlin
  }
  const rows=plan.map(want=>{
   const row=byCase.get(want.name);
-  const base={case:want.name,scenario:want.scenario,turn:want.turn,links:want.links,variant:want.variant,expectedRoute:want.expected,expectedOutcome:want.outcome,actualRoute:null,status:'NOT_RUN',reason:'MISSING_CASE',ms:null,calls:null,inputTokens:null,outputTokens:null,spentAtoms:null,heldAtoms:null};
+  const base={case:want.name,scenario:want.scenario,turn:want.turn,links:want.links,variant:want.variant,expectedRoute:want.expected,expectedOutcome:want.outcome,...(want.calendarOracle?{calendarOracle:want.calendarOracle,calendarAnchor:null}:{}),actualRoute:null,status:'NOT_RUN',reason:'MISSING_CASE',ms:null,calls:null,inputTokens:null,outputTokens:null,spentAtoms:null,heldAtoms:null};
   if(!row){bad('MISSING_CASE');return base;}
   if(row.status==='BLOCKED'||row.status==='NOT_RUN')return {...base,status:row.status,reason:code(row.reason)??'RUN_INCOMPLETE'};
   const actual=observedAcceptanceRoute(row);
@@ -67,12 +68,12 @@ export function liveAcceptanceEvidence(fixture,log,{runnerSha,deployedSha,offlin
    [row.ms,row.calls,row.inputTokens,row.outputTokens].every(integer)&&atoms(row.spentAtoms)&&atoms(row.heldAtoms)&&
    routingLedgerSafe(row,true,weakPrice)&&actual===row.actualRoute&&fixtureRouteMatches(want.expected,actual)&&
    row.expectedRoute===want.expected&&row.actualStatus===want.outcome&&row.scenario===want.scenario&&row.turn===want.turn&&equal(row.links,want.links)&&row.variant===want.variant&&
-   row.checks?.answer===true&&row.checks.status===true&&row.checks.route===true&&row.checks.billing===true&&
+   (!want.calendarOracle||validOracleDay(row.calendarAnchor))&&row.checks?.answer===true&&row.checks.status===true&&row.checks.route===true&&row.checks.billing===true&&
    Array.isArray(row.failedAssertions)&&row.failedAssertions.length===0&&row.failureClass===null;
   const passed=row.status==='PASS'&&valid;
   if(row.status==='PASS'&&!valid)bad('INVALID_PASS_EVIDENCE');
   if(!['PASS','FAIL'].includes(row.status))bad('INVALID_CASE_STATUS');
-  return {...base,status:passed?'PASS':'FAIL',reason:passed?null:code(row.failureClass)??'INVALID_CASE_EVIDENCE',actualRoute:actual,
+  return {...base,status:passed?'PASS':'FAIL',reason:passed?null:code(row.failureClass)??'INVALID_CASE_EVIDENCE',actualRoute:actual,...(want.calendarOracle?{calendarAnchor:validOracleDay(row.calendarAnchor)?row.calendarAnchor:null}:{}),
    ms:integer(row.ms)?row.ms:null,calls:integer(row.calls)?row.calls:null,inputTokens:integer(row.inputTokens)?row.inputTokens:null,outputTokens:integer(row.outputTokens)?row.outputTokens:null,
    spentAtoms:atoms(row.spentAtoms)?row.spentAtoms:null,heldAtoms:atoms(row.heldAtoms)?row.heldAtoms:null};
  });

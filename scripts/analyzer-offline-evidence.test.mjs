@@ -31,3 +31,11 @@ test('paid admission evidence binds the full denominator, exact fixture hash, ca
   {...good,rows:[good.rows[0],{...good.rows[1],actualRoute:'weak_one'}]},{...good,rows:[good.rows[0],{...good.rows[1],simulatedSpentAtoms:'1'}]}])
   assert.throws(()=>verifyOfflineAcceptanceEvidence([f],bad,commit),/ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED/);
 });
+
+test('calendar evidence must carry a valid anchor bound to the fixture oracle',()=>{
+ const dynamic={...f,scenarios:[{...f.scenarios[0],turns:[{route:'server',calendarOracle:{period:'previous_month',metric:'expenses'}}]}]};
+ const good=offlineEvidence([dynamic],line({...row,calendarAnchor:'2026-12-03'}),commit);assert.equal(good.status,'PASS');
+ assert.equal(verifyOfflineAcceptanceEvidence([dynamic],good,commit).planned,1);
+ for(const calendarAnchor of [undefined,'2026-02-30','today'])assert.equal(offlineEvidence([dynamic],line({...row,calendarAnchor}),commit).status,'INCOMPLETE_OR_FAILED');
+ assert.throws(()=>verifyOfflineAcceptanceEvidence([dynamic],{...good,rows:[{...good.rows[0],calendarAnchor:null}]},commit));
+});

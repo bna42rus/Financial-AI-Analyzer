@@ -5,6 +5,8 @@
 import {createHash} from 'node:crypto';
 import {cloudOssModel,deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
 import type {LiveCase,LiveChat} from './analyzer-live-cases.ts';
+import {acceptanceCalendarKinds,calendarExpected,validOracleDay} from './analyzer-calendar-oracle.ts';
+import type {CalendarOracle} from './analyzer-calendar-oracle.ts';
 const variantNames=['baseline','conversational','structural','boundary','open'] as const;
 type Variant=typeof variantNames[number];
 export const requiredRouteClasses=['server','weak_one','weak_review','strong_direct','strong_direct_review','recovery_truncation','recovery_invalid_interpretation','recovery_semantic','recovery_invalid_review'] as const;
@@ -12,7 +14,7 @@ type RouteClass=typeof requiredRouteClasses[number];
 type RouteExpectation=RouteClass|'weak'|'strong'|'any_safe';
 type Check={id:string;path:string;op:'eq'|'absent'|'length'|'contains'|'point_values';value?:unknown};
 type SectionSelection={path:string;labels:number[]};
-type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];sectionSelections?:SectionSelection[];rowSelections?:SectionSelection[]};
+type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];sectionSelections?:SectionSelection[];rowSelections?:SectionSelection[];calendarOracle?:CalendarOracle};
 type Scenario={id:string;links:string[];variant:Variant;turns:Turn[]};
 export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger'|'goal_history'|'credit_ledger';corpus:'public_dev'|'independent_holdout'|'generated_holdout';scenarios:Scenario[];sha256:string};
 /** Single source of truth for currently provisioned live dataset types. */
@@ -62,7 +64,7 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
   const links=list(s.links,1,20).map(v=>str(v,linkPattern));unique(links);
   if(!variantNames.includes(s.variant as Variant))invalid();
   const turns=list(s.turns,1,25).map(rawTurn=>{
-   const t=obj(rawTurn,['text','status','route','checks','selection','sectionSelections','rowSelections']);
+   const t=obj(rawTurn,['text','status','route','checks','selection','sectionSelections','rowSelections','calendarOracle']);
    if(typeof t.text!=='string'||!t.text.trim()||t.text.length>4000||!statuses.includes(String(t.status))||!safeRoutes.includes(t.route as RouteExpectation))return invalid();
    const checks=list(t.checks,1,60).map(check);unique(checks.map(c=>c.id));
    // Require an explicit substantive answer oracle, not merely a status.
@@ -93,8 +95,15 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
      if(new Set(labels).size!==labels.length)invalid();return {path,labels};
     });unique(rowSelections.map(item=>item.path));
    }
+   let calendarOracle:CalendarOracle|undefined;
+   if(t.calendarOracle!==undefined){
+    const c=obj(t.calendarOracle,['period','metric']);
+    if(x.dataSet!=='standard_ledger'||t.status!=='completed'||t.selection!==undefined||t.sectionSelections!==undefined||t.rowSelections!==undefined||
+      !acceptanceCalendarKinds.includes(c.period as CalendarOracle['period'])||c.metric!=='expenses'&&c.metric!=='income')invalid();
+    calendarOracle=c as CalendarOracle;
+   }
    if(t.status==='completed'&&!checks.some(c=>c.path.startsWith('answer.')&&c.op!=='absent'&&c.path!=='answer.mode'))invalid();
-   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks,...(selection?{selection}:{}),...(sectionSelections?{sectionSelections}:{}),...(rowSelections?{rowSelections}:{})};
+   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks,...(selection?{selection}:{}),...(sectionSelections?{sectionSelections}:{}),...(rowSelections?{rowSelections}:{}),...(calendarOracle?{calendarOracle}:{})};
   });
   return {id,links,variant:s.variant as Variant,turns};
  });
@@ -181,9 +190,22 @@ export function observedAcceptanceRoute(receipt:any):RouteClass|'unclassified'{
 export function fixtureRouteMatches(expected:RouteExpectation,actual:ReturnType<typeof observedAcceptanceRoute>){
  return actual!=='unclassified'&&requiredRouteClasses.includes(actual)&&(expected===actual||expected==='any_safe'||expected==='weak'&&['weak_one','weak_review'].includes(actual)||expected==='strong'&&(actual.startsWith('strong_')||actual.startsWith('recovery_')));
 }
-export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any,selection?:readonly number[],sectionSelections?:ReadonlyMap<string,readonly number[]>,rowLabels?:ReadonlyMap<string,number>){
+export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any,selection?:readonly number[],sectionSelections?:ReadonlyMap<string,readonly number[]>,rowLabels?:ReadonlyMap<string,number>,calendarAnchor?:string){
  const actualRoute=observedAcceptanceRoute(receipt);
  const checks=evaluateChecks(response,turn.expected.checks);
+ if(turn.expected.calendarOracle){
+  if(!validOracleDay(calendarAnchor))checks.push({check:'calendar-anchor-missing-or-rolled',path:'answer.query.filter',op:'eq'});
+  else{
+   const spec=turn.expected.calendarOracle,gold=calendarExpected(spec,calendarAnchor);
+   checks.push(...evaluateChecks(response,[
+    {id:'calendar-metric',path:'answer.query.metric',op:'eq',value:spec.metric},
+    {id:'calendar-from',path:'answer.query.filter.from',op:'eq',value:gold.from},
+    {id:'calendar-through',path:'answer.query.filter.through',op:'eq',value:gold.through},
+    {id:'calendar-total',path:'answer.analysis.value',op:'eq',value:gold.value}
+   ]));
+   if(!selection||!isDeepStrictEqual([...selection].sort((a,b)=>a-b),[...gold.labels].sort((a,b)=>a-b)))checks.push({check:'calendar-selection',path:'answer.query',op:'eq'});
+  }
+ }
  if(turn.expected.selection!==undefined&&(!selection||!isDeepStrictEqual([...selection].sort((a,b)=>a-b),[...turn.expected.selection].sort((a,b)=>a-b))))checks.push({check:'exact-selection',path:'answer.query',op:'eq'});
  for(const item of turn.expected.sectionSelections??[]){
   const actual=sectionSelections?.get(item.path);

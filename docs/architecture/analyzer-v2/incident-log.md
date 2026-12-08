@@ -587,3 +587,7 @@ Added narrowly anchored, evidence-backed refund relationship explanation: dates 
 ### R11 — budget period context and exact variance explanation
 
 Period-only budget continuation retains the prior named scope and resolves the actual saved month by equal normalized filters, basis and timezone, never by a synthetic naming convention. Ambiguous replacement fails closed. Follow-up explanation re-reads the exact selected scope and shows actual use/limit/remaining or excess. Two frozen dialogues and isolated ambiguity regression. No financial mutation or paid requests. CI pending.
+
+### R11 — portable calendar oracle
+
+S-A calendar checks no longer freeze a relative date against an outdated wall clock. An independently transcribed ledger and independent UTC+3 calendar arithmetic establish exact date bounds, totals and selected transaction labels for today, yesterday, week-to-date, previous calendar month, rolling three months, three completed months and 90 days. Both synthetic and live evidence must record the anchor; crossing midnight fails instead of passing stale data. 24 scenario variants/28 turns, including S38. CI pending, paid calls 0.
