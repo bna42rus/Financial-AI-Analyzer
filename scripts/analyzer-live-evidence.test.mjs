@@ -27,3 +27,5 @@ test('batch planner preserves whole dialogues and every scenario exactly once, l
  const f=structuredClone(fixture);f.scenarios.push({id:'local',turns:[{route:'server'}]},{id:'strong',turns:[{route:'strong_direct'}]});
  const p=acceptanceBatches([f],{maxScenarios:1,maxTurns:2});assert.equal(p.plannedScenarios,3);assert.equal(p.plannedTurns,4);assert.equal(p.plannedModelTurns,2);assert.equal(p.batches[0].routeFamily,'server');assert.deepEqual(p.batches.flatMap(b=>b.scenarios).sort(),['dialogue','local','strong']);assert.equal(p.batches.find(b=>b.scenarios[0]==='dialogue').turns,2);assert.throws(()=>acceptanceBatches([f],{maxTurns:1}));
 });
+
+test('empty or partial transcript fails closed with explicit missing records',()=>{const r=liveAcceptanceEvidence(fixture,'',opts);assert.equal(r.status,'INCOMPLETE_OR_FAILED');assert.equal(r.counts.NOT_RUN,2);assert.equal(r.measurements.finalSpentAtoms,null);});

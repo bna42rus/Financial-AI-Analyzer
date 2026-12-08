@@ -43,7 +43,7 @@ export function liveAcceptanceEvidence(fixture,log,{runnerSha,deployedSha,offlin
  if(exit!=='0')bad('RUNNER_FAILED');
  let weakPrice=null;
  try{
-  if(p?.runId!==runId||!equal(p.strong,deepSeekStrongPilotProfile.price)||!atoms(p.serverLimitAtoms))throw Error();
+  if(!p||p.runId!==runId||!equal(p.strong,deepSeekStrongPilotProfile.price)||!atoms(p.serverLimitAtoms))throw Error();
   weakPrice=tokenPrice(p.weak);
  }catch{bad('PRICING_INVALID');}
  const byCase=new Map(),requestIds=new Set(),reportedRequests=new Map();
@@ -77,9 +77,9 @@ export function liveAcceptanceEvidence(fixture,log,{runnerSha,deployedSha,offlin
    spentAtoms:atoms(row.spentAtoms)?row.spentAtoms:null,heldAtoms:atoms(row.heldAtoms)?row.heldAtoms:null};
  });
  const c=counts(rows);
- if(s?.runId!==runId||s.planned!==plan.length||statuses.some(k=>s[k]!==c[k]))bad('SUMMARY_MISMATCH');
+ if(!s||s.runId!==runId||s.planned!==plan.length||statuses.some(k=>s[k]!==c[k]))bad('SUMMARY_MISMATCH');
  let finalSpend=null,finalHeld=null,finalCalls=null;
- if(a?.runId!==runId||!Array.isArray(a.requests)||!atoms(a.monthlySpentAtoms)||!atoms(a.monthlyHeldAtoms)||!atoms(a.limitAtoms)||a.limitAtoms!==p?.serverLimitAtoms)bad('FINAL_ACCOUNTING_INVALID');
+ if(!a||a.runId!==runId||!Array.isArray(a.requests)||!atoms(a.monthlySpentAtoms)||!atoms(a.monthlyHeldAtoms)||!atoms(a.limitAtoms)||a.limitAtoms!==p?.serverLimitAtoms)bad('FINAL_ACCOUNTING_INVALID');
  else{
   const seen=new Set();let spent=0n,held=0n,calls=0,complete=true;
   for(const item of a.requests){

@@ -877,9 +877,9 @@
     {
       "id": "strong-october-refund-zero",
       "links": [
+        "A01-01",
         "S01",
-        "S32",
-        "A03-01"
+        "O022"
       ],
       "variant": "boundary",
       "turns": [
@@ -982,10 +982,10 @@
     {
       "id": "strong-october-income-category",
       "links": [
+        "A01-01",
         "S01",
         "S02",
-        "A01-01",
-        "A02-01"
+        "O023"
       ],
       "variant": "structural",
       "turns": [
@@ -1093,8 +1093,7 @@
       "links": [
         "S03",
         "S04",
-        "A01-01",
-        "A02-01"
+        "O024"
       ],
       "variant": "conversational",
       "turns": [
@@ -1201,7 +1200,7 @@
     {
       "id": "strong-december-refund-zero",
       "links": [
-        "A03-01"
+        "O025"
       ],
       "variant": "boundary",
       "turns": [
@@ -1303,8 +1302,7 @@
       "links": [
         "S03",
         "S04",
-        "A01-01",
-        "A02-01"
+        "O026"
       ],
       "variant": "structural",
       "turns": [
@@ -1412,7 +1410,8 @@
       "id": "weak-october-refund-expenses",
       "links": [
         "S01",
-        "A03-01"
+        "A01-01",
+        "O027"
       ],
       "variant": "boundary",
       "turns": [
@@ -1517,7 +1516,7 @@
       "links": [
         "S03",
         "S32",
-        "A03-01"
+        "O028"
       ],
       "variant": "conversational",
       "turns": [
@@ -1624,8 +1623,7 @@
     {
       "id": "weak-december-income-expenses",
       "links": [
-        "A01-01",
-        "A02-01"
+        "O029"
       ],
       "variant": "boundary",
       "turns": [
