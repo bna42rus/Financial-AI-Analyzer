@@ -579,6 +579,7 @@ def install(source, sha, enable_classification=False, evidence=None, tested_sha=
         ("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='finance' AND table_name='ingestion_file' AND column_name='statement_totals_status')", '0065_import_statement_totals.sql'),
         ("SELECT to_regclass('finance.obligation') IS NOT NULL", '0066_obligations.sql'),
         ("SELECT to_regclass('finance.obligation_settlement') IS NOT NULL", '0067_obligation_settlements.sql'),
+        ("SELECT to_regprocedure('control.analyzer_diagnostic_summary_version()') IS NOT NULL", '0068_analyzer_diagnostic_summary.sql'),
     ):
         if sql(probe) != 't':
             sql('BEGIN;\n' + (source / 'packages/database/migrations' / filename).read_text() + '\nCOMMIT;')

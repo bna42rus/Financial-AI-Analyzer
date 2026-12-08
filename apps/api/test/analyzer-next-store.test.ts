@@ -223,7 +223,7 @@ test('R11-10 diagnostic schema rolls back and reapplies on PostgreSQL without to
   await db.query('BEGIN');
   const monetary=async()=>(await db.query('SELECT step,state,settled_atoms FROM commerce.ai_cost_reservation ORDER BY step')).rows;
   const before=await monetary();
-  await db.query('DROP FUNCTION control.analyzer_diagnostic_dispatch_version()');
+  await db.query('DROP FUNCTION control.analyzer_diagnostic_summary_version(); DROP INDEX commerce.analyzer_diagnostics_cost_created; DROP POLICY analyzer_diagnostics_commerce_owner ON commerce.analyzer_request; DROP FUNCTION control.analyzer_diagnostic_dispatch_version()');
   await db.query(legacy.slice(legacy.indexOf('CREATE FUNCTION'),legacy.indexOf('REVOKE ALL ON FUNCTION')).replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION'));
   assert.equal((await db.query("SELECT control.analyzer_diagnostics(1,false)->'summary' ? 'dispatching' AS has")).rows[0].has,false);
   await db.query(`DROP FUNCTION control.analyzer_diagnostics(integer,boolean);
@@ -245,6 +245,8 @@ test('R11-10 diagnostic schema rolls back and reapplies on PostgreSQL without to
   await db.query(await migration('0061_analyzer_dispatch_ownership'));
   await db.query(latest);
   assert.equal((await db.query("SELECT control.analyzer_diagnostics(1,false)->'summary' ? 'dispatching' AS has")).rows[0].has,true);
+  await db.query(await migration('0068_analyzer_diagnostic_summary'));
+  assert.equal((await db.query("SELECT control.analyzer_diagnostics(1,false) ? 'monetary' AS has")).rows[0].has,true);
   assert.deepEqual(await monetary(),before);
  }finally{await db.query('ROLLBACK');db.release();}
 });
@@ -445,4 +447,41 @@ test('a concurrent inconsistent pending journal cannot overwrite a sent slot or 
  afterDispatch=undefined;
  // The mismatched original call cannot be dispatched a second time.
  const next=await run(b);assert.equal(next.result.status,'failed');assert.equal(posts,1);
+});
+
+
+test('safe diagnostics separate sampled requests from all monetary receipts, including deleted chats and older unknown holds',async()=>{
+ const b=await body();await run(b);
+ const project=async(errors=false)=>(await pg.control.query('SELECT control.analyzer_diagnostics(1,$1) AS projection',[errors])).rows[0].projection;
+ const first=await project();
+ assert.equal(first.summary.requests,1);assert.equal(first.summary.completed,1);assert.equal(first.summary.calls,2);
+ assert.equal(first.routeCounts.primary,1);assert.equal(first.monetary.calls,2);assert.equal(first.monetary.detached_calls,0);
+ assert.equal(first.monetary.paid_atoms,first.summary.paid_atoms);
+ const paid=first.monetary.paid_atoms;
+ await within(db=>analyzerChat(db,'first',{id:b.chatId,delete:true}));
+ const deleted=await project();assert.equal(deleted.summary.requests,0);assert.equal(deleted.monetary.calls,2);
+ assert.equal(deleted.monetary.detached_calls,2);assert.equal(deleted.monetary.detached_paid_atoms,paid);
+ const another=await body();unknown=true;const result=await run(another);assert.equal(result.result.status,'failed');
+ const failed=await project(true);assert.equal(failed.summary.requests,1);assert.equal(failed.summary.errors,1);assert.equal(failed.monetary.outstanding_unknown,1);
+ assert.ok(BigInt(failed.monetary.outstanding_held_atoms)>0n);
+ assert.equal(failed.monetary.paid_atoms,paid);
+ await within(db=>analyzerChat(db,'first',{id:another.chatId,delete:true}));
+ const held=await project(true);assert.equal(held.summary.requests,0);assert.equal(held.records.length,0);
+ assert.equal(held.monetary.outstanding_unknown,1);assert.equal(held.monetary.detached_held_atoms,failed.monetary.outstanding_held_atoms);
+ // Age a synthetic reservation outside the display period without changing
+ // its amount/state. The operator must still see the blocking hold.
+ const db=await pg.owner.connect();try{
+  await db.query('BEGIN');
+  await db.query('ALTER TABLE commerce.ai_cost_reservation DISABLE TRIGGER fixed_cost');
+  await db.query("UPDATE commerce.ai_cost_reservation SET created_at=clock_timestamp()-interval '31 days' WHERE request_id=$1",[another.id]);
+  await db.query('ALTER TABLE commerce.ai_cost_reservation ENABLE TRIGGER fixed_cost');
+  await db.query('COMMIT');
+ }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+ const old=await project();assert.equal(old.monetary.held_atoms,'0');assert.equal(old.monetary.outstanding_unknown,1);
+ assert.equal(old.monetary.outstanding_held_atoms,held.monetary.outstanding_held_atoms);
+ const serialized=JSON.stringify(old);
+ for(const privateValue of [b.id,b.chatId,b.text,another.id,'first@example.test'])assert.equal(serialized.includes(privateValue),false);
+ await assert.rejects(pg.control.query('SELECT * FROM commerce.analyzer_request'),/permission denied/);
+ await assert.rejects(pg.control.query('SELECT * FROM commerce.ai_cost_reservation'),/permission denied/);
+ await assert.rejects(within(db=>db.query('SELECT control.analyzer_diagnostics(1,false)')),/permission denied/);
 });
