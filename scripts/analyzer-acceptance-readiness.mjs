@@ -15,9 +15,10 @@ const unique=(values)=>[...new Set(values)];
 
 export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=null){
  if(manifest.version!=='cashneuro-analyzer-r11-acceptance/1'||manifest.paidCalls!==0)throw Error('ACCEPTANCE_MANIFEST_INVALID');
- if(publicFixtures.some(f=>f.corpus!=='public_dev')||holdout.some(f=>f.corpus!=='independent_holdout'))throw Error('ACCEPTANCE_CORPUS_KIND_INVALID');
+ if(publicFixtures.some(f=>f.corpus!=='public_dev')||holdout.some(f=>f.corpus!=='independent_holdout'&&f.corpus!=='generated_holdout'))throw Error('ACCEPTANCE_CORPUS_KIND_INVALID');
  const refs=publicFixtures.flatMap(f=>f.scenarios.map(s=>({scenario:s,fixture:f.id,sha:f.sha256,fingerprint:fingerprint(s)})));
- const hidden=holdout.flatMap(f=>f.scenarios.map(s=>({scenario:s,fixture:f.id,sha:f.sha256,fingerprint:fingerprint(s)})));
+ const hidden=holdout.filter(f=>f.corpus==='independent_holdout').flatMap(f=>f.scenarios.map(s=>({scenario:s,fixture:f.id,sha:f.sha256,fingerprint:fingerprint(s)})));
+ const generated=holdout.filter(f=>f.corpus==='generated_holdout').flatMap(f=>f.scenarios.map(s=>({scenario:s,fixture:f.id,sha:f.sha256,fingerprint:fingerprint(s)})));
  const publicHashes=new Set(refs.map(r=>r.fingerprint));
  // The authored casebook is also public, including unimplemented oracles.
  if(casebook){
@@ -26,7 +27,10 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
  }
  // Exact repeated utterance sequences do not establish an unseen corpus.
  const hiddenCounts=new Map();for(const r of hidden)hiddenCounts.set(r.fingerprint,(hiddenCounts.get(r.fingerprint)??0)+1);
- const independentCandidates=hidden.filter(r=>!publicHashes.has(r.fingerprint)&&hiddenCounts.get(r.fingerprint)===1);
+ const generatedHashes=new Set(generated.map(r=>r.fingerprint));
+ const independentCandidates=hidden.filter(r=>!publicHashes.has(r.fingerprint)&&!generatedHashes.has(r.fingerprint)&&hiddenCounts.get(r.fingerprint)===1);
+ const generatedCounts=new Map();for(const r of generated)generatedCounts.set(r.fingerprint,(generatedCounts.get(r.fingerprint)??0)+1);
+ const generatedUnique=generated.filter(r=>!publicHashes.has(r.fingerprint)&&generatedCounts.get(r.fingerprint)===1);
  const links=(id,records=refs)=>records.filter(r=>r.scenario.links.includes(id));
  const variants=id=>unique(links(id).map(r=>r.scenario.variant));
  const missingTaskSlots=manifest.taskSlots.filter(s=>!variants(s.task).includes(s.variant)).map(s=>s.id);
@@ -54,6 +58,7 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
  return {version:'cashneuro-acceptance-readiness/1',status:'BLOCKED',paidCalls:0,
   scope:'authoring_inventory_only_not_acceptance',blockers,missingTaskSlots,dialogueGaps,standardMissing,standardDialogueMissing,openMissing,
   independent:{candidateOpenCases:independentOpenCount,requiredOpenCases:120,declaredScenarios:hidden.length,uniqueUnseenCandidates:independentCandidates.length,authorship:'NOT_VERIFIED',families:'NOT_VERIFIED',novelty:'NOT_VERIFIED'},
+  generated:{declaredScenarios:generated.length,uniqueUnseenCandidates:generatedUnique.length,independentAuthorship:false,countsTowardIndependentFloor:false,oracleReview:'REQUIRED'},
   missingLiveDataSets,stagingDatasetProvisioning:'NOT_VERIFIED',publicFixtures:manifest.publicFixtures};
 }
 

@@ -60,7 +60,7 @@ try{
    const prior=existing??unpublished;
    let permit:AcceptanceSeal;
    if(prior){
-    const originalTime=new Date(Date.parse(prior.expiresAt)-1);
+    const originalTime=new Date(Date.parse(prior.expiresAt)-(prior.version==='cashneuro-goal-history-acceptance-seal/1'?24*3600000:1));
     if(!await inspectAcceptanceSeal(db,input.userId,prior.sourceSha256,prior,originalTime))throw Error('ACCEPTANCE_EXISTING_DATASET_CHANGED');
     if(prior.version==='cashneuro-goal-history-acceptance-seal/1'){
      if(prior.anchorMonth!==goalHistoryAnchorMonth(new Date()))throw Error('ACCEPTANCE_GOAL_HISTORY_MONTH_CHANGED');

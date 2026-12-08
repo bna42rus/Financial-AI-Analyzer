@@ -45,7 +45,7 @@ if(fixtureFile&&(!canary||names||group||resume))throw Error('ACCEPTANCE_FIXTURE_
 if(fixtureFile){const info=lstatSync(fixtureFile);if(!info.isFile()||info.size>2_000_000)throw Error('ACCEPTANCE_FIXTURE_INVALID');}
 const acceptanceFixture=fixtureFile?selectAcceptanceScenarios(parseAcceptanceFixture(readFileSync(fixtureFile,'utf8')),scenarioIds):null;
 const releaseEvidence=acceptanceFixture?acceptanceReleaseEvidence(process.env.CASHNEURO_ACCEPTANCE_RUNNER_SHA,process.env.CASHNEURO_ACCEPTANCE_ACTIVE_SHA):null;
-if(acceptanceFixture?.corpus==='independent_holdout'){
+if(acceptanceFixture&&acceptanceFixture.corpus!=='public_dev'){
  const info=lstatSync(fixtureFile!);
  if((info.mode&0o077)!==0||info.uid!==process.getuid?.())throw Error('ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED');
 }

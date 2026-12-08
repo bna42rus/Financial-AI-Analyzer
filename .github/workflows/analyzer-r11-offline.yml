@@ -40,7 +40,7 @@ jobs:
       - name: Validate full public acceptance casebook
         run: |
           node --experimental-transform-types scripts/analyzer-public-casebook.mjs --report
-          node --experimental-transform-types --test scripts/analyzer-acceptance-readiness.test.mjs scripts/analyzer-acceptance-detail.test.mjs scripts/analyzer-offline-evidence.test.mjs scripts/analyzer-live-evidence.test.mjs
+          node --experimental-transform-types --test scripts/analyzer-acceptance-readiness.test.mjs scripts/analyzer-acceptance-detail.test.mjs scripts/analyzer-offline-evidence.test.mjs scripts/analyzer-live-evidence.test.mjs scripts/analyzer-generated-holdout.test.mjs
       - name: Acceptance runner pacing
         run: node --experimental-transform-types --test scripts/analyzer-acceptance-pacing.test.mjs
       - name: Analyzer core regression

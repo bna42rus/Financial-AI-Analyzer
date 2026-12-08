@@ -563,3 +563,7 @@ The new HTTP suite fdb1faf5 found one failure (goal-deadline-insufficient-t03): 
 ### R11 — sealed goal-history live fixture
 
 Three last complete Moscow calendar months; 9 synthetic operations, 200000 monthly income, café 20000/25000/30000, food 500. No invented coverage. Distinct root permit bound to user, release, revision, full snapshot and calendar month; refuse any pre-existing personal workspace or stale month. Existing standard seal unchanged. Added executable numeric optimization, individual reductions, no double deduction, budget confirmation and restoration. Source changes require new deployed release; no staging provisioning or paid calls performed. Fresh CI required.
+
+### R11 — generated private candidates and goal history month audit
+
+Private secret-seed generator builds 120 scenarios across 12 families with exact integer gold, including four savings-advice families and ledger selections. Corpus is generated_holdout, explicitly excluded from the independent authorship floor; no live calls or generated private files in Git. Fixed goal-history seal refresh at a month boundary by checking the original issuance instant. Added tests and operator instructions; fresh CI required.

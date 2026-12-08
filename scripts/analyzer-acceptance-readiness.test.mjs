@@ -27,3 +27,9 @@ test('authored public casebook cannot be relabelled as unseen even without execu
  const r=acceptanceReadiness(m,[],[hidden],book);
  assert.equal(r.independent.candidateOpenCases,1);assert.equal(r.independent.uniqueUnseenCandidates,1);assert.ok(r.blockers.includes('HOLDOUT_DUPLICATE_OR_PUBLIC_OVERLAP'));
 });
+
+test('generated secret-seed cases never count as independently authored, including relabelled duplicates',()=>{
+ const gen=f([s('fresh',['O001'],['Секретный вариант'],'open')],'generated_holdout');
+ const hidden=f([s('copy',['O001'],['Секретный вариант'],'open')],'independent_holdout');
+ const r=acceptanceReadiness(m,[],[gen,hidden]);assert.equal(r.generated.uniqueUnseenCandidates,1);assert.equal(r.independent.candidateOpenCases,0);assert.equal(r.generated.countsTowardIndependentFloor,false);
+});
