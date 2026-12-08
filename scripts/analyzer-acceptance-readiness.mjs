@@ -13,12 +13,17 @@ const standardLengths={SD01:3,SD02:4,SD03:3,SD04:3,SD05:3,SD06:3,SD07:3,SD08:3};
 const fullVariants=new Set(['baseline','conversational','structural','boundary','open']);
 const unique=(values)=>[...new Set(values)];
 
-export function acceptanceReadiness(manifest,publicFixtures,holdout=[]){
+export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=null){
  if(manifest.version!=='cashneuro-analyzer-r11-acceptance/1'||manifest.paidCalls!==0)throw Error('ACCEPTANCE_MANIFEST_INVALID');
  if(publicFixtures.some(f=>f.corpus!=='public_dev')||holdout.some(f=>f.corpus!=='independent_holdout'))throw Error('ACCEPTANCE_CORPUS_KIND_INVALID');
  const refs=publicFixtures.flatMap(f=>f.scenarios.map(s=>({scenario:s,fixture:f.id,sha:f.sha256,fingerprint:fingerprint(s)})));
  const hidden=holdout.flatMap(f=>f.scenarios.map(s=>({scenario:s,fixture:f.id,sha:f.sha256,fingerprint:fingerprint(s)})));
  const publicHashes=new Set(refs.map(r=>r.fingerprint));
+ // The authored casebook is also public, including unimplemented oracles.
+ if(casebook){
+  for(const c of casebook.taskCases)publicHashes.add(fingerprint({turns:[{text:c.utterance}]}));
+  for(const d of casebook.dialogues)publicHashes.add(fingerprint({turns:d.turns.map(text=>({text}))}));
+ }
  // Exact repeated utterance sequences do not establish an unseen corpus.
  const hiddenCounts=new Map();for(const r of hidden)hiddenCounts.set(r.fingerprint,(hiddenCounts.get(r.fingerprint)??0)+1);
  const independentCandidates=hidden.filter(r=>!publicHashes.has(r.fingerprint)&&hiddenCounts.get(r.fingerprint)===1);
@@ -64,7 +69,8 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
  await validateCoverage(matrix,await readFile(sourceUrl,'utf8'));
  const manifest=await r11AcceptanceManifest(matrix),fixtures=await loadPublicAcceptanceFixtures();
  const holdout=await Promise.all(args.map(a=>privateFixture(a.slice('--private-holdout='.length))));
- const report={...acceptanceReadiness(manifest,fixtures,holdout),publicAuthoring:summarizeCasebook(await loadPublicCasebook(manifest))};
+ const book=await loadPublicCasebook(manifest);
+ const report={...acceptanceReadiness(manifest,fixtures,holdout,book),publicAuthoring:summarizeCasebook(book)};
  console.log(JSON.stringify(report,null,2));
  if(mode==='--require-ready'&&report.status!=='READY')process.exitCode=2;
 }

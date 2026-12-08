@@ -20,3 +20,10 @@ test('full declared dialogue variants and unique open candidate do not establish
  assert.equal(r.paidCalls,0);assert.ok(r.blockers.includes('INDEPENDENT_REVIEW_AND_OFFLINE_EVIDENCE_REQUIRED'));assert.equal(r.status,'BLOCKED');
  assert.throws(()=>acceptanceReadiness(m,[hidden]),/ACCEPTANCE_CORPUS_KIND_INVALID/);
 });
+
+test('authored public casebook cannot be relabelled as unseen even without executable fixtures',()=>{
+ const book={taskCases:[{utterance:'Покажи мои расходы?'}],dialogues:[{turns:['А','Б','В','Г']}]};
+ const hidden=f([s('task',['O001'],['Покажи мои расходы.'],'open'),s('dialog',['O002','D01'],['А','Б','В','Г'],'open'),s('fresh',['O003'],['Совсем другой запрос'],'open')],'independent_holdout');
+ const r=acceptanceReadiness(m,[],[hidden],book);
+ assert.equal(r.independent.candidateOpenCases,1);assert.equal(r.independent.uniqueUnseenCandidates,1);assert.ok(r.blockers.includes('HOLDOUT_DUPLICATE_OR_PUBLIC_OVERLAP'));
+});
