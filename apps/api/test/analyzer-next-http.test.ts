@@ -3507,3 +3507,26 @@ test('R11 discourse marker starts a complete new report but keeps context for pe
  const income=await ask('Теперь доходы за октябрь 2026');assert.equal(income.json().answer.query.metric,'income',income.body);assert.equal(income.json().answer.analysis.value,'4530000');
  assert.equal(calls,0);
 });
+
+
+test('R11 sealed standard acceptance dataset is bound to an exact fresh workspace, release and content',async()=>{
+ const {prepareStandardAcceptance}=await import('../src/analyzer-acceptance-provision.ts');
+ const {inspectAcceptanceSeal,parseAcceptanceSeal}=await import('../src/analyzer-acceptance-seal.ts');
+ const source='a'.repeat(64);
+ await assert.rejects(within(db=>prepareStandardAcceptance(db,'first',source)),/ACCEPTANCE_FRESH_DEDICATED_WORKSPACE_REQUIRED/);
+ const permit=await within(db=>prepareStandardAcceptance(db,'second',source),'second');
+ const inspect=()=>within(db=>inspectAcceptanceSeal(db,'second',source,permit),'second');
+ const ok=await inspect();assert.ok(ok);assert.equal(ok.workspaceTotal,20);assert.equal(ok.labels.length,20);
+ assert.equal(await within(db=>inspectAcceptanceSeal(db,'first',source,permit)),null);
+ assert.equal(await within(db=>inspectAcceptanceSeal(db,'second','b'.repeat(64),permit),'second'),null);
+ assert.equal(await within(db=>inspectAcceptanceSeal(db,'second',source,permit,new Date(Date.parse(permit.expiresAt)+1)),'second'),null);
+ assert.throws(()=>parseAcceptanceSeal({...permit,labels:Array(20).fill(permit.labels[0])}),/ACCEPTANCE_SEAL_INVALID/);
+ // Direct fixture corruption (without bumping revision) must also invalidate.
+ await pg.owner.query("UPDATE finance.transaction SET comment='contaminated' WHERE user_id='second' AND id=$1",[permit.labels[0]]);
+ assert.equal(await inspect(),null);
+ await pg.owner.query("UPDATE finance.transaction SET comment='' WHERE user_id='second' AND id=$1",[permit.labels[0]]);
+ assert.ok(await inspect());
+ await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='second'");
+ assert.equal(await inspect(),null);
+ assert.equal(calls,0);
+});

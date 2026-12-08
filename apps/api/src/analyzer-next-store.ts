@@ -202,7 +202,9 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
        u.inputTokens>row.quoted_input_tokens||u.outputTokens>row.quoted_output_tokens))fail('AI_COST_RECONCILIATION_REQUIRED');
     }
    }
-   return {strong:admittedStrong&&await emptyForStrong(db)?admittedStrong:undefined,checkpoint:await savedContext(db),catalog:await yandexCatalog(db,userId,true),receipt:recovered};
+   const acceptance=await provider.acceptanceWorkspace?.(db,userId,email);
+   if(acceptance===null)fail('ASSISTANT_PILOT_ACCESS_DENIED');
+   return {acceptance,strong:admittedStrong&&(acceptance!==undefined||await emptyForStrong(db))?admittedStrong:undefined,checkpoint:await savedContext(db),catalog:await yandexCatalog(db,userId,true),receipt:recovered};
   });
   const receipt=initial.receipt;
   const strong=initial.strong;
@@ -231,7 +233,9 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    assertReceipt();
    const strongIndex=strongDispatchIndex(receipt);
    if(index!==receipt.calls.length||index>=nextReceiptPhases(receipt).length)fail('ASSISTANT_CALL_LIMIT');
-   if(index===strongIndex&&!await emptyForStrong(db))fail('ASSISTANT_PILOT_ACCESS_DENIED');
+   const acceptance=await provider.acceptanceWorkspace?.(db,userId,email);
+   if(acceptance===null||!isDeepStrictEqual(acceptance,initial.acceptance))fail('ASSISTANT_PILOT_ACCESS_DENIED');
+   if(index===strongIndex&&acceptance===undefined&&!await emptyForStrong(db))fail('ASSISTANT_PILOT_ACCESS_DENIED');
    const policy=index===strongIndex?strong?.policy:provider.policy;
    const expectedBound=index===strongIndex?{modelVersion:deepSeekStrongPilotProfile.model,
     inputTokens:deepSeekStrongPilotProfile.inputTokens,outputTokens:deepSeekStrongPilotProfile.outputTokens}:provider.model.bound;

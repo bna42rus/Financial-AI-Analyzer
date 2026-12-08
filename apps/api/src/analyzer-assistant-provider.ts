@@ -13,16 +13,24 @@ import { costPolicy } from './analyzer-cost.ts';
 import type { CostPolicy } from './analyzer-cost.ts';
 import { monthlyPolicy, prepareMonthlyDispatch, authorizeMonthlyDispatch, monthlyBudgetState } from './assistant-monthly.ts';
 import type { MonthlyBudgetState } from './assistant-monthly.ts';
+import {readAcceptanceSeal,inspectAcceptanceSeal} from './analyzer-acceptance-seal.ts';
+import type {AcceptanceWorkspace} from './analyzer-acceptance-seal.ts';
 
 export type StrongNextProvider={model:()=>AssistantModel;policy:CostPolicy};
 export type ModelReadiness='disabled'|'ready'|'unavailable'|'config_denied'|'catalog_mismatch';
 export type AssistantProvider = { readonly pool: Pool; readonly environment: 'test' | 'staging'; readonly costPeriod?: 'project'; allowed(email: string): boolean; budgetState?(db: PoolClient): Promise<MonthlyBudgetState | undefined>; prepareDispatch?(db: PoolClient, policy: CostPolicy,parallel?:boolean): Promise<void>; authorizeDispatch(db: PoolClient, policy?: CostPolicy,parallel?:boolean): Promise<void>; readonly model: AssistantModel; forRequest(purpose?: 'assistant'|'classification'): AssistantModel; forNextRequest():AssistantModel; readonly policy: CostPolicy; readonly binding: unknown;
  readonly readiness?:Readonly<{weak:ModelReadiness;strong:ModelReadiness}>;
- strongForNextRequest?(email:string|undefined):StrongNextProvider|undefined; };
+ strongForNextRequest?(email:string|undefined):StrongNextProvider|undefined;
+ /** undefined = no designated permit; null = configured but rejected. */
+ acceptanceWorkspace?(db:PoolClient,userId:string,email:string|undefined):Promise<AcceptanceWorkspace|null|undefined>; };
 const providers = new WeakSet<object>();
 export class AssistantModelAdmissionError extends AssistantError {
   readonly diagnostic: unknown;
   constructor(diagnostic: unknown) { super('ASSISTANT_MODEL_CHANGED'); this.diagnostic=diagnostic; }
+}
+export async function syntheticAcceptanceState(provider:AssistantProvider,db:PoolClient,userId:string,email:string){
+ const permit=await provider.acceptanceWorkspace?.(db,userId,email);
+ return {syntheticStrongEligible:permit===undefined?await syntheticStrongWorkspace(db,userId):permit!==null,...(permit?{syntheticAcceptance:permit}:{})};
 }
 export const isAssistantProvider = (value: unknown): value is AssistantProvider => !!value && typeof value === 'object' && providers.has(value);
 /** Used both at dispatch and by the authorized synthetic preflight. Built-in
@@ -58,7 +66,7 @@ export function createTestAssistantProvider(pool: Pool, fetcher: typeof fetch, p
 
 /** Explicit, short-lived Staging pilot. It cannot be constructed from a test
  * provider, activate Production, select arbitrary endpoints or retry a POST. */
-export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel, strongEmail?:string, allStagingNext=false,options:{isolateCatalog?:boolean;invalidStrongConfig?:boolean}={}): Promise<AssistantProvider> {
+export async function createStagingAssistantProvider(pool: Pool, raw: unknown, fetcher: typeof fetch, sourceSha256: string, now = () => new Date(), inspectModel=inspectCloudTaskModel, strongEmail?:string, allStagingNext=false,options:{isolateCatalog?:boolean;invalidStrongConfig?:boolean;sealedAcceptance?:boolean}={}): Promise<AssistantProvider> {
   const settings = checkAssistantStagingSettings(raw,now());
   if (sourceSha256 !== settings.sourceSha256) throw new AssistantError('ASSISTANT_RELEASE_CHANGED');
   // The historical single-account permit remains unchanged. In explicit
@@ -123,6 +131,11 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
     allowed: (email: string) => settings.allowedEmails.includes(email.toLowerCase()),
     async budgetState(db: PoolClient) { return settings.monthly ? monthlyBudgetState(db, provider.policy) : undefined; },
     forRequest: requestModel,
+    ...(options.sealedAcceptance&&strongEmail?{async acceptanceWorkspace(db:PoolClient,userId:string,email:string|undefined){
+      if(email?.toLowerCase()!==strongEmail)return undefined;
+      try{const permit=await readAcceptanceSeal();return permit?await inspectAcceptanceSeal(db,userId,sourceSha256,permit,now()):undefined;}
+      catch{return null;}
+    }}:{}),
     strongForNextRequest(email:string|undefined) {
       if(!strong||email?.toLowerCase()!==strongEmail)return undefined;
       return {model:()=>strong.model,policy:costPolicy({...provider.policy,price:strong.profile.price})};

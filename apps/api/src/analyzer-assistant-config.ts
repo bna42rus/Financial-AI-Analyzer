@@ -30,5 +30,5 @@ export async function loadAssistantProvider(environment: string, profile: string
     invalidStrongConfig=true;
   }
   return createStagingAssistantProvider(pool,settings,fetch,manifest.sourceSha256,undefined,undefined,strongEmail,
-    nextAllSetting(process.env.CASHNEURO_ANALYZER_NEXT_ALL),{isolateCatalog:true,invalidStrongConfig});
+    nextAllSetting(process.env.CASHNEURO_ANALYZER_NEXT_ALL),{isolateCatalog:true,invalidStrongConfig,sealedAcceptance:true});
 }
