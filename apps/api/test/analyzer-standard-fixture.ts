@@ -1,1 +1,1 @@
-export {seedAnalyzerStandardLedger} from '../src/analyzer-standard-ledger.ts';
+export {seedAnalyzerStandardLedger,seedAnalyzerStandardBudgets} from '../src/analyzer-standard-ledger.ts';

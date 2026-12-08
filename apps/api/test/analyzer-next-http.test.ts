@@ -11,7 +11,7 @@ import { randomBytes, randomUUID, createHash, generateKeyPairSync } from 'node:c
 import type { PoolClient } from 'pg';
 import { postgresFixture } from './postgres.ts';
 import { syntheticOperations } from './operations-fixture.ts';
-import {seedAnalyzerStandardLedger} from './analyzer-standard-fixture.ts';
+import {seedAnalyzerStandardLedger,seedAnalyzerStandardBudgets} from './analyzer-standard-fixture.ts';
 import { createServer } from '../src/server.ts';
 import type { Config } from '../src/types.ts';
 import { token, hashPassword } from '../src/crypto.ts';
@@ -3377,6 +3377,7 @@ test('R11 frozen public acceptance fixture executes real HTTP with exact ledger 
  const {readFileSync}=await import('node:fs');
  const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
  const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ await within(db=>seedAnalyzerStandardBudgets(db,'first'));
  const revision=await within(async db=>(await financeView(db,'first')).revision);
  const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-variants.json',import.meta.url),'utf8'));
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
@@ -3521,6 +3522,13 @@ test('R11 sealed standard acceptance dataset is bound to an exact fresh workspac
  assert.equal(await within(db=>inspectAcceptanceSeal(db,'second','b'.repeat(64),permit),'second'),null);
  assert.equal(await within(db=>inspectAcceptanceSeal(db,'second',source,permit,new Date(Date.parse(permit.expiresAt)+1)),'second'),null);
  assert.throws(()=>parseAcceptanceSeal({...permit,labels:Array(20).fill(permit.labels[0])}),/ACCEPTANCE_SEAL_INVALID/);
+ const budgets=await pg.owner.query("SELECT id,name FROM finance.budget WHERE user_id='second' ORDER BY name");
+ assert.equal(budgets.rowCount,2);
+ const budget=budgets.rows[0];
+ await pg.owner.query("UPDATE finance.budget SET name='contaminated' WHERE user_id='second' AND id=$1",[budget.id]);
+ assert.equal(await inspect(),null);
+ await pg.owner.query("UPDATE finance.budget SET name=$2 WHERE user_id='second' AND id=$1",[budget.id,budget.name]);
+ assert.ok(await inspect());
  // Direct fixture corruption (without bumping revision) must also invalidate.
  await pg.owner.query("UPDATE finance.transaction SET comment='contaminated' WHERE user_id='second' AND id=$1",[permit.labels[0]]);
  assert.equal(await inspect(),null);

@@ -68,3 +68,15 @@ export async function seedAnalyzerStandardLedger(db:PoolClient,user:string,extra
  }
  return transactions;
 }
+
+/** Fixed monthly budgets belonging to the published synthetic S-A ledger. */
+export async function seedAnalyzerStandardBudgets(db:PoolClient,user:string){
+ const food=(await financeView(db,user)).categories.find(c=>c.name==='Продукты'&&c.parentId===null)?.id;
+ assert.ok(food);
+ for(const [month,end,limit] of [['10','31','500000'],['11','30','450000']]){
+  const from=`2026-${month}-01`,through=`2026-${month}-${end}`;
+  const definition={filter:{categoryIds:[food]},basis:'net',period:{kind:'fixed',from,through},timezone:'Europe/Moscow'};
+  await db.query('INSERT INTO finance.budget(user_id,id,name,definition,limits) VALUES($1,$2,$3,$4,$5)',
+   [user,randomUUID(),`Продукты ${month}.2026`,JSON.stringify(definition),JSON.stringify([{from,limitMinor:limit}])]);
+ }
+}

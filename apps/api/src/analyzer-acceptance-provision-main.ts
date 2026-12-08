@@ -1,7 +1,7 @@
 /** Local root command; credential is read over stdin and never logged.
  * Does not load the assistant provider or create paid receipts. */
 import {readFileSync} from 'node:fs';
-import {lstat,mkdir,open,rename,unlink} from 'node:fs/promises';
+import {chmod,lstat,mkdir,open,rename,unlink} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {Pool} from 'pg';
 import {stagingDatabase} from './runtime-key.ts';
@@ -34,6 +34,7 @@ try{
  if(process.argv[2]==='--prepare')await mkdir(acceptanceSealDirectory,{mode:0o755,recursive:true});
  const directory=await lstat(acceptanceSealDirectory);
  if(!directory.isDirectory()||directory.uid!==0||(directory.mode&0o022)!==0)throw Error('ACCEPTANCE_SEAL_DIRECTORY_DENIED');
+ if(process.argv[2]==='--prepare')await chmod(acceptanceSealDirectory,0o755);
  pool=new Pool({connectionString:input.databaseUrl,max:1,connectionTimeoutMillis:5000,statement_timeout:20000});
  const db=await pool.connect();let committed=false,wrotePending=false;
  try{

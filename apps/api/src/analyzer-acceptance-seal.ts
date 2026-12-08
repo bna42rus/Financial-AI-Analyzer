@@ -53,14 +53,16 @@ async function standardSnapshot(db:PoolClient,userId:string,labels:readonly stri
   (SELECT count(*) FROM finance.rule WHERE user_id=$1)::int AS rules,
   (SELECT count(*) FROM finance.counterparty WHERE user_id=$1)::int AS parties,
   (SELECT count(*) FROM finance.ingestion_batch WHERE user_id=$1)::int AS ingestions`,[userId])).rows[0];
- if(!count||count.transactions!==20||count.accounts!==2||count.budgets!==0||count.obligations!==0||count.rules!==0||count.parties!==0||count.ingestions!==0)return null;
+ if(!count||count.transactions!==20||count.accounts!==2||count.budgets!==2||count.obligations!==0||count.rules!==0||count.parties!==0||count.ingestions!==0)return null;
  const view=await financeView(db,userId);
  if(view.operationCount!==20||view.operations.length!==20||view.mergedAccounts.length||view.operationAliases.length||
   !view.operations.every(op=>labels.includes(op.id)))return null;
  const timezone=await financialTimezonePreference(db,userId);
  if(timezone.timezone!=='Europe/Moscow'||timezone.followsDevice)return null;
  const catalog=await yandexCatalog(db,userId,true);
- return {generation:view.generation,revision:view.revision,snapshotSha256:digest({view,catalog,timezone})};
+ const budgets=(await db.query('SELECT * FROM finance.budget WHERE user_id=$1 ORDER BY id',[userId])).rows;
+ if(budgets.length!==2)return null;
+ return {generation:view.generation,revision:view.revision,snapshotSha256:digest({view,catalog,timezone,budgets})};
 }
 export async function makeAcceptanceSeal(db:PoolClient,userId:string,sourceSha256:string,labels:string[],now=new Date()):Promise<AcceptanceSeal>{
  const snapshot=await standardSnapshot(db,userId,labels);

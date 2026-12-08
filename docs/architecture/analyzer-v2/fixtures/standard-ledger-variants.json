@@ -2597,6 +2597,96 @@
           ]
         }
       ]
+    },
+    {
+      "id": "budget-10",
+      "links": [
+        "S44"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько осталось по бюджету «Продукты 10.2026» на 2026-10-31?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "limit-minor",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "used-minor",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "remaining-minor",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-11",
+      "links": [
+        "S45"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько осталось по бюджету «Продукты 11.2026» на 2026-11-30?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "limit-minor",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "450000"
+            },
+            {
+              "id": "used-minor",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "remaining-minor",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "-10000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

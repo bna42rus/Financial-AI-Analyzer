@@ -4,7 +4,7 @@ import type {PoolClient} from 'pg';
 import {starterCategories} from '../../../packages/finance-core/src/starter.ts';
 import {prepareFinance,financeView} from './finance.ts';
 import {financeProfile} from './finance-profile.ts';
-import {seedAnalyzerStandardLedger} from './analyzer-standard-ledger.ts';
+import {seedAnalyzerStandardLedger,seedAnalyzerStandardBudgets} from './analyzer-standard-ledger.ts';
 import {makeAcceptanceSeal} from './analyzer-acceptance-seal.ts';
 
 export async function prepareStandardAcceptance(db:PoolClient,userId:string,sourceSha256:string){
@@ -30,5 +30,6 @@ export async function prepareStandardAcceptance(db:PoolClient,userId:string,sour
   throw Error('ACCEPTANCE_STARTER_CATEGORIES_REQUIRED');
  await financeProfile(db,userId,{timezone:'Europe/Moscow',followsDevice:false});
  const labels=await seedAnalyzerStandardLedger(db,userId);
+ await seedAnalyzerStandardBudgets(db,userId);
  return makeAcceptanceSeal(db,userId,sourceSha256,[...labels.values()]);
 }
