@@ -186,3 +186,32 @@ test('answers expose only calculation details and operation navigation; returnin
  try{await page.getByRole('link',{name:'Анализатор',exact:true}).click();await expect(log(page)).toContainText('300 ₽',{timeout:1000});await expect(page.getByText('Загружаем диалоги…',{exact:true})).toHaveCount(0);}finally{release();}
  expect(h.calls.filter(c=>c.path==='/finance/commit')).toHaveLength(0);
 });
+
+test('unverified history after a successful query retains the exact request until it is confirmed',async({page})=>{
+ const h=await setup(page);let malformed=true;
+ await page.route('http://127.0.0.1:3000/finance/analyzer-state',async route=>{
+  if(route.request().method()==='OPTIONS')return route.fallback();
+  if(malformed&&h.chats.some(c=>c.messages.length)){
+   malformed=false;
+   await route.fulfill({headers:{'Access-Control-Allow-Origin':new URL(base).origin,'Access-Control-Allow-Credentials':'true'},json:{}});
+  }else await route.fallback();
+ });
+ await send(page,'Мои расходы');
+ await expect(page.getByRole('button',{name:'Повторить тот же вопрос',exact:true})).toBeEnabled();
+ await page.getByRole('button',{name:'Повторить тот же вопрос',exact:true}).click();
+ await expect(log(page)).toContainText('300 ₽');
+ const requests=h.calls.filter(c=>c.path==='/finance/analyzer-query');
+ expect(requests).toHaveLength(2);expect(requests[0]!.body).toEqual(requests[1]!.body);
+ expect(h.chats[0]!.messages).toHaveLength(1);
+});
+
+test('historical results retain their saved values and show current-data warning and specific guidance',async({page})=>{
+ const h=await setup(page);
+ await send(page,'Мои расходы');await expect(log(page)).toContainText('300 ₽');
+ const m=h.chats[0]!.messages[0]!;m.answer.text='Проверьте, какими из этих сервисов вы пользуетесь.';
+ h.state.revision='2';
+ await page.getByRole('button',{name:'Обновить данные',exact:true}).click();
+ await expect(log(page)).toContainText('Сохранённый расчёт: финансовые данные изменились');
+ await expect(log(page)).toContainText('Проверьте, какими из этих сервисов вы пользуетесь.');
+ await expect(log(page)).toContainText('300 ₽');
+});
