@@ -521,8 +521,9 @@ test('expired pool acquisition is drained once, never leaves an unbounded hidden
   assert.equal(pg.finance.waitingCount,1);assert.equal(entered,0);
  }finally{for(const db of clients)db.release();}
  const until=performance.now()+1000;
- while(pg.finance.waitingCount>0&&performance.now()<until)await new Promise(r=>setTimeout(r,10));
+ while((pg.finance.waitingCount>0||pg.finance.idleCount!==pg.finance.totalCount)&&performance.now()<until)await new Promise(r=>setTimeout(r,10));
  assert.equal(pg.finance.waitingCount,0);
+ assert.equal(pg.finance.idleCount,pg.finance.totalCount);
  // A late checkout is released, without BEGIN or any side effect.
  await dispatchTransaction(pg.finance,'first',performance.now()+1000,async db=>{assert.equal((await db.query('SELECT 1 AS n')).rows[0].n,1);entered++;});
  assert.equal(entered,1);
