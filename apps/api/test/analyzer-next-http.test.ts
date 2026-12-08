@@ -3525,9 +3525,12 @@ test('R11 sealed standard acceptance dataset is bound to an exact fresh workspac
  const budgets=await pg.owner.query("SELECT id,name FROM finance.budget WHERE user_id='second' ORDER BY name");
  assert.equal(budgets.rowCount,2);
  const budget=budgets.rows[0];
- await pg.owner.query("UPDATE finance.budget SET name='contaminated' WHERE user_id='second' AND id=$1",[budget.id]);
- assert.equal(await inspect(),null);
- await pg.owner.query("UPDATE finance.budget SET name=$2 WHERE user_id='second' AND id=$1",[budget.id,budget.name]);
+ await within(async db=>{
+  await db.query('SAVEPOINT budget_corruption');
+  await db.query("UPDATE finance.budget SET name='contaminated' WHERE user_id='second' AND id=$1",[budget.id]);
+  assert.equal(await inspectAcceptanceSeal(db,'second',source,permit),null);
+  await db.query('ROLLBACK TO SAVEPOINT budget_corruption');
+ },'second');
  assert.ok(await inspect());
  // Direct fixture corruption (without bumping revision) must also invalidate.
  await pg.owner.query("UPDATE finance.transaction SET comment='contaminated' WHERE user_id='second' AND id=$1",[permit.labels[0]]);
