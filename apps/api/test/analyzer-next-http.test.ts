@@ -3388,7 +3388,7 @@ test('R11 frozen public acceptance fixture executes real HTTP with exact ledger 
   try{
    const response=await run(b);assert.equal(response.statusCode,200,response.body);
    const payload=response.json(),row=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
-   const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS \"reportedModel\" FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
+   const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS \"reportedModel\",settled_atoms::text AS spent,reported_input_tokens AS input,reported_output_tokens AS output,reserved_atoms::text AS reserved FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
    let selected:number[]|undefined;
    if(c.acceptance.expected.selection!==undefined&&payload.answer?.query){
     const query=payload.answer.query,selection=await request('/finance/operations-selection',{generation:b.generation,revision,query:{filter:{...query.filter,metric:query.metric}}});
@@ -3396,9 +3396,10 @@ test('R11 frozen public acceptance fixture executes real HTTP with exact ledger 
     const reverse=new Map([...transactions].map(([n,id])=>[id,n]));
     selected=selection.json().operationIds.map((id:string)=>reverse.get(id)??-1);
    }
-   const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms:'0'},selected);
+   const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
+   const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},selected);
    const ok=result.statusOk&&result.routeOk&&!result.checks.length&&calls===before;
-   t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:calls-before,spentAtoms:'0',...result,code:payload.result?.code}));
+   t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:calls-before,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
    assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
   }catch(error){blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
  }
@@ -3434,9 +3435,10 @@ test('R11 frozen empty-workspace fixture verifies actual local, weak and strong 
     const response=await run(b,target);assert.equal(response.statusCode,200,response.body);
     const payload=response.json(),row=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
     const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS \"reportedModel\",settled_atoms::text AS spent,reported_input_tokens AS input,reported_output_tokens AS output,reserved_atoms::text AS reserved FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
-    const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms:'0'});
+    const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
+    const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms});
     const ok=result.statusOk&&result.routeOk&&!result.checks.length&&calls+strongCalls-before===billing.length;
-    t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent),0n).toString(),...result,code:payload.result?.code}));
+    t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
     assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
    }catch(error){blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
   }

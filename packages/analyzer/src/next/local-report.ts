@@ -174,9 +174,9 @@ function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Int
 // Require a role and explicit quotes for named filters. The same scope
 // resolver checks uniqueness and user ownership for model-generated reads.
 function namedFilter(tail:string):{period:string;edit:Parameters['conditions'][number]}|null{
- const match=/^(.*?)(?:^| )(по счету|в счете|на счете|со счета|по категории|в категории|от контрагента|у контрагента|по контрагенту) "([^"]+)"(?: (за .+|в .+))?$/u.exec(tail);
+ const match=/^(.*?)(?:^| )(по счету|в счете|на счете|со счета|по категории|в категории|от контрагента|у контрагента|по контрагенту) "([^"]+)"(?: (за .+|в .+|с .+))?$/u.exec(tail);
  if(!match){
-  const bank=/^(.*?)(?:^| )(?:только )?по ([\p{L} -]+?)(?: (за .+))?$/u.exec(tail);
+  const bank=/^(.*?)(?:^| )(?:только )?по ([\p{L} -]+?)(?: (за .+|в .+|с .+))?$/u.exec(tail);
   if(bank&&!(bank[1]&&bank[3])&&literalReadFilter('bank',bank[2]!))
    return {period:bank[1]||bank[3]||'',edit:{field:'bank',op:'set',expression:bank[2]!}};
   return null;
@@ -185,6 +185,31 @@ function namedFilter(tail:string):{period:string;edit:Parameters['conditions'][n
  const role=match[2]!;
  const field=role.includes('счет')?'accounts':role.includes('категори')?'categories':'counterparties';
  return {period:match[1]||match[4]||'',edit:{field,op:'set',expression:match[3]!}};
+}
+
+/** Ordinary unquoted category and genitive bank labels are accepted only
+ * with a complete read prefix, one exact catalog entity (no guessing from
+ * substrings or a fuzzy alias) and at most one separately verified period.
+ * Ambiguous account/category/counterparty collisions stay on reviewed path. */
+function naturalNamedFilter(tail:string,env:Environment,metric:Parameters['metric']):ReturnType<typeof namedFilter>{
+ if(metric!=='expenses'&&metric!=='income')return null;
+ const split=/^(.*?)(?: (за .+|в .+|с .+))?$/u.exec(tail);
+ if(!split)return null;
+ const label=split[1]!,period=split[2]??'';
+ if(!label||period&&!isExactPeriodLiteral(period,env.date))return null;
+ const cat=/^(?:на|по категории|в категории) ([\p{L}\p{N} -]{1,160})$/u.exec(label);
+ if(cat&&metric==='expenses'){
+  const name=cat[1]!,matches=Object.values(env.catalog).flat().filter(item=>foldSource(item.name)===name);
+  if(matches.length!==1||!env.catalog.categories.some(item=>foldSource(item.name)===name&&!item.hidden&&(item.role==='expense'||item.role==='both')))return null;
+  try{sourceNameIndex('categories',name,env.question,env.catalog.categories.map(item=>item.name));}
+  catch(error){if(error instanceof TypeError)return null;throw error;}
+  return {period,edit:{field:'categories',op:'set',expression:name}};
+ }
+ // Genitive after the metric is a bank scope only when it is a known
+ // literal bank and not a same-spelled user-defined entity.
+ if(!/^[\p{L} -]+$/u.test(label)||!literalReadFilter('bank',label)||label.startsWith('кроме ')||
+   Object.values(env.catalog).some(items=>items.some(item=>foldSource(item.name)===label)))return null;
+ return {period,edit:{field:'bank',op:'set',expression:label}};
 }
 
 function explicitMetric(phrase:string){
@@ -322,7 +347,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
   const clause=wantList?tail.slice(0,-8).trimEnd():tail;
   const suffix=groupingTail.exec(clause);
   const scope=(suffix?clause.slice(0,suffix.index):clause).trim();
-  const namedScope=namedFilter(scope);
+  const namedScope=namedFilter(scope)??naturalNamedFilter(scope,env,metric);
   const period=namedScope?.period??scope;
   if(period&&(!hasTemporalPrefix(period)||!validPeriod(period,{})))return null;
   const display=grouping(suffix?.[1]);

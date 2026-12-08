@@ -78,3 +78,31 @@ test('explicit strict wording preserves one-cent boundaries and never removes a 
  assert.equal(assistantAmountLiteral('строго больше 0,01 рубля','absolute_operation').amountFrom,'2');
  for(const text of ['строго не меньше 100 рублей','не строго больше 100 рублей','строго больше 100 рублей включительно'])assert.throws(()=>assistantAmountLiteral(text,'absolute_operation'));
 });
+
+
+test('complete natural category and bank reads preserve exact scope and explicit ranges without guessing',async()=>{
+ const {localReportIntent}=await import('../src/next/local-report.ts');
+ const base:Environment={scope,requestId:id(890),question:'',date:'2026-12-03',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1',catalog};
+ for(const [question,expected] of [
+  ['Сколько потратил на продукты за октябрь 2026?',{categoryIds:[food]}],
+  ['Расходы по категории «Продукты» с 1 октября по 31 октября 2026',{categoryIds:[food]}],
+  ['Расходы Т-Банка за октябрь 2026',{bankId:'tbank'}],
+  ['Покажи расходы по Т-Банку с 1 октября по 31 октября 2026',{bankId:'tbank'}],
+  ['Доходы Сбера за октябрь 2026',{bankId:'sber'}],
+ ] as const){
+  const env={...base,question},state=emptyState(scope),intent=localReportIntent(env,state);
+  assert.ok(intent,question);
+  const preparation=ready(prepareTask(state,env,intent));
+  assert.equal(preparation.task.kind,'read');
+  if(preparation.task.kind==='read'){
+   assert.deepEqual(preparation.task.node.query.filter,{...expected,from:'2026-10-01',through:'2026-10-31'});
+  }
+ }
+ for(const question of ['Сколько потратил на продукты и такси за октябрь 2026?','Расходы Т-Банка без такси за октябрь 2026','Сколько потратил на продукты за октябрь 2026 кроме доставки','Сколько потратил на неизвестную категорию за октябрь 2026']){
+  assert.equal(localReportIntent({...base,question},emptyState(scope)),null,question);
+ }
+ const ambiguous={...catalog,categories:[...catalog.categories,{...catalog.categories[0]!,id:id(891),parentId:taxi}]};
+ assert.equal(localReportIntent({...base,catalog:ambiguous,question:'Сколько потратил на продукты за октябрь 2026?'},emptyState(scope)),null);
+ const collision={...catalog,accounts:[...catalog.accounts,{...catalog.accounts[0]!,id:id(892),name:'Т-Банка'}]};
+ assert.equal(localReportIntent({...base,catalog:collision,question:'Расходы Т-Банка за октябрь 2026'},emptyState(scope)),null);
+});
