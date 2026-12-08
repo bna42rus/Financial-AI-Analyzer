@@ -1,6 +1,7 @@
 import {describe,expect,it} from 'vitest';
 import type {AnalyzerState,Answer,PendingTask} from '../../../packages/analyzer/src/types';
-import {applyAnalyzerTaskReply} from './analyzer-task-reply';
+import {applyAnalyzerTaskReply,appendAnalyzerRows,historicalAnalyzerAnswer,analyzerRetryableCodes,analyzerStaleCodes} from './analyzer-task-reply';
+import type {OverviewPoint} from '../../../packages/finance-core/src/overview';
 
 const task:PendingTask={id:'one',chatId:'chat',chatEpoch:'epoch',generation:'workspace',globalRevision:0,text:'Расходы за октябрь'};
 const quota={available:true,limit:10,used:2,remaining:8,periodStart:null,resetAt:null,warning:null};
@@ -23,4 +24,24 @@ describe('committed analyzer reply',()=>{
   expect(applyAnalyzerTaskReply(state,{...task,chatEpoch:'changed'},reply)).toBeNull();
   expect(applyAnalyzerTaskReply(state,task,{...reply,answer:{...answer,generation:'old'}})).toBeNull();
  });
+});
+
+
+it('distinguishes frozen historical results from current or hypothetical answers',()=>{
+ const workspace={generation:'workspace',revision:'2'},query={name:'query_finances' as const,metric:'expenses' as const,grouping:'none' as const,comparison:'none' as const,filter:{}};
+ expect(historicalAnalyzerAnswer({...answer,query,revision:'1'},workspace)).toBe(true);
+ expect(historicalAnalyzerAnswer({...answer,query,revision:'2'},workspace)).toBe(false);
+ expect(historicalAnalyzerAnswer({...answer,query,generation:'other',revision:'2'},workspace)).toBe(true);
+ expect(historicalAnalyzerAnswer({...answer,revision:'1'},workspace)).toBe(false);
+ expect(applyAnalyzerTaskReply(state,task,{...reply,answer:{...answer,computedAt:'not-a-date'}})).toBeNull();
+});
+it('accepts only contiguous non-overlapping pages of the saved result',()=>{
+ const point=(key:string):OverviewPoint=>({key,label:key,values:{expenses:'100'},previous:{},filter:{},previousFilter:null});
+ const first=[point('a')],b=point('b'),c=point('c');
+ expect(appendAnalyzerRows(first,3,1,{points:[b],total:3,nextOffset:2})).toEqual({points:[...first,b],nextOffset:2});
+ expect(appendAnalyzerRows([...first,b],3,2,{points:[c],total:3,nextOffset:null})).toEqual({points:[...first,b,c],nextOffset:null});
+ for(const page of [{points:[b],total:4,nextOffset:2},{points:[b],total:3,nextOffset:null},{points:first,total:3,nextOffset:2},{points:[b,b],total:3,nextOffset:null},{points:[],total:3,nextOffset:1}])expect(appendAnalyzerRows(first,3,1,page)).toBeNull();
+ expect(first).toHaveLength(1);
+ expect(analyzerRetryableCodes.has('ASSISTANT_DELIVERY_UNKNOWN')).toBe(true);
+ expect(analyzerStaleCodes.has('AI_STATE_CHANGED')).toBe(true);
 });

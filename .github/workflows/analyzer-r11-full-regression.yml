@@ -8,6 +8,7 @@ on:
       - '.github/scripts/start-isolated-postgres.sh'
       - 'apps/api/**'
       - 'apps/admin/**'
+      - 'apps/web/**'
       - 'packages/**'
       - 'scripts/**'
       - 'package.json'

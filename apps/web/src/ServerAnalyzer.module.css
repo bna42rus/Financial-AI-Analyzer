@@ -74,3 +74,5 @@
 .chartLegend span {display:inline-flex;align-items:center;gap:.4rem}
 .chartLegend i {display:inline-block;width:.9rem;height:.9rem;border:1px solid currentColor}
 .legendPrincipal {background:var(--color-primary);opacity:.65}.legendInterest {background:#e9a23b;border-style:dashed!important}.legendExtra {background:#42a68a}
+
+.layout .answerActions{gap:.65rem 1rem;flex-wrap:wrap}

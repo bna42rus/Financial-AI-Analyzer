@@ -18,12 +18,12 @@ describe('calculator presentation',()=>{
   const value=calculateFinancial({...input,annualRatePercent:'0',prepayments:[{month:1,amountRubles:'600',strategy:'reduce_term'}]}),content=text(renderToStaticMarkup(createElement(CalculatorDetails,{value})));
   expect(content).toContain('Экономия процентов');expect(content).toContain('Досрочно');
  });
- it('compares verified interest separately from payment load and does not rank different loan principals',()=>{
+ it('lists payment load without inventing a ranking, regardless of equal loan principal',()=>{
   const render=(principalRubles:string)=>{
    const value:ReportResult={version:'cashneuro-report/1',facts:[],narrative:[],sections:[{index:1,label:'Аннуитетный',calculation:calculateFinancial({...input,payment:'annuity'})},{index:2,label:'Дифференцированный',calculation:calculateFinancial({...input,principalRubles})}]};
    return text(renderToStaticMarkup(createElement(AnalyzerReport,{id:'synthetic-report',value,state:{} as FinanceState,onOpen:()=>{}})));
   };
-  const same=render('1200');expect(same).toContain('Проценты за весь срок');expect(same).toContain('Наименьшая сумма процентов — «Дифференцированный»');expect(same).toContain('0,03 ₽');expect(render('2400')).not.toContain('Наименьшая сумма процентов');
+  const same=render('1200');expect(same).toContain('Проценты за весь срок');expect(same).not.toContain('Наименьшая сумма процентов');expect(render('2400')).not.toContain('Наименьшая сумма процентов');
  });
 });
 
@@ -42,4 +42,12 @@ it('renders both V2 payment schedules with their charts; number/table mode can h
  const html=render(true);expect((html.match(/role="img"/g)??[]).length).toBe(2);expect((html.match(/Расчётный график кредита/g)??[]).length).toBe(2);
  expect(text(html)).toContain('Основной долг');expect(text(html)).toContain('Проценты');expect(text(html)).toContain('12 из 24');expect(text(html)).toContain('Вариант 1 · аннуитетный');expect(text(html)).toContain('Вариант 2 · дифференцированный');
  expect(render(false)).not.toContain('role="img"');
+});
+
+
+it('preserves the server-selected comparison conclusion and suppresses the extra comparison table for number format',()=>{
+ const value:ReportResult={version:'cashneuro-report/1',facts:[],narrative:[{kind:'conclusion',text:'Критерий: первый платёж. Лучшее значение — вариант 1.'}],sections:[{index:1,label:'Первый',calculation:calculateFinancial({...input,payment:'annuity'})},{index:2,label:'Второй',calculation:calculateFinancial(input)}]};
+ const html=renderToStaticMarkup(createElement(AnalyzerReport,{id:'comparison',value,state:{} as FinanceState,onOpen:()=>{},showTables:false,showCharts:false}));
+ expect(text(html)).toContain('Критерий: первый платёж. Лучшее значение — вариант 1.');
+ expect(html).not.toContain('Сравнение кредитных расчётов');expect(html).not.toContain('role="img"');expect(text(html)).not.toContain('Наименьшая сумма процентов');
 });

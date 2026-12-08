@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util';
 import {connectedDependencies} from '../../../packages/analyzer/src/dependencies.ts';
 import {decorateAnalysis,operationExtremum} from '../../../packages/analyzer/src/analysis.ts';
 import {financialTimezone} from './finance-profile.ts';
@@ -183,7 +184,7 @@ export async function calculateAnalyzerQuery(db:PoolClient,userId:string,query:Q
   let dependencyIds=selected.map(o=>o.id);if(result.comparisonFilter)dependencyIds=[...new Set([...dependencyIds,...select(result.comparisonFilter).map(o=>o.id)])];
   // Linked source facts outside the visible period contribute to terminal allocations.
   dependencyIds=connectedDependencies(dependencyIds,links);
-  const answer:Answer={text:result.operationCount?'Расчёт по вашим сохранённым операциям.':'По этим условиям операций нет.',mode:options.mode,registryVersion,query,result,widget,generation:state.generation,revision:state.revision,accountCount:new Set(selected.map(o=>o.accountId)).size,actionOperationCount:select({...query.filter,metric:query.metric}).length,computedAt:now.toISOString(),periodFromQuestion:options.periodFromQuestion,followUp:options.followUp,...(options.provider?{provider:options.provider}:{})};
+  const answer:Answer={text:result.operationCount?'Расчёт по вашим сохранённым операциям.':'По этим условиям операций нет.',mode:options.mode,registryVersion,query,result,widget,generation:state.generation,revision:state.revision,accountCount:new Set(selected.map(o=>o.accountId)).size,actionOperationCount:select({...query.filter,metric:query.metric}).length,computedAt:now.toISOString(),timezone,periodFromQuestion:options.periodFromQuestion,followUp:options.followUp,...(options.provider?{provider:options.provider}:{})};
  answer.analysis=decorateAnalysis(query,operations,state,result,query.options?.purpose==='recurring'?calendarDay(now,timezone):undefined,select);
  if(operationExtremum(query))delete result.tablePoints;
  return {answer,dependencyIds};
@@ -202,8 +203,10 @@ export async function analyzerAnswerRows(db:PoolClient,userId:string,input:unkno
  if(a.generation!==state.generation||a.revision!==state.revision)throw new HttpError(409,'FINANCE_CHANGED');
  await assertReferences(db,userId,a.query.filter);
  const select=createOperationSelector(operations,state);
- const result=calculateWidget(a.widget,operations,state,{},new Date(a.computedAt!),await financialTimezone(db,userId)??'Etc/UTC',true,false,select);
+ const result=calculateWidget(a.widget,operations,state,{},new Date(a.computedAt!),a.timezone??await financialTimezone(db,userId)??'Etc/UTC',true,false,select);
  decorateAnalysis(a.query,operations,state,result,undefined,select);
  const offset=Number(r.offset),points=result.tablePoints??[],next=offset+50;
+ // Recomputed pages must match the saved visible prefix and exact total.
+ if(points.length!==a.result.groupCount||!isDeepStrictEqual(points.slice(0,a.result.points.length),a.result.points))throw new HttpError(409,'FINANCE_CHANGED');
  return {points:points.slice(offset,next),nextOffset:next<points.length?next:null,total:points.length};
 }
