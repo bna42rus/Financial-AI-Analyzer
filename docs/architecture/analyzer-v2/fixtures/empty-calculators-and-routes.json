@@ -341,6 +341,56 @@
               "op": "absent"
             }
           ]
+        },
+        {
+          "text": "Возьми оба только что рассчитанных варианта вклада. Где начислится больше процентов за весь срок и на сколько?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "result.outcome.kind",
+              "op": "eq",
+              "value": "deposit_comparison"
+            },
+            {
+              "id": "values",
+              "path": "result.outcome.valuesMinor",
+              "op": "eq",
+              "value": [
+                "201000",
+                "200000"
+              ]
+            },
+            {
+              "id": "delta",
+              "path": "result.outcome.deltasFromFirstMinor",
+              "op": "eq",
+              "value": [
+                "0",
+                "-1000"
+              ]
+            },
+            {
+              "id": "winner",
+              "path": "result.outcome.winnerIndexes",
+              "op": "eq",
+              "value": [
+                0
+              ]
+            },
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
         }
       ]
     },

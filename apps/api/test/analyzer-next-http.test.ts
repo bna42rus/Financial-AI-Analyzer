@@ -3550,7 +3550,10 @@ test('R11 populated ledger independently verifies both model routes, sums, exact
  const resetTestRate=()=>pg.owner.query('DELETE FROM identity.rate_limit');
  const cases=await acceptanceFixtureCases(fixture,async()=>{await resetTestRate();const b=await body();chats.set(b.chatId,b);return b;});
  const report=(metrics:string[],period:string,grouping:string)=>intent('report',{steps:metrics.map((metric,i)=>({key:'s'+(i+1),after:[],bindings:[],intent:intent('read',{metric,grouping,comparison:'none',conditions:[{field:'period',op:'set',expression:period}],options:{}}).intent}))});
- const weakReply=report(['expenses','income'],'за октябрь 2026 года','none'),strongReply=report(['expenses','refunds'],'ноябрь 2026 года','category');
+ const weakReply=report(['expenses','income'],'за октябрь 2026 года','none');
+ const defaultStrongReply=report(['expenses','refunds'],'ноябрь 2026 года','category');
+ const reportSpecs:Record<string,{metrics:string[];period:string;grouping:string}>={"strong-october-refund-zero":{"metrics":["expenses","refunds"],"period":"октябрь 2026 года","grouping":"category"},"strong-october-income-category":{"metrics":["expenses","income"],"period":"октябрь 2026 года","grouping":"category"},"strong-november-income-category":{"metrics":["expenses","income"],"period":"ноябрь 2026 года","grouping":"category"},"strong-december-refund-zero":{"metrics":["expenses","refunds"],"period":"декабрь 2026 года","grouping":"category"},"weak-november-income-expenses":{"metrics":["income","expenses"],"period":"ноябрь 2026 года","grouping":"none"},"weak-october-refund-expenses":{"metrics":["refunds","expenses"],"period":"октябрь 2026 года","grouping":"none"},"weak-november-refund-expenses":{"metrics":["refunds","expenses"],"period":"ноябрь 2026 года","grouping":"none"},"weak-december-income-expenses":{"metrics":["income","expenses"],"period":"декабрь 2026 года","grouping":"none"}};
+ let strongReply:unknown=defaultStrongReply;
  const readSpecs={"food-t-model":{"bank":"Т-Банку","amount":null,"category":"продукты","purchase":false},"food-s-model":{"bank":"Сберу","amount":null,"category":"продукты","purchase":false},"food-bank-threshold-base":{"bank":"Т-Банку","amount":"дороже 1000 рублей","category":"продукты","purchase":false},"food-bank-threshold-spoken":{"bank":"Т-Банку","amount":"строго больше 1000 рублей","category":"продукты","purchase":true},"food-bank-threshold-structural":{"bank":"Т-Банку","amount":"строго дороже 1000 рублей","category":"Продукты","purchase":true},"food-bank-threshold-boundary":{"bank":"Т-Банку","amount":"строго дороже 2400 рублей","category":"продукты","purchase":true},"food-bank-upper-strict":{bank:"Т-Банку",amount:"строго дешевле 2400 рублей",category:"продукты",purchase:true},"food-bank-upper-inclusive":{bank:"Т-Банку",amount:"не выше 2400 рублей",category:"продукты",purchase:true},"food-bank-lower-inclusive":{bank:"Т-Банку",amount:"не менее 2400 рублей",category:"продукты",purchase:true},"food-bank-equality":{bank:"Т-Банку",amount:"ровно 2400 рублей",category:"продукты",purchase:true}} as const;
  let scriptedWeak:unknown=weakReply;
  let weakCalls=0,strongCalls=0;
@@ -3571,8 +3574,9 @@ test('R11 populated ledger independently verifies both model routes, sums, exact
   for(const c of cases){
    if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
    if(c.independent)await resetTestRate();
-   const spec=readSpecs[c.acceptance.scenario as keyof typeof readSpecs];
-   scriptedWeak=spec?intent('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2026'},{field:'categories',op:'set',expression:spec.category},{field:'bank',op:'set',expression:spec.bank},...(spec.amount?[{field:'amount',op:'set',expression:spec.amount}]:[]),...(spec.purchase?[{field:'kind',op:'set',expression:'покупки'}]:[])],options:{}}):weakReply;
+   const spec=readSpecs[c.acceptance.scenario as keyof typeof readSpecs],reportSpec=reportSpecs[c.acceptance.scenario];
+   strongReply=reportSpec?report(reportSpec.metrics,reportSpec.period,reportSpec.grouping):defaultStrongReply;
+   scriptedWeak=spec?intent('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2026'},{field:'categories',op:'set',expression:spec.category},{field:'bank',op:'set',expression:spec.bank},...(spec.amount?[{field:'amount',op:'set',expression:spec.amount}]:[]),...(spec.purchase?[{field:'kind',op:'set',expression:'покупки'}]:[])],options:{}}):reportSpec?report(reportSpec.metrics,reportSpec.period,reportSpec.grouping):weakReply;
    const before=weakCalls+strongCalls;
    const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now();
    let emitted=false;
@@ -3597,7 +3601,7 @@ test('R11 populated ledger independently verifies both model routes, sums, exact
    }catch(error){if(!emitted)t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
   }
   assert.deepEqual(failures,[]);
-  assert.ok(weakCalls>=11);assert.equal(strongCalls,1);
+  assert.ok(weakCalls>=15);assert.equal(strongCalls,5);
   assert.equal(await within(async db=>(await financeView(db,'first')).revision),firstRevision);
   assert.equal(await within(async db=>(await financeView(db,'second')).revision,'second'),secondRevision);
  }finally{await target.close();}
