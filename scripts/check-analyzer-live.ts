@@ -78,7 +78,13 @@ const post=(path:string,body:unknown)=>request('POST',path,body);
 const get=(path:string)=>request('GET',path);
 const requestIds:string[]=[],measurements:{ms:number;calls:number}[]=[],routeSamples:RouteSample[]=[];
 const acceptanceRows=new Map<string,{expected?:string;actual?:ReturnType<typeof observedAcceptanceRoute>;ok:boolean}>();
-let plannedCases:{name:string;expected?:string}[]=[];
+let plannedCases:{name:string;expected?:string}[]=acceptanceFixture?.scenarios.flatMap(s=>s.turns.map((t,i)=>({name:s.id+'-t'+String(i+1).padStart(2,'0'),expected:t.route})))??[];
+const runId=randomUUID();
+function logAcceptanceManifest(){
+ const git=spawnSync('git',['rev-parse','HEAD'],{cwd:fileURLToPath(new URL('../',import.meta.url)),encoding:'utf8',timeout:5000,maxBuffer:4096});
+ const candidate=git.stdout?.trim(),runnerSha=git.status===0&&/^[a-f0-9]{40}$/u.test(candidate??'')?candidate:null;
+ console.log('ACCEPTANCE_MANIFEST '+JSON.stringify({version:'cashneuro-live-evidence/1',runId,kind:'staging_live',runnerSha,deployedSha:null,deploymentVerification:'NOT_VERIFIED_BY_RUNNER',fixture:acceptanceFixture?{id:acceptanceFixture.id,sha256:acceptanceFixture.sha256,corpus:acceptanceFixture.corpus,independence:'DECLARED_NOT_VERIFIED',dataSet:acceptanceFixture.dataSet}:null,planned:plannedCases}));
+}
 let activeCase:{name:string;id:string;started:number}|undefined;
 const caseStatuses=new Map<string,'PASS'|'FAIL'|'BLOCKED'|'NOT_RUN'>();
 const rub=(atoms:string|bigint)=>{const n=BigInt(atoms);return (n/1000000000n)+'.'+(n%1000000000n).toString().padStart(9,'0');};
@@ -109,6 +115,7 @@ let failed=0,tested=0,total=0,stopped=false;
 let completedSummary=false,semanticObserved=false;
 
 try{
+ if(acceptanceFixture&&!preflightOnly)logAcceptanceManifest();
  let accounting=cost();const initialOccupied=BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms);
  if(BigInt(accounting.limitAtoms)!==rubAmount(serverCap))throw Error('SERVER_CAP_CHANGED');
  console.log(`MONTH: spent ${rub(accounting.spentAtoms)} RUB, held ${rub(accounting.heldAtoms)} RUB; configured price ${JSON.stringify(accounting.price)}`);
@@ -157,6 +164,7 @@ try{
   console.log('ROUTING_PREFLIGHT '+JSON.stringify({authenticated:true,accountVerified:true,analyzerAccess:true,emptyWorkspace:true,budgetAvailable:true}));
  }
  if(preflightOnly){
+  console.log('ACCEPTANCE_PREFLIGHT_ONLY; NO CASES RUN');
   await post('/auth/sign-out',{});
   process.exit(0);
  }
@@ -182,7 +190,7 @@ try{
  const failedChats=new Set<string>();
  if(focused)cases.splice(0,cases.length,...await focusedCases(create));else if(efficiency)cases.splice(0,cases.length,...await efficiencyCases(create));else if(extended)cases.push(...await extendedCases(create));total=cases.length;
  plannedCases=cases.map(c=>({name:c.name,expected:c.acceptance?.expected.route??c.path}));
- console.log('ACCEPTANCE_MANIFEST '+JSON.stringify({version:'cashneuro-live-evidence/1',kind:'staging_live',fixture:acceptanceFixture?{id:acceptanceFixture.id,sha256:acceptanceFixture.sha256,corpus:acceptanceFixture.corpus,dataSet:acceptanceFixture.dataSet}:null,planned:plannedCases}));
+ if(!acceptanceFixture)logAcceptanceManifest();
  const checked=new Map<string,{ok:boolean;ms:number;cost:bigint}>();
  for(const c of cases){
   if(failedChats.has(c.chat.chatId)&&!c.independent){console.log(`SKIP ${c.name}: prior dependent case failed; no request sent`);caseStatuses.set(c.name,'BLOCKED');console.log('ACCEPTANCE_CASE '+JSON.stringify({case:c.name,status:'BLOCKED',reason:'DEPENDENCY_FAILED',ms:null,calls:null}));continue;}
@@ -214,7 +222,7 @@ try{
   acceptanceRows.set(c.name,{expected:c.acceptance?.expected.route??c.path,actual,ok});caseStatuses.set(c.name,ok?'PASS':'FAIL');
   console.log('ACCEPTANCE_CASE '+JSON.stringify({case:c.name,requestId:id,status:ok?'PASS':'FAIL',links:c.acceptance?.links??[],variant:c.acceptance?.variant,scenario:c.acceptance?.scenario,turn:c.acceptance?.turn,
    expectedRoute:c.acceptance?.expected.route??c.path??c.route,actualRoute:actual,route:receipt.timings?.route,routeReason:receipt.timings?.routeReason,reviewDecision:receipt.timings?.reviewDecision,
-   firstFailure:receipt.timings?.firstFailure??null,code:code??null,checks:{answer:answerOk,status:statusOk,route:routeOk&&modelOk,billing:billingSafe},failedAssertions:fixtureResult?.checks??[],
+   firstFailure:receipt.timings?.firstFailure??null,code:code??null,billingChecked:routing,checks:{answer:answerOk,status:statusOk,route:routeOk&&modelOk,billing:routing?billingSafe:null},failedAssertions:fixtureResult?.checks??[],
    failureClass:ok?null:!billingSafe?'BILLING_OR_RECEIPT':!statusOk?'OUTCOME_MISMATCH':!routeOk||!modelOk?'ROUTE_MISMATCH':'ANSWER_ORACLE_MISMATCH',
    ms,calls:receipt.calls,inputTokens:receipt.inputTokens,outputTokens:receipt.outputTokens,spentAtoms:receipt.spentAtoms,heldAtoms:receipt.heldAtoms,billing:receipt.billing,timings:receipt.timings}));
   activeCase=undefined;
@@ -238,7 +246,7 @@ try{
  console.log('RUN_METRICS '+JSON.stringify(summarizeAnalyzerRun(routeSamples,total,'staging_live')));
  completedSummary=true;
  if(canary)console.log('SEMANTIC_ESCALATION '+(semanticObserved?'OBSERVED':'NOT_OBSERVED'));
- console.log('ACCEPTANCE_ROUTES '+JSON.stringify(routeObservationSummary(plannedCases.map(c=>acceptanceRows.get(c.name)??{expected:c.expected,ok:false}),stopped)));
+ console.log('ACCEPTANCE_ROUTES '+JSON.stringify(routeObservationSummary(plannedCases.map(c=>acceptanceRows.get(c.name)??{expected:c.expected,ok:false}),stopped||caseStatuses.size<plannedCases.length)));
  console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}; no financial data changed; diagnostic chats retained.`);
  if(novel||finalCatalogue)for(const block of [...(novel?['A14','A15','A16','A17','A18','A19']:[]),'A20','A21','A22','A23','A24']){
   const targets=cases.filter(c=>c.name.startsWith(block+'-'));
@@ -253,7 +261,7 @@ try{
  for(const kind of ['local','model'] as const){const values=measurements.filter(v=>(v.calls>0)===(kind==='model')).map(v=>v.ms).sort((a,b)=>a-b);if(values.length)console.log(`LATENCY ${kind}: n=${values.length}, p50=${values[Math.floor((values.length-1)*.5)]} ms, p95=${values[Math.ceil((values.length-1)*.95)]} ms`);}
  process.exitCode=failed||stopped?1:0;
 }catch(e){if(activeCase){caseStatuses.set(activeCase.name,'BLOCKED');console.log('ACCEPTANCE_CASE '+JSON.stringify({case:activeCase.name,requestId:activeCase.id,status:'BLOCKED',reason:'REQUEST_OR_RECEIPT_INCOMPLETE',ms:Math.round(performance.now()-activeCase.started),calls:null,inputTokens:null,outputTokens:null,spentAtoms:null,heldAtoms:null}));}
- if(total&&!completedSummary)console.log('ACCEPTANCE_ROUTES '+JSON.stringify(routeObservationSummary(plannedCases.map(c=>acceptanceRows.get(c.name)??{expected:c.expected,ok:false}),true)));
+ if(plannedCases.length&&!completedSummary)console.log('ACCEPTANCE_ROUTES '+JSON.stringify(routeObservationSummary(plannedCases.map(c=>acceptanceRows.get(c.name)??{expected:c.expected,ok:false}),true)));
  if(total&&!completedSummary){try{console.log('RUN_METRICS '+JSON.stringify(summarizeAnalyzerRun(routeSamples,total,'staging_live')));}catch{console.error('RUN_METRICS_UNAVAILABLE');}}if((novel||routing)&&total&&!completedSummary)console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}`);console.error(e instanceof Error&&/^[A-Z0-9_]+$/.test(e.message)?e.message:'LIVE_CHECK_STOPPED');process.exitCode=1;}
 finally{
  for(const c of plannedCases)if(!caseStatuses.has(c.name)){caseStatuses.set(c.name,'NOT_RUN');console.log('ACCEPTANCE_CASE '+JSON.stringify({case:c.name,status:'NOT_RUN',reason:'BATCH_INCOMPLETE',ms:null,calls:null,inputTokens:null,outputTokens:null,spentAtoms:null,heldAtoms:null}));}

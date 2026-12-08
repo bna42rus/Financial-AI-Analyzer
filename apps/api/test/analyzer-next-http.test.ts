@@ -3406,3 +3406,40 @@ test('R11 frozen public acceptance fixture executes real HTTP with exact ledger 
  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
  assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
 });
+
+
+test('R11 frozen empty-workspace fixture verifies actual local, weak and strong routes with scripted transports',async t=>{
+ const {readFileSync}=await import('node:fs');
+ const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
+ const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-calculators-and-routes.json',import.meta.url),'utf8'));
+ const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
+ const cases=await acceptanceFixtureCases(fixture,async()=>{const b=await body();chats.set(b.chatId,b);return b;});
+ let strongCalls=0,strongReply:unknown;
+ const target=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,fetcher,
+  {projectId:'test/frozen-acceptance',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,async(_url,options)=>{
+   strongCalls++;const wire=JSON.parse(String(options?.body)),data=JSON.parse(wire.messages[1].content);
+   assert.equal(Object.hasOwn(data,'candidate'),false);assert.equal(Object.hasOwn(data,'expected'),false);
+   return Response.json({model:wire.model,usage:{prompt_tokens:700,completion_tokens:80,total_tokens:780},choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(strongReply)}}]});
+  })});
+ const planReport=(metrics:string[],period:string,grouping:string)=>intent('report',{steps:metrics.map((metric,i)=>({key:'s'+(i+1),after:[],bindings:[],intent:intent('read',{metric,grouping,comparison:'none',conditions:[{field:'period',op:'set',expression:period}],options:{}}).intent}))});
+ const failures:string[]=[],blocked=new Set<string>();
+ try{
+  for(const c of cases){
+   if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
+   outputs=c.acceptance.scenario==='weak-report'?[planReport(['expenses','income'],'за октябрь 2026 года','none')]:[];
+   strongReply=c.acceptance.scenario==='direct-strong-report'?planReport(['expenses','refunds'],'сентябрь 2026 года','category'):null;
+   const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now(),before=calls+strongCalls;
+   try{
+    const response=await run(b,target);assert.equal(response.statusCode,200,response.body);
+    const payload=response.json(),row=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+    const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS \"reportedModel\",settled_atoms::text AS spent,reported_input_tokens AS input,reported_output_tokens AS output,reserved_atoms::text AS reserved FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
+    const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms:'0'});
+    const ok=result.statusOk&&result.routeOk&&!result.checks.length&&calls+strongCalls-before===billing.length;
+    t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent),0n).toString(),...result,code:payload.result?.code}));
+    assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
+   }catch(error){blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
+  }
+  assert.deepEqual(failures,[]);assert.ok(calls>0&&strongCalls>0);
+ }finally{await target.close();}
+});

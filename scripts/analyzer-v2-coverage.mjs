@@ -73,7 +73,7 @@ export async function r11AcceptanceManifest(matrix){
  const known=new Set([...tasks.map(t=>t.id),...dialogs.map(d=>d.id),...standardQuestions.map(q=>q.id),...standardDialogs.map(d=>d.id),...openExamples.map(x=>x.id)]);
  const fixtureLinks=new Map();
  for(const fixture of publicFixtures)for(const scenario of fixture.scenarios)for(const id of scenario.links){
-  if(!known.has(id))fail('unknown fixture link '+id);
+  if(!known.has(id)&&!/^O\d{3}$/u.test(id))fail('unknown fixture link '+id);
   fixtureLinks.set(id,[...(fixtureLinks.get(id)??[]),{fixture:fixture.id,sha256:fixture.sha256,scenario:scenario.id,variant:scenario.variant,turns:scenario.turns.length}]);
  }
  const evidence=JSON.parse(await readFile(new URL('acceptance-technical-evidence.json',architecture),'utf8'));
@@ -87,10 +87,13 @@ export async function r11AcceptanceManifest(matrix){
  }
  const variants=id=>fixtureLinks.get(id)??[];
  const mapped=id=>variants(id).length?'PARTIALLY_MAPPED':'NOT_MAPPED';
+ const slots=['baseline','conversational','structural','boundary'];
+ const taskSlots=active.flatMap(t=>slots.map(variant=>({id:t.id+'/'+variant,task:t.id,variant,fixtures:variants(t.id).filter(v=>v.variant===variant),status:variants(t.id).some(v=>v.variant===variant)?'PARTIAL_ORACLE_NOT_ACCEPTED':'NOT_AUTHORED'})));
+ const missingTaskSlots=taskSlots.filter(s=>s.status==='NOT_AUTHORED').length;
  return {version:'cashneuro-analyzer-r11-acceptance/1',paidCalls:0,
-  minimumVariants:{task:4,dialogue:2,independentOpen:120},status,
+  minimumVariants:{task:4,dialogue:2,independentOpen:120},status,taskSlots,authoringProgress:{requiredTaskSlots:taskSlots.length,missingTaskSlots,partiallyMappedTaskSlots:taskSlots.length-missingTaskSlots,independentOpenAuthored:0,independentOpenRequired:120,dialoguesAccepted:0},
   requiredVariants:['baseline','conversational','structural','boundary'],requiredLayers:['static','finance','local','model','compiler','synthetic_http','fresh_live','browser','resource_security'],
-  technicalEvidence:evidence.entries.map(e=>({...e,status:'MAPPED_NOT_EXECUTED_IN_MANIFEST'})),publicFixtures:publicFixtures.map(f=>({id:f.id,sha256:f.sha256,dataSet:f.dataSet,corpus:f.corpus,scenarios:f.scenarios.length,turns:f.scenarios.reduce((n,s)=>n+s.turns.length,0)})),openExamples:openExamples.map(x=>({...x,fixtures:variants(x.id),live:status})),
+  publicOpenScenarios:[...fixtureLinks].filter(([id])=>/^O\d{3}$/u.test(id)).map(([id,fixtures])=>({id,fixtures,independent:false,live:status})),technicalEvidence:evidence.entries.map(e=>({...e,status:'MAPPED_NOT_EXECUTED_IN_MANIFEST'})),publicFixtures:publicFixtures.map(f=>({id:f.id,sha256:f.sha256,dataSet:f.dataSet,corpus:f.corpus,scenarios:f.scenarios.length,turns:f.scenarios.reduce((n,s)=>n+s.turns.length,0)})),openExamples:openExamples.map(x=>({...x,fixtures:variants(x.id),live:status})),
   active:active.map(({id,cells,priority})=>({id,priority,question:cells[0],sourceEvidence:cells.slice(1),
    localEvidence:linked.get(id)??[],executableOracle:mapped(id),authoredVariants:variants(id).length,fixtures:variants(id),live:status})),
   deferred:tasks.filter(row=>row.priority==='P2').map(t=>t.id),

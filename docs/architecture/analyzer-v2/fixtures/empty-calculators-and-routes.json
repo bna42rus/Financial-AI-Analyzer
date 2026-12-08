@@ -484,7 +484,7 @@
     {
       "id": "off-topic",
       "links": [
-        "X47"
+        "O001"
       ],
       "variant": "boundary",
       "turns": [
@@ -516,7 +516,8 @@
     {
       "id": "direct-strong-report",
       "links": [
-        "D24"
+        "D24",
+        "O002"
       ],
       "variant": "open",
       "turns": [
@@ -591,7 +592,8 @@
     {
       "id": "weak-report",
       "links": [
-        "D24"
+        "D24",
+        "O003"
       ],
       "variant": "open",
       "turns": [

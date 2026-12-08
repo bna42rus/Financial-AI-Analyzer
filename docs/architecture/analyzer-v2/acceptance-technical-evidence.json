@@ -204,6 +204,12 @@
       "path": "apps/api/test/analyzer-next-http.test.ts",
       "test": "R11 frozen public acceptance fixture executes real HTTP with exact ledger selections and route evidence",
       "suite": "full"
+    },
+    {
+      "id": "frozen-route-oracle",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 frozen empty-workspace fixture verifies actual local, weak and strong routes with scripted transports",
+      "suite": "full"
     }
   ]
 }
