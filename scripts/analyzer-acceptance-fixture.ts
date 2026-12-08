@@ -11,9 +11,9 @@ export const requiredRouteClasses=['server','weak_one','weak_review','strong_dir
 type RouteClass=typeof requiredRouteClasses[number];
 type RouteExpectation=RouteClass|'weak'|'strong'|'any_safe';
 type Check={id:string;path:string;op:'eq'|'absent'|'length';value?:unknown};
-type Turn={text:string;status:string;route:RouteExpectation;checks:Check[]};
+type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[]};
 type Scenario={id:string;links:string[];variant:Variant;turns:Turn[]};
-export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace';corpus:'public_dev'|'independent_holdout';scenarios:Scenario[];sha256:string};
+export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger';corpus:'public_dev'|'independent_holdout';scenarios:Scenario[];sha256:string};
 export type FixtureTurn={scenario:string;links:string[];variant:Variant;turn:number;expected:Turn};
 export type FixtureLiveCase=LiveCase&{acceptance:FixtureTurn;route?:'local'|'model'};
 const invalid=():never=>{throw Error('ACCEPTANCE_FIXTURE_INVALID');};
@@ -45,18 +45,25 @@ function check(raw:unknown):Check{
 export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
  if(Buffer.byteLength(bytes)>2_000_000)invalid();
  const x=obj(JSON.parse(bytes),['version','id','dataSet','corpus','scenarios']);
- if(x.version!=='cashneuro-acceptance-fixture/1'||x.dataSet!=='empty_workspace'||x.corpus!=='public_dev'&&x.corpus!=='independent_holdout')return invalid();
+ if(x.version!=='cashneuro-acceptance-fixture/1'||(x.dataSet!=='empty_workspace'&&x.dataSet!=='standard_ledger')||x.corpus!=='public_dev'&&x.corpus!=='independent_holdout')return invalid();
  const scenarios=list(x.scenarios,1,80).map(raw=>{
   const s=obj(raw,['id','links','variant','turns']),id=str(s.id,idPattern);
   const links=list(s.links,1,20).map(v=>str(v,linkPattern));unique(links);
   if(!variantNames.includes(s.variant as Variant))invalid();
   const turns=list(s.turns,1,25).map(rawTurn=>{
-   const t=obj(rawTurn,['text','status','route','checks']);
+   const t=obj(rawTurn,['text','status','route','checks','selection']);
    if(typeof t.text!=='string'||!t.text.trim()||t.text.length>4000||!statuses.includes(String(t.status))||!safeRoutes.includes(t.route as RouteExpectation))return invalid();
    const checks=list(t.checks,1,60).map(check);unique(checks.map(c=>c.id));
    // Require an explicit substantive answer oracle, not merely a status.
    if(!checks.some(c=>c.path.startsWith('answer.')))invalid();
-   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks};
+   let selection:number[]|undefined;
+   if(t.selection!==undefined){
+    if(x.dataSet!=='standard_ledger')invalid();
+    selection=list(t.selection,0,20).map(v=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>20)return invalid();return v;});
+    if(new Set(selection).size!==selection.length)invalid();
+   }
+   if(t.status==='completed'&&!checks.some(c=>c.path.startsWith('answer.')&&c.op!=='absent'&&c.path!=='answer.mode'))invalid();
+   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks,...(selection?{selection}:{})};
   });
   return {id,links,variant:s.variant as Variant,turns};
  });
@@ -110,14 +117,14 @@ export function observedAcceptanceRoute(receipt:any):RouteClass|'unclassified'{
  }
  if(t.route==='strong_direct'&&t.routeReason==='complex_scope'){
   if(trace===strong&&t.reviewDecision==='server_proof')return 'strong_direct';
-  if(trace===strong+','+review||trace===strong+','+strongReview)return 'strong_direct_review';
+  if(trace===strong+','+review)return 'strong_direct_review';
  }
  if(t.route==='strong_escalated'){
   if(t.routeReason==='invalid_review'&&trace===weak+','+review+','+strongReview)return 'recovery_invalid_review';
-  if(trace===weak+','+strong||trace===weak+','+strong+','+review){
+  if(trace===weak+','+strong&&t.reviewDecision==='server_proof'||trace===weak+','+strong+','+review){
    if(t.routeReason==='confirmed_truncation')return 'recovery_truncation';
    if(t.routeReason==='invalid_interpretation')return 'recovery_invalid_interpretation';
-   if(t.routeReason==='semantic_contradiction')return 'recovery_semantic';
+   if(t.routeReason==='semantic_contradiction'&&trace===weak+','+strong)return 'recovery_semantic';
   }
  }
  return 'unclassified';
@@ -125,9 +132,10 @@ export function observedAcceptanceRoute(receipt:any):RouteClass|'unclassified'{
 export function fixtureRouteMatches(expected:RouteExpectation,actual:ReturnType<typeof observedAcceptanceRoute>){
  return actual!=='unclassified'&&(expected===actual||expected==='any_safe'||expected==='weak'&&['weak_one','weak_review'].includes(actual)||expected==='strong'&&(actual.startsWith('strong_')||actual.startsWith('recovery_')));
 }
-export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any){
+export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any,selection?:readonly number[]){
  const actualRoute=observedAcceptanceRoute(receipt);
  const checks=evaluateChecks(response,turn.expected.checks);
+ if(turn.expected.selection!==undefined&&(!selection||!isDeepStrictEqual([...selection].sort((a,b)=>a-b),[...turn.expected.selection].sort((a,b)=>a-b))))checks.push({check:'exact-selection',path:'answer.query',op:'eq'});
  return {actualRoute,routeOk:fixtureRouteMatches(turn.expected.route,actualRoute),statusOk:response?.result?.status===turn.expected.status,checks};
 }
 export function routeObservationSummary(selected:readonly {expected?:string;actual?:ReturnType<typeof observedAcceptanceRoute>;ok:boolean}[],aborted:boolean){

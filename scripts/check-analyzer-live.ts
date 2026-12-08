@@ -3,7 +3,7 @@
 import {randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {readFileSync} from 'node:fs';
+import {readFileSync,lstatSync} from 'node:fs';
 import {deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
 import {rubAmount,tokenCost} from '../packages/analyzer/src/cost.ts';
 import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases,routingCases,routingCanaryCases,routingRecoveryCases,checkCanaryPath} from './analyzer-live-cases.ts';
@@ -36,7 +36,9 @@ function option(name:string){
 const names=option('--cases')?.split(','),group=option('--group'),resume=option('--resume-results');
 const fixtureFile=option('--acceptance-fixture');
 if(fixtureFile&&(!canary||names||group||resume))throw Error('ACCEPTANCE_FIXTURE_SELECTOR_INVALID');
+if(fixtureFile){const info=lstatSync(fixtureFile);if(!info.isFile()||info.size>2_000_000)throw Error('ACCEPTANCE_FIXTURE_INVALID');}
 const acceptanceFixture=fixtureFile?parseAcceptanceFixture(readFileSync(fixtureFile,'utf8')):null;
+if(acceptanceFixture&&acceptanceFixture.dataSet!=='empty_workspace')throw Error('ACCEPTANCE_LIVE_DATASET_NOT_PROVISIONED');
 if(names?.some(name=>!/^[a-z0-9-]{1,80}$/u.test(name))||group&&!['server','weak','strong','recovery'].includes(group)||
    group==='recovery'&&!canary)throw Error('ROUTING_SELECTOR_INVALID');
 const testChatLog=process.env.CASHNEURO_CONFIRMED_TEST_CHAT_LOG;
@@ -52,7 +54,7 @@ const localOnly=focused||catalogueSuite||!!failedLog;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel,routing].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
 const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing','--routing-canary','--preflight-only'].includes(v)&&!['--cases=','--group=','--resume-results=','--acceptance-fixture='].some(prefix=>v.startsWith(prefix))).join(' '))?.[1];
 if(!serverCap)throw Error('Use the authorized live wrapper');
-const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??'5',stopAtoms=rubAmount(stopRub);
+const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??(acceptanceFixture?serverCap:'5'),stopAtoms=rubAmount(stopRub);
 if(stopAtoms<=0n||stopAtoms>rubAmount(serverCap))throw Error('RUN_STOP_INVALID');
 const credentials=useStdin?readFileSync(0,'utf8').split('\0'):null;
 if(credentials&&(credentials.length!==3||credentials[2]!==''))throw Error('LOGIN_INPUT_INVALID');
@@ -78,6 +80,7 @@ const requestIds:string[]=[],measurements:{ms:number;calls:number}[]=[],routeSam
 const acceptanceRows=new Map<string,{expected?:string;actual?:ReturnType<typeof observedAcceptanceRoute>;ok:boolean}>();
 let plannedCases:{name:string;expected?:string}[]=[];
 let activeCase:{name:string;id:string;started:number}|undefined;
+const caseStatuses=new Map<string,'PASS'|'FAIL'|'BLOCKED'|'NOT_RUN'>();
 const rub=(atoms:string|bigint)=>{const n=BigInt(atoms);return (n/1000000000n)+'.'+(n%1000000000n).toString().padStart(9,'0');};
 function cost(){
  const args=[fileURLToPath(new URL('./diagnose-analyzer-cost-staging.py',import.meta.url)),'--request-ids-stdin'];
@@ -130,7 +133,7 @@ try{
      needsStrong&&health.models?.strong!=='ready'||!canary&&needsWeak&&health.models?.strong!=='disabled')throw Error('ROUTING_MODEL_NOT_READY');
  }
  const prepared=routing?await inspectRoutingWorkspace(post,accounting,new Set(virtual.map(c=>c.chat.chatId)).size):null;
- if(needsStrong&&prepared?.state.syntheticStrongEligible!==true)throw Error('ROUTING_STRONG_WORKSPACE_DENIED');
+ if((needsStrong||acceptanceFixture)&&prepared?.state.syntheticStrongEligible!==true)throw Error('ROUTING_STRONG_WORKSPACE_DENIED');
  if(prepared){
   const weak=tokenCost(accounting.price,131072,2400);
   const strong=tokenCost(deepSeekStrongPilotProfile.price,deepSeekStrongPilotProfile.inputTokens,deepSeekStrongPilotProfile.outputTokens);
@@ -182,7 +185,7 @@ try{
  console.log('ACCEPTANCE_MANIFEST '+JSON.stringify({version:'cashneuro-live-evidence/1',kind:'staging_live',fixture:acceptanceFixture?{id:acceptanceFixture.id,sha256:acceptanceFixture.sha256,corpus:acceptanceFixture.corpus,dataSet:acceptanceFixture.dataSet}:null,planned:plannedCases}));
  const checked=new Map<string,{ok:boolean;ms:number;cost:bigint}>();
  for(const c of cases){
-  if(failedChats.has(c.chat.chatId)&&!c.independent){console.log(`SKIP ${c.name}: prior dependent case failed; no request sent`);console.log('ACCEPTANCE_CASE '+JSON.stringify({case:c.name,status:'BLOCKED',reason:'DEPENDENCY_FAILED',ms:null,calls:null}));continue;}
+  if(failedChats.has(c.chat.chatId)&&!c.independent){console.log(`SKIP ${c.name}: prior dependent case failed; no request sent`);caseStatuses.set(c.name,'BLOCKED');console.log('ACCEPTANCE_CASE '+JSON.stringify({case:c.name,status:'BLOCKED',reason:'DEPENDENCY_FAILED',ms:null,calls:null}));continue;}
   if(runSpent(accounting)>=stopAtoms||BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms)-initialOccupied>=stopAtoms){stopped=true;console.log('STOP: RUN_COST_THRESHOLD; remaining questions were not sent.');break;}
   if(novel)checkNovelBudget(cost());
   if(routing){
@@ -208,7 +211,7 @@ try{
    spentAtoms:receipt.spentAtoms,heldAtoms:receipt.heldAtoms,route:receipt.timings?.route,reviewDecision:receipt.timings?.reviewDecision,
    routeReason:receipt.timings?.routeReason,readCache:receipt.timings?.readCache,billing:receipt.billing});
   const actual=observedAcceptanceRoute(receipt);
-  acceptanceRows.set(c.name,{expected:c.acceptance?.expected.route??c.path,actual,ok});
+  acceptanceRows.set(c.name,{expected:c.acceptance?.expected.route??c.path,actual,ok});caseStatuses.set(c.name,ok?'PASS':'FAIL');
   console.log('ACCEPTANCE_CASE '+JSON.stringify({case:c.name,requestId:id,status:ok?'PASS':'FAIL',links:c.acceptance?.links??[],variant:c.acceptance?.variant,scenario:c.acceptance?.scenario,turn:c.acceptance?.turn,
    expectedRoute:c.acceptance?.expected.route??c.path??c.route,actualRoute:actual,route:receipt.timings?.route,routeReason:receipt.timings?.routeReason,reviewDecision:receipt.timings?.reviewDecision,
    firstFailure:receipt.timings?.firstFailure??null,code:code??null,checks:{answer:answerOk,status:statusOk,route:routeOk&&modelOk,billing:billingSafe},failedAssertions:fixtureResult?.checks??[],
@@ -249,8 +252,11 @@ try{
  const sum=runSpent(accounting);console.log(`RUN_COST: ${rub(sum)} RUB; MONTH_SPENT: ${rub(accounting.spentAtoms)} RUB; MONTH_HELD: ${rub(accounting.heldAtoms)} RUB`);
  for(const kind of ['local','model'] as const){const values=measurements.filter(v=>(v.calls>0)===(kind==='model')).map(v=>v.ms).sort((a,b)=>a-b);if(values.length)console.log(`LATENCY ${kind}: n=${values.length}, p50=${values[Math.floor((values.length-1)*.5)]} ms, p95=${values[Math.ceil((values.length-1)*.95)]} ms`);}
  process.exitCode=failed||stopped?1:0;
-}catch(e){if(activeCase)console.log('ACCEPTANCE_CASE '+JSON.stringify({case:activeCase.name,requestId:activeCase.id,status:'BLOCKED',reason:'REQUEST_OR_RECEIPT_INCOMPLETE',ms:Math.round(performance.now()-activeCase.started),calls:null,inputTokens:null,outputTokens:null,spentAtoms:null,heldAtoms:null}));
+}catch(e){if(activeCase){caseStatuses.set(activeCase.name,'BLOCKED');console.log('ACCEPTANCE_CASE '+JSON.stringify({case:activeCase.name,requestId:activeCase.id,status:'BLOCKED',reason:'REQUEST_OR_RECEIPT_INCOMPLETE',ms:Math.round(performance.now()-activeCase.started),calls:null,inputTokens:null,outputTokens:null,spentAtoms:null,heldAtoms:null}));}
  if(total&&!completedSummary)console.log('ACCEPTANCE_ROUTES '+JSON.stringify(routeObservationSummary(plannedCases.map(c=>acceptanceRows.get(c.name)??{expected:c.expected,ok:false}),true)));
  if(total&&!completedSummary){try{console.log('RUN_METRICS '+JSON.stringify(summarizeAnalyzerRun(routeSamples,total,'staging_live')));}catch{console.error('RUN_METRICS_UNAVAILABLE');}}if((novel||routing)&&total&&!completedSummary)console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}`);console.error(e instanceof Error&&/^[A-Z0-9_]+$/.test(e.message)?e.message:'LIVE_CHECK_STOPPED');process.exitCode=1;}
-finally{if(requestIds.length){try{const r=cost();console.log(`ACCOUNTING: run ${rub(runSpent(r))} RUB, monthly available ${rub(BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms)>0n?BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms):0n)} RUB`);
+finally{
+ for(const c of plannedCases)if(!caseStatuses.has(c.name)){caseStatuses.set(c.name,'NOT_RUN');console.log('ACCEPTANCE_CASE '+JSON.stringify({case:c.name,status:'NOT_RUN',reason:'BATCH_INCOMPLETE',ms:null,calls:null,inputTokens:null,outputTokens:null,spentAtoms:null,heldAtoms:null}));}
+ if(plannedCases.length)console.log('ACCEPTANCE_SUMMARY '+JSON.stringify({planned:plannedCases.length,...Object.fromEntries(['PASS','FAIL','BLOCKED','NOT_RUN'].map(status=>[status,[...caseStatuses.values()].filter(s=>s===status).length]))}));
+ if(requestIds.length){try{const r=cost();console.log(`ACCOUNTING: run ${rub(runSpent(r))} RUB, monthly available ${rub(BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms)>0n?BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms):0n)} RUB`);
  console.log('ACCOUNT_PROJECT_PERIOD '+JSON.stringify(accountProjectPeriodCost(r)));}catch{console.error('COST_DIAGNOSTIC_FAILED');process.exitCode=1;}}if(cookies.size)await post('/auth/sign-out',{}).catch(()=>{});cookies.clear();}

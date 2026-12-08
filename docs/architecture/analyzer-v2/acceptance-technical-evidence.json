@@ -1,0 +1,209 @@
+{
+  "version": "cashneuro-technical-evidence/1",
+  "entries": [
+    {
+      "id": "admission-queue",
+      "path": "apps/api/test/analyzer-dispatch-admission.test.ts",
+      "test": "waiters expire even behind a slow active transaction, without starting expired work",
+      "suite": "isolated"
+    },
+    {
+      "id": "admission-commit",
+      "path": "apps/api/test/analyzer-dispatch-admission.test.ts",
+      "test": "unknown COMMIT acknowledgement requires reconciliation and never reuses or retries that client",
+      "suite": "isolated"
+    },
+    {
+      "id": "admission-pool",
+      "path": "apps/api/test/analyzer-next-store.test.ts",
+      "test": "expired pool acquisition is drained once, never leaves an unbounded hidden admission queue",
+      "suite": "full"
+    },
+    {
+      "id": "admission-transaction",
+      "path": "apps/api/test/analyzer-next-store.test.ts",
+      "test": "a timed-out database admission cannot commit a paid slot, journal marker or model transport",
+      "suite": "full"
+    },
+    {
+      "id": "concurrent-users",
+      "path": "apps/api/test/analyzer-next-store.test.ts",
+      "test": "R11-01 distinct users share a bounded project queue without holding the finance pool during transport",
+      "suite": "full"
+    },
+    {
+      "id": "concurrent-chat",
+      "path": "apps/api/test/analyzer-next-store.test.ts",
+      "test": "R11-01 pending model transport frees the only client and fences two request IDs for one chat",
+      "suite": "full"
+    },
+    {
+      "id": "replay-authorization",
+      "path": "apps/api/test/analyzer-next-store.test.ts",
+      "test": "durable replay requires original timezone and access epoch even with currently authorized user",
+      "suite": "full"
+    },
+    {
+      "id": "cancellation",
+      "path": "apps/api/test/analyzer-next-store.test.ts",
+      "test": "a data revision or cancellation during understanding blocks publication while actual usage is settled",
+      "suite": "full"
+    },
+    {
+      "id": "lease-takeover",
+      "path": "apps/api/test/analyzer-next-store.test.ts",
+      "test": "R11-02 lease takeover never repeats a sent slot and the former owner can settle real usage",
+      "suite": "full"
+    },
+    {
+      "id": "unknown-delivery",
+      "path": "apps/api/test/analyzer-next-store.test.ts",
+      "test": "unknown delivery survives a completed error response and blocks any new monetary reservation",
+      "suite": "full"
+    },
+    {
+      "id": "retention",
+      "path": "apps/api/test/analyzer-next-store.test.ts",
+      "test": "deleting a chat cascades new checkpoints and journals without deleting monetary receipts",
+      "suite": "full"
+    },
+    {
+      "id": "migration",
+      "path": "apps/api/test/analyzer-next-store.test.ts",
+      "test": "R11-10 diagnostic schema rolls back and reapplies on PostgreSQL without touching paid rows",
+      "suite": "full"
+    },
+    {
+      "id": "private-cache",
+      "path": "apps/api/test/analyzer-next-foundation.test.ts",
+      "test": "private read values are physically expired without another cache request; LRU and clear cancel timers",
+      "suite": "isolated"
+    },
+    {
+      "id": "cache-scope",
+      "path": "apps/api/test/analyzer-next-foundation.test.ts",
+      "test": "read cache identity separates users, chats, epochs, revisions, timezone, dictionary and read semantics",
+      "suite": "isolated"
+    },
+    {
+      "id": "public-cache",
+      "path": "apps/api/test/financial-sources.test.ts",
+      "test": "public-source admission counts expired or cleared loads until settlement; identical hits stay coalesced",
+      "suite": "api"
+    },
+    {
+      "id": "bank-partial",
+      "path": "apps/api/test/financial-sources.test.ts",
+      "test": "overlapping bank selections coalesce per bank and reindex cloned facts independently",
+      "suite": "api"
+    },
+    {
+      "id": "family-partial",
+      "path": "apps/api/test/financial-sources.test.ts",
+      "test": "partial family rules never cache failed supplemental guidance, then complete results coalesce normally",
+      "suite": "api"
+    },
+    {
+      "id": "source-safety",
+      "path": "apps/api/test/financial-sources.test.ts",
+      "test": "closed source registry forbids arbitrary URLs, personal searches, unsupported dates and oversized pages",
+      "suite": "api"
+    },
+    {
+      "id": "cost-ledger",
+      "path": "apps/api/test/analyzer-next-foundation.test.ts",
+      "test": "run metrics reconcile every billed slot, distinguish quoted and reported identity, and include failed costs per correct answer",
+      "suite": "isolated"
+    },
+    {
+      "id": "classification-cost",
+      "path": "apps/api/test/analyzer-next-foundation.test.ts",
+      "test": "account project-period economics includes classification but never asserts entitlement or complete monthly forecast",
+      "suite": "isolated"
+    },
+    {
+      "id": "context-checkpoint",
+      "path": "apps/api/test/analyzer-next-foundation.test.ts",
+      "test": "a private checkpoint preserves pending clarification, explanation, and the resumed loan across fresh sessions",
+      "suite": "isolated"
+    },
+    {
+      "id": "historical-contract",
+      "path": "apps/api/test/analyzer-next-composition-contract.test.ts",
+      "test": "both model roles reconstruct exact pre-optimization and new fingerprints",
+      "suite": "isolated"
+    },
+    {
+      "id": "fresh-context",
+      "path": "apps/api/test/analyzer-next-composition-contract.test.ts",
+      "test": "explicit fresh task keeps the original text, discards implicit pending scope and reduces both actual HTTP bodies",
+      "suite": "isolated"
+    },
+    {
+      "id": "graph-coverage",
+      "path": "apps/api/test/analyzer-next-composition-contract.test.ts",
+      "test": "source spans cover the entire single-sentence graph and preserve typed dependencies",
+      "suite": "isolated"
+    },
+    {
+      "id": "weak-proof",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11-04/05 one weak report is sufficient, and a verified different scope recovers once through Strong",
+      "suite": "full"
+    },
+    {
+      "id": "strong-direct",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "RES07 the independent strong model produces a complete report through ordinary HTTP",
+      "suite": "full"
+    },
+    {
+      "id": "strong-no-weak",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11-03/04 direct report can complete when weak is unavailable and cannot omit a section or grouping",
+      "suite": "full"
+    },
+    {
+      "id": "strong-recovery-wire",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "ordinary HTTP recovers a known invalid interpretation and attributes the winning model",
+      "suite": "full"
+    },
+    {
+      "id": "strong-recovery-review",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 invalid weak review recovers only through admitted independent synthetic reviewer and bills the actual interpreter",
+      "suite": "full"
+    },
+    {
+      "id": "strong-truncation",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "ordinary HTTP bounds synthetic strong routing, accounts each rate and preserves unknown delivery",
+      "suite": "full"
+    },
+    {
+      "id": "load",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 realistic synthetic load",
+      "suite": "load"
+    },
+    {
+      "id": "scope-writes",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "scoped chat proposals require review and explicit preview, commit and undo",
+      "suite": "full"
+    },
+    {
+      "id": "privacy-diagnostics",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "RES14 diagnostics count failed known usage and exclude raw request data",
+      "suite": "full"
+    },
+    {
+      "id": "ledger-oracle",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 frozen public acceptance fixture executes real HTTP with exact ledger selections and route evidence",
+      "suite": "full"
+    }
+  ]
+}

@@ -3371,3 +3371,38 @@ test('a repeated deterministic multi-section report reuses all plain reads witho
  await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
  assert.equal((await sample(randomUUID())).timings.readCache,'miss');
 });
+
+
+test('R11 frozen public acceptance fixture executes real HTTP with exact ledger selections and route evidence',async t=>{
+ const {readFileSync}=await import('node:fs');
+ const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const revision=await within(async db=>(await financeView(db,'first')).revision);
+ const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-variants.json',import.meta.url),'utf8'));
+ const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
+ const cases=await acceptanceFixtureCases(fixture,async()=>{const b=await body();chats.set(b.chatId,b);return b;});
+ const failures:string[]=[],blocked=new Set<string>();
+ for(const c of cases){
+  if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
+  const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now(),before=calls;
+  try{
+   const response=await run(b);assert.equal(response.statusCode,200,response.body);
+   const payload=response.json(),row=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+   const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS \"reportedModel\" FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
+   let selected:number[]|undefined;
+   if(c.acceptance.expected.selection!==undefined&&payload.answer?.query){
+    const query=payload.answer.query,selection=await request('/finance/operations-selection',{generation:b.generation,revision,query:{filter:{...query.filter,metric:query.metric}}});
+    assert.equal(selection.statusCode,200,selection.body);
+    const reverse=new Map([...transactions].map(([n,id])=>[id,n]));
+    selected=selection.json().operationIds.map((id:string)=>reverse.get(id)??-1);
+   }
+   const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms:'0'},selected);
+   const ok=result.statusOk&&result.routeOk&&!result.checks.length&&calls===before;
+   t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:calls-before,spentAtoms:'0',...result,code:payload.result?.code}));
+   assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
+  }catch(error){blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
+ }
+ assert.deepEqual(failures,[]);assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+ assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
+});

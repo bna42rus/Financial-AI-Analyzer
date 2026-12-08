@@ -1,5 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {parseAcceptanceFixture} from './analyzer-acceptance-fixture.ts';
 
 const root = new URL('../',import.meta.url);
 export const coverageUrl = new URL('docs/architecture/analyzer-v2/coverage.json',root);
@@ -68,15 +69,33 @@ export async function r11AcceptanceManifest(matrix){
  if(active.length!==279||dialogs.length!==30||standardQuestions.length!==60||standardDialogs.length!==8||
   new Set(tasks.map(t=>t.id)).size!==299||new Set(dialogs.map(t=>t.id)).size!==30)fail('R11 source inventory does not reconcile');
  const status='NOT_RUN';
+ const publicFixtures=await Promise.all(['standard-ledger-variants.json','empty-calculators-and-routes.json'].map(async name=>parseAcceptanceFixture(await readFile(new URL('fixtures/'+name,architecture),'utf8'))));
+ const known=new Set([...tasks.map(t=>t.id),...dialogs.map(d=>d.id),...standardQuestions.map(q=>q.id),...standardDialogs.map(d=>d.id),...openExamples.map(x=>x.id)]);
+ const fixtureLinks=new Map();
+ for(const fixture of publicFixtures)for(const scenario of fixture.scenarios)for(const id of scenario.links){
+  if(!known.has(id))fail('unknown fixture link '+id);
+  fixtureLinks.set(id,[...(fixtureLinks.get(id)??[]),{fixture:fixture.id,sha256:fixture.sha256,scenario:scenario.id,variant:scenario.variant,turns:scenario.turns.length}]);
+ }
+ const evidence=JSON.parse(await readFile(new URL('acceptance-technical-evidence.json',architecture),'utf8'));
+ if(evidence.version!=='cashneuro-technical-evidence/1'||!Array.isArray(evidence.entries)||new Set(evidence.entries.map(e=>e.id)).size!==evidence.entries.length)fail('technical evidence inventory');
+ const isolated=await readFile(new URL('.github/workflows/analyzer-r11-offline.yml',root),'utf8'),full=await readFile(new URL('.github/workflows/analyzer-r11-full-regression.yml',root),'utf8'),api=JSON.parse(await readFile(new URL('apps/api/package.json',root),'utf8'));
+ for(const e of evidence.entries){
+  if(!/^apps\/api\/test\/[a-z0-9-]+\.test\.ts$/u.test(e.path))fail('invalid technical reference');
+  const code=await readFile(new URL(e.path,root),'utf8'),relative=e.path.replace('apps/api/',''),suite=relative.replace('test/','').replace('.test.ts','');
+  if(!code.includes("test('"+e.test+"'"))fail('missing test '+e.id);
+  if(!(e.suite==='isolated'&&isolated.includes(relative)||e.suite==='api'&&api.scripts.check.includes(relative)||e.suite==='full'&&full.includes('- '+suite+'\n')||e.suite==='load'&&isolated.includes(e.test)))fail('test not wired '+e.id);
+ }
+ const variants=id=>fixtureLinks.get(id)??[];
+ const mapped=id=>variants(id).length?'PARTIALLY_MAPPED':'NOT_MAPPED';
  return {version:'cashneuro-analyzer-r11-acceptance/1',paidCalls:0,
   minimumVariants:{task:4,dialogue:2,independentOpen:120},status,
   requiredVariants:['baseline','conversational','structural','boundary'],requiredLayers:['static','finance','local','model','compiler','synthetic_http','fresh_live','browser','resource_security'],
-  technicalEvidence:'separate_exact_test_inventory_not_live_acceptance',openExamples:openExamples.map(x=>({...x,live:status})),
+  technicalEvidence:evidence.entries.map(e=>({...e,status:'MAPPED_NOT_EXECUTED_IN_MANIFEST'})),publicFixtures:publicFixtures.map(f=>({id:f.id,sha256:f.sha256,dataSet:f.dataSet,corpus:f.corpus,scenarios:f.scenarios.length,turns:f.scenarios.reduce((n,s)=>n+s.turns.length,0)})),openExamples:openExamples.map(x=>({...x,fixtures:variants(x.id),live:status})),
   active:active.map(({id,cells,priority})=>({id,priority,question:cells[0],sourceEvidence:cells.slice(1),
-   localEvidence:linked.get(id)??[],executableOracle:'NOT_MAPPED',authoredVariants:0,live:status})),
+   localEvidence:linked.get(id)??[],executableOracle:mapped(id),authoredVariants:variants(id).length,fixtures:variants(id),live:status})),
   deferred:tasks.filter(row=>row.priority==='P2').map(t=>t.id),
-  dialogs:dialogs.map(d=>({...d,executableOracle:'NOT_MAPPED',authoredVariants:0,live:status})),
-  standardQuestions:standardQuestions.map(q=>({...q,live:status})),standardDialogs:standardDialogs.map(d=>({...d,live:status}))};
+  dialogs:dialogs.map(d=>({...d,executableOracle:mapped(d.id),authoredVariants:variants(d.id).length,fixtures:variants(d.id),live:status})),
+  standardQuestions:standardQuestions.map(q=>({...q,fixtures:variants(q.id),live:status})),standardDialogs:standardDialogs.map(d=>({...d,fixtures:variants(d.id),live:status}))};
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)) {

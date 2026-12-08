@@ -1,0 +1,655 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "empty-calculators-and-routes",
+  "dataSet": "empty_workspace",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "deposit-base",
+      "links": [
+        "A14-01",
+        "S53"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10201000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "201000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-structured",
+      "links": [
+        "A14-01",
+        "S53"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Вклад: сумма 100000 рублей; ставка 12%; срок 2 месяца; капитализация ежемесячно; пополнение 0 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10201000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "201000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-spoken",
+      "links": [
+        "A14-01",
+        "S53"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай вклад 100000 рублей под 12% годовых на 2 месяца с капитализацией.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10201000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "201000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-no-capitalization",
+      "links": [
+        "A14-01",
+        "S54"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Вклад 100000 рублей под 12% годовых на 2 месяца без капитализации.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10200000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-context",
+      "links": [
+        "A14-04",
+        "S53",
+        "S54",
+        "SD05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Вклад 100000 рублей под 12% годовых на 2 месяца с ежемесячной капитализацией.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10201000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "201000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Без капитализации.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10200000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-context-reverse",
+      "links": [
+        "A14-04",
+        "SD05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Вклад 100000 рублей под 12% годовых на 2 месяца без капитализации.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10200000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "С капитализацией.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10201000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "201000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "no-ai-ambiguity",
+      "links": [
+        "X50"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Без ИИ. Сколько?",
+          "status": "unsupported",
+          "route": "server",
+          "checks": [
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "off-topic",
+      "links": [
+        "X47"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Придумай рифму к слову «диалог».",
+          "status": "unrelated",
+          "route": "server",
+          "checks": [
+            {
+              "id": "redirect",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "redirect"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "direct-strong-report",
+      "links": [
+        "D24"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Нужны отдельные разделы по расходам и возвратам за сентябрь 2026 года. Покажи по категориям обе выборки за этот период.",
+          "status": "completed",
+          "route": "strong_direct",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "expenses",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "refunds",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "refunds"
+            },
+            {
+              "id": "expenses-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "refunds-group",
+              "path": "answer.report.sections.1.answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "expenses-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-09-01"
+            },
+            {
+              "id": "refunds-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-09-01"
+            },
+            {
+              "id": "expenses-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-09-30"
+            },
+            {
+              "id": "refunds-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-09-30"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "weak-report",
+      "links": [
+        "D24"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Сделай отдельные отчёты по расходам и доходам за октябрь 2026 года.",
+          "status": "completed",
+          "route": "weak_one",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "expenses",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "income",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "income"
+            },
+            {
+              "id": "expenses-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "income-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "expenses-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "income-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
