@@ -48,7 +48,7 @@ export function routingLedgerSafe(receipt:any,allowStrong:boolean,weakPrice:Toke
   let spent=0n,input=0,output=0;
   for(const [index,row] of receipt.billing.entries()){
    const price=roster.get(row.model);
-   if(row.slot!=='assistant_'+index||row.state!=='settled'||!price||price.version!==row.priceVersion||row.model!==receipt.models[index])return false;
+   if(row.slot!=='assistant_'+index||row.state!=='settled'||!price||price.version!==row.priceVersion||row.model!==receipt.models[index]||row.reportedModel!==row.model)return false;
    const billed=tokenCost(price,usageTokens(row.inputTokens),usageTokens(row.outputTokens));
    if(billed!==BigInt(row.settledAtoms)||billed>BigInt(row.reservedAtoms))return false;
    spent+=billed;input+=row.inputTokens;output+=row.outputTokens;

@@ -353,3 +353,19 @@ test('acceptance route evidence distinguishes server, both models and every reco
  const selected=[{expected:'server',actual:'server' as const,ok:true},{expected:'weak_one',ok:false},{expected:'strong_direct',actual:'strong_direct' as const,ok:false}];
  const summary=routeObservationSummary(selected,false);assert.equal(summary.server?.status,'PASS');assert.equal(summary.weak_one?.status,'NOT_OBSERVED');assert.equal(summary.strong_direct?.status,'FAIL');assert.equal(summary.recovery_semantic?.status,'NOT_SELECTED');assert.equal(routeObservationSummary(selected,true).weak_one?.status,'BLOCKED');
 });
+
+
+test('acceptance batches keep complete dialogues, frozen identity and verified wrapper revision',async()=>{
+ const {parseAcceptanceFixture,selectAcceptanceScenarios,acceptanceFixtureCases,acceptanceReleaseEvidence}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const turn={text:'Сколько?',status:'ambiguous',route:'server',checks:[{id:'no-query',path:'answer.query',op:'absent'}]};
+ const fixture=parseAcceptanceFixture(JSON.stringify({version:'cashneuro-acceptance-fixture/1',id:'batch',dataSet:'empty_workspace',corpus:'public_dev',scenarios:[
+  {id:'first',links:['D01'],variant:'baseline',turns:[turn,turn]},{id:'second',links:['D02'],variant:'structural',turns:[turn]}]}));
+ const selected=selectAcceptanceScenarios(fixture,['first']);
+ assert.equal(selected.sha256,fixture.sha256);assert.equal(fixture.scenarios.length,2);
+ const cases=await acceptanceFixtureCases(selected,async title=>({chatId:title,chatEpoch:title}));
+ assert.deepEqual(cases.map(c=>c.name),['first-t01','first-t02']);assert.equal(cases[1]!.independent,false);
+ for(const invalid of [[],['first','first'],['first-t02'],['unknown']])assert.throws(()=>selectAcceptanceScenarios(fixture,invalid),/ACCEPTANCE_SCENARIO_SELECTION_INVALID/);
+ const runner='a'.repeat(40),active='b'.repeat(40);
+ assert.deepEqual(acceptanceReleaseEvidence(runner,active),{runnerSha:runner,deployedSha:active,deploymentVerification:'WRAPPER_PRECHECK_PASSED_POSTCHECK_REQUIRED'});
+ for(const v of [undefined,'bad','A'.repeat(40)])assert.throws(()=>acceptanceReleaseEvidence(runner,v),/ACCEPTANCE_VERIFIED_WRAPPER_REQUIRED/);
+});

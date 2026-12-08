@@ -16,7 +16,7 @@ import {knownRoutingResponseFailure,routingLedgerSafe,routingResumeResults,selec
 import {performance} from 'node:perf_hooks';
 import {summarizeAnalyzerRun,accountProjectPeriodCost} from './analyzer-run-metrics.ts';
 import type {RouteSample} from './analyzer-run-metrics.ts';
-import {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary} from './analyzer-acceptance-fixture.ts';
+import {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence} from './analyzer-acceptance-fixture.ts';
 import type {FixtureLiveCase} from './analyzer-acceptance-fixture.ts';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
 const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
@@ -34,10 +34,12 @@ function option(name:string){
  return args[0]?.slice(name.length+1);
 }
 const names=option('--cases')?.split(','),group=option('--group'),resume=option('--resume-results');
-const fixtureFile=option('--acceptance-fixture');
+const fixtureFile=option('--acceptance-fixture'),scenarioIds=option('--acceptance-scenarios')?.split(',');
+if(scenarioIds&&!fixtureFile)throw Error('ACCEPTANCE_SCENARIO_SELECTION_INVALID');
 if(fixtureFile&&(!canary||names||group||resume))throw Error('ACCEPTANCE_FIXTURE_SELECTOR_INVALID');
 if(fixtureFile){const info=lstatSync(fixtureFile);if(!info.isFile()||info.size>2_000_000)throw Error('ACCEPTANCE_FIXTURE_INVALID');}
-const acceptanceFixture=fixtureFile?parseAcceptanceFixture(readFileSync(fixtureFile,'utf8')):null;
+const acceptanceFixture=fixtureFile?selectAcceptanceScenarios(parseAcceptanceFixture(readFileSync(fixtureFile,'utf8')),scenarioIds):null;
+const releaseEvidence=acceptanceFixture?acceptanceReleaseEvidence(process.env.CASHNEURO_ACCEPTANCE_RUNNER_SHA,process.env.CASHNEURO_ACCEPTANCE_ACTIVE_SHA):null;
 if(acceptanceFixture&&acceptanceFixture.dataSet!=='empty_workspace')throw Error('ACCEPTANCE_LIVE_DATASET_NOT_PROVISIONED');
 if(names?.some(name=>!/^[a-z0-9-]{1,80}$/u.test(name))||group&&!['server','weak','strong','recovery'].includes(group)||
    group==='recovery'&&!canary)throw Error('ROUTING_SELECTOR_INVALID');
@@ -52,7 +54,7 @@ const routingAccount=process.env.CASHNEURO_ROUTING_ACCOUNT;
 if(routing!==Boolean(routingAccount)||routing&&!useStdin)throw Error('ROUTING_ACCOUNT_SCOPE_INVALID');
 const localOnly=focused||catalogueSuite||!!failedLog;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel,routing].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
-const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing','--routing-canary','--preflight-only'].includes(v)&&!['--cases=','--group=','--resume-results=','--acceptance-fixture='].some(prefix=>v.startsWith(prefix))).join(' '))?.[1];
+const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing','--routing-canary','--preflight-only'].includes(v)&&!['--cases=','--group=','--resume-results=','--acceptance-fixture=','--acceptance-scenarios='].some(prefix=>v.startsWith(prefix))).join(' '))?.[1];
 if(!serverCap)throw Error('Use the authorized live wrapper');
 const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??(acceptanceFixture?serverCap:'5'),stopAtoms=rubAmount(stopRub);
 if(stopAtoms<=0n||stopAtoms>rubAmount(serverCap))throw Error('RUN_STOP_INVALID');
@@ -83,7 +85,7 @@ const runId=randomUUID();
 function logAcceptanceManifest(){
  const git=spawnSync('git',['rev-parse','HEAD'],{cwd:fileURLToPath(new URL('../',import.meta.url)),encoding:'utf8',timeout:5000,maxBuffer:4096});
  const candidate=git.stdout?.trim(),runnerSha=git.status===0&&/^[a-f0-9]{40}$/u.test(candidate??'')?candidate:null;
- console.log('ACCEPTANCE_MANIFEST '+JSON.stringify({version:'cashneuro-live-evidence/1',runId,kind:'staging_live',runnerSha,deployedSha:null,deploymentVerification:'NOT_VERIFIED_BY_RUNNER',fixture:acceptanceFixture?{id:acceptanceFixture.id,sha256:acceptanceFixture.sha256,corpus:acceptanceFixture.corpus,independence:'DECLARED_NOT_VERIFIED',dataSet:acceptanceFixture.dataSet}:null,planned:plannedCases}));
+ console.log('ACCEPTANCE_MANIFEST '+JSON.stringify({version:'cashneuro-live-evidence/1',runId,kind:'staging_live',...(releaseEvidence??{runnerSha,deployedSha:null,deploymentVerification:'NOT_VERIFIED_BY_RUNNER'}),fixture:acceptanceFixture?{id:acceptanceFixture.id,sha256:acceptanceFixture.sha256,corpus:acceptanceFixture.corpus,independence:'DECLARED_NOT_VERIFIED',dataSet:acceptanceFixture.dataSet}:null,planned:plannedCases}));
 }
 let activeCase:{name:string;id:string;started:number}|undefined;
 const caseStatuses=new Map<string,'PASS'|'FAIL'|'BLOCKED'|'NOT_RUN'>();
@@ -115,7 +117,7 @@ let failed=0,tested=0,total=0,stopped=false;
 let completedSummary=false,semanticObserved=false;
 
 try{
- if(acceptanceFixture&&!preflightOnly)logAcceptanceManifest();
+ if(acceptanceFixture)logAcceptanceManifest();
  let accounting=cost();const initialOccupied=BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms);
  if(BigInt(accounting.limitAtoms)!==rubAmount(serverCap))throw Error('SERVER_CAP_CHANGED');
  console.log(`MONTH: spent ${rub(accounting.spentAtoms)} RUB, held ${rub(accounting.heldAtoms)} RUB; configured price ${JSON.stringify(accounting.price)}`);
@@ -165,6 +167,7 @@ try{
  }
  if(preflightOnly){
   console.log('ACCEPTANCE_PREFLIGHT_ONLY; NO CASES RUN');
+  if(acceptanceFixture)console.log('ACCEPTANCE_PREFLIGHT '+JSON.stringify({fixture:acceptanceFixture.id,sha256:acceptanceFixture.sha256,scenarios:acceptanceFixture.scenarios.length,turns:plannedCases.length,release:releaseEvidence,paidCalls:0}));
   await post('/auth/sign-out',{});
   process.exit(0);
  }
@@ -204,6 +207,10 @@ try{
   const id=randomUUID();requestIds.push(id);const started=performance.now();activeCase={name:c.name,id,started};const r=await post('/finance/analyzer-task',{id,...c.chat,generation:summary.generation,globalRevision:context.revision,text:c.text});
   const ms=Math.round(performance.now()-started);accounting=cost();
   const receipt=accounting.requests.find((v:any)=>v.id===id);if(!receipt)throw Error('COST_RECEIPT_MISSING');
+  if(routing){
+   const after=await post('/finance/operations-page',{limit:1});
+   if(after.generation!==summary.generation||after.revision!==summary.revision||after.workspaceTotal!==0)throw Error('ROUTING_WORKSPACE_CHANGED');
+  }
   const code=r.code??r.result?.code??r.answer?.notice?.code;
   const routeOk=c.route==='model'?Number(receipt.calls)>0:!(localOnly||c.route==='local')||Number(receipt.calls)===0;
   const path=c.path?checkCanaryPath(c.path,receipt):null;
@@ -211,7 +218,7 @@ try{
   const billingSafe=!routing||routingLedgerSafe(receipt,canary,accounting.price);
   const fixtureResult=c.acceptance?evaluateFixtureTurn(c.acceptance,r,receipt):null;
   const modelOk=!routing||billingSafe&&(fixtureResult?fixtureResult.routeOk:path?path.ok:Number(receipt.calls)<=2);
-  const answerOk=c.check(r.answer)&&(!fixtureResult||fixtureResult.checks.length===0),statusOk=(!c.status||r.result?.status===c.status)&&(!fixtureResult||fixtureResult.statusOk);
+  const answerOk=c.check(r.answer)&&(!fixtureResult||fixtureResult.checks.length===0&&r.answer?.proposal===undefined),statusOk=(!c.status||r.result?.status===c.status)&&(!fixtureResult||fixtureResult.statusOk);
   const ok=answerOk&&routeOk&&modelOk&&statusOk;failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
   checked.set(c.name,{ok,ms,cost:BigInt(receipt.spentAtoms)});
   if(r.result?.replayed===true)throw Error('LIVE_REQUEST_UNEXPECTED_REPLAY');
@@ -242,6 +249,7 @@ try{
   }
   if(!ok)console.log(JSON.stringify({case:c.name,requestId:id,mode:r.answer?.mode,code,query:r.answer?.query?{metric:r.answer.query.metric,grouping:r.answer.query.grouping,from:r.answer.query.filter.from,through:r.answer.query.filter.through,comparison:r.answer.query.comparison}:undefined,calculation:r.answer?.calculation?.input,sections:r.answer?.report?.sections.map((s:any)=>({label:s.label,input:s.calculation?.input,error:s.error?.code}))}));
   if(stopsRoutingRun(code,routing&&billingSafe&&knownRoutingResponseFailure(receipt)))throw Error(code);
+  if(acceptanceFixture&&!ok){stopped=true;console.log('STOP: ACCEPTANCE_FIRST_FAILURE');break;}
  }
  console.log('RUN_METRICS '+JSON.stringify(summarizeAnalyzerRun(routeSamples,total,'staging_live')));
  completedSummary=true;

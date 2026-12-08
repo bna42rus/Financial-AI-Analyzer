@@ -71,6 +71,18 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
  if(scenarios.reduce((n,s)=>n+s.turns.length,0)>128)invalid();
  return {version:x.version,id:str(x.id,idPattern),dataSet:x.dataSet,corpus:x.corpus,scenarios,sha256:createHash('sha256').update(bytes).digest('hex')};
 }
+/** Select complete scenarios, preserving context and original immutable fixture hash.
+ * Never select an isolated follow-up or silently skip an unknown ID. */
+export function selectAcceptanceScenarios(fixture:AcceptanceFixture,ids?:readonly string[]):AcceptanceFixture{
+ if(!ids)return fixture;
+ if(!ids.length||new Set(ids).size!==ids.length||ids.some(id=>!fixture.scenarios.some(s=>s.id===id)))throw Error('ACCEPTANCE_SCENARIO_SELECTION_INVALID');
+ return {...fixture,scenarios:fixture.scenarios.filter(s=>ids.includes(s.id))};
+}
+export function acceptanceReleaseEvidence(runnerSha:unknown,activeSha:unknown){
+ const sha=/^[a-f0-9]{40}$/u;
+ if(typeof runnerSha!=='string'||typeof activeSha!=='string'||!sha.test(runnerSha)||!sha.test(activeSha))throw Error('ACCEPTANCE_VERIFIED_WRAPPER_REQUIRED');
+ return {runnerSha,deployedSha:activeSha,deploymentVerification:'WRAPPER_PRECHECK_PASSED_POSTCHECK_REQUIRED' as const};
+}
 export async function acceptanceFixtureCases(fixture:AcceptanceFixture,create:(title:string)=>Promise<LiveChat>):Promise<FixtureLiveCase[]>{
  const out:FixtureLiveCase[]=[];
  for(const scenario of fixture.scenarios){
