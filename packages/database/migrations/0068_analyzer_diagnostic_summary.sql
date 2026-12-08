@@ -1,7 +1,7 @@
 -- Additive read-only projection. Existing operational sampling is retained;
 -- financial totals are aggregated independently of surviving chat history.
 CREATE FUNCTION control.analyzer_diagnostic_summary_version() RETURNS integer
- LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $SELECT 3$;
+ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $version$SELECT 3$version$;
 REVOKE ALL ON FUNCTION control.analyzer_diagnostic_summary_version() FROM PUBLIC,finance_api,mail_finance,mail_control;
 CREATE POLICY analyzer_diagnostics_commerce_owner ON commerce.analyzer_request FOR SELECT TO CURRENT_USER USING (true);
 CREATE INDEX analyzer_diagnostics_cost_created ON commerce.ai_cost_reservation(created_at)
@@ -111,6 +111,6 @@ SELECT jsonb_build_object('version','cashneuro-analyzer-diagnostics/1','generate
    (SELECT bucket,release,status,route,cause,code,server_ms,calls,unknown,paid::text AS paid_atoms,held::text AS held_atoms,models,dispatching
     FROM visible ORDER BY bucket DESC,status,route LIMIT 250) r))
 FROM time_range w CROSS JOIN summary CROSS JOIN route_counts CROSS JOIN monetary
-$;
+$$;
 REVOKE ALL ON FUNCTION control.analyzer_diagnostics(integer,boolean) FROM PUBLIC,finance_api,mail_finance,mail_control;
 GRANT EXECUTE ON FUNCTION control.analyzer_diagnostics(integer,boolean) TO control_api;
