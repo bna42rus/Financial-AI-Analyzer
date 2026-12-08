@@ -521,3 +521,8 @@ ed544dc3 full 48124690387 HTTP 147684426778 failed in five newly authored ordina
 ### 08.12.2026 — missing standard physical flow, category and calendar coverage
 
 Added general, bounded local read grammar for explicit physical signed credits/debits using turnover (not economic income/expenses), uncategorized known expenses, and ranked groups; exact selection and full-total-preserving top oracle. Added relative date позавчера with fixed-clock tests including leap/year boundaries and all S34–S38 dates at local compilation. Finance arithmetic untouched. CI pending.
+
+
+### 08.12.2026 — populated model scope expansion
+
+Added six ordinary HTTP synthetic model cases on the same ledger: bank/category combinations and strict amount comparisons including exact-equality exclusion. Fake transports exercise interpretation and review, if required, while exact selection and ledger gold stay independent. Previous ae27eb98 full 48125525051 success, 111 HTTP tests pass, five inflection regressions fixed. Fresh paid model quality still NOT_RUN.
