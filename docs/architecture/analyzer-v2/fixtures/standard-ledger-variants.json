@@ -1371,6 +1371,715 @@
           ]
         }
       ]
+    },
+    {
+      "id": "two-month-expenses",
+      "links": [
+        "S06"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько потратил с 1 октября по 30 ноября 2026?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1350000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8,
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "id": "october-turnover",
+      "links": [
+        "S10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи оборот по операциям за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "6140000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "id": "october-average-purchase",
+      "links": [
+        "S12"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какова средняя сумма покупки за октябрь 2026?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "122000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "statistic",
+              "path": "answer.analysis.statistic",
+              "op": "eq",
+              "value": "mean"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "october-median-purchase",
+      "links": [
+        "S13"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какова медианная сумма покупки за октябрь 2026?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "statistic",
+              "path": "answer.analysis.statistic",
+              "op": "eq",
+              "value": "median"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "october-taxi",
+      "links": [
+        "S18"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "id": "november-cafe",
+      "links": [
+        "S19"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Рестораны и кафе» за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            16
+          ]
+        }
+      ]
+    },
+    {
+      "id": "two-month-connection",
+      "links": [
+        "S20"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы с 1 октября по 30 ноября 2026 по категории «Мобильная связь»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            8,
+            15
+          ]
+        }
+      ]
+    },
+    {
+      "id": "november-tbank",
+      "links": [
+        "S23"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по Т-Банку за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "380000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            13,
+            16
+          ]
+        }
+      ]
+    },
+    {
+      "id": "november-sber",
+      "links": [
+        "S24"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по Сберу за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            11,
+            12,
+            15,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "id": "first-five-days",
+      "links": [
+        "S39"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Расходы с 1 по 5 ноября 2026 включительно",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-05"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "390000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11
+          ]
+        }
+      ]
+    },
+    {
+      "id": "strict-amount",
+      "links": [
+        "S40"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "За октябрь 2026 покажи только покупки, которые строго дороже 1000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "threshold",
+              "path": "answer.query.filter.amountFrom",
+              "op": "eq",
+              "value": "100001"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "id": "inclusive-amount",
+      "links": [
+        "S41"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи покупки за октябрь 2026 от 1000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "threshold",
+              "path": "answer.query.filter.amountFrom",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            3,
+            4
+          ]
+        }
+      ]
     }
   ]
 }

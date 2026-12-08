@@ -652,6 +652,210 @@
           ]
         }
       ]
+    },
+    {
+      "id": "annuity-zero",
+      "links": [
+        "S50"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Кредит 120000 рублей под 0% на 1 год, аннуитетный платёж.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "payment",
+              "path": "answer.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "total",
+              "path": "answer.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "monthly",
+              "path": "answer.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 12
+            },
+            {
+              "id": "closing",
+              "path": "answer.calculation.rows.11.closingMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "differentiated-zero",
+      "links": [
+        "S51"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Кредит 120000 рублей под 0% на 1 год, дифференцированный платёж.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "payment",
+              "path": "answer.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "total",
+              "path": "answer.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "monthly",
+              "path": "answer.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 12
+            },
+            {
+              "id": "closing",
+              "path": "answer.calculation.rows.11.closingMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-monthly",
+      "links": [
+        "S56"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Ежемесячный взнос на цель: цель 120000 рублей, начальная сумма 20000 рублей, ставка 0%, срок 10 месяцев.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_goal"
+            },
+            {
+              "id": "monthly",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "total",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 10
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "percentage-ten",
+      "links": [
+        "S57"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Посчитай 10% от 20000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "percentage"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
