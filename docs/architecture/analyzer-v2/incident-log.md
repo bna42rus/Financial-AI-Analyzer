@@ -506,3 +506,8 @@ HEAD a32483f652bfb19b8364c8fe4ebc2b2b4330d9ae: isolated 48100914857 success; ful
 ### 08.12.2026 — detail oracle and expanded standard ledger
 
 7feb24e2: isolated 48107135962 success; full 48107136098 cancelled (two browser jobs cancelled, remaining jobs success). New checks compare multiset of group amounts, exact displayed operation IDs and per-section selections in offline/live; incorrect group distribution or duplicate IDs cannot pass on the same total. Extended frozen S-A fixtures (explicit dates for S34–S37, not proof of relative clock or full warning semantics); new CI required. No paid calls, no deployment.
+
+
+### 08.12.2026 — strict offline evidence aggregation
+
+Added per-commit synthetic HTTP evidence report with exact fixture SHA and full planned denominator. Missing, blocked, duplicate, inconsistent routes, held reservations and incorrect assertions are not PASS. Retain sanitized JSON in CI, simulated billing separated from zero external provider costs. This report does not establish fresh model quality or independent authorship.

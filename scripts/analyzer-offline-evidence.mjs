@@ -1,0 +1,52 @@
+/** Strict aggregation of synthetic HTTP evidence only. No provider, DB, or
+ * network access. A missing row is NOT_RUN, never a successful check. */
+import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {fixtureRouteMatches} from './analyzer-acceptance-fixture.ts';
+const sha=/^[a-f0-9]{64}$/u,revision=/^[a-f0-9]{40}$/u;
+const integer=v=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
+const atoms=v=>typeof v==='string'&&/^\d{1,40}$/u.test(v);
+const code=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,100}$/u.test(v)?v:null;
+const id=v=>typeof v==='string'&&/^[a-z0-9-]{1,100}$/u.test(v)?v:null;
+export function offlineEvidence(fixtures,log,commit){
+ if(!revision.test(commit))throw Error('OFFLINE_EVIDENCE_REVISION_REQUIRED');
+ const planned=new Map();
+ for(const f of fixtures){
+  if(!sha.test(f.sha256)||f.corpus!=='public_dev')throw Error('OFFLINE_EVIDENCE_FIXTURE_INVALID');
+  for(const s of f.scenarios)for(const [i,t] of s.turns.entries()){
+   const name=s.id+'-t'+String(i+1).padStart(2,'0'),key=f.sha256+'/'+name;
+   if(planned.has(key))throw Error('OFFLINE_EVIDENCE_DUPLICATE_PLAN');
+   planned.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1,status:'NOT_RUN',reason:'EVIDENCE_MISSING',ms:null,calls:null,inputTokens:null,outputTokens:null,simulatedSpentAtoms:null,heldAtoms:null});
+  }
+ }
+ const seen=new Set(),violations=[];
+ for(const line of log.split('\n')){
+  const marker='ACCEPTANCE_OFFLINE ',at=line.indexOf(marker);if(at<0)continue;
+  let row;try{row=JSON.parse(line.slice(at+marker.length));}catch{violations.push('MALFORMED_RECORD');continue;}
+  const key=row.fixture+'/'+row.case,entry=planned.get(key);
+  if(!entry||row.kind!=='synthetic_http'){violations.push('UNKNOWN_RECORD');continue;}
+  if(seen.has(key)){violations.push('DUPLICATE_RECORD');entry.status='FAIL';entry.reason='DUPLICATE_RECORD';continue;}seen.add(key);
+  if(!['PASS','FAIL','BLOCKED'].includes(row.status)){violations.push('INVALID_STATUS');entry.status='FAIL';entry.reason='INVALID_STATUS';continue;}
+  if(row.status==='BLOCKED'){entry.status='BLOCKED';entry.reason=code(row.reason)??'DEPENDENCY_FAILED';continue;}
+  const measurements=[row.ms,row.calls,row.inputTokens,row.outputTokens].every(integer)&&atoms(row.spentAtoms)&&atoms(row.heldAtoms);
+  const checks=Array.isArray(row.checks)?row.checks.map(c=>({id:id(c?.check),path:typeof c?.path==='string'&&/^(?:answer|result)(?:\.[A-Za-z0-9_]+)+$/u.test(c.path)?c.path:null,op:id(c?.op)})):null;
+  const route=typeof row.actualRoute==='string'&&fixtureRouteMatches(entry.expectedRoute,row.actualRoute);
+  const exact=Array.isArray(row.links)&&JSON.stringify(row.links)===JSON.stringify(entry.links)&&row.variant===entry.variant;
+  const zeroLocal=row.actualRoute!=='server'||row.calls===0&&row.inputTokens===0&&row.outputTokens===0&&row.spentAtoms==='0';
+  const passed=row.status==='PASS'&&measurements&&row.heldAtoms==='0'&&row.statusOk===true&&row.routeOk===true&&route&&exact&&checks?.length===0&&zeroLocal;
+  Object.assign(entry,{status:passed?'PASS':'FAIL',reason:passed?null:row.status==='PASS'?'INVALID_PASS_EVIDENCE':'ORACLE_OR_ROUTE_MISMATCH',actualRoute:id(row.actualRoute?.replaceAll('_','-'))?row.actualRoute:null,code:code(row.code),failedAssertions:checks??[],ms:integer(row.ms)?row.ms:null,calls:integer(row.calls)?row.calls:null,inputTokens:integer(row.inputTokens)?row.inputTokens:null,outputTokens:integer(row.outputTokens)?row.outputTokens:null,simulatedSpentAtoms:atoms(row.spentAtoms)?row.spentAtoms:null,heldAtoms:atoms(row.heldAtoms)?row.heldAtoms:null});
+  if(row.status==='PASS'&&!passed)violations.push('INVALID_PASS_EVIDENCE');
+ }
+ const rows=[...planned.values()],counts=Object.fromEntries(['PASS','FAIL','BLOCKED','NOT_RUN'].map(status=>[status,rows.filter(r=>r.status===status).length]));
+ const samples=rows.filter(r=>r.ms!==null).map(r=>r.ms).sort((a,b)=>a-b),percentile=p=>samples.length?samples[Math.ceil(p*samples.length)-1]:null;
+ const sum=k=>rows.reduce((n,r)=>n+(r[k]??0),0);
+ return {version:'cashneuro-offline-acceptance-evidence/1',commit,kind:'synthetic_http',paidCalls:0,actualProviderSpendAtoms:'0',status:counts.PASS===rows.length&&rows.length>0&&!violations.length?'PASS':'INCOMPLETE_OR_FAILED',planned:rows.length,counts,violations,measurements:{observed:seen.size,msP50:percentile(.5),msP95:percentile(.95),simulatedCalls:sum('calls'),simulatedInputTokens:sum('inputTokens'),simulatedOutputTokens:sum('outputTokens'),simulatedSpentAtoms:rows.reduce((n,r)=>n+BigInt(r.simulatedSpentAtoms??'0'),0n).toString()},rows};
+}
+if(process.argv[1]===fileURLToPath(import.meta.url)){
+ const [path,commit,...extra]=process.argv.slice(2);
+ if(!path||!commit||extra.length)throw Error('OFFLINE_EVIDENCE_ARGUMENTS');
+ const {loadPublicAcceptanceFixtures}=await import('./analyzer-v2-coverage.mjs');
+ const result=offlineEvidence(await loadPublicAcceptanceFixtures(),await readFile(path,'utf8'),commit);
+ console.log(JSON.stringify(result,null,2));
+ if(result.status!=='PASS')process.exitCode=2;
+}

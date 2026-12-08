@@ -1,0 +1,17 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {offlineEvidence} from './analyzer-offline-evidence.mjs';
+const sha='a'.repeat(64),commit='b'.repeat(40);
+const f={id:'fixture',sha256:sha,corpus:'public_dev',scenarios:[{id:'one',links:['S01'],variant:'baseline',turns:[{route:'server'},{route:'server'}]}]};
+const row={fixture:sha,case:'one-t01',kind:'synthetic_http',links:['S01'],variant:'baseline',status:'PASS',ms:2,calls:0,inputTokens:0,outputTokens:0,spentAtoms:'0',heldAtoms:'0',actualRoute:'server',statusOk:true,routeOk:true,checks:[]};
+const line=r=>'ℹ ACCEPTANCE_OFFLINE '+JSON.stringify(r)+'\n';
+test('report retains missing and dependency-blocked rows; no paid claim',()=>{
+ const r=offlineEvidence([f],line(row),commit);assert.equal(r.status,'INCOMPLETE_OR_FAILED');assert.deepEqual(r.counts,{PASS:1,FAIL:0,BLOCKED:0,NOT_RUN:1});
+ const b=offlineEvidence([f],line(row)+line({...row,case:'one-t02',status:'BLOCKED',reason:'DEPENDENCY_FAILED'}),commit);assert.equal(b.counts.BLOCKED,1);assert.equal(b.paidCalls,0);
+});
+test('complete receipt evidence passes; duplicate, wrong hash, held money or wrong route do not',()=>{
+ const second={...row,case:'one-t02'};
+ assert.equal(offlineEvidence([f],line(row)+line(second),commit).status,'PASS');
+ for(const bad of [{...second,fixture:'c'.repeat(64)},{...second,heldAtoms:'1'},{...second,calls:1},{...second,actualRoute:'weak_one'},{...second,checks:[{check:'wrong',path:'answer.text',op:'eq'}]}])assert.notEqual(offlineEvidence([f],line(row)+line(bad),commit).status,'PASS');
+ assert.notEqual(offlineEvidence([f],line(row)+line(second)+line(second),commit).status,'PASS');
+});

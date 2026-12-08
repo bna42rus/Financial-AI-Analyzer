@@ -3388,7 +3388,7 @@ test('R11 frozen public acceptance fixture executes real HTTP with exact ledger 
  const cases=await acceptanceFixtureCases(fixture,async()=>{await resetTestRate();const b=await body();chats.set(b.chatId,b);return b;});
  const failures:string[]=[],blocked=new Set<string>();
  for(const c of cases){
-  if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
+  if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
   if(c.independent)await resetTestRate();
   const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now(),before=calls;
   try{
@@ -3437,7 +3437,7 @@ test('R11 frozen empty-workspace fixture verifies actual local, weak and strong 
  const failures:string[]=[],blocked=new Set<string>();
  try{
   for(const c of cases){
-   if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
+   if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
    if(c.independent)await resetTestRate();
    outputs=c.acceptance.scenario==='weak-report'?[planReport(['expenses','income'],'за октябрь 2026 года','none')]:[];
    strongReply=c.acceptance.scenario==='direct-strong-report'?planReport(['expenses','refunds'],'сентябрь 2026 года','category'):null;

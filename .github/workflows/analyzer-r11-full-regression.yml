@@ -98,7 +98,20 @@ jobs:
         env:
           SECURITY_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/postgres
           TEST_SUITE: ${{ matrix.suite }}
-        run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 "test/${TEST_SUITE}.test.ts"
+        run: |
+          set -o pipefail
+          pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 "test/${TEST_SUITE}.test.ts" | tee "$RUNNER_TEMP/r11-http.log"
+      - name: Aggregate synthetic case evidence
+        if: ${{ !cancelled() && matrix.suite == 'analyzer-next-http' }}
+        run: node --experimental-transform-types scripts/analyzer-offline-evidence.mjs "$RUNNER_TEMP/r11-http.log" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/r11-offline-evidence.json"
+      - name: Retain sanitized synthetic case evidence
+        if: ${{ !cancelled() && matrix.suite == 'analyzer-next-http' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: r11-offline-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/r11-offline-evidence.json
+          if-no-files-found: error
+          retention-days: 7
   admin-browser:
     runs-on: ubuntu-latest
     timeout-minutes: 20
