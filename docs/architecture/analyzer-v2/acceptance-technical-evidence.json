@@ -210,6 +210,12 @@
       "path": "apps/api/test/analyzer-next-http.test.ts",
       "test": "R11 frozen empty-workspace fixture verifies actual local, weak and strong routes with scripted transports",
       "suite": "full"
+    },
+    {
+      "id": "populated-model-route-oracle",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 populated ledger independently verifies both model routes, sums, exact sections and tenant isolation",
+      "suite": "full"
     }
   ]
 }

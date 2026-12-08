@@ -369,3 +369,21 @@ test('acceptance batches keep complete dialogues, frozen identity and verified w
  assert.deepEqual(acceptanceReleaseEvidence(runner,active),{runnerSha:runner,deployedSha:active,deploymentVerification:'WRAPPER_PRECHECK_PASSED_POSTCHECK_REQUIRED'});
  for(const v of [undefined,'bad','A'.repeat(40)])assert.throws(()=>acceptanceReleaseEvidence(runner,v),/ACCEPTANCE_VERIFIED_WRAPPER_REQUIRED/);
 });
+
+
+test('acceptance section selection is fail closed, preserves exact labels and validates catalogue identifiers',async()=>{
+ const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const path='answer.report.sections.0.answer.query';
+ const input={version:'cashneuro-acceptance-fixture/1',id:'selection',dataSet:'standard_ledger',corpus:'public_dev',scenarios:[{id:'one',links:['A23-01','A24-10'],variant:'structural',turns:[{text:'Отчёт',status:'completed',route:'server',checks:[{id:'total',path:'answer.report.sections.0.answer.analysis.value',op:'eq',value:'60000'}],sectionSelections:[{path,labels:[1,3]}]}]}]};
+ const f=parseAcceptanceFixture(JSON.stringify(input)),[c]=await acceptanceFixtureCases(f,async title=>({chatId:title,chatEpoch:title}));
+ const response={result:{status:'completed'},answer:{report:{sections:[{answer:{analysis:{value:'60000'}}}]}}};
+ const receipt={calls:0,billing:[],heldAtoms:'0',timings:{route:'server',calls:[]}};
+ const evaluate=(selected?:ReadonlyMap<string,readonly number[]>)=>evaluateFixtureTurn(c!.acceptance,response,receipt,undefined,selected);
+ assert.deepEqual(evaluate(new Map([[path,[3,1]]])).checks,[]);
+ assert.equal(evaluate().checks.length,1);assert.equal(evaluate(new Map([[path,[1,3,4]]])).checks.length,1);
+ for(const sections of [[{path:'answer.constructor.query',labels:[1]}],[{path,labels:[1,1]}],[{path,labels:[21]}],[{path,labels:[1]},{path,labels:[2]}]]){
+  const bad=structuredClone(input);bad.scenarios[0]!.turns[0]!.sectionSelections=sections;
+  assert.throws(()=>parseAcceptanceFixture(JSON.stringify(bad)),/ACCEPTANCE_FIXTURE_INVALID/);
+ }
+ const empty={...input,dataSet:'empty_workspace'};assert.throws(()=>parseAcceptanceFixture(JSON.stringify(empty)),/ACCEPTANCE_FIXTURE_INVALID/);
+});

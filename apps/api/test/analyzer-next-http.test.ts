@@ -3445,3 +3445,53 @@ test('R11 frozen empty-workspace fixture verifies actual local, weak and strong 
   assert.deepEqual(failures,[]);assert.ok(calls>0&&strongCalls>0);
  }finally{await target.close();}
 });
+
+
+// Real authenticated HTTP and PostgreSQL, but deliberately no real provider POSTs.
+test('R11 populated ledger independently verifies both model routes, sums, exact sections and tenant isolation',async t=>{
+ const {readFileSync}=await import('node:fs');
+ const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,acceptanceValueAt}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ await within(db=>seedAnalyzerStandardLedger(db,'second',['2026-10-25','T','purchase',-99999,'Изолированный чужой магазин','food']),'second');
+ const firstRevision=await within(async db=>(await financeView(db,'first')).revision);
+ const secondRevision=await within(async db=>(await financeView(db,'second')).revision,'second');
+ const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-model-routes.json',import.meta.url),'utf8'));
+ const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
+ const cases=await acceptanceFixtureCases(fixture,async()=>{const b=await body();chats.set(b.chatId,b);return b;});
+ const report=(metrics:string[],period:string,grouping:string)=>intent('report',{steps:metrics.map((metric,i)=>({key:'s'+(i+1),after:[],bindings:[],intent:intent('read',{metric,grouping,comparison:'none',conditions:[{field:'period',op:'set',expression:period}],options:{}}).intent}))});
+ const weakReply=report(['expenses','income'],'за октябрь 2026 года','none'),strongReply=report(['expenses','refunds'],'ноябрь 2026 года','category');
+ let weakCalls=0,strongCalls=0;
+ const reply=(options:RequestInit|undefined,value:unknown)=>{
+  const wire=JSON.parse(String(options?.body)),data=JSON.parse(wire.messages[1].content);
+  assert.equal(Object.hasOwn(data,'expected'),false);assert.equal(Object.hasOwn(data,'candidate'),false);
+  assert.ok(!JSON.stringify(data).includes('Изолированный чужой магазин'));
+  return Response.json({model:wire.model,usage:{prompt_tokens:700,completion_tokens:80,total_tokens:780},choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(value)}}]});
+ };
+ const target=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,async(_url,options)=>{weakCalls++;return reply(options,weakReply);},
+  {projectId:'test/standard-ledger-model-routes',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,
+  async(_url,options)=>{strongCalls++;return reply(options,strongReply);})});
+ try{
+  const reverse=new Map([...transactions].map(([n,id])=>[id,n]));
+  for(const c of cases){
+   const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now();
+   const response=await run(b,target);assert.equal(response.statusCode,200,response.body);
+   const payload=response.json(),row=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
+   const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS \"reportedModel\",settled_atoms::text AS spent,reported_input_tokens AS input,reported_output_tokens AS output,reserved_atoms::text AS reserved FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
+   const selections=new Map<string,number[]>();
+   for(const expected of c.acceptance.expected.sectionSelections??[]){
+    const query=acceptanceValueAt(payload,expected.path) as any;assert.ok(query);
+    const selected=await request('/finance/operations-selection',{generation:b.generation,revision:firstRevision,query:{filter:{...query.filter,metric:query.metric}}},target);
+    assert.equal(selected.statusCode,200,selected.body);
+    selections.set(expected.path,selected.json().operationIds.map((id:string)=>reverse.get(id)??-1));
+   }
+   const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
+   const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},undefined,selections);
+   const ok=result.statusOk&&result.routeOk&&!result.checks.length;
+   t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
+   assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
+  }
+  assert.deepEqual([weakCalls,strongCalls],[1,1]);
+  assert.equal(await within(async db=>(await financeView(db,'first')).revision),firstRevision);
+  assert.equal(await within(async db=>(await financeView(db,'second')).revision,'second'),secondRevision);
+ }finally{await target.close();}
+});

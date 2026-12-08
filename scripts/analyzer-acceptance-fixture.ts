@@ -11,14 +11,15 @@ export const requiredRouteClasses=['server','weak_one','weak_review','strong_dir
 type RouteClass=typeof requiredRouteClasses[number];
 type RouteExpectation=RouteClass|'weak'|'strong'|'any_safe';
 type Check={id:string;path:string;op:'eq'|'absent'|'length';value?:unknown};
-type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[]};
+type SectionSelection={path:string;labels:number[]};
+type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];sectionSelections?:SectionSelection[]};
 type Scenario={id:string;links:string[];variant:Variant;turns:Turn[]};
 export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger';corpus:'public_dev'|'independent_holdout';scenarios:Scenario[];sha256:string};
 export type FixtureTurn={scenario:string;links:string[];variant:Variant;turn:number;expected:Turn};
 export type FixtureLiveCase=LiveCase&{acceptance:FixtureTurn;route?:'local'|'model'};
 const invalid=():never=>{throw Error('ACCEPTANCE_FIXTURE_INVALID');};
 const idPattern=/^[a-z0-9][a-z0-9-]{0,59}$/u;
-const linkPattern=/^(?:A(?:0[1-9]|1\d|2[0-2])-0[1-9]|A(?:0[1-9]|1\d|2[0-2])-10|N\d{2}|D(?:0[1-9]|[12]\d|30)|S(?:0[1-9]|[1-5]\d|60)|SD0[1-8]|X(?:0[1-9]|[1-5]\d|60)|O\d{3})$/u;
+const linkPattern=/^(?:A(?:0[1-9]|1\d|2[0-4])-0[1-9]|A(?:0[1-9]|1\d|2[0-4])-10|N\d{2}|D(?:0[1-9]|[12]\d|30)|S(?:0[1-9]|[1-5]\d|60)|SD0[1-8]|X(?:0[1-9]|[1-5]\d|60)|O\d{3})$/u;
 const statuses=['completed','waiting','explanation','unsupported','unrelated','ambiguous','discarded','failed'];
 const safeRoutes=[...requiredRouteClasses,'weak','strong','any_safe'];
 function obj(value:unknown,keys:readonly string[]):Record<string,unknown>{
@@ -51,7 +52,7 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
   const links=list(s.links,1,20).map(v=>str(v,linkPattern));unique(links);
   if(!variantNames.includes(s.variant as Variant))invalid();
   const turns=list(s.turns,1,25).map(rawTurn=>{
-   const t=obj(rawTurn,['text','status','route','checks','selection']);
+   const t=obj(rawTurn,['text','status','route','checks','selection','sectionSelections']);
    if(typeof t.text!=='string'||!t.text.trim()||t.text.length>4000||!statuses.includes(String(t.status))||!safeRoutes.includes(t.route as RouteExpectation))return invalid();
    const checks=list(t.checks,1,60).map(check);unique(checks.map(c=>c.id));
    // Require an explicit substantive answer oracle, not merely a status.
@@ -62,8 +63,19 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
     selection=list(t.selection,0,20).map(v=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>20)return invalid();return v;});
     if(new Set(selection).size!==selection.length)invalid();
    }
+   let sectionSelections:SectionSelection[]|undefined;
+   if(t.sectionSelections!==undefined){
+    if(x.dataSet!=='standard_ledger')invalid();
+    sectionSelections=list(t.sectionSelections,1,20).map(raw=>{
+     const item=obj(raw,['path','labels']),path=str(item.path,/^answer\.report\.sections\.(?:0|[1-9]|1\d)\.answer\.query$/u);
+     const labels=list(item.labels,0,20).map(v=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>20)return invalid();return v;});
+     if(new Set(labels).size!==labels.length)invalid();
+     return {path,labels};
+    });
+    unique(sectionSelections.map(item=>item.path));
+   }
    if(t.status==='completed'&&!checks.some(c=>c.path.startsWith('answer.')&&c.op!=='absent'&&c.path!=='answer.mode'))invalid();
-   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks,...(selection?{selection}:{})};
+   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks,...(selection?{selection}:{}),...(sectionSelections?{sectionSelections}:{})};
   });
   return {id,links,variant:s.variant as Variant,turns};
  });
@@ -97,7 +109,7 @@ export async function acceptanceFixtureCases(fixture:AcceptanceFixture,create:(t
  return out;
 }
 import {isDeepStrictEqual} from 'node:util';
-function valueAt(root:unknown,path:string){
+export function acceptanceValueAt(root:unknown,path:string){
  let v=root;for(const part of path.split('.')){
   if(!v||typeof v!=='object'||!Object.hasOwn(v,part))return undefined;
   v=(v as Record<string,unknown>)[part];
@@ -105,7 +117,7 @@ function valueAt(root:unknown,path:string){
 }
 export function evaluateChecks(response:unknown,checks:readonly Check[]){
  return checks.flatMap(c=>{
-  const actual=valueAt(response,c.path);
+  const actual=acceptanceValueAt(response,c.path);
   const ok=c.op==='absent'?actual===undefined:c.op==='length'?Array.isArray(actual)&&actual.length===c.value:isDeepStrictEqual(actual,c.value);
   // Only test IDs/path/operation are exported automatically; expected and
   // actual contents remain in protected synthetic fixture/manual inspection.
@@ -144,10 +156,14 @@ export function observedAcceptanceRoute(receipt:any):RouteClass|'unclassified'{
 export function fixtureRouteMatches(expected:RouteExpectation,actual:ReturnType<typeof observedAcceptanceRoute>){
  return actual!=='unclassified'&&(expected===actual||expected==='any_safe'||expected==='weak'&&['weak_one','weak_review'].includes(actual)||expected==='strong'&&(actual.startsWith('strong_')||actual.startsWith('recovery_')));
 }
-export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any,selection?:readonly number[]){
+export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any,selection?:readonly number[],sectionSelections?:ReadonlyMap<string,readonly number[]>){
  const actualRoute=observedAcceptanceRoute(receipt);
  const checks=evaluateChecks(response,turn.expected.checks);
  if(turn.expected.selection!==undefined&&(!selection||!isDeepStrictEqual([...selection].sort((a,b)=>a-b),[...turn.expected.selection].sort((a,b)=>a-b))))checks.push({check:'exact-selection',path:'answer.query',op:'eq'});
+ for(const item of turn.expected.sectionSelections??[]){
+  const actual=sectionSelections?.get(item.path);
+  if(!actual||!isDeepStrictEqual([...actual].sort((a,b)=>a-b),[...item.labels].sort((a,b)=>a-b)))checks.push({check:'exact-section-selection',path:item.path,op:'eq'});
+ }
  return {actualRoute,routeOk:fixtureRouteMatches(turn.expected.route,actualRoute),statusOk:response?.result?.status===turn.expected.status,checks};
 }
 export function routeObservationSummary(selected:readonly {expected?:string;actual?:ReturnType<typeof observedAcceptanceRoute>;ok:boolean}[],aborted:boolean){

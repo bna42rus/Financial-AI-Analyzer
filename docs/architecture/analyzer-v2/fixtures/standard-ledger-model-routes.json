@@ -1,0 +1,229 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-model-routes",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "weak-october-ledger",
+      "links": [
+        "A01-01",
+        "A01-02",
+        "D24",
+        "S01",
+        "S02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сделай отдельные отчёты по расходам и доходам за октябрь 2026 года.",
+          "status": "completed",
+          "route": "weak_one",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s1-grouping",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s1-total",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "s2-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "income"
+            },
+            {
+              "id": "s2-grouping",
+              "path": "answer.report.sections.1.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s2-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s2-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s2-total",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "4530000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                4,
+                8
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                5,
+                9
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "strong-november-ledger",
+      "links": [
+        "A01-01",
+        "A03-01",
+        "D24",
+        "S03",
+        "S32"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Нужны отдельные разделы по расходам и возвратам за ноябрь 2026 года. Покажи по категориям обе выборки за этот период.",
+          "status": "completed",
+          "route": "strong_direct",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s1-grouping",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s1-total",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "s2-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "refunds"
+            },
+            {
+              "id": "s2-grouping",
+              "path": "answer.report.sections.1.answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "s2-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s2-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s2-total",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                13,
+                15,
+                16,
+                17
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                13
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

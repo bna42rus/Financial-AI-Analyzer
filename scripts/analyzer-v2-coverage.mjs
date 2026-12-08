@@ -69,7 +69,7 @@ export async function r11AcceptanceManifest(matrix){
  if(active.length!==279||dialogs.length!==30||standardQuestions.length!==60||standardDialogs.length!==8||
   new Set(tasks.map(t=>t.id)).size!==299||new Set(dialogs.map(t=>t.id)).size!==30)fail('R11 source inventory does not reconcile');
  const status='NOT_RUN';
- const publicFixtures=await Promise.all(['standard-ledger-variants.json','empty-calculators-and-routes.json'].map(async name=>parseAcceptanceFixture(await readFile(new URL('fixtures/'+name,architecture),'utf8'))));
+ const publicFixtures=await Promise.all(['standard-ledger-variants.json','empty-calculators-and-routes.json','standard-ledger-model-routes.json'].map(async name=>parseAcceptanceFixture(await readFile(new URL('fixtures/'+name,architecture),'utf8'))));
  const known=new Set([...tasks.map(t=>t.id),...dialogs.map(d=>d.id),...standardQuestions.map(q=>q.id),...standardDialogs.map(d=>d.id),...openExamples.map(x=>x.id)]);
  const fixtureLinks=new Map();
  for(const fixture of publicFixtures)for(const scenario of fixture.scenarios)for(const id of scenario.links){
