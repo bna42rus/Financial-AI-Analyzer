@@ -5,15 +5,19 @@ import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import {parseUnderstanding} from '../../../packages/analyzer/src/next/workflow.ts';
 import {sharedReportEvidence,sharedReportVerified} from './analyzer-next-report-proof.ts';
 import {understandingFamily} from './analyzer-next-contract.ts';
+import {explicitNewTaskBody,runtimeReportClauses,compositionReference,explicitFinancialAction} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {actionableClause} from './analyzer-next-clause.ts';
 import type {CallReceipt,RunReceipt} from './assistant-workflow.ts';
 
 export const nextModelDeadlineMs=110_000;
 
 export type InterpretationFailure='invalid_wire'|'missing_evidence';
 export function mayRecoverInterpretation(state:State,env:Environment){
- if(state.running||state.pending||state.failure)return false;
- if(sharedReportEvidence(env.question,env.date)||['read','savings','loan','calculator'].includes(understandingFamily(env.question)))return true;
- const text=foldSource(env.question).replace(/[.!?]+$/u,'');
+ if(state.running||state.failure||state.pending&&explicitNewTaskBody(env.question)===null)return false;
+ const question=explicitNewTaskBody(env.question)??env.question;
+ if(sharedReportEvidence(question,env.date)||['read','savings','loan','calculator'].includes(understandingFamily(question)))return true;
+ if(readOnlyCompositionEvidence(question))return true;
+ const text=foldSource(question).replace(/[.!?]+$/u,'');
  return /^(?:что показывают|что видно по|что можно узнать из) (?:сохраненн\p{L}* )?операци\p{L}* по (?:расходам|доходам|возвратам) за [^.;!?]+$/u.test(text)&&
   !/(?:\s(?:или|и|кроме|затем|заодно|но)\s|почему|объясни|измени|удали|запусти)/u.test(text);
 }
@@ -43,7 +47,7 @@ export function assessInterpretation(raw:unknown,state:State,env:Environment):{
   if(error instanceof TypeError||error instanceof PreparationError){
    const code=error instanceof PreparationError?error.code:error.message;
    if(['TASK_EVIDENCE_MISSING','TASK_PERIOD_EVIDENCE_MISMATCH'].includes(code))
-    return {failure:'missing_evidence',eligible:eligible&&['read','calculate'].includes(reply.intent.action)};
+    return {failure:'missing_evidence',eligible:eligible&&['read','calculate','report'].includes(reply.intent.action)};
    return {eligible:false};
   }
   throw error;
@@ -56,6 +60,9 @@ export function confirmedTruncation(call:CallReceipt|undefined){
 }
 
 export function requiresIndependentStrongInterpretation(question:string){
+ const structural=readOnlyCompositionEvidence(explicitNewTaskBody(question)??question);
+ // The complete clause structure selects sufficiently complex graphs.
+ if(structural&&(structural.clauses.length>3||structural.dependent&&structural.clauses.length>2))return true;
  const text=foldSource(question).replace(/«[^»]*»|"[^"]*"|“[^”]*”/gu,' ');
  if(/не (?:указал|помню)|какие именно/u.test(text))return false;
  // Separate requested sections are a compositional read. A date-basis
@@ -119,4 +126,22 @@ export function validNextReceiptRoute(receipt:RunReceipt){
  if(route?.reason==='invalid_interpretation'&&knownInvalidWire(receipt.calls[0]))return true;
  if(route?.reason==='semantic_contradiction'||route?.reason==='invalid_interpretation')return receipt.calls[0]?.state==='received'&&!!receipt.calls[0].usage;
  return route?.reason!=='confirmed_truncation'||confirmedTruncation(receipt.calls[0]);
+}
+
+/** Each clause must independently carry a recognized non-mutating goal.
+ * A transport retry is permission to interpret again, not to execute.
+ * Ambiguous mixed actions and writes remain outside this recovery route. */
+export function readOnlyCompositionEvidence(question:string){
+ const clauses=runtimeReportClauses(question);
+ if(!clauses)return null;
+ const goals=clauses.map(clause=>{
+  const q=foldSource(actionableClause(clause)).replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' ');
+  if(/(?<!\p{L})(?:удали|удалить|измени|изменить|исключи|исключить|создай|создать|сохрани|сохранить|запусти|запустить|подтверди|подтвердить|переведи|перевести|оплати|оплатить)(?!\p{L})/u.test(q))return null;
+  const family=understandingFamily(clause);
+  if(['read','loan','savings','calculator'].includes(family))return family;
+  if(/^(?:(?:посчитай|рассчитай)\s+)?\d+(?:[.,]\d{1,2})?\s*%\s+от\s+\d/u.test(q))return 'calculator';
+  if(explicitFinancialAction(clause)&&compositionReference(clause)&&/(?:рассчитай|посчитай|вычисли|покажи|выведи|найди)/u.test(q))return 'dependency';
+  return null;
+ });
+ return goals.every(g=>g!==null)?{clauses,goals,dependent:clauses.slice(1).some(compositionReference)}:null;
 }

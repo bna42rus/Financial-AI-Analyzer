@@ -263,8 +263,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const evidence=currentState.pending||currentState.running||currentState.failure?null:sharedReportEvidence(env.question,env.date);
    const proofOnly=!!evidence||!!serverProof()||!!proveIndependentReadComposition(currentState,env)||!!proveLocalComposition(currentState,env);
    const independentReport=evidence&&(evidence.keys.length>2||evidence.grouping!=='none');
+   const freshBoundary=explicitNewCompositionTask(env.question);
    if(!weakReady&&!hasRoute&&(!strong||!proofOnly))throw new AssistantError('ASSISTANT_MODEL_UNAVAILABLE');
-   if(strong&&(weakReady||proofOnly)&&!input.context.pending&&!hasRoute&&dispatch==='allow'&&(!weakReady&&proofOnly||independentReport||!proofOnly&&requiresIndependentStrongInterpretation(input.question)))await recordRoute('complex_scope');
+   if(strong&&(weakReady||proofOnly)&&(!input.context.pending||freshBoundary)&&!hasRoute&&dispatch==='allow'&&(!weakReady&&proofOnly||independentReport||!proofOnly&&requiresIndependentStrongInterpretation(input.question)))await recordRoute('complex_scope');
    if(!journal.receipt.route||journal.receipt.route.reason==='invalid_review'){
     const replayingReviewRecovery=journal.receipt.route?.reason==='invalid_review';
     let weak;
@@ -274,7 +275,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      weak=await nextModelCall(chosen,journal,nextUnderstandingCall(input,journal.receipt.calls[0]),0,dispatch,false,deadline);
     }
     catch(error){
-     if(replayingReviewRecovery||!strong||input.context.pending||dispatch!=='allow'||!weakReady&&!proofOnly)throw error;
+     if(replayingReviewRecovery||!strong||input.context.pending&&!freshBoundary||dispatch!=='allow'||!weakReady&&!proofOnly)throw error;
      if(confirmedTruncation(journal.receipt.calls[0])&&mayRecoverInterpretation(session.snapshot(),env)){
       additional?.diagnose?.('confirmed_truncation');
       await recordRoute('confirmed_truncation');

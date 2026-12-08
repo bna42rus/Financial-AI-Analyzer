@@ -870,3 +870,23 @@ test('eight independent calculations keep every section and reject an over-limit
  assert.match(call.prompt,/до 8 самостоятельных разделов/u);
  assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
 });
+
+
+test('structural recovery recognizes read-only compositions but not writes or parameter fragments',async()=>{
+ const {readOnlyCompositionEvidence,mayRecoverInterpretation,requiresIndependentStrongInterpretation,assessInterpretation}=await import('../src/analyzer-next-routing.ts');
+ const q='Покажи расходы за октябрь 2025 года. Рассчитай вклад 10000 рублей под 10% на 12 месяцев. Посчитай 20% от 1500 рублей. Покажи доходы за сентябрь 2025 года.';
+ const st=emptyState(scope);
+ assert.equal(readOnlyCompositionEvidence(q)?.clauses.length,4);
+ assert.equal(requiresIndependentStrongInterpretation(q),true);
+ assert.equal(mayRecoverInterpretation(st,{...env,question:q}),true);
+ assert.deepEqual(assessInterpretation({relevance:'financial',intent:{}},st,{...env,question:q}),{failure:'invalid_wire',eligible:true});
+ assert.equal(readOnlyCompositionEvidence(q+' Удали операции.'),null);
+ assert.equal(mayRecoverInterpretation(st,{...env,question:q+' Удали операции.'}),false);
+ assert.equal(readOnlyCompositionEvidence('Рассчитай вклад 10000 рублей. Ставка 10%. Срок 12 месяцев.'),null);
+ assert.equal(requiresIndependentStrongInterpretation('Посчитай 10% от 100 рублей. Посчитай 20% от 200 рублей.'),false);
+ const pending=compileTask(st,env,candidate).preparation;
+ const blocked={...st,failure:'TASK_RESULT_STALE'};
+ assert.equal(mayRecoverInterpretation(blocked,{...env,question:q}),false);
+ assert.equal(assessInterpretation({relevance:'ambiguous',intent:null},st,{...env,question:q}).eligible,false);
+ assert.ok(pending);
+});
