@@ -74,3 +74,31 @@ test('Analyzer shows active dispatch and exports only the supplied safe diagnost
  for await(const part of bytes)parts.push(Buffer.from(part));
  expect(JSON.parse(Buffer.concat(parts).toString('utf8'))).toEqual(projection);
 });
+
+
+test('Analyzer diagnostics export strips private extra fields and separates retained monetary receipts',async({page})=>{
+ const projection={version:'cashneuro-analyzer-diagnostics/1',generatedAt:'2026-12-05T07:00:00Z',sampleLimited:false,omitted:0,
+  summary:{requests:1,pending:0,dispatching:0,completed:1,limited:0,errors:0,calls:1,unknown:0,paid_atoms:'1000000',held_atoms:'0',timing_samples:1,avg_server_ms:100,p50_server_ms:100,p95_server_ms:100,cancelled:0,unrelated:0,recovered:1},
+  routeCounts:{strong_escalated:1},monetary:{calls:3,paid_atoms:'3000000',held_atoms:'0',detached_calls:2,detached_paid_atoms:'2000000',detached_held_atoms:'0',outstanding_unknown:1,outstanding_active:0,outstanding_held_atoms:'500000000'},
+  records:[{bucket:'2026-12-05T07:00:00Z',status:'completed',route:'strong_escalated',cause:'invalid_review',code:null,server_ms:100,calls:1,unknown:0,paid_atoms:'1000000',held_atoms:'0',models:['deepseek-ai/DeepSeek-V4-Pro']} ]};
+ let malformed=false;const privateMarker='private-synthetic-question';
+ await page.route(api+'/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  const headers={'Access-Control-Allow-Origin':new URL(base).origin,'Access-Control-Allow-Credentials':'true','Access-Control-Allow-Headers':'content-type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
+  if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
+  const json=path==='/control/analyzer-diagnostics'?(malformed?{...projection,summary:{...projection.summary,paid_atoms:'not-an-integer'}}:{...projection,privateMarker,records:projection.records.map(r=>({...r,question:privateMarker,user_id:privateMarker})),monetary:{...projection.monetary,payload:privateMarker}}):path==='/session'?{scope:'admin',name:'Тест'}:{timezone:'device'};
+  await route.fulfill({headers,json});
+ });
+ await page.goto(base+'#analyzer');
+ await expect(page.getByText('Требуют сверки (все даты)',{exact:true})).toBeVisible();
+ await expect(page.getByText('Переключение на сильную модель',{exact:true})).toBeVisible();
+ await expect(page.getByText(privateMarker)).toHaveCount(0);
+ await expect(page.getByText('Есть неподтверждённые списания.',{exact:false})).toBeVisible();
+ const event=page.waitForEvent('download');await page.getByRole('button',{name:'Скачать журнал JSON'}).click();const download=await event;
+ const bytes=await download.createReadStream(),parts:Buffer[]=[];for await(const part of bytes)parts.push(Buffer.from(part));
+ expect(JSON.parse(Buffer.concat(parts).toString('utf8'))).toEqual(projection);
+ malformed=true;await page.getByRole('button',{name:'Обновить журнал'}).click();await expect(page.getByRole('alert')).toContainText('Ответ не прошёл проверку формата');
+ await expect(page.getByRole('button',{name:'Скачать журнал JSON'})).toBeDisabled();
+ malformed=false;await page.getByRole('button',{name:'Обновить журнал'}).click();await expect(page.getByRole('button',{name:'Скачать журнал JSON'})).toBeEnabled();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
