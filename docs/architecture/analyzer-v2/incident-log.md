@@ -501,3 +501,8 @@ HEAD a32483f652bfb19b8364c8fe4ebc2b2b4330d9ae: isolated 48100914857 success; ful
 ### 08.12.2026 — verified HTTP and calculator corpus expansion
 
 1c129e4364a264b95abf7fd85532dbc0af5abbe2 full 48103184924 success: HTTP 111 pass, 1 skipped, 0 fail; S44/S45 confirmed 0 model calls. Isolated 48103185309 reported syntax error in the new .mjs pacing test (TS annotation); fixed. Expanded public empty fixture with independent integer arithmetic scenarios for loan capacity/term, savings goals, irregular contributions, reserve, cash runway, affordability, refinance, deposit and other active calculators; educational checks require substantive text facts and absence of mutation/calculation. These are DEV fixtures, not independent holdout. New results pending. Paid calls 0.
+
+
+### 08.12.2026 — detail oracle and expanded standard ledger
+
+7feb24e2: isolated 48107135962 success; full 48107136098 cancelled (two browser jobs cancelled, remaining jobs success). New checks compare multiset of group amounts, exact displayed operation IDs and per-section selections in offline/live; incorrect group distribution or duplicate IDs cannot pass on the same total. Extended frozen S-A fixtures (explicit dates for S34–S37, not proof of relative clock or full warning semantics); new CI required. No paid calls, no deployment.

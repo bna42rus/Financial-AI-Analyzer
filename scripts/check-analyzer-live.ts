@@ -215,8 +215,9 @@ try{
   const billingSafe=!routing||routingLedgerSafe(receipt,canary,accounting.price);
   let selection:number[]|undefined;
   const sectionSelections=new Map<string,number[]>();
+  let rowLabels:Map<string,number>|undefined;
   if(c.acceptance&&prepared?.seal){
-   const labels=new Map(prepared.seal.labels.map((id,i)=>[id,i+1]));
+   const labels=new Map(prepared.seal.labels.map((id,i)=>[id,i+1]));rowLabels=labels;
    const selected=async(query:any)=>{
     if(!query||typeof query.metric!=='string'||!query.filter)return undefined;
     const value=await post('/finance/operations-selection',{generation:summary.generation,revision:summary.revision,query:{filter:{...query.filter,metric:query.metric}}});
@@ -230,7 +231,7 @@ try{
    }
    await assertUnchangedRoutingWorkspace(post,summary,prepared.seal);
   }
-  const fixtureResult=c.acceptance?evaluateFixtureTurn(c.acceptance,r,receipt,selection,sectionSelections):null;
+  const fixtureResult=c.acceptance?evaluateFixtureTurn(c.acceptance,r,receipt,selection,sectionSelections,rowLabels):null;
   const modelOk=!routing||billingSafe&&(fixtureResult?fixtureResult.routeOk:path?path.ok:Number(receipt.calls)<=2);
   const answerOk=c.check(r.answer)&&(!fixtureResult||fixtureResult.checks.length===0&&r.answer?.proposal===undefined),statusOk=(!c.status||r.result?.status===c.status)&&(!fixtureResult||fixtureResult.statusOk);
   const ok=answerOk&&routeOk&&modelOk&&statusOk;failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});

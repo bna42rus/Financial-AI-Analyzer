@@ -10,9 +10,9 @@ type Variant=typeof variantNames[number];
 export const requiredRouteClasses=['server','weak_one','weak_review','strong_direct','strong_direct_review','recovery_truncation','recovery_invalid_interpretation','recovery_semantic','recovery_invalid_review'] as const;
 type RouteClass=typeof requiredRouteClasses[number];
 type RouteExpectation=RouteClass|'weak'|'strong'|'any_safe';
-type Check={id:string;path:string;op:'eq'|'absent'|'length'|'contains';value?:unknown};
+type Check={id:string;path:string;op:'eq'|'absent'|'length'|'contains'|'point_values';value?:unknown};
 type SectionSelection={path:string;labels:number[]};
-type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];sectionSelections?:SectionSelection[]};
+type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];sectionSelections?:SectionSelection[];rowSelections?:SectionSelection[]};
 type Scenario={id:string;links:string[];variant:Variant;turns:Turn[]};
 export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger';corpus:'public_dev'|'independent_holdout';scenarios:Scenario[];sha256:string};
 /** Single source of truth for currently provisioned live dataset types. */
@@ -40,9 +40,15 @@ function safeValue(v:unknown,depth=0):boolean{
 function check(raw:unknown):Check{
  const v=obj(raw,['id','path','op','value']),id=str(v.id,idPattern),path=str(v.path,/^(?:answer|result)(?:\.(?:[A-Za-z][A-Za-z0-9_]*|0|[1-9]\d?)){1,12}$/u);
  if(path.split('.').some(p=>['__proto__','constructor','prototype'].includes(p)))invalid();
- if(v.op!=='eq'&&v.op!=='absent'&&v.op!=='length'&&v.op!=='contains')return invalid();
+ if(v.op!=='eq'&&v.op!=='absent'&&v.op!=='length'&&v.op!=='contains'&&v.op!=='point_values')return invalid();
  if(v.op==='absent'?Object.hasOwn(v,'value'):!Object.hasOwn(v,'value')||!safeValue(v.value))invalid();
  if(v.op==='contains'&&(typeof v.value!=='string'||!v.value.trim()||v.value.length>2000))invalid();
+ if(v.op==='point_values'){
+  const spec=obj(v.value,['metric','values']);
+  str(spec.metric,/^[a-z][a-z_]{0,40}$/u);
+  list(spec.values,0,100).forEach(n=>str(n,/^-?\d{1,40}$/u));
+  if(!/^answer(?:\.report\.sections\.(?:0|[1-9]|1\d)\.answer)?\.result\.points$/u.test(path))invalid();
+ }
  if(v.op==='length'&&(!Number.isSafeInteger(v.value)||Number(v.value)<0))invalid();
  return {id,path,op:v.op,...(v.op!=='absent'?{value:v.value}:{})};
 }
@@ -55,7 +61,7 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
   const links=list(s.links,1,20).map(v=>str(v,linkPattern));unique(links);
   if(!variantNames.includes(s.variant as Variant))invalid();
   const turns=list(s.turns,1,25).map(rawTurn=>{
-   const t=obj(rawTurn,['text','status','route','checks','selection','sectionSelections']);
+   const t=obj(rawTurn,['text','status','route','checks','selection','sectionSelections','rowSelections']);
    if(typeof t.text!=='string'||!t.text.trim()||t.text.length>4000||!statuses.includes(String(t.status))||!safeRoutes.includes(t.route as RouteExpectation))return invalid();
    const checks=list(t.checks,1,60).map(check);unique(checks.map(c=>c.id));
    // Require an explicit substantive answer oracle, not merely a status.
@@ -77,8 +83,17 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
     });
     unique(sectionSelections.map(item=>item.path));
    }
+   let rowSelections:SectionSelection[]|undefined;
+   if(t.rowSelections!==undefined){
+    if(x.dataSet!=='standard_ledger')invalid();
+    rowSelections=list(t.rowSelections,1,20).map(raw=>{
+     const item=obj(raw,['path','labels']),path=str(item.path,/^answer(?:\.report\.sections\.(?:0|[1-9]|1\d)\.answer)?\.result\.points$/u);
+     const labels=list(item.labels,0,20).map(v=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>20)return invalid();return v;});
+     if(new Set(labels).size!==labels.length)invalid();return {path,labels};
+    });unique(rowSelections.map(item=>item.path));
+   }
    if(t.status==='completed'&&!checks.some(c=>c.path.startsWith('answer.')&&c.op!=='absent'&&c.path!=='answer.mode'))invalid();
-   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks,...(selection?{selection}:{}),...(sectionSelections?{sectionSelections}:{})};
+   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks,...(selection?{selection}:{}),...(sectionSelections?{sectionSelections}:{}),...(rowSelections?{rowSelections}:{})};
   });
   return {id,links,variant:s.variant as Variant,turns};
  });
@@ -118,10 +133,16 @@ export function acceptanceValueAt(root:unknown,path:string){
   v=(v as Record<string,unknown>)[part];
  }return v;
 }
+function pointValuesMatch(actual:unknown,value:unknown){
+ const {metric,values}=value as {metric:string;values:string[]};
+ if(!Array.isArray(actual))return false;
+ const amounts=actual.map(row=>acceptanceValueAt(row,'values.'+metric));
+ return amounts.every(n=>typeof n==='string')&&isDeepStrictEqual([...amounts].sort(),[...values].sort());
+}
 export function evaluateChecks(response:unknown,checks:readonly Check[]){
  return checks.flatMap(c=>{
   const actual=acceptanceValueAt(response,c.path);
-  const ok=c.op==='absent'?actual===undefined:c.op==='length'?Array.isArray(actual)&&actual.length===c.value:c.op==='contains'?typeof actual==='string'&&actual.includes(c.value as string):isDeepStrictEqual(actual,c.value);
+  const ok=c.op==='absent'?actual===undefined:c.op==='length'?Array.isArray(actual)&&actual.length===c.value:c.op==='contains'?typeof actual==='string'&&actual.includes(c.value as string):c.op==='point_values'?pointValuesMatch(actual,c.value):isDeepStrictEqual(actual,c.value);
   // Only test IDs/path/operation are exported automatically; expected and
   // actual contents remain in protected synthetic fixture/manual inspection.
   return ok?[]:[{check:c.id,path:c.path,op:c.op}];
@@ -159,13 +180,18 @@ export function observedAcceptanceRoute(receipt:any):RouteClass|'unclassified'{
 export function fixtureRouteMatches(expected:RouteExpectation,actual:ReturnType<typeof observedAcceptanceRoute>){
  return actual!=='unclassified'&&(expected===actual||expected==='any_safe'||expected==='weak'&&['weak_one','weak_review'].includes(actual)||expected==='strong'&&(actual.startsWith('strong_')||actual.startsWith('recovery_')));
 }
-export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any,selection?:readonly number[],sectionSelections?:ReadonlyMap<string,readonly number[]>){
+export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any,selection?:readonly number[],sectionSelections?:ReadonlyMap<string,readonly number[]>,rowLabels?:ReadonlyMap<string,number>){
  const actualRoute=observedAcceptanceRoute(receipt);
  const checks=evaluateChecks(response,turn.expected.checks);
  if(turn.expected.selection!==undefined&&(!selection||!isDeepStrictEqual([...selection].sort((a,b)=>a-b),[...turn.expected.selection].sort((a,b)=>a-b))))checks.push({check:'exact-selection',path:'answer.query',op:'eq'});
  for(const item of turn.expected.sectionSelections??[]){
   const actual=sectionSelections?.get(item.path);
   if(!actual||!isDeepStrictEqual([...actual].sort((a,b)=>a-b),[...item.labels].sort((a,b)=>a-b)))checks.push({check:'exact-section-selection',path:item.path,op:'eq'});
+ }
+ for(const item of turn.expected.rowSelections??[]){
+  const rows=acceptanceValueAt(response,item.path);
+  const actual=Array.isArray(rows)&&rowLabels?rows.map(row=>{const id=acceptanceValueAt(row,'operationId');return typeof id==='string'?rowLabels.get(id)??-1:-1;}):null;
+  if(!actual||!isDeepStrictEqual(actual.sort((a,b)=>a-b),[...item.labels].sort((a,b)=>a-b)))checks.push({check:'exact-displayed-rows',path:item.path,op:'eq'});
  }
  return {actualRoute,routeOk:fixtureRouteMatches(turn.expected.route,actualRoute),statusOk:response?.result?.status===turn.expected.status,checks};
 }

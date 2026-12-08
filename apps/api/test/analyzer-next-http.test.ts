@@ -3375,7 +3375,7 @@ test('a repeated deterministic multi-section report reuses all plain reads witho
 
 test('R11 frozen public acceptance fixture executes real HTTP with exact ledger selections and route evidence',async t=>{
  const {readFileSync}=await import('node:fs');
- const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,acceptanceValueAt}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
  const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
  await within(db=>seedAnalyzerStandardBudgets(db,'first'));
  const revision=await within(async db=>(await financeView(db,'first')).revision);
@@ -3395,15 +3395,18 @@ test('R11 frozen public acceptance fixture executes real HTTP with exact ledger 
    const response=await run(b);assert.equal(response.statusCode,200,response.body);
    const payload=response.json(),row=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
    const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS \"reportedModel\",settled_atoms::text AS spent,reported_input_tokens AS input,reported_output_tokens AS output,reserved_atoms::text AS reserved FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
-   let selected:number[]|undefined;
-   if(c.acceptance.expected.selection!==undefined&&payload.answer?.query){
-    const query=payload.answer.query,selection=await request('/finance/operations-selection',{generation:b.generation,revision,query:{filter:{...query.filter,metric:query.metric}}});
-    assert.equal(selection.statusCode,200,selection.body);
-    const reverse=new Map([...transactions].map(([n,id])=>[id,n]));
-    selected=selection.json().operationIds.map((id:string)=>reverse.get(id)??-1);
-   }
+   const reverse=new Map([...transactions].map(([n,id])=>[id,n]));
+   const select=async(query:any)=>{
+    assert.ok(query?.filter&&typeof query.metric==='string');
+    const response=await request('/finance/operations-selection',{generation:b.generation,revision,query:{filter:{...query.filter,metric:query.metric}}});
+    assert.equal(response.statusCode,200,response.body);
+    return response.json().operationIds.map((id:string)=>reverse.get(id)??-1);
+   };
+   const selected=c.acceptance.expected.selection===undefined?undefined:await select(payload.answer?.query);
+   const sections=new Map<string,number[]>();
+   for(const expected of c.acceptance.expected.sectionSelections??[])sections.set(expected.path,await select(acceptanceValueAt(payload,expected.path)));
    const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
-   const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},selected);
+   const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},selected,sections,reverse);
    const ok=result.statusOk&&result.routeOk&&!result.checks.length&&calls===before;
    t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:calls-before,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
    assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
@@ -3493,7 +3496,7 @@ test('R11 populated ledger independently verifies both model routes, sums, exact
     selections.set(expected.path,selected.json().operationIds.map((id:string)=>reverse.get(id)??-1));
    }
    const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
-   const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},undefined,selections);
+   const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},undefined,selections,reverse);
    const ok=result.statusOk&&result.routeOk&&!result.checks.length;
    t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
    assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
