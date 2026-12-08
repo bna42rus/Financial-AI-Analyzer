@@ -208,7 +208,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const pendingComposition=!!pendingGoal||state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
   const clarification=state&&!dependent?(localCalculatorClarification(localText,state)??localComposedLoanClarification(localText,state)??localComposedReadClarification(localText,state)):null;
   const composed=state&&!fresh&&!scenarioLocal&&!revisionTask&&!pendingComposition&&(!dependent||explicitGraph)&&!clarification?
-   proveLocalComposition(state,{...env,question:localText})??(additional?.weakReady===false||extended?proveIndependentReadComposition(state,{...env,question:localText}):null):null;
+   proveLocalComposition(state,{...env,question:localText})??(additional?.readReport?proveIndependentReadComposition(state,{...env,question:localText}):null):null;
   if(extended&&extended.length>maxCompositionSections&&!hasRoute){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const code='TASK_COMPOSITION_LIMIT';const result:TurnResult={status:'unsupported',preparation:{status:'unsupported',code},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};

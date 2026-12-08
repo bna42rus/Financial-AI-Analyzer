@@ -268,7 +268,26 @@ test('private read values are physically expired without another cache request; 
  const result={answer:{registryVersion:'test',mode:'deterministic' as const,text:'first',widget:{id:randomUUID()}},dependencyIds:[randomUUID()]} as unknown as Parameters<NextReadCache['put']>[1];
  cache.put('first',result);now=10000;cache.put('second',result);
  assert.equal(cache.size().entries,2);
- now=30000;scheduled!();assert.equal(cache.size().entries,1);
- now=40000;scheduled!();assert.deepEqual(cache.size(),{entries:0,bytes:0});assert.equal(scheduled,undefined);
+ const fire=()=>{const fn=scheduled!;scheduled=undefined;fn();};
+ now=30000;fire();assert.equal(cache.size().entries,1);
+ now=40000;fire();assert.deepEqual(cache.size(),{entries:0,bytes:0});assert.equal(scheduled,undefined);
  cache.put('third',result);assert.ok(armed>0);cache.clear();assert.deepEqual(cache.size(),{entries:0,bytes:0});assert.equal(scheduled,undefined);
+});
+
+test('route metrics account for failed paid attempts, holds, cache and replay separately; monthly projection is conditional',async()=>{
+ const {summarizeAnalyzerRun}=await import('../../../scripts/analyzer-run-metrics.ts');
+ const local={ok:true,ms:20,calls:0,inputTokens:0,outputTokens:0,spentAtoms:'0',heldAtoms:'0',route:'server',readCache:'hit'};
+ const paid={ok:true,ms:1200,calls:1,inputTokens:100,outputTokens:20,spentAtoms:'200000000',heldAtoms:'0',route:'primary'};
+ const failed={...paid,ok:false,ms:4000,calls:3,spentAtoms:'400000000',route:'strong_escalated'};
+ const replay={...local,replayed:true,ms:10};
+ const summary=summarizeAnalyzerRun([local,paid,failed,replay],4,'synthetic');
+ assert.equal(summary.fresh.settledAtoms,'600000000');assert.equal(summary.fresh.settledPerCorrectAtoms,'300000000');
+ assert.equal(summary.fresh.settledPerAttemptAtoms,'200000000');assert.equal(summary.fresh.p95Ms,4000);
+ assert.equal(summary.replay.n,1);assert.equal(summary.routes.primary_one?.calls,1);
+ assert.equal(summary.routes.strong_escalated?.fail,1);assert.equal(summary.cache.hit?.n,1);
+ assert.deepEqual(summary.projections.map(p=>[p.requests,p.projectedAtoms,p.withinBaseBudget]),[[100,'20000000000',true],[300,'60000000000',true],[1000,'200000000000',false]]);
+ assert.equal(summarizeAnalyzerRun([paid,{...failed,heldAtoms:'1'}],2,'synthetic').projections.length,0);
+ assert.equal(summarizeAnalyzerRun([local],2,'synthetic').notRun,1);
+ assert.equal(summarizeAnalyzerRun([local],2,'synthetic').projections.length,0);
+ assert.throws(()=>summarizeAnalyzerRun([{...local,spentAtoms:'1'}],1,'synthetic'),/METRIC_RECEIPT_INVALID/);
 });

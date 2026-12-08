@@ -18,23 +18,26 @@ export class NextReadCache{
  private entries=new Map<string,CachedRead>();
  private sizeBytes=0;
  private cancelExpiry:(()=>void)|undefined;
+ private scheduledAt:number|undefined;
  constructor(private readonly clock:()=>number=()=>performance.now(),private readonly schedule:ScheduleExpiry|null=scheduleExpiry){}
  private arm(){
-  this.cancelExpiry?.();this.cancelExpiry=undefined;
-  if(!this.schedule||!this.entries.size)return;
-  const next=Math.min(...[...this.entries.values()].map(entry=>entry.expires));
-  this.cancelExpiry=this.schedule(()=>{this.cancelExpiry=undefined;this.expire(this.clock());this.arm();},Math.max(1,Math.ceil(next-this.clock())));
+  if(!this.schedule)return;
+  const next=this.entries.size?Math.min(...[...this.entries.values()].map(entry=>entry.expires)):undefined;
+  if(next===this.scheduledAt)return;
+  this.cancelExpiry?.();this.cancelExpiry=undefined;this.scheduledAt=next;
+  if(next===undefined)return;
+  this.cancelExpiry=this.schedule(()=>{this.cancelExpiry=undefined;this.scheduledAt=undefined;this.expire(this.clock());this.arm();},Math.max(1,Math.ceil(next-this.clock())));
  }
  /** Counts only: no private keys or values exposed. */
  size(){return {entries:this.entries.size,bytes:this.sizeBytes};}
- clear(){this.cancelExpiry?.();this.cancelExpiry=undefined;this.entries.clear();this.sizeBytes=0;}
+ clear(){this.cancelExpiry?.();this.cancelExpiry=undefined;this.scheduledAt=undefined;this.entries.clear();this.sizeBytes=0;}
  private remove(key:string){
   const old=this.entries.get(key);
   if(old){this.sizeBytes-=old.bytes;this.entries.delete(key);}
  }
- private expire(now:number){for(const [key,value] of this.entries)if(value.expires<=now)this.remove(key);}
+ private expire(now:number){let changed=false;for(const [key,value] of this.entries)if(value.expires<=now){this.remove(key);changed=true;}return changed;}
  get(key:string,computedAt:string):ReadResult|undefined{
-  const now=this.clock();this.expire(now);this.arm();
+  const now=this.clock();if(this.expire(now))this.arm();
   const old=this.entries.get(key);if(!old)return;
   this.entries.delete(key);this.entries.set(key,old);
   const copy=structuredClone(old.result);

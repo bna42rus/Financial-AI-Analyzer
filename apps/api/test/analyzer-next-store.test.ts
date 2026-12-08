@@ -497,3 +497,15 @@ test('dispatch transaction rolls back every precommit write on cumulative expiry
  assert.equal((await pg.owner.query("SELECT timezone FROM finance.assistant_profile WHERE user_id='first'")).rows[0].timezone,'Europe/Moscow');
  assert.equal((await pg.finance.query('SELECT 1 AS n')).rows[0].n,1);
 });
+
+test('fatal cumulative timeout while checked out is handled without publishing a reservation or leaking a client',async()=>{
+ const {dispatchTransaction}=await import('../src/analyzer-dispatch-admission.ts');
+ await assert.rejects(dispatchTransaction(pg.finance,'first',performance.now()+150,async db=>{
+  await db.query("UPDATE finance.assistant_profile SET timezone='Europe/Riga' WHERE user_id='first'");
+  // Simulate CPU or driver idle between statements, so server transaction
+  // timeout can terminate the client even without an outstanding query.
+  await new Promise(resolve=>setTimeout(resolve,450));
+ }),/ASSISTANT_DISPATCH_BUSY/);
+ assert.equal((await pg.owner.query("SELECT timezone FROM finance.assistant_profile WHERE user_id='first'")).rows[0].timezone,'Europe/Moscow');
+ assert.equal((await pg.finance.query('SELECT 1 AS n')).rows[0].n,1);
+});

@@ -64,6 +64,10 @@ SELECT json_build_object('version','analyzer-cost-diagnostic/1','paidCalls',0,'p
  'periodStart',(SELECT v->>'from' FROM config),'resetAt',(SELECT v->>'through' FROM config),
  'spentAtoms',(SELECT COALESCE(sum(settled_atoms) FILTER(WHERE state IN ('settled','released')),0)::text FROM costs),
  'heldAtoms',(SELECT COALESCE(sum(reserved_atoms) FILTER(WHERE state IN ('reserved','unknown')),0)::text FROM costs),
+ 'accountAssistantSpentAtoms',(SELECT COALESCE(sum(settled_atoms),0)::text FROM costs WHERE user_id IN (SELECT id FROM owners) AND step<>'classification'),
+ 'accountAssistantHeldAtoms',(SELECT COALESCE(sum(reserved_atoms),0)::text FROM costs WHERE user_id IN (SELECT id FROM owners) AND step<>'classification' AND state IN ('reserved','unknown')),
+ 'accountClassificationSpentAtoms',(SELECT COALESCE(sum(settled_atoms),0)::text FROM costs WHERE user_id IN (SELECT id FROM owners) AND step='classification'),
+ 'accountClassificationHeldAtoms',(SELECT COALESCE(sum(reserved_atoms),0)::text FROM costs WHERE user_id IN (SELECT id FROM owners) AND step='classification' AND state IN ('reserved','unknown')),
  'components',COALESCE((SELECT json_agg(t) FROM (SELECT COALESCE(r.provider,'other') AS provider,
    count(*) AS calls,COALESCE(sum(c.settled_atoms),0)::text AS "spentAtoms"
    FROM costs c LEFT JOIN commerce.analyzer_request r USING(user_id,request_id,step) GROUP BY r.provider)t),'[]'::json),

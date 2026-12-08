@@ -128,25 +128,32 @@ function dispatchConnection(pool:Pool,stopAt:number):Promise<PoolClient>{
  * commit: a durable sent marker must not be discarded or retried. */
 export async function dispatchTransaction<T>(pool:Pool,userId:string,stopAt:number,action:(db:PoolClient)=>Promise<T>):Promise<T>{
  const db=await dispatchConnection(pool,stopAt);
- let destroy=false,committing=false;
+ let destroy=false,committing=false,connectionError:Error|undefined;
+ // A transaction timeout is FATAL. pg may also emit an asynchronous error
+ // while the client is checked out, including between two statements.
+ const onError=(error:Error)=>{destroy=true;connectionError=error;};
+ db.on('error',onError);
+ const commitMarginMs=25,cleanupMarginMs=200;
  try{
-  assertDispatchTime(stopAt);
+  assertDispatchTime(stopAt-commitMarginMs);
   await db.query('BEGIN');
   const remaining=Math.max(1,Math.floor(stopAt-performance.now()));
-  assertDispatchTime(stopAt);
+  assertDispatchTime(stopAt-commitMarginMs);
   await db.query("SELECT set_config('app.user_id',$1,true),set_config('jit','off',true),set_config('transaction_timeout',$2,true),set_config('lock_timeout',$3,true),set_config('statement_timeout',$4,true)",
-   [userId,remaining+'ms',Math.min(5000,remaining)+'ms',Math.min(12000,remaining)+'ms']);
+   [userId,(remaining+cleanupMarginMs)+'ms',Math.min(5000,remaining)+'ms',Math.min(12000,remaining)+'ms']);
   assertDispatchTime(stopAt);
   const result=await action(db);
-  assertDispatchTime(stopAt);
+  if(connectionError)throw connectionError;
+  assertDispatchTime(stopAt-commitMarginMs);
   committing=true;
   await db.query('COMMIT');
   return result;
  }catch(error){
-  try{await db.query('ROLLBACK');}catch{destroy=true;}
+  if(!destroy)try{await db.query('ROLLBACK');}catch{destroy=true;}
   // COMMIT delivery can be unknown. Never turn that into retryable busy.
-  const code=(error as {code?:string})?.code;
-  if(!committing&&(code==='25P04'||performance.now()>=stopAt))throw new AssistantError('ASSISTANT_DISPATCH_BUSY');
+  const code=(connectionError as {code?:string}|undefined)?.code??(error as {code?:string})?.code;
+  if(!committing&&(code==='25P04'||performance.now()>=stopAt-commitMarginMs))throw new AssistantError('ASSISTANT_DISPATCH_BUSY');
+  if(committing&&destroy)throw new AssistantError('AI_COST_RECONCILIATION_REQUIRED');
   throw error;
- }finally{db.release(destroy);}
+ }finally{db.release(destroy);db.removeListener('error',onError);}
 }

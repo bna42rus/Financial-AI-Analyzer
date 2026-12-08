@@ -193,9 +193,7 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
    if(request.kind==='bank_offers')return Promise.all([...request.banks].sort().map(async(bank,index)=>{
     try{
      const html=await bounded(fetcher,bankOfferUrl(bank,request.product),{},'html',2_000_000);
-     const source=parseBankOfferPage(bank,request.product,html,retrievedAt,index);
-     if(!source.facts.some(f=>f.unit==='percent'))onPartial();
-     return source;
+     return parseBankOfferPage(bank,request.product,html,retrievedAt,index);
     }catch{onPartial();return unavailableBankOffer(bank,request.product,retrievedAt,index);}
    }));
    if(request.kind==='official_guidance'){

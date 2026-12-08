@@ -14,6 +14,8 @@ import {inspectRoutingWorkspace,verifyRoutingSession} from './analyzer-routing-p
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
 import {knownRoutingResponseFailure,routingLedgerSafe,routingResumeResults,selectRoutingCases,stopsRoutingRun} from './analyzer-routing-selection.ts';
 import {performance} from 'node:perf_hooks';
+import {summarizeAnalyzerRun} from './analyzer-run-metrics.ts';
+import type {RouteSample} from './analyzer-run-metrics.ts';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
 const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
 const novelRetest=process.argv.includes('--novel-retest');
@@ -67,7 +69,7 @@ async function request(method:'GET'|'POST',path:string,body?:unknown){
 }
 const post=(path:string,body:unknown)=>request('POST',path,body);
 const get=(path:string)=>request('GET',path);
-const requestIds:string[]=[],measurements:{ms:number;calls:number}[]=[];
+const requestIds:string[]=[],measurements:{ms:number;calls:number}[]=[],routeSamples:RouteSample[]=[];
 const rub=(atoms:string|bigint)=>{const n=BigInt(atoms);return (n/1000000000n)+'.'+(n%1000000000n).toString().padStart(9,'0');};
 function cost(){
  const args=[fileURLToPath(new URL('./diagnose-analyzer-cost-staging.py',import.meta.url)),'--request-ids-stdin'];
@@ -188,6 +190,10 @@ try{
   const modelOk=!routing||billingSafe&&(path?path.ok:Number(receipt.calls)<=2);
   const ok=c.check(r.answer)&&routeOk&&modelOk&&(!c.status||r.result?.status===c.status);failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
   checked.set(c.name,{ok,ms,cost:BigInt(receipt.spentAtoms)});
+  if(r.result?.replayed===true)throw Error('LIVE_REQUEST_UNEXPECTED_REPLAY');
+  routeSamples.push({ok,ms,calls:Number(receipt.calls),inputTokens:Number(receipt.inputTokens),outputTokens:Number(receipt.outputTokens),
+   spentAtoms:receipt.spentAtoms,heldAtoms:receipt.heldAtoms,route:receipt.timings?.route,reviewDecision:receipt.timings?.reviewDecision,
+   routeReason:receipt.timings?.routeReason,readCache:receipt.timings?.readCache});
   console.log(`${ok?'PASS':'FAIL'} ${c.name}: ${code??r.answer?.mode}, ${ms} ms, ${rub(receipt.spentAtoms)} RUB, ${receipt.calls} model calls, ${receipt.inputTokens}/${receipt.outputTokens} tokens`);
   if(receipt.transport?.length)console.log('TRANSPORT_DIAGNOSTIC '+JSON.stringify({case:c.name,requestId:id,heldRub:rub(receipt.heldAtoms),calls:receipt.transport}));
   if(novel||routing)console.log('RESULT_JSON '+JSON.stringify({case:c.name,requestId:id,
@@ -205,6 +211,7 @@ try{
   if(!ok)console.log(JSON.stringify({case:c.name,requestId:id,mode:r.answer?.mode,code,query:r.answer?.query?{metric:r.answer.query.metric,grouping:r.answer.query.grouping,from:r.answer.query.filter.from,through:r.answer.query.filter.through,comparison:r.answer.query.comparison}:undefined,calculation:r.answer?.calculation?.input,sections:r.answer?.report?.sections.map((s:any)=>({label:s.label,input:s.calculation?.input,error:s.error?.code}))}));
   if(stopsRoutingRun(code,routing&&billingSafe&&knownRoutingResponseFailure(receipt)))throw Error(code);
  }
+ console.log('RUN_METRICS '+JSON.stringify(summarizeAnalyzerRun(routeSamples,total,'staging_live')));
  completedSummary=true;
  if(canary)console.log('SEMANTIC_ESCALATION '+(semanticObserved?'OBSERVED':'NOT_OBSERVED'));
  console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}; no financial data changed; diagnostic chats retained.`);
@@ -221,4 +228,5 @@ try{
  for(const kind of ['local','model'] as const){const values=measurements.filter(v=>(v.calls>0)===(kind==='model')).map(v=>v.ms).sort((a,b)=>a-b);if(values.length)console.log(`LATENCY ${kind}: n=${values.length}, p50=${values[Math.floor((values.length-1)*.5)]} ms, p95=${values[Math.ceil((values.length-1)*.95)]} ms`);}
  process.exitCode=failed||stopped?1:0;
 }catch(e){if((novel||routing)&&total&&!completedSummary)console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}`);console.error(e instanceof Error&&/^[A-Z0-9_]+$/.test(e.message)?e.message:'LIVE_CHECK_STOPPED');process.exitCode=1;}
-finally{if(requestIds.length){try{const r=cost();console.log(`ACCOUNTING: run ${rub(runSpent(r))} RUB, monthly available ${rub(BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms)>0n?BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms):0n)} RUB`);}catch{console.error('COST_DIAGNOSTIC_FAILED');process.exitCode=1;}}if(cookies.size)await post('/auth/sign-out',{}).catch(()=>{});cookies.clear();}
+finally{if(requestIds.length){try{const r=cost();console.log(`ACCOUNTING: run ${rub(runSpent(r))} RUB, monthly available ${rub(BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms)>0n?BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms):0n)} RUB`);
+ console.log('ACCOUNT_PROJECT_PERIOD '+JSON.stringify({assistantSpentAtoms:r.accountAssistantSpentAtoms,assistantHeldAtoms:r.accountAssistantHeldAtoms,classificationSpentAtoms:r.accountClassificationSpentAtoms,classificationHeldAtoms:r.accountClassificationHeldAtoms,scope:'selected_account_project_period_not_global_user_budget'}));}catch{console.error('COST_DIAGNOSTIC_FAILED');process.exitCode=1;}}if(cookies.size)await post('/auth/sign-out',{}).catch(()=>{});cookies.clear();}

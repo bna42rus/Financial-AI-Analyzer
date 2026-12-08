@@ -904,7 +904,7 @@ test('lost independent action cannot execute even with a syntactically valid sin
  assert.equal(recoveryResultAllowed(p.intent,p),true);
 });
 
-test('weak unavailable: complete independent reads are executed on server, not sent to either model',async()=>{
+test('complete independent reads are executed on server regardless of weak provider readiness',async()=>{
  const e={...env,question:'Сколько я потратил за октябрь 2025 года? Сколько я потратил за сентябрь 2025 года?'};
  const {proveIndependentReadComposition,independentlyVerifiedComposition}=await import('../src/analyzer-next-verification.ts');
  const state=emptyState(scope),proof=proveIndependentReadComposition(state,e);assert.ok(proof);
@@ -914,11 +914,13 @@ test('weak unavailable: complete independent reads are executed on server, not s
  altered.preparation.task.queries.reverse();
  assert.equal(independentlyVerifiedComposition(state,e,altered),false);
  const journal:AssistantJournal={receipt:{fingerprint:'c'.repeat(64),calls:[]},async persist(){},async reserve(){assert.fail('reservation');},async settle(){assert.fail('settlement');}};
- const response=await executeNextTurn(new PrototypeSession(scope),e,()=>assert.fail('weak model'),journal,async()=>{},async()=>assert.fail('single read'),'allow',{
-  weakReady:false,strong:()=>assert.fail('strong model'),readReport:async queries=>queries.map(q=>({answer:{registryVersion,mode:'deterministic',text:'Отчёт',query:q.query,result:readResult(q)},dependencyIds:[]}))
- });
- assert.equal(response.result.status,'completed',JSON.stringify(response.result));assert.equal(response.result.understandingCalls,0);
- assert.equal(response.answer.report?.sections.length,2);assert.equal(journal.receipt.calls.length,0);
+ for(const weakReady of [false,true]){
+  const response=await executeNextTurn(new PrototypeSession(scope),e,()=>assert.fail('weak model'),journal,async()=>{},async()=>assert.fail('single read'),'allow',{
+   weakReady,strong:()=>assert.fail('strong model'),readReport:async queries=>queries.map(q=>({answer:{registryVersion,mode:'deterministic',text:'Отчёт',query:q.query,result:readResult(q)},dependencyIds:[]}))
+  });
+  assert.equal(response.result.status,'completed',JSON.stringify(response.result));assert.equal(response.result.understandingCalls,0);
+  assert.equal(response.answer.report?.sections.length,2);assert.equal(journal.receipt.calls.length,0);
+ }
 });
 
 
