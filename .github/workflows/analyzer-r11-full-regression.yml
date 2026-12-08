@@ -65,6 +65,8 @@ jobs:
           pnpm run check:lexicon
           python3 -B scripts/test-diagnose-analyzer-cost-staging.py
           node scripts/analyzer-v2-coverage.mjs --r11-manifest > "$RUNNER_TEMP/r11-acceptance-manifest.json"
+          node --test scripts/analyzer-acceptance-readiness.test.mjs
+          node scripts/analyzer-acceptance-readiness.mjs --report > "$RUNNER_TEMP/r11-acceptance-readiness.json"
   postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 25

@@ -16,7 +16,7 @@ import {knownRoutingResponseFailure,routingLedgerSafe,routingResumeResults,selec
 import {performance} from 'node:perf_hooks';
 import {summarizeAnalyzerRun,accountProjectPeriodCost} from './analyzer-run-metrics.ts';
 import type {RouteSample} from './analyzer-run-metrics.ts';
-import {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence} from './analyzer-acceptance-fixture.ts';
+import {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence,liveAcceptanceDatasets} from './analyzer-acceptance-fixture.ts';
 import type {FixtureLiveCase} from './analyzer-acceptance-fixture.ts';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
 const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
@@ -40,7 +40,7 @@ if(fixtureFile&&(!canary||names||group||resume))throw Error('ACCEPTANCE_FIXTURE_
 if(fixtureFile){const info=lstatSync(fixtureFile);if(!info.isFile()||info.size>2_000_000)throw Error('ACCEPTANCE_FIXTURE_INVALID');}
 const acceptanceFixture=fixtureFile?selectAcceptanceScenarios(parseAcceptanceFixture(readFileSync(fixtureFile,'utf8')),scenarioIds):null;
 const releaseEvidence=acceptanceFixture?acceptanceReleaseEvidence(process.env.CASHNEURO_ACCEPTANCE_RUNNER_SHA,process.env.CASHNEURO_ACCEPTANCE_ACTIVE_SHA):null;
-if(acceptanceFixture&&acceptanceFixture.dataSet!=='empty_workspace')throw Error('ACCEPTANCE_LIVE_DATASET_NOT_PROVISIONED');
+if(acceptanceFixture&&!liveAcceptanceDatasets.includes(acceptanceFixture.dataSet))throw Error('ACCEPTANCE_LIVE_DATASET_NOT_PROVISIONED');
 if(names?.some(name=>!/^[a-z0-9-]{1,80}$/u.test(name))||group&&!['server','weak','strong','recovery'].includes(group)||
    group==='recovery'&&!canary)throw Error('ROUTING_SELECTOR_INVALID');
 const testChatLog=process.env.CASHNEURO_CONFIRMED_TEST_CHAT_LOG;

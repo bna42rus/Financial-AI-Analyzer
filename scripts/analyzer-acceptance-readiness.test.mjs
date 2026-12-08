@@ -1,0 +1,22 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {acceptanceReadiness} from './analyzer-acceptance-readiness.mjs';
+const m={version:'cashneuro-analyzer-r11-acceptance/1',paidCalls:0,taskSlots:[{id:'A01-01/baseline',task:'A01-01',variant:'baseline'}],dialogs:[{id:'D01'}],standardQuestions:[{id:'S01'}],standardDialogs:[{id:'SD05'}],openExamples:[{id:'X01'}],publicFixtures:[]};
+const s=(id,links,texts,variant='baseline')=>({id,links,variant,turns:texts.map(text=>({text}))});
+const f=(scenarios,corpus='public_dev',dataSet='standard_ledger')=>({id:'f',sha256:'a'.repeat(64),corpus,dataSet,scenarios});
+test('readiness never counts a single linked prompt as a completed dialogue or a public prompt as unseen',()=>{
+ const pub=f([s('read',['A01-01','S01','D01','SD05'],['Траты?']),s('dialog',['SD05'],['Вклад','С капитализацией'])]);
+ const hidden=f([s('overlap',['O001'],['Траты.'],'open'),s('same1',['O002'],['Новый вопрос'],'open'),s('same2',['O003'],['Новый вопрос!'],'open')],'independent_holdout');
+ const r=acceptanceReadiness(m,[pub],[hidden]);
+ assert.equal(r.status,'BLOCKED');assert.deepEqual(r.missingTaskSlots,[]);assert.deepEqual(r.standardMissing,[]);assert.deepEqual(r.standardDialogueMissing,['SD05']);
+ assert.deepEqual(r.dialogueGaps,[{id:'D01',publicFull:0,unseenFull:0}]);assert.deepEqual(r.openMissing,['X01']);assert.equal(r.independent.candidateOpenCases,0);
+ assert.ok(r.blockers.includes('HOLDOUT_DUPLICATE_OR_PUBLIC_OVERLAP'));assert.deepEqual(r.missingLiveDataSets,['standard_ledger']);
+});
+test('full declared dialogue variants and unique open candidate do not establish independent review or paid admission',()=>{
+ const pub=f([s('read',['A01-01','S01','X01'],['Вопрос']),s('dialog',['D01','SD05'],['А','Б','В','Г'])],'public_dev','empty_workspace');
+ const hidden=f([s('hidden',['D01','O001'],['Д','Е','Ж','З'],'open')],'independent_holdout','empty_workspace');
+ const r=acceptanceReadiness(m,[pub],[hidden]);
+ assert.deepEqual(r.dialogueGaps,[]);assert.deepEqual(r.standardDialogueMissing,[]);assert.equal(r.independent.candidateOpenCases,1);assert.equal(r.independent.authorship,'NOT_VERIFIED');
+ assert.equal(r.paidCalls,0);assert.ok(r.blockers.includes('INDEPENDENT_REVIEW_AND_OFFLINE_EVIDENCE_REQUIRED'));assert.equal(r.status,'BLOCKED');
+ assert.throws(()=>acceptanceReadiness(m,[hidden]),/ACCEPTANCE_CORPUS_KIND_INVALID/);
+});
