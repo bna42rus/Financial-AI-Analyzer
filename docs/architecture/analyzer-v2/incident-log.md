@@ -531,3 +531,7 @@ Added six ordinary HTTP synthetic model cases on the same ledger: bank/category 
 ### 08.12.2026 — amount comparator and isolated S-C regression
 
 781d3be8 full 48126438278: physical-flow/category/top/calendar additions and first two new bank-category weak cases passed; ordinary «дороже» failed during amount compilation (PREPARATION_FAILED). Strict literal parser handled «строго дороже» but omitted unqualified «дороже». General exact synonyms and strict/inclusive conflict tests added, oracle unchanged. S-C is separate disposable HTTP regression with two decomposed payments and mixed account overrides, not a change to the root-sealed S-A. New CI pending; paid calls 0.
+
+### 08.12.2026 — complete independent model-case diagnostics and threshold matrix
+
+133d32ff isolated 48127354043 and full 48127353630 completed successfully. Added four S-A weak-route threshold cases (strict/inclusive upper, inclusive lower, exact equality), exact amounts and selection, without changing ledger or production parsing. Both scripted model fixture suites now explicitly emit failures on HTTP/receipt errors; populated cases continue independent chats and block dependent turns. Aggregator rejects invented any_safe routes and mismatched route call counts. New CI result pending; paid calls 0; no deployment. Public development fixture only, not independent holdout or proof of real model quality.

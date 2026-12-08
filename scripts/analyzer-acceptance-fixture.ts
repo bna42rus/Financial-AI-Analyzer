@@ -178,7 +178,7 @@ export function observedAcceptanceRoute(receipt:any):RouteClass|'unclassified'{
  return 'unclassified';
 }
 export function fixtureRouteMatches(expected:RouteExpectation,actual:ReturnType<typeof observedAcceptanceRoute>){
- return actual!=='unclassified'&&(expected===actual||expected==='any_safe'||expected==='weak'&&['weak_one','weak_review'].includes(actual)||expected==='strong'&&(actual.startsWith('strong_')||actual.startsWith('recovery_')));
+ return actual!=='unclassified'&&requiredRouteClasses.includes(actual)&&(expected===actual||expected==='any_safe'||expected==='weak'&&['weak_one','weak_review'].includes(actual)||expected==='strong'&&(actual.startsWith('strong_')||actual.startsWith('recovery_')));
 }
 export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any,selection?:readonly number[],sectionSelections?:ReadonlyMap<string,readonly number[]>,rowLabels?:ReadonlyMap<string,number>){
  const actualRoute=observedAcceptanceRoute(receipt);

@@ -3491,6 +3491,7 @@ test('R11 frozen empty-workspace fixture verifies actual local, weak and strong 
    outputs=c.acceptance.scenario==='weak-report'?[planReport(['expenses','income'],'за октябрь 2026 года','none')]:[];
    strongReply=c.acceptance.scenario==='direct-strong-report'?planReport(['expenses','refunds'],'сентябрь 2026 года','category'):null;
    const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now(),before=calls+strongCalls;
+   let emitted=false;
    try{
     const response=await run(b,target);assert.equal(response.statusCode,200,response.body);
     const payload=response.json(),row=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
@@ -3499,8 +3500,8 @@ test('R11 frozen empty-workspace fixture verifies actual local, weak and strong 
     const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms});
     const ok=result.statusOk&&result.routeOk&&!result.checks.length&&calls+strongCalls-before===billing.length;
     t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
-    assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
-   }catch(error){blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
+    emitted=true;assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
+   }catch(error){if(!emitted)t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
   }
   assert.deepEqual(failures,[]);assert.ok(calls>0&&strongCalls>0);
  }finally{await target.close();}
@@ -3517,10 +3518,11 @@ test('R11 populated ledger independently verifies both model routes, sums, exact
  const secondRevision=await within(async db=>(await financeView(db,'second')).revision,'second');
  const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-model-routes.json',import.meta.url),'utf8'));
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
- const cases=await acceptanceFixtureCases(fixture,async()=>{const b=await body();chats.set(b.chatId,b);return b;});
+ const resetTestRate=()=>pg.owner.query('DELETE FROM identity.rate_limit');
+ const cases=await acceptanceFixtureCases(fixture,async()=>{await resetTestRate();const b=await body();chats.set(b.chatId,b);return b;});
  const report=(metrics:string[],period:string,grouping:string)=>intent('report',{steps:metrics.map((metric,i)=>({key:'s'+(i+1),after:[],bindings:[],intent:intent('read',{metric,grouping,comparison:'none',conditions:[{field:'period',op:'set',expression:period}],options:{}}).intent}))});
  const weakReply=report(['expenses','income'],'за октябрь 2026 года','none'),strongReply=report(['expenses','refunds'],'ноябрь 2026 года','category');
- const readSpecs={"food-t-model":{"bank":"Т-Банку","amount":null,"category":"продукты","purchase":false},"food-s-model":{"bank":"Сберу","amount":null,"category":"продукты","purchase":false},"food-bank-threshold-base":{"bank":"Т-Банку","amount":"дороже 1000 рублей","category":"продукты","purchase":false},"food-bank-threshold-spoken":{"bank":"Т-Банку","amount":"строго больше 1000 рублей","category":"продукты","purchase":true},"food-bank-threshold-structural":{"bank":"Т-Банку","amount":"строго дороже 1000 рублей","category":"Продукты","purchase":true},"food-bank-threshold-boundary":{"bank":"Т-Банку","amount":"строго дороже 2400 рублей","category":"продукты","purchase":true}} as const;
+ const readSpecs={"food-t-model":{"bank":"Т-Банку","amount":null,"category":"продукты","purchase":false},"food-s-model":{"bank":"Сберу","amount":null,"category":"продукты","purchase":false},"food-bank-threshold-base":{"bank":"Т-Банку","amount":"дороже 1000 рублей","category":"продукты","purchase":false},"food-bank-threshold-spoken":{"bank":"Т-Банку","amount":"строго больше 1000 рублей","category":"продукты","purchase":true},"food-bank-threshold-structural":{"bank":"Т-Банку","amount":"строго дороже 1000 рублей","category":"Продукты","purchase":true},"food-bank-threshold-boundary":{"bank":"Т-Банку","amount":"строго дороже 2400 рублей","category":"продукты","purchase":true},"food-bank-upper-strict":{bank:"Т-Банку",amount:"строго дешевле 2400 рублей",category:"продукты",purchase:true},"food-bank-upper-inclusive":{bank:"Т-Банку",amount:"не выше 2400 рублей",category:"продукты",purchase:true},"food-bank-lower-inclusive":{bank:"Т-Банку",amount:"не менее 2400 рублей",category:"продукты",purchase:true},"food-bank-equality":{bank:"Т-Банку",amount:"ровно 2400 рублей",category:"продукты",purchase:true}} as const;
  let scriptedWeak:unknown=weakReply;
  let weakCalls=0,strongCalls=0;
  const reply=(options:RequestInit|undefined,value:unknown)=>{
@@ -3536,11 +3538,16 @@ test('R11 populated ledger independently verifies both model routes, sums, exact
   async(_url,options)=>{strongCalls++;return reply(options,strongReply);})});
  try{
   const reverse=new Map([...transactions].map(([n,id])=>[id,n]));
+  const failures:string[]=[],blocked=new Set<string>();
   for(const c of cases){
+   if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
+   if(c.independent)await resetTestRate();
    const spec=readSpecs[c.acceptance.scenario as keyof typeof readSpecs];
    scriptedWeak=spec?intent('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2026'},{field:'categories',op:'set',expression:spec.category},{field:'bank',op:'set',expression:spec.bank},...(spec.amount?[{field:'amount',op:'set',expression:spec.amount}]:[]),...(spec.purchase?[{field:'kind',op:'set',expression:'покупки'}]:[])],options:{}}):weakReply;
    const before=weakCalls+strongCalls;
    const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now();
+   let emitted=false;
+   try{
    const response=await run(b,target);assert.equal(response.statusCode,200,response.body);
    const payload=response.json(),row=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt;
    const billing=(await pg.owner.query("SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS \"reportedModel\",settled_atoms::text AS spent,reported_input_tokens AS input,reported_output_tokens AS output,reserved_atoms::text AS reserved FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step",[b.id])).rows;
@@ -3557,9 +3564,11 @@ test('R11 populated ledger independently verifies both model routes, sums, exact
    const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},selectedLabels,selections,reverse);
    const ok=result.statusOk&&result.routeOk&&!result.checks.length&&weakCalls+strongCalls-before===billing.length;
    t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
-   assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
+   emitted=true;assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
+   }catch(error){if(!emitted)t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
   }
-  assert.ok(weakCalls>=7);assert.equal(strongCalls,1);
+  assert.deepEqual(failures,[]);
+  assert.ok(weakCalls>=11);assert.equal(strongCalls,1);
   assert.equal(await within(async db=>(await financeView(db,'first')).revision),firstRevision);
   assert.equal(await within(async db=>(await financeView(db,'second')).revision,'second'),secondRevision);
  }finally{await target.close();}

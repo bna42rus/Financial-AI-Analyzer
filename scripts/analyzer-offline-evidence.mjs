@@ -6,6 +6,7 @@ import {fixtureRouteMatches} from './analyzer-acceptance-fixture.ts';
 const sha=/^[a-f0-9]{64}$/u,revision=/^[a-f0-9]{40}$/u;
 const integer=v=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const atoms=v=>typeof v==='string'&&/^\d{1,40}$/u.test(v);
+const routeCallCounts={server:[0],weak_one:[1],weak_review:[2],strong_direct:[1],strong_direct_review:[2],recovery_truncation:[2,3],recovery_invalid_interpretation:[2,3],recovery_semantic:[2],recovery_invalid_review:[3]};
 const code=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,100}$/u.test(v)?v:null;
 const id=v=>typeof v==='string'&&/^[a-z0-9-]{1,100}$/u.test(v)?v:null;
 export function offlineEvidence(fixtures,log,commit){
@@ -30,7 +31,7 @@ export function offlineEvidence(fixtures,log,commit){
   if(row.status==='BLOCKED'){entry.status='BLOCKED';entry.reason=code(row.reason)??'DEPENDENCY_FAILED';continue;}
   const measurements=[row.ms,row.calls,row.inputTokens,row.outputTokens].every(integer)&&atoms(row.spentAtoms)&&atoms(row.heldAtoms);
   const checks=Array.isArray(row.checks)?row.checks.map(c=>({id:id(c?.check),path:typeof c?.path==='string'&&/^(?:answer|result)(?:\.[A-Za-z0-9_]+)+$/u.test(c.path)?c.path:null,op:id(c?.op)})):null;
-  const route=typeof row.actualRoute==='string'&&fixtureRouteMatches(entry.expectedRoute,row.actualRoute);
+  const route=typeof row.actualRoute==='string'&&fixtureRouteMatches(entry.expectedRoute,row.actualRoute)&&Object.hasOwn(routeCallCounts,row.actualRoute)&&routeCallCounts[row.actualRoute].includes(row.calls);
   const exact=Array.isArray(row.links)&&JSON.stringify(row.links)===JSON.stringify(entry.links)&&row.variant===entry.variant;
   const zeroLocal=row.actualRoute!=='server'||row.calls===0&&row.inputTokens===0&&row.outputTokens===0&&row.spentAtoms==='0';
   const passed=row.status==='PASS'&&measurements&&row.heldAtoms==='0'&&row.statusOk===true&&row.routeOk===true&&route&&exact&&checks?.length===0&&zeroLocal;

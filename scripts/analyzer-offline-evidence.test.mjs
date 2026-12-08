@@ -15,3 +15,10 @@ test('complete receipt evidence passes; duplicate, wrong hash, held money or wro
  for(const bad of [{...second,fixture:'c'.repeat(64)},{...second,heldAtoms:'1'},{...second,calls:1},{...second,actualRoute:'weak_one'},{...second,checks:[{check:'wrong',path:'answer.text',op:'eq'}]}])assert.notEqual(offlineEvidence([f],line(row)+line(bad),commit).status,'PASS');
  assert.notEqual(offlineEvidence([f],line(row)+line(second)+line(second),commit).status,'PASS');
 });
+
+test('safe route is not a wildcard for unclassified or invented dispatch; model evidence needs the exact call count',()=>{
+ const flexible={...f,scenarios:[{...f.scenarios[0],turns:[{route:'any_safe'}]}]};
+ const model={...row,actualRoute:'weak_one',calls:1,inputTokens:700,outputTokens:80,spentAtoms:'1'};
+ assert.equal(offlineEvidence([flexible],line(model),commit).status,'PASS');
+ for(const bad of [{...model,actualRoute:'made_up'},{...model,actualRoute:'unclassified'},{...model,calls:0},{...model,calls:2},{...model,actualRoute:'recovery_invalid_review',calls:2}])assert.equal(offlineEvidence([flexible],line(bad),commit).status,'INCOMPLETE_OR_FAILED');
+});

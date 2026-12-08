@@ -605,6 +605,274 @@
           "selection": []
         }
       ]
+    },
+    {
+      "id": "food-bank-upper-strict",
+      "links": [
+        "A04-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Расходы на продукты по Т-Банку за октябрь 2026, только покупки строго дешевле 2400 рублей.",
+          "status": "completed",
+          "route": "weak",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "tbank"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "threshold",
+              "path": "answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "239999"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "food-bank-upper-inclusive",
+      "links": [
+        "A04-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Расходы на продукты по Т-Банку за октябрь 2026, только покупки не выше 2400 рублей.",
+          "status": "completed",
+          "route": "weak",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "tbank"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "240000"
+            },
+            {
+              "id": "threshold",
+              "path": "answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "240000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "food-bank-lower-inclusive",
+      "links": [
+        "A04-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Расходы на продукты по Т-Банку за октябрь 2026, только покупки не менее 2400 рублей.",
+          "status": "completed",
+          "route": "weak",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "tbank"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "240000"
+            },
+            {
+              "id": "threshold",
+              "path": "answer.query.filter.amountFrom",
+              "op": "eq",
+              "value": "240000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "food-bank-equality",
+      "links": [
+        "A04-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Расходы на продукты по Т-Банку за октябрь 2026, только покупки ровно 2400 рублей.",
+          "status": "completed",
+          "route": "weak",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "tbank"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "240000"
+            },
+            {
+              "id": "threshold",
+              "path": "answer.query.filter.amountFrom",
+              "op": "eq",
+              "value": "240000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "threshold-upper",
+              "path": "answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "240000"
+            }
+          ],
+          "selection": [
+            1
+          ]
+        }
+      ]
     }
   ]
 }
