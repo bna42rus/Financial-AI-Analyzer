@@ -511,3 +511,8 @@ HEAD a32483f652bfb19b8364c8fe4ebc2b2b4330d9ae: isolated 48100914857 success; ful
 ### 08.12.2026 — strict offline evidence aggregation
 
 Added per-commit synthetic HTTP evidence report with exact fixture SHA and full planned denominator. Missing, blocked, duplicate, inconsistent routes, held reservations and incorrect assertions are not PASS. Retain sanitized JSON in CI, simulated billing separated from zero external provider costs. This report does not establish fresh model quality or independent authorship.
+
+
+### 08.12.2026 — five inflection regressions discovered by expanded ledger
+
+ed544dc3 full 48124690387 HTTP 147684426778 failed in five newly authored ordinary forms; other frozen cases passed. Root causes: typed metric lexicon omitted accusative forms of sum; purchase-statistics grammar accepted only nominative adjective/noun and omitted explicit ranges beginning with с. Generalized grammar and added typed forms in synchronized lexicon/doc; numeric and selection oracles unchanged. Missing answer/query now records actual failed outcome instead of masking it by an assertion inside the selection helper. Latest CI pending; no paid calls.

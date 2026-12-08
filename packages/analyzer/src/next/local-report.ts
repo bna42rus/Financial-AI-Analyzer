@@ -130,10 +130,10 @@ function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Int
  }
  const spending=expensesAndRefunds(phrase,date);
  if(spending)return spending;
- const purchase=/^(?:какова |покажи )?(медианная|средняя) сумма (покупки|покупок)(?: (за .+))?$/u.exec(phrase);
+ const purchase=/^(?:какова |покажи |посчитай |рассчитай )?(медианн(?:ая|ую)|средн(?:яя|юю)) сумм[ау] (покупки|покупок)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  if(purchase&&(!purchase[3]||isExactPeriodLiteral(purchase[3],date)))
   return baseRead('gross_expenses',[{field:'kind',op:'set',expression:purchase[2]!},...(purchase[3]?[setPeriod(purchase[3])]:[])],
-   {statistic:purchase[1]==='медианная'?'median':'mean'});
+   {statistic:purchase[1]!.startsWith('медианн')?'median':'mean'});
  const countAndMean=/^сколько покупок (?:я )?сделал[а]? и какова средняя сумма(?: (за .+))?$/u.exec(phrase);
  if(countAndMean&&(!countAndMean[1]||isExactPeriodLiteral(countAndMean[1],date))){
   const conditions:Parameters['conditions']=[{field:'kind',op:'set',expression:'покупок'},...(countAndMean[1]?[setPeriod(countAndMean[1])]:[])];
