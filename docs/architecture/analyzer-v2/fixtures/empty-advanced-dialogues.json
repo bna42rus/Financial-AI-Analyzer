@@ -1,0 +1,2006 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "empty-advanced-dialogues",
+  "dataSet": "empty_workspace",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "deposit-free-edit-and-compare",
+      "links": [
+        "A14-04",
+        "O004"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Вклад 1000 рублей под 12% годовых на 2 месяца без капитализации",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "102000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Оставь прежние сумму, ставку и срок, но проценты каждый месяц прибавляй к сумме.",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "102010"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "2010"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Возьми оба только что рассчитанных варианта вклада. Где начислится больше процентов за весь срок и на сколько?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "result.outcome.kind",
+              "op": "eq",
+              "value": "deposit_comparison"
+            },
+            {
+              "id": "values",
+              "path": "result.outcome.valuesMinor",
+              "op": "eq",
+              "value": [
+                "2000",
+                "2010"
+              ]
+            },
+            {
+              "id": "delta",
+              "path": "result.outcome.deltasFromFirstMinor",
+              "op": "eq",
+              "value": [
+                "0",
+                "10"
+              ]
+            },
+            {
+              "id": "winner",
+              "path": "result.outcome.winnerIndexes",
+              "op": "eq",
+              "value": [
+                1
+              ]
+            },
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "По двум предыдущим вариантам вклада выбери тот, где суммарные начисленные проценты больше. Сколько составляет разница?",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "result.outcome.kind",
+              "op": "eq",
+              "value": "deposit_comparison"
+            },
+            {
+              "id": "values",
+              "path": "result.outcome.valuesMinor",
+              "op": "eq",
+              "value": [
+                "2000",
+                "2010"
+              ]
+            },
+            {
+              "id": "delta",
+              "path": "result.outcome.deltasFromFirstMinor",
+              "op": "eq",
+              "value": [
+                "0",
+                "10"
+              ]
+            },
+            {
+              "id": "winner",
+              "path": "result.outcome.winnerIndexes",
+              "op": "eq",
+              "value": [
+                1
+              ]
+            },
+            {
+              "id": "explanation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "проценты за срок"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Вклад 1100 рублей под 12% годовых на 2 месяца с капитализацией",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "1100"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "112211"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "2211"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сравни последние два вклада",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "scope-error",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "TASK_DEPOSIT_COMPARISON_BASIS_MISMATCH"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "missing-loan-rate",
+      "links": [
+        "A22-05",
+        "A22-09",
+        "O005"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Кредит на 15 лет",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "subject",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ставк"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "500к, 0%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "type-0",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "principal-0",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "50000000"
+            },
+            {
+              "id": "interest-0",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-0",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "length",
+              "value": 180
+            },
+            {
+              "id": "type-1",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "principal-1",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "50000000"
+            },
+            {
+              "id": "interest-1",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-1",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "length",
+              "value": 180
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "missing-loan-correction",
+      "links": [
+        "A22-05",
+        "O006"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Кредит на 12 месяцев",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "subject",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ставк"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Исправь срок на 24 месяца, сумма кредита 120к, ставка 0%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "type-0",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "principal-0",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "interest-0",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "payment-0",
+              "path": "answer.report.sections.0.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "schedule-0",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "length",
+              "value": 24
+            },
+            {
+              "id": "type-1",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "principal-1",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "interest-1",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "payment-1",
+              "path": "answer.report.sections.1.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "schedule-1",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "length",
+              "value": 24
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open-concept-pending-loan",
+      "links": [
+        "O007"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Кредит на 15 лет",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "subject",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ставк"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Что такое дюрация облигации?",
+          "status": "explanation",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "concept",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дюрация"
+            },
+            {
+              "id": "sensitivity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "доходности"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "500к, 0%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "type-0",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "principal-0",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "50000000"
+            },
+            {
+              "id": "interest-0",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-0",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "length",
+              "value": 180
+            },
+            {
+              "id": "type-1",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "principal-1",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "50000000"
+            },
+            {
+              "id": "interest-1",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-1",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "length",
+              "value": 180
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-role-disambiguation",
+      "links": [
+        "O008"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "хочу купить квартиру, зп 200к, нужно накопить на первоначальный взнос 3,5 млн, сколько нужно откладывать в месяц, чтобы хватало еще и мне",
+          "status": "waiting",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "living",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на жизнь"
+            },
+            {
+              "id": "assumption",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "без процентов"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "50 тысяч накоплено, цена квартиры 10 миллионов",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "годовую ставку чего?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "answer",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ставк"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Спасибо!",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "50к, 10%, 20 лет",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "role",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_TERMS_ROLE_REQUIRED"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Ставка и срок ипотеки",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "На жизнь 100000 рублей в месяц",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Ставка вклада 10%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "31"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-investment-stress",
+      "links": [
+        "O009"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сравни ставки вклада",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Ставка вклада 10%, альтернативная ставка 5%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "not-forecast",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не прогноз"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сравни вклад и инвестиции",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Ставка вклада 10%, рост стоимости портфеля 15%, падение стоимости портфеля 20%, издержки инвестиций 10000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "optimistic",
+              "path": "answer.report.sections.2.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "407250000"
+            },
+            {
+              "id": "negative",
+              "path": "answer.report.sections.3.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "283000000"
+            },
+            {
+              "id": "horizon",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не годовая доходность"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Вернись к накоплениям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-income-stress",
+      "links": [
+        "A15-02",
+        "O010"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Проверь снижение дохода",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Снижение дохода 60%, период 6 месяцев, отдельный резерв 100000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "reserve",
+              "path": "answer.report.sections.1.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "monthly-deficit",
+              "path": "answer.report.sections.1.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "-2000000"
+            },
+            {
+              "id": "ending",
+              "path": "answer.report.sections.1.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "-2000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.report.sections.1.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "6"
+            },
+            {
+              "id": "shortfall",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "резерва не хватит"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Вернись к накоплениям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "alternative-free-numbered",
+      "links": [
+        "O011"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Сравни новые варианты по итоговой сумме: вариант 1: положу сто тысяч на год, процентов не будет, капитализация ежемесячная; вариант 2: отложу те же сто тысяч на год без новых взносов, ставка двенадцать процентов годовых",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "first-principal",
+              "path": "answer.report.sections.0.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "first-rate",
+              "path": "answer.report.sections.0.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "first-ending",
+              "path": "answer.report.sections.0.calculation.endingMinor",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "second-initial",
+              "path": "answer.report.sections.1.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "second-rate",
+              "path": "answer.report.sections.1.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "alternative-free-unnumbered",
+      "links": [
+        "O012"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Сравни самостоятельные сценарии по итоговой сумме: положу сто тысяч на год, процентов не будет, капитализация ежемесячная или отложу сто тысяч на год без новых взносов, ставка двенадцать процентов годовых",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "first-principal",
+              "path": "answer.report.sections.0.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "first-rate",
+              "path": "answer.report.sections.0.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "first-ending",
+              "path": "answer.report.sections.0.calculation.endingMinor",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "second-initial",
+              "path": "answer.report.sections.1.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "second-rate",
+              "path": "answer.report.sections.1.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "alternative-free-correction",
+      "links": [
+        "O013"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Сравни новые варианты: вариант 1: Вклад: сумма 100000 рублей; ставка 0%; срок 12 месяцев; капитализация да; вариант 2: Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация да",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "first-rate",
+              "path": "answer.report.sections.0.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "second-rate",
+              "path": "answer.report.sections.1.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "first-principal",
+              "path": "answer.report.sections.0.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "second-principal",
+              "path": "answer.report.sections.1.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Пересчитай вариант 2: банк начислит шесть процентов годовых вместо прежней ставки",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "first-rate",
+              "path": "answer.report.sections.0.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "second-rate",
+              "path": "answer.report.sections.1.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "6"
+            },
+            {
+              "id": "first-principal",
+              "path": "answer.report.sections.0.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "second-principal",
+              "path": "answer.report.sections.1.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь вариант на основе варианта 1: ставка 6%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "third-rate",
+              "path": "answer.report.sections.2.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "6"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Исключи вариант 2 из сравнения",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "first-rate",
+              "path": "answer.report.sections.0.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "second-rate",
+              "path": "answer.report.sections.1.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "6"
+            },
+            {
+              "id": "first-principal",
+              "path": "answer.report.sections.0.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "second-principal",
+              "path": "answer.report.sections.1.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "typed-dependent-graph",
+      "links": [
+        "O014"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Вклад 100000 рублей под 0% на 12 месяцев с капитализацией. График накоплений: начальная сумма из раздела 1 (итог вклада), ставка 0%, срок 12 месяцев, пополнения в конце месяца 1: 2000 рублей. Процент от суммы: сумма из раздела 2 (итог накоплений), процент 10%.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "result.outcome.kind",
+              "op": "eq",
+              "value": "composed_report"
+            },
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "dependent-value",
+              "path": "result.outcome.sections.2.result.metrics.1.value",
+              "op": "eq",
+              "value": "1020000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "В разделе 1: сумма вклада 200000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "dependent-value",
+              "path": "result.outcome.sections.2.result.metrics.1.value",
+              "op": "eq",
+              "value": "2020000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Вернись к отчёту t1",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "dependent-value",
+              "path": "result.outcome.sections.2.result.metrics.1.value",
+              "op": "eq",
+              "value": "1020000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bond-cashflows",
+      "links": [
+        "O015"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Облигации: количество 10 бумаг; номинал 1000 рублей; дата покупки 2025-01-01; дата выхода 2026-01-01; чистая цена покупки 95%; НКД при покупке 20 рублей; выход продажа; чистая цена выхода 90%; НКД при выходе 15 рублей; комиссия покупки 30 рублей; комиссия выхода 40 рублей; купоны на бумагу 2025-07-01 50 рублей / 2026-01-01 40 рублей; амортизация на бумагу 2025-07-01 200 рублей; условный налог с купонов 10%; условный налог с результата 10%; сравниваемый вклад 10% / 0 рублей / 10%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "net",
+              "path": "answer.calculation.metrics.10.value",
+              "op": "eq",
+              "value": "39000"
+            },
+            {
+              "id": "cashflow-dates",
+              "path": "answer.calculation.days",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "portfolio-cashflows",
+      "links": [
+        "O016"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Инвестиционная траектория: начальная сумма 50000 рублей; годовая доходность 0%; комиссия при выходе 100 рублей; срок 2 месяца; ежемесячное пополнение 10000 рублей; годовая комиссия 0%; условия выплат портфель | налог: 10% | инфляция: 12% | купоны: 1: 1000 рублей / 2: 2000 рублей | режим купонов: отдельно | база доходности: без купонов | изменения цены: 2: -10%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "net",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "6690000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "source-tax-year",
+      "links": [
+        "O017"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Налог с процентов по вкладам: налоговый год 2025; статус резидент РФ; учитываемые проценты по всем банкам 300000 рублей; применимый остаток превышения 0 рублей; прочая налоговая база по пункту 6 статьи 210 2350000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "tax",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "1250000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь прочая налоговая база по пункту 6 статьи 210 0 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "tax",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "1170000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Налог с процентов по вкладам: налоговый год 2026; статус резидент РФ; учитываемые проценты по всем банкам 300000 рублей; применимый остаток превышения 0 рублей; прочая налоговая база по пункту 6 статьи 210 2350000 рублей",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "subject",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2025"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Налоговый год: 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "tax",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "1250000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "scenario-negative-investment",
+      "links": [
+        "O018"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сценарий вложения: начальная сумма 1000 рублей, изменение стоимости минус 10%, комиссии 5 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "investment_change"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.changePercent",
+              "op": "eq",
+              "value": "-10"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.feesRubles",
+              "op": "eq",
+              "value": "5"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "89500"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "-10500"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tax-explicit-progressive",
+      "links": [
+        "O019"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Налог по заданным правилам: доход 1000 рублей, необлагаемая сумма 100 рублей, ступени до 500 рублей 10% / остальное 20%, округление до копеек.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "tax_by_rules"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.incomeRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.exemptionRubles",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.rounding",
+              "op": "eq",
+              "value": "kopeck"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "13000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "insurance-explicit-franchise",
+      "links": [
+        "O020"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Страховой сценарий: премия 100, лимит 1000, франшиза 100, вид франшизы безусловная, убыток 500, событие признано страховым, других исключений нет.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "insurance_case"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.premiumRubles",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.insuredLimitRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.deductibleRubles",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.deductibleKind",
+              "op": "eq",
+              "value": "unconditional"
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.lossRubles",
+              "op": "eq",
+              "value": "500"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "loan-early-payment",
+      "links": [
+        "O021"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Кредит: сумма 12000 рублей; ставка 0%; срок 12 месяцев; схема аннуитетная; досрочные взносы 6:2000 рублей уменьшить срок",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "extra-payment",
+              "path": "answer.calculation.rows.5.extraMinor",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "shortened-term",
+              "path": "answer.calculation.months",
+              "op": "eq",
+              "value": 10
+            },
+            {
+              "id": "total",
+              "path": "answer.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "1200000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

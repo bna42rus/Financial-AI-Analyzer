@@ -3467,11 +3467,11 @@ test('R11 frozen public acceptance fixture executes real HTTP with exact ledger 
 });
 
 
-test('R11 frozen empty-workspace fixture verifies actual local, weak and strong routes with scripted transports',async t=>{
+for(const emptyFixtureName of ['empty-calculators-and-routes','empty-advanced-dialogues'])test('R11 frozen empty-workspace fixture verifies actual local, weak and strong routes with scripted transports: '+emptyFixtureName,async t=>{
  const {readFileSync}=await import('node:fs');
  const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
  await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
- const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-calculators-and-routes.json',import.meta.url),'utf8'));
+ const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+emptyFixtureName+'.json',import.meta.url),'utf8'));
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
  const resetTestRate=()=>pg.owner.query('DELETE FROM identity.rate_limit');
  const cases=await acceptanceFixtureCases(fixture,async()=>{await resetTestRate();const b=await body();chats.set(b.chatId,b);return b;});
@@ -3490,6 +3490,32 @@ test('R11 frozen empty-workspace fixture verifies actual local, weak and strong 
    if(c.independent)await resetTestRate();
    outputs=c.acceptance.scenario==='weak-report'?[planReport(['expenses','income'],'за октябрь 2026 года','none')]:[];
    strongReply=c.acceptance.scenario==='direct-strong-report'?planReport(['expenses','refunds'],'сентябрь 2026 года','category'):null;
+
+   if(c.acceptance.scenario==='deposit-free-edit-and-compare'){
+    if(c.acceptance.turn===2)outputs=[intent('calculate',{calculator:'deposit',edits:[setLoan('capitalization',true,'проценты каждый месяц прибавляй к сумме')]},{mode:'continue',conditions:'pin'})];
+    if(c.acceptance.turn===4)outputs=[intent('compare',{scenarios:['t1','t2'],criterion:'interest',objective:'max'})];
+   }
+   if(c.acceptance.scenario==='open-concept-pending-loan'&&c.acceptance.turn===2){
+    outputs=[intent('explain',{subject:{kind:'concept',question:c.text}})];
+    conceptAnswer='Дюрация характеризует чувствительность цены облигации к изменению доходности и распределение денежных выплат во времени. Чем больше дюрация, тем заметнее при прочих равных меняется цена при изменении доходности.';
+   }
+   if(c.acceptance.scenario==='goal-role-disambiguation'&&c.acceptance.turn===1)
+    outputs=[intent('goal',{purpose:'первоначальный взнос',edits:[{field:'targetRubles',value:'3500000',quote:'первоначальный взнос 3,5 млн'},{field:'monthlyIncomeRubles',value:'200000',quote:'зп 200к'}]})];
+   if(['goal-investment-stress','goal-income-stress'].includes(c.acceptance.scenario)&&c.acceptance.turn===1)
+    outputs=[intent('goal',{purpose:null,edits:[]})];
+   if(['alternative-free-numbered','alternative-free-unnumbered'].includes(c.acceptance.scenario)){
+    const numbered=c.acceptance.scenario==='alternative-free-numbered';
+    const a='положу сто тысяч на год, процентов не будет, капитализация ежемесячная';
+    const v='отложу '+(numbered?'те же ':'')+'сто тысяч на год без новых взносов, ставка двенадцать процентов годовых';
+    const child=(calculator:string,edits:unknown[])=>intent('calculate',{calculator,edits}).intent;
+    outputs=[intent('report',{steps:[
+     {key:'v1',sourceQuote:(numbered?'вариант 1: ':'')+a,after:[],bindings:[],intent:child('deposit',[setLoan('principalRubles','100000','сто тысяч'),setLoan('months',12,'на год'),setLoan('annualRatePercent','0','процентов не будет'),setLoan('capitalization',true,'капитализация ежемесячная')])},
+     {key:'v2',sourceQuote:(numbered?'вариант 2: ':'')+v,after:[],bindings:[],intent:child('savings_schedule',[setLoan('initialRubles','100000','сто тысяч'),setLoan('months',12,'на год'),setLoan('annualRatePercent','12','двенадцать процентов годовых'),setLoan('additions',[],'без новых взносов')])}
+    ]})];
+   }
+   if(c.acceptance.scenario==='alternative-free-correction'&&c.acceptance.turn===2)
+    outputs=[intent('report',{revision:'edit',steps:[{key:'v2',sourceQuote:c.text,after:[],bindings:[],intent:intent('calculate',{calculator:'deposit',edits:[setLoan('annualRatePercent','6','шесть процентов годовых')]}).intent}]},{mode:'continue',conditions:'pin'})];
+
    const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now(),before=calls+strongCalls;
    let emitted=false;
    try{
@@ -3503,7 +3529,8 @@ test('R11 frozen empty-workspace fixture verifies actual local, weak and strong 
     emitted=true;assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
    }catch(error){if(!emitted)t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
   }
-  assert.deepEqual(failures,[]);assert.ok(calls>0&&strongCalls>0);
+  assert.deepEqual(failures,[]);assert.ok(calls>0);
+  assert.equal(strongCalls,emptyFixtureName==='empty-calculators-and-routes'?1:0);
  }finally{await target.close();}
 });
 
