@@ -68,6 +68,14 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
   const months=localLoanMonths(partial[1]!),payment=partial[2]?exactPayment(partial[2]):null;
   if(months!==null&&months>=1&&months<=600)return calculation(newLoan,[{field:'months',op:'set',value:months,quote},...(payment?[{field:'payment',op:'set',value:payment,quote} as const]:[])]);
  }
+ // Amount and duration can be explicit while interest is absent. Zero below
+ // is a parser placeholder only; it is never emitted as a supplied rate.
+ const partialTerms=/^(?:(?:посчитай|рассчитай) )?кредит (.+?) на (\d{1,3}|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)?\s*(лет|года?|месяц(?:а|ев)?)$/u.exec(phrase);
+ if(partialTerms){
+  const terms=localLoanTerms('кредит '+partialTerms[1]+' под 0% на '+(partialTerms[2]??'1')+' '+partialTerms[3]);
+  if(terms&&terms.months>=1&&terms.months<=600&&BigInt(calculatorRublesMinor(terms.principalRubles))>0n)
+   return calculation(newLoan,[{field:'principalRubles',op:'set',value:terms.principalRubles,quote},{field:'months',op:'set',value:terms.months,quote}]);
+ }
  const installment=/^(?:(?:посчитай|рассчитай) )?(?:беспроцентную рассрочку|беспроцентная рассрочка) (?:на )?(.+?) на (.+)$/u.exec(phrase);
  const personal=/^(?:посчитай|рассчитай) (?:график возврата )?личного долга (.+?) без процентов на (.+)$/u.exec(phrase);
  const noInterest=installment??personal;

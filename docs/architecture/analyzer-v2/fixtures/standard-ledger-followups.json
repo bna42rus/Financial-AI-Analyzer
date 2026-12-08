@@ -1,0 +1,489 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-followups",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "category-bank-followup",
+      "links": [
+        "SD02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Расходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "bank-cleared",
+              "path": "answer.query.filter.bankId",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        },
+        {
+          "text": "Только продукты",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "bank-cleared",
+              "path": "answer.query.filter.bankId",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            3
+          ]
+        },
+        {
+          "text": "А по Т-Банку?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "240000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "tbank"
+            }
+          ],
+          "selection": [
+            1
+          ]
+        },
+        {
+          "text": "По всем банкам",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "bank-cleared",
+              "path": "answer.query.filter.bankId",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unknown-account-balance",
+      "links": [
+        "S46"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какой у меня остаток на счетах?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "snapshot",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждённый остаток"
+            },
+            {
+              "id": "no-flow-substitution",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница доходов и расходов не является остатком"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-scope-switch",
+      "links": [
+        "O302"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Расходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "bank-cleared",
+              "path": "answer.query.filter.bankId",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        },
+        {
+          "text": "По Т-Банку",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "350000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "tbank"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            8
+          ]
+        },
+        {
+          "text": "По Сберу",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "260000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "sber"
+            }
+          ],
+          "selection": [
+            3,
+            4
+          ]
+        },
+        {
+          "text": "Без ограничения по банку",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "bank-cleared",
+              "path": "answer.query.filter.bankId",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    }
+  ]
+}

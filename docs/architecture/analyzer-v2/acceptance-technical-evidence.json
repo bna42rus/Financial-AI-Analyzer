@@ -288,6 +288,12 @@
       "path": "apps/api/test/analyzer-next-http.test.ts",
       "test": "R11 frozen goal history fixture verifies numeric advice, confirmation and unchanged financial data",
       "suite": "full"
+    },
+    {
+      "id": "ledger-followup-oracle",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 frozen public acceptance fixture preserves explicit category and bank context and refuses invented balances",
+      "suite": "full"
     }
   ]
 }

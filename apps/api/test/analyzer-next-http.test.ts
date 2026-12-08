@@ -3421,13 +3421,13 @@ test('a repeated deterministic multi-section report reuses all plain reads witho
 });
 
 
-test('R11 frozen public acceptance fixture executes real HTTP with exact ledger selections and route evidence',async t=>{
+async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureName:string){
  const {readFileSync}=await import('node:fs');
  const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,acceptanceValueAt}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
  const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
  await within(db=>seedAnalyzerStandardBudgets(db,'first'));
  const revision=await within(async db=>(await financeView(db,'first')).revision);
- const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-variants.json',import.meta.url),'utf8'));
+ const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+fixtureName+'.json',import.meta.url),'utf8'));
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
  // This suite tests financial answers, not cumulative HTTP throttling. Its
  // PostgreSQL cluster is disposable and contains no real requests. Keep
@@ -3464,8 +3464,9 @@ test('R11 frozen public acceptance fixture executes real HTTP with exact ledger 
  assert.deepEqual(failures,[]);assert.equal(calls,0);
  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
  assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
-});
-
+}
+test('R11 frozen public acceptance fixture executes real HTTP with exact ledger selections and route evidence',async t=>runLocalLedgerFixture(t,'standard-ledger-variants'));
+test('R11 frozen public acceptance fixture preserves explicit category and bank context and refuses invented balances',async t=>runLocalLedgerFixture(t,'standard-ledger-followups'));
 
 async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,emptyFixtureName:string,generatedBytes?:string){
  const {readFileSync}=await import('node:fs');

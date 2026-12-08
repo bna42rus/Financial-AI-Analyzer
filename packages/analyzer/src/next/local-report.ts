@@ -428,6 +428,28 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  }
  if(!active)return null;
  const follow=phrase.replace(/^(?:(?:а|и|теперь|тогда) )+/u,'').replace(/^возьми (последние )/u,'$1');
+ const pin={mode:'continue',conditions:'pin'} as const;
+ // A short, complete scope correction operates on the saved read only.
+ // Do not widen explicit account selections or confuse a catalog name with a bank.
+ if(sameCalendarScope&&(active.node.query.metric==='expenses'||active.node.query.metric==='income')){
+  const category=/^только (?:категория )?([\p{L}\p{N} -]{1,160})$/u.exec(follow);
+  if(category){
+   const name=category[1]!,matches=Object.values(env.catalog).flat().filter(item=>foldSource(item.name)===name);
+   const selected=env.catalog.categories.find(item=>foldSource(item.name)===name&&(!('hidden' in item)||item.hidden!==true)&&(item.role==='both'||item.role===(active.node.query.metric==='expenses'?'expense':'income')));
+   if(matches.length===1&&selected&&!reference.excludedCategoryIds&&!reference.subcategoryIds){
+    try{sourceNameIndex('categories',name,env.question,env.catalog.categories.map(item=>item.name));
+     return read({...empty,conditions:[{field:'categories',op:'set',expression:name}]},pin);
+    }catch(error){if(!(error instanceof TypeError))throw error;}
+   }
+  }
+  if(!reference.accountIds?.length){
+   if(/^(?:по всем банкам|без ограничения по банку)$/u.test(follow)&&(reference.bankId||reference.excludedBank))
+    return read({...empty,conditions:[{field:'bank',op:'clear'}]},pin);
+   const bank=/^по ([\p{L} -]+)$/u.exec(follow);
+   if(bank&&literalReadFilter('bank',bank[1]!)&&!Object.values(env.catalog).some(items=>items.some(item=>foldSource(item.name)===bank[1])))
+    return read({...empty,conditions:[{field:'bank',op:'set',expression:bank[1]!}]},pin);
+  }
+ }
  const keepAmount=/^(?:и )?(за .+?)[.;] (?:группировка и порог прежние|группировку и порог сохрани)$/u.exec(phrase);
  if(keepAmount&&sameCalendarScope&&reference.amountFrom!==undefined){
   const period=keepAmount[1]!;

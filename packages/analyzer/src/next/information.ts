@@ -43,6 +43,13 @@ export function localContextInformation(question:string,state:State):string|null
  const task=state.history.find(item=>item.handle===state.active);
  if(state.pending?.draft.kind==='loan'&&state.pending.draft.unresolvedFields?.includes(interestTreatmentField)&&unpaidInterestAnswer(question))return 'Понял: проценты прибавляются к долгу. Такой график не равен обычному аннуитетному. Точный расчёт капитализации невыплаченных процентов пока не поддерживается. Условия кредита сохранены.';
  const pendingInfo=pendingQuestionText(question,state);if(pendingInfo)return pendingInfo;
+ if(!state.pending&&!state.running&&!state.failure&&task?.kind==='loan'&&!task.unresolvedFields?.length&&/^(?:покажи|скажи|ответь) только (?:число|сумму) ежемесячного платежа$/u.test(q)){
+  const values=new Set(task.results.flatMap(result=>result.rows.map(row=>row.paymentMinor)));
+  if(values.size===1&&task.results.every(result=>result.rows.length>0&&result.rows.every(row=>row.extraMinor==='0'))){
+   const minor=BigInt([...values][0]!);return (minor/100n).toLocaleString('ru-RU').replace(/\s/gu,' ')+(minor%100n?','+(minor%100n).toString().padStart(2,'0'):'')+' ₽';
+  }
+  return 'В сохранённых графиках платежи различаются. Уточните вариант и месяц, для которого нужна сумма.';
+ }
  if(!state.pending&&!state.running&&!state.failure){
   const rate=task?.kind==='loan'&&!task.unresolvedFields?.length&&!task.input.prepayments?.length&&!task.input.rateChanges?.length?task.input.annualRatePercent:
    task?.kind==='calculation'&&task.result.input.kind==='deposit'&&!task.unresolvedFields?.length?task.result.input.annualRatePercent:sharedLoanGroupRate(state)??undefined;
@@ -92,6 +99,8 @@ export function nextInformationText(question:string):string|null{
   return 'Одно списание показывает получателя, дату и сумму. Для вывода о следующем платеже нужны условия сервиса или несколько однотипных списаний через равные промежутки.';
  if(/^почему рекламная ставка отличается от моего фактического дохода$/u.test(q))
   return 'Рекламная ставка обычно указана в процентах годовых. Сумма процентов зависит от срока, остатка в дни начисления, пополнений и капитализации. Повышенная ставка может действовать только часть срока или на часть суммы. Комиссии и налоги, если они применимы, уменьшают чистый доход. Для сверки нужны условия вклада и выписка с начислениями.';
+ if(/^(?:(?:какой|каков) (?:у меня )?(?:текущий )?остаток (?:денег )?на (?:всех )?(?:моих )?счетах|сколько (?:реально )?денег (?:сейчас )?на (?:всех )?(?:моих )?счетах)$/u.test(q))
+  return 'Для текущего остатка нужен подтверждённый остаток на известную дату и полная история последующих движений либо актуальный банковский снимок. По одним загруженным операциям нельзя гарантировать текущий баланс. Разница доходов и расходов не является остатком на счетах.';
  if(/^какая часть моих выводов зависит от неизвестного остатка на счете$/u.test(q))
   return 'По известным поступлениям и платежам можно посчитать чистый денежный поток по дням и минимальную сумму на начало плана. Чтобы определить, сколько денег действительно останется и в какие дни их не хватит, нужен остаток на начало плана и полный список ожидаемых движений.';
  if(/^объясни (?:простыми словами )?разницу между категорией и типом операции$/u.test(q))
