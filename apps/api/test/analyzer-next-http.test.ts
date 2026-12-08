@@ -173,6 +173,54 @@ test('standard S-A HTTP baseline resolves financial reads without AI',async(t)=>
  assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
 });
 
+
+test('standard S-C HTTP credit components and account overrides reconcile without AI',async t=>{
+ const loanAccounts=[randomUUID(),randomUUID()],ids:string[]=[];
+ await within(async db=>{
+  for(const [i,id] of loanAccounts.entries()){
+   const w=await financeView(db,'first');
+   await acceptAccount(db,'first',importEpoch(w),{id,bankId:i===0?'tbank':'sber',systemName:'Учебный кредит '+(i+1),type:'loan'});
+   const state=await financeView(db,'first');
+   const p=await acceptObservation(db,'first',importEpoch(state),randomUUID(),null,{accountId:id,operationDate:{precision:'day',date:'2026-10-10'},postedDate:null,amountMinor:'-2000000',currency:'RUB',merchantText:'Учебный кредитный платеж',description:'Synthetic S-C',bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-1',normalizer:'1',sanitizer:'1'}},'loan_payment');
+   ids.push(p.transactionId);
+  }
+ });
+ const command=async(intent:unknown)=>{
+  const w=await within(db=>financeView(db,'first')),actionId=randomUUID();
+  const p=await request('/finance/preview',{actionId,generation:w.generation,revision:w.revision,intent});
+  assert.equal(p.statusCode,200,p.body);
+  const c=await request('/finance/commit',{actionId});assert.equal(c.statusCode,200,c.body);
+ };
+ for(const id of ids)await command({kind:'components',id,parts:[{type:'principal',amountMinor:'-1500000'},{type:'interest',amountMinor:'-400000'},{type:'fee',amountMinor:'-100000'}]});
+ await command({kind:'analytics',value:'economic'});
+ await command({kind:'account',id:loanAccounts[0],patch:{loanMode:'cashflow'}});
+ const check=async(text:string,metric:string,value:string,selected:string[])=>{
+  const rev=await within(async db=>(await financeView(db,'first')).revision);
+  const b={...await body(),text},r=await run(b);assert.equal(r.statusCode,200,r.body);
+  const {answer,result}=r.json();assert.equal(result.status,'completed',r.body);
+  assert.equal(result.understandingCalls,0);assert.equal(answer.mode,'deterministic');
+  assert.equal(answer.query.metric,metric);assert.equal(answer.query.filter.from,'2026-10-01');assert.equal(answer.query.filter.through,'2026-10-31');
+  assert.equal(answer.analysis.value,value);assert.equal(answer.actionOperationCount,selected.length);
+  const selection=await request('/finance/operations-selection',{generation:b.generation,revision:rev,query:{filter:{...answer.query.filter,metric}}});
+  assert.equal(selection.statusCode,200,selection.body);assert.deepEqual(selection.json().operationIds.sort(),[...selected].sort());
+  assert.equal(await within(async db=>(await financeView(db,'first')).revision),rev);
+ };
+ // S58/N27: the actual debit remains 40000 rubles even when accounting modes differ.
+ await check('Покажи выплаты по кредиту за октябрь 2026','loan_payments','4000000',ids);
+ // S59: mixed per-account modes count 20000 + 5000, not both full payments.
+ await check('Покажи расходы за октябрь 2026','expenses','2500000',ids);
+ await check('Покажи расходы по Т-Банку за октябрь 2026','expenses','2000000',[ids[0]!]);
+ await check('Покажи расходы по Сберу за октябрь 2026','expenses','500000',[ids[1]!]);
+ // Remove the override explicitly, then confirm cash debits have not changed.
+ await command({kind:'account',id:loanAccounts[0],patch:{loanMode:null}});
+ await check('Покажи расходы за октябрь 2026','expenses','1000000',ids);
+ await check('Покажи выплаты по кредиту за октябрь 2026','loan_payments','4000000',ids);
+ await command({kind:'analytics',value:'cashflow'});
+ await check('Покажи расходы за октябрь 2026','expenses','4000000',ids);
+ assert.equal(calls,0);assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+ t.diagnostic('Standard S-C: seven isolated reads, mixed/economic/cashflow modes, exact debit and selection, zero provider calls');
+});
+
 test('standard S-A HTTP compares two saved periods and leaves different scopes unresolved',async t=>{
  await within(db=>seedAnalyzerStandardLedger(db,'first'));
  const revision=await within(async db=>(await financeView(db,'first')).revision);

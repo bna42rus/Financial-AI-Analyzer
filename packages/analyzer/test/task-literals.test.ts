@@ -34,6 +34,9 @@ test('money ranges, shared units/scales and compound cents convert exactly once 
     ['от 1,25 до 2,50 рубля включительно', '125', '250'],
     ['не выше 99 рублей 50 копеек', undefined, '9950'], ['ровно 0.01 ₽', '1', '1'],
     ['больше 1000 рублей', '100001', undefined], ['меньше 1000 рублей', undefined, '99999'],
+    ['дороже 1000 рублей', '100001', undefined], ['строго дороже 1000 рублей', '100001', undefined],
+    ['дешевле 1000 рублей', undefined, '99999'], ['строго дешевле 1000 рублей', undefined, '99999'],
+    ['строго больше 1000 рублей', '100001', undefined], ['строго меньше 1000 рублей', undefined, '99999'],
     ['не менее 2 млн рублей', '200000000', undefined], ['до 2500 рублей включительно', undefined, '250000'],
     ['>= 9 007 199 254 740,99 ₽', '900719925474099', undefined],
   ];
@@ -46,7 +49,7 @@ test('money ranges, shared units/scales and compound cents convert exactly once 
 
 test('unsupported bases, contradictory comparators, overflow, percentages and fabricated money fail closed', () => {
   assert.throws(() => amountLiteral('от 1000 рублей', 'Доходы от 10 рублей', 'absolute_operation'));
-  for (const text of ['больше 10 рублей включительно', 'от 200 до 100 рублей включительно', 'до 100 рублей', 'больше 10%', 'меньше -10 рублей', 'от 999999999999999999999 рублей'])
+  for (const text of ['дороже 10 рублей включительно', 'дешевле 10 рублей включительно', 'больше 10 рублей включительно', 'от 200 до 100 рублей включительно', 'до 100 рублей', 'больше 10%', 'меньше -10 рублей', 'от 999999999999999999999 рублей'])
     assert.throws(() => amountLiteral(text, text, 'absolute_operation'), text);
   assert.throws(() => amountLiteral('от 10 рублей', 'от 10 рублей', 'metric_part'), /TASK_AMOUNT_BASIS_UNSUPPORTED/);
 });

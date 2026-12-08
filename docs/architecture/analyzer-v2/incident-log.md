@@ -526,3 +526,8 @@ Added general, bounded local read grammar for explicit physical signed credits/d
 ### 08.12.2026 — populated model scope expansion
 
 Added six ordinary HTTP synthetic model cases on the same ledger: bank/category combinations and strict amount comparisons including exact-equality exclusion. Fake transports exercise interpretation and review, if required, while exact selection and ledger gold stay independent. Previous ae27eb98 full 48125525051 success, 111 HTTP tests pass, five inflection regressions fixed. Fresh paid model quality still NOT_RUN.
+
+
+### 08.12.2026 — amount comparator and isolated S-C regression
+
+781d3be8 full 48126438278: physical-flow/category/top/calendar additions and first two new bank-category weak cases passed; ordinary «дороже» failed during amount compilation (PREPARATION_FAILED). Strict literal parser handled «строго дороже» but omitted unqualified «дороже». General exact synonyms and strict/inclusive conflict tests added, oracle unchanged. S-C is separate disposable HTTP regression with two decomposed payments and mixed account overrides, not a change to the root-sealed S-A. New CI pending; paid calls 0.
