@@ -77,6 +77,9 @@ export function resolveCalendarSchedules(raw:Record<string,unknown>,bindings:rea
   if(actual.kind==='deposit'){
    const opening=byKey.get(key(binding.step,'deposit_opening')),contribution=byKey.get(key(binding.step,'contribution_schedule')),maturity=byKey.get(key(binding.step,'deposit_maturity'));
    if(maturity){
+    // Historical receipts can lack a capital-origin declaration. Their
+    // scenario remains conditional, never proof that the plan is complete.
+    if(maturity.funding===undefined&&!opening)rest.planCoverage='partial';
     if(maturity.funding==='new_opening'&&!opening||maturity.funding==='already_funded'&&opening)return bad();
     if(contribution&&anchorDay(contribution,actual.rows.length-1)!==anchorDay(maturity,0))return bad();
     if(!contribution&&actual.rows.some(r=>BigInt(r.additionMinor)>0n))return bad();

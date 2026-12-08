@@ -592,6 +592,8 @@ test('both calendar schedule binding schema and explicit dates are exposed in de
  const call=nextUnderstandingCall(input),props=(call.schema as any).anyOf[0].properties.intent.anyOf.find((a:any)=>a.properties.action.enum[0]==='report')?.properties.parameters.properties.steps.items.properties;
  assert.ok(props?.bindings.items.properties.field.enum.includes('entries'));
  assert.ok(props?.bindings.items.properties.fact.enum.includes('payment_schedule'));
+ assert.ok(props?.bindings.items.properties.fact.enum.includes('deposit_opening'));
+ assert.match(call.prompt,/funding/u);
  assert.match(call.prompt,/scheduleAnchors/u);
  assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
 });
@@ -813,15 +815,29 @@ test('new deposit opening is a separate outflow and maturity must match the fund
  if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('report');
  const out=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('unexpected read')});
  if(out.kind!=='composed_report')assert.fail('report');
+ const previous=p.task.sections.slice(0,2),results=out.sections.slice(0,2);
  const section=p.task.sections[2];if(section?.kind!=='bound_calculation')assert.fail('calendar');
  const anchors=structuredClone(scheduleInput.scheduleAnchors).map(a=>a.fact==='deposit_maturity'?{...a,funding:'new_opening'}:a);
  const opening={step:'deposit',fact:'deposit_opening',label:'Открытие',firstDate:'2027-01-01',dayRule:'anchor'};
  const next={...section,bindings:[...section.bindings,{field:'entries',step:'deposit',fact:'deposit_opening'}],input:{...section.input,scheduleAnchors:[...anchors,opening]}};
- const resolved=resolveBoundCompositionInput(next,p.task.sections.slice(0,2),out.sections.slice(0,2));
+ // Exercise the runtime intent parser and the full compiler, not only the resolver.
+ const raw=structuredClone(scheduleRaw()) as any;
+ const wording='график «Кредит» с 2027-01-31 в конце месяца, пополнения «Вклад» с 2027-01-31 в конце месяца, выплата «Закрытие» 2027-03-31 в конце месяца';
+ const explicit=wording+', вклад открывается в плане, первоначальный взнос «Открытие» 2027-01-01, фиксированный день';
+ raw.parameters.steps[2].bindings=next.bindings;
+ raw.parameters.steps[2].intent.parameters.edits=raw.parameters.steps[2].intent.parameters.edits.map((x:any)=>x.field==='scheduleAnchors'?edit('scheduleAnchors',[...anchors,opening],explicit):x);
+ const compiled=compileTask(emptyState(scope),{...e,question:scheduleQuestion.replace(wording,explicit)},raw).preparation;
+ assert.equal(compiled.status,'ready',JSON.stringify(compiled));
+ if(compiled.status!=='ready'||compiled.task.kind!=='composed_report')assert.fail('compiled funding');
+ const complete=await executeTask(compiled.task,{guard:async()=>{},read:async()=>assert.fail('unexpected read')});
+ if(complete.kind!=='composed_report'||complete.sections[2]?.kind!=='bound_calculation')assert.fail('funded calendar');
+ assert.ok('metrics'in complete.sections[2].result);
+ assert.equal(complete.sections[2].result.metrics[0]!.value,'-10000');
+ const resolved=resolveBoundCompositionInput(next,previous,results);
  const r=calculateFinancial(resolved.input);if(!('metrics'in r)||!r.calendar)assert.fail('calendar');
  assert.equal(r.metrics[0]!.value,'-10000');assert.equal(r.calendar.rows[0]!.savingsMinor,'100000');
  for(const wrong of [{...opening,firstDate:'2027-02-01'},{...opening,firstDate:'2027-01-15'}]){
-  assert.throws(()=>resolveBoundCompositionInput({...next,input:{...next.input,scheduleAnchors:[...anchors,wrong]}},p.task.sections.slice(0,2),out.sections.slice(0,2)));
+  assert.throws(()=>resolveBoundCompositionInput({...next,input:{...next.input,scheduleAnchors:[...anchors,wrong]}},previous,results));
  }
- assert.throws(()=>resolveBoundCompositionInput({...next,bindings:section.bindings,input:{...next.input,scheduleAnchors:anchors}},p.task.sections.slice(0,2),out.sections.slice(0,2)));
+ assert.throws(()=>resolveBoundCompositionInput({...next,bindings:section.bindings,input:{...next.input,scheduleAnchors:anchors}},previous,results));
 });

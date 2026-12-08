@@ -103,3 +103,27 @@ test('multi-year coverage and sparse balance continuity reconcile empty months w
  assert.equal(conflictingStatementBalances(extended,[long,adjacent]).size,0);
  assert.equal(conflictingStatementBalances(extended,[long,{...adjacent,openingMinor:'201',closingMinor:'201'}]).size,2);
 });
+
+test('sparse continuity agrees with an independent daily oracle across varied overlapping claims',async()=>{
+ const {conflictingStatementBalances}=await import('../src/statement-balance-continuity.ts');
+ const iso=(n:number)=>'2026-01-'+String(n).padStart(2,'0');
+ let seed=123456;
+ const rand=(n:number)=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%n;};
+ for(let trial=0;trial<80;trial++){
+  const intervals=Array.from({length:8},(_,i)=>{
+   const a=1+rand(20),b=a+rand(31-a),opening=BigInt(rand(9)-4)*100n;
+   const flows=Array.from({length:rand(7)},()=>({date:iso(a+rand(b-a+1)),amountMinor:String(BigInt(rand(5)-2)*100n)}));
+   return {fileId:String(i),accountId:String(rand(2)),from:iso(a),through:iso(b),openingMinor:String(opening),closingMinor:String(opening+flows.reduce((s,f)=>s+BigInt(f.amountMinor),0n)),flows};
+  });
+  const expected=new Set<string>();
+  for(let day=0;day<=30;day++){
+   const date=day===0?'2025-12-31':iso(day),next=iso(day+1);
+   for(const accountId of ['0','1']){
+    const active=intervals.filter(v=>v.accountId===accountId&&v.from<=next&&date<=v.through);
+    const amounts=active.map(v=>BigInt(v.openingMinor)+v.flows.filter(f=>f.date<=date).reduce((s,f)=>s+BigInt(f.amountMinor),0n));
+    if(new Set(amounts).size>1)for(const v of active)expected.add(v.fileId);
+   }
+  }
+  assert.deepEqual([...conflictingStatementBalances({from:iso(1),through:iso(30)},intervals)].sort(),[...expected].sort(),'trial '+trial);
+ }
+});
