@@ -279,3 +279,35 @@ test('dated family rule before supplemental publication is not a failed live sou
  assert.equal(first.sources.length,1);assert.match(first.sources[0]!.notice!,/ещё не было опубликовано/u);
  assert.deepEqual(await readFinancialSources(request,'2026-10-05',fetcher,now),first);assert.deepEqual([main,cbr],[1,0]);
 });
+
+
+test('public-source admission counts expired or cleared loads until settlement; identical hits stay coalesced',async()=>{
+ const {publicSourceLimits}=await import('../src/public-source-cache.ts');
+ const cache=new PublicSourceCache<string>(),fetcher:typeof fetch=async()=>new Response('');
+ const releases:Array<(value:string)=>void>=[];
+ const load=()=>new Promise<string>(resolve=>releases.push(resolve));
+ const requests=Array.from({length:publicSourceLimits.activeLoads},(_,i)=>cache.get(fetcher,'pending'+i,0,10,load));
+ assert.equal(cache.get(fetcher,'pending0',0,10,load),requests[0]);
+ await assert.rejects(cache.get(fetcher,'overflow',0,10,load),/FINANCIAL_SOURCE_BUSY/);
+ await assert.rejects(cache.get(fetcher,'pending0',10,10,load),/FINANCIAL_SOURCE_BUSY/);
+ cache.clear();await assert.rejects(cache.get(fetcher,'after-clear',11,10,load),/FINANCIAL_SOURCE_BUSY/);
+ assert.equal(releases.length,publicSourceLimits.activeLoads);
+ releases[0]!('first');await requests[0];
+ const replacement=cache.get(fetcher,'new',11,10,load);assert.equal(releases.length,publicSourceLimits.activeLoads+1);
+ for(const release of releases)release('done');await Promise.all([...requests,replacement]);
+ await assert.rejects(cache.get(fetcher,'sync-failure',12,10,()=>{throw Error('sync failure');}),/sync failure/);
+ assert.equal(await cache.get(fetcher,'recovery',12,10,async()=> 'ok'),'ok');
+});
+
+test('bank pages with a verified heading but missing numeric conditions are not retained',async()=>{
+ let calls=0,complete=false;
+ const fetcher:typeof fetch=async()=>{calls++;return new Response(complete?'<h1>СберВклад до 15% годовых</h1>':'<h1>СберВклад</h1>');};
+ const q={kind:'bank_offers',product:'deposit',banks:['sber']};
+ const partial=await readFinancialSources(q,'2026-11-17',fetcher,now);
+ assert.equal(partial.sources[0]!.facts.filter(f=>f.unit==='percent').length,0);
+ assert.match(partial.sources[0]!.notice!,/Часть числовых условий не подтверждена/u);
+ complete=true;
+ const confirmed=await readFinancialSources(q,'2026-11-17',fetcher,now);
+ assert.equal(confirmed.sources[0]!.facts.filter(f=>f.unit==='percent').length,1);
+ assert.deepEqual(await readFinancialSources(q,'2026-11-17',fetcher,now),confirmed);assert.equal(calls,2);
+});

@@ -93,7 +93,7 @@ export function awaitDispatchAdmission(project:string,attempt:(stopAt:number)=>P
  const existing=queues.get(project);
  if(existing&&existing.waiters.length>=dispatchLimits.queueSize)return Promise.reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));
  const stopAt=Math.min(performance.now()+dispatchLimits.queueMs,deadline??Infinity);
- if(stopAt<=performance.now())return Promise.reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));
+ if(!Number.isFinite(stopAt)||stopAt<=performance.now())return Promise.reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));
  const queue:Queue=existing??{waiters:[],blocked:new Map<string,number>(),active:null};
  return new Promise<void>((resolve,reject)=>{
   const waiter:Waiter={owner:scope.owner,attempt,stopAt,resolve,reject};
@@ -155,11 +155,13 @@ export async function dispatchTransaction<T>(pool:Pool,userId:string,stopAt:numb
   await db.query('COMMIT');
   return result;
  }catch(error){
+  // Any failed COMMIT acknowledgement is ambiguous at this boundary. A
+  // subsequent successful ROLLBACK cannot prove COMMIT did not happen.
+  // Discard the connection and reconcile the durable marker before retry.
+  if(committing){destroy=true;throw new AssistantError('AI_COST_RECONCILIATION_REQUIRED');}
   if(!destroy)try{await db.query('ROLLBACK');}catch{destroy=true;}
-  // COMMIT delivery can be unknown. Never turn that into retryable busy.
   const code=(connectionError as {code?:string}|undefined)?.code??(error as {code?:string})?.code;
-  if(!committing&&(code==='25P04'||performance.now()>=stopAt-commitMarginMs))throw new AssistantError('ASSISTANT_DISPATCH_BUSY');
-  if(committing&&destroy)throw new AssistantError('AI_COST_RECONCILIATION_REQUIRED');
+  if(code==='25P04'||performance.now()>=stopAt-commitMarginMs)throw new AssistantError('ASSISTANT_DISPATCH_BUSY');
   throw error;
  }finally{db.release(destroy);db.removeListener('error',onError);}
 }

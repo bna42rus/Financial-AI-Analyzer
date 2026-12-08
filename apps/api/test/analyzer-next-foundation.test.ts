@@ -291,3 +291,19 @@ test('route metrics account for failed paid attempts, holds, cache and replay se
  assert.equal(summarizeAnalyzerRun([local],2,'synthetic').projections.length,0);
  assert.throws(()=>summarizeAnalyzerRun([{...local,spentAtoms:'1'}],1,'synthetic'),/METRIC_RECEIPT_INVALID/);
 });
+
+
+test('run metrics reconcile every billed slot, distinguish quoted and reported identity, and include failed costs per correct answer',async()=>{
+ const {summarizeAnalyzerRun}=await import('../../../scripts/analyzer-run-metrics.ts');
+ const slot={slot:'assistant_0',state:'settled' as const,model:'weak',reportedModel:'weak',inputTokens:10,outputTokens:5,reservedAtoms:'1000000000',settledAtoms:'200000000'};
+ const paid={ok:true,ms:100,calls:1,inputTokens:10,outputTokens:5,spentAtoms:'200000000',heldAtoms:'0',route:'primary',billing:[slot]};
+ const failure={...paid,ok:false,ms:500,spentAtoms:'500000000',billing:[{...slot,model:'strong',reportedModel:'unexpected-model',settledAtoms:'500000000'}]};
+ const result=summarizeAnalyzerRun([paid,failure],2,'synthetic');
+ assert.equal(result.billingComplete,true);assert.equal(result.byQuotedModel.weak?.settledAtoms,'200000000');assert.equal(result.byQuotedModel.strong?.reportedIdentityMismatch,1);
+ assert.equal(result.correctAnswerProjections[0]?.projectedAtoms,'70000000000');assert.equal(result.projections[0]?.projectedAtoms,'35000000000');
+ assert.match(result.projectionScope,/excludes_classification/u);
+ assert.equal(summarizeAnalyzerRun([{...paid,billing:undefined}],1,'synthetic').billingComplete,false);
+ const pending={...paid,ok:false,inputTokens:0,outputTokens:0,spentAtoms:'0',heldAtoms:'1000000000',billing:[{...slot,state:'unknown' as const,reportedModel:null,inputTokens:null,outputTokens:null,settledAtoms:null}]};
+ const unknown=summarizeAnalyzerRun([pending],1,'synthetic');assert.equal(unknown.byQuotedModel.weak?.heldAtoms,'1000000000');assert.equal(unknown.projections.length,0);assert.equal(unknown.correctAnswerProjections.length,0);
+ for(const invalid of [{...paid,spentAtoms:'1'},{...paid,billing:[{...slot,slot:'assistant_1'}]},{...paid,billing:[{...slot,reportedModel:'private invalid text'}]}])assert.throws(()=>summarizeAnalyzerRun([invalid],1,'synthetic'),/METRIC_RECEIPT_INVALID/);
+});

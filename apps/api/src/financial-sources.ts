@@ -199,7 +199,13 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
    if(request.kind==='bank_offers')return Promise.all([...request.banks].sort().map(async(bank,index)=>{
     try{
      const html=await bounded(fetcher,bankOfferUrl(bank,request.product),{},'html',2_000_000);
-     return parseBankOfferPage(bank,request.product,html,retrievedAt,index);
+     const offer=parseBankOfferPage(bank,request.product,html,retrievedAt,index);
+     // A verified product heading is not a complete numerical observation.
+     // Credit needs both PSK and the separately qualified nominal range.
+     if(offer.facts.filter(fact=>fact.unit==='percent').length<(request.product==='deposit'?1:2)){
+      onPartial();offer.notice+=' Часть числовых условий не подтверждена; при следующем запросе проверка будет выполнена заново.';
+     }
+     return offer;
     }catch{onPartial();return unavailableBankOffer(bank,request.product,retrievedAt,index);}
    }));
    if(request.kind==='official_guidance'){

@@ -193,7 +193,7 @@ try{
   if(r.result?.replayed===true)throw Error('LIVE_REQUEST_UNEXPECTED_REPLAY');
   routeSamples.push({ok,ms,calls:Number(receipt.calls),inputTokens:Number(receipt.inputTokens),outputTokens:Number(receipt.outputTokens),
    spentAtoms:receipt.spentAtoms,heldAtoms:receipt.heldAtoms,route:receipt.timings?.route,reviewDecision:receipt.timings?.reviewDecision,
-   routeReason:receipt.timings?.routeReason,readCache:receipt.timings?.readCache});
+   routeReason:receipt.timings?.routeReason,readCache:receipt.timings?.readCache,billing:receipt.billing});
   console.log(`${ok?'PASS':'FAIL'} ${c.name}: ${code??r.answer?.mode}, ${ms} ms, ${rub(receipt.spentAtoms)} RUB, ${receipt.calls} model calls, ${receipt.inputTokens}/${receipt.outputTokens} tokens`);
   if(receipt.transport?.length)console.log('TRANSPORT_DIAGNOSTIC '+JSON.stringify({case:c.name,requestId:id,heldRub:rub(receipt.heldAtoms),calls:receipt.transport}));
   if(novel||routing)console.log('RESULT_JSON '+JSON.stringify({case:c.name,requestId:id,

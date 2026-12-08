@@ -2,8 +2,9 @@
  * settled at the receipt; no model, prompt, account ID, or guessed token rate.
  * The projection is a scenario at the observed mix, not a population forecast. */
 import {baseMonthlyCost} from '../packages/analyzer/src/cost.ts';
+export type BillingSample={slot:string;state:'settled'|'released'|'reserved'|'unknown';model:string;reportedModel?:string|null;inputTokens:number|null;outputTokens:number|null;reservedAtoms:string;settledAtoms:string|null};
 export type RouteSample={ok:boolean;ms:number;calls:number;inputTokens:number;outputTokens:number;spentAtoms:string;heldAtoms:string;
- route?:string;reviewDecision?:string;readCache?:string;routeReason?:string;replayed?:boolean};
+ route?:string;reviewDecision?:string;readCache?:string;routeReason?:string;replayed?:boolean;billing?:readonly BillingSample[]};
 const natural=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const atoms=(v:unknown)=>{if(typeof v!=='string'||!/^(?:0|[1-9]\d{0,29})$/u.test(v))throw Error('METRIC_RECEIPT_INVALID');return BigInt(v);};
 const ceil=(value:bigint,count:number)=>count>0?((value+BigInt(count)-1n)/BigInt(count)).toString():null;
@@ -11,6 +12,19 @@ function validate(s:RouteSample){
  if(typeof s.ok!=='boolean'||![s.ms,s.calls,s.inputTokens,s.outputTokens].every(natural)||s.calls>3)throw Error('METRIC_RECEIPT_INVALID');
  const spent=atoms(s.spentAtoms),held=atoms(s.heldAtoms);
  if((s.calls===0||s.replayed)&&(spent!==0n||held!==0n||s.inputTokens!==0||s.outputTokens!==0||s.replayed&&s.calls!==0))throw Error('METRIC_RECEIPT_INVALID');
+ if(s.billing!==undefined){
+  if(!Array.isArray(s.billing)||s.billing.length!==s.calls)throw Error('METRIC_RECEIPT_INVALID');
+  let billed=0n,heldTotal=0n,input=0,output=0;
+  for(const [index,b] of s.billing.entries()){
+   if(!b||b.slot!=='assistant_'+index||!['settled','released','reserved','unknown'].includes(b.state)||typeof b.model!=='string'||!/^[A-Za-z0-9._/-]{1,160}$/u.test(b.model)||
+     b.reportedModel!=null&&(typeof b.reportedModel!=='string'||!/^[A-Za-z0-9._/-]{1,160}$/u.test(b.reportedModel))||
+     b.inputTokens!==null&&!natural(b.inputTokens)||b.outputTokens!==null&&!natural(b.outputTokens))throw Error('METRIC_RECEIPT_INVALID');
+   const reserved=atoms(b.reservedAtoms),settled=atoms(b.settledAtoms??'0'),pending=b.state==='reserved'||b.state==='unknown';
+   if(pending&&settled!==0n||b.state==='settled'&&(!natural(b.inputTokens)||!natural(b.outputTokens))||b.state==='released'&&settled!==0n)throw Error('METRIC_RECEIPT_INVALID');
+   billed+=settled;if(pending)heldTotal+=reserved;input+=b.inputTokens??0;output+=b.outputTokens??0;
+  }
+  if(billed!==spent||heldTotal!==held||input!==s.inputTokens||output!==s.outputTokens)throw Error('METRIC_RECEIPT_INVALID');
+ }
 }
 function route(s:RouteSample){
  if(s.replayed)return 'replay';
@@ -41,9 +55,20 @@ export function summarizeAnalyzerRun(samples:readonly RouteSample[],planned:numb
   const projected=(spent*BigInt(requests)+BigInt(n)-1n)/BigInt(n);
   return {requests,projectedAtoms:projected.toString(),withinBaseBudget:projected<=baseMonthlyCost};
  }):[];
+ const correctAnswerProjections=complete&&summary.pass>0?[100,300,1000].map(correctAnswers=>{
+  const projected=(spent*BigInt(correctAnswers)+BigInt(summary.pass)-1n)/BigInt(summary.pass);
+  return {correctAnswers,projectedAtoms:projected.toString(),withinBaseBudget:projected<=baseMonthlyCost};
+ }):[];
+ const billing=fresh.flatMap(s=>s.billing??[]),billingComplete=fresh.every(s=>s.calls===0||s.billing!==undefined);
+ const byQuotedModel=Object.fromEntries([...new Set(billing.map(b=>b.model))].sort().map(model=>{
+  const rows=billing.filter(b=>b.model===model);
+  return [model,{calls:rows.length,settledAtoms:rows.reduce((n,b)=>n+atoms(b.settledAtoms??'0'),0n).toString(),heldAtoms:rows.reduce((n,b)=>n+(['reserved','unknown'].includes(b.state)?atoms(b.reservedAtoms):0n),0n).toString(),
+   inputTokens:rows.reduce((n,b)=>n+(b.inputTokens??0),0),outputTokens:rows.reduce((n,b)=>n+(b.outputTokens??0),0),
+   reportedIdentityConfirmed:rows.filter(b=>b.reportedModel===model).length,reportedIdentityMismatch:rows.filter(b=>b.reportedModel!=null&&b.reportedModel!==model).length}];
+ }));
  const routes=Object.fromEntries([...new Set(samples.map(route))].sort().map(key=>[key,group(samples.filter(s=>route(s)===key))]));
  const cache=Object.fromEntries(['hit','miss'].map(key=>[key,group(fresh.filter(s=>s.readCache===key))]));
  const recovery=Object.fromEntries(['confirmed_truncation','invalid_interpretation','semantic_contradiction','invalid_review'].map(key=>[key,group(fresh.filter(s=>s.route==='strong_escalated'&&s.routeReason===key))]));
  return {version:'cashneuro-analyzer-run-metrics/1',kind,planned,tested:samples.length,notRun:planned-samples.length,complete,
-  fresh:summary,replay,routes,cache,recovery,projectionBasis:'observed_sample_mix_not_population',baseMonthlyAtoms:baseMonthlyCost.toString(),projections};
+  fresh:summary,replay,routes,cache,recovery,billingComplete,byQuotedModel,projectionBasis:'observed_sample_mix_not_population',projectionScope:'assistant_turns_only_excludes_classification_other_ai_and_contingency',baseMonthlyAtoms:baseMonthlyCost.toString(),projections,correctAnswerProjections};
 }

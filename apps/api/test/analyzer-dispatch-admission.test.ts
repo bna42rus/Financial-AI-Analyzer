@@ -79,3 +79,19 @@ test('admission provides the original absolute fence to each retry',async()=>{
  },deadline,{owner:'a'});
  assert.deepEqual(seen,[deadline,deadline]);
 });
+
+
+test('unknown COMMIT acknowledgement requires reconciliation and never reuses or retries that client',async()=>{
+ const {dispatchTransaction}=await import('../src/analyzer-dispatch-admission.ts');
+ const {EventEmitter}=await import('node:events');
+ const queries:string[]=[],released:boolean[]=[];
+ const db=Object.assign(new EventEmitter(),{async query(sql:string){queries.push(sql);if(sql==='COMMIT')throw Error('lost acknowledgement');return {rows:[]};},release(destroy:boolean){released.push(destroy);}});
+ const pool={connect:async()=>db} as unknown as import('pg').Pool;
+ let writes=0;
+ await assert.rejects(awaitDispatchAdmission('unit/commit-unknown',stopAt=>dispatchTransaction(pool,'owner',stopAt,async()=>{writes++;}),performance.now()+2000,{owner:'owner'}),/AI_COST_RECONCILIATION_REQUIRED/);
+ assert.equal(writes,1);assert.deepEqual(released,[true]);assert.equal(queries.at(-1),'COMMIT');assert.ok(!queries.includes('ROLLBACK'));assert.equal(dispatchQueueDepth('unit/commit-unknown'),0);
+});
+test('non-finite queue deadline never enters an admission attempt',async()=>{
+ let calls=0;await assert.rejects(enqueue('unit/invalid-deadline','a',async()=>{calls++;},NaN),/ASSISTANT_DISPATCH_BUSY/);
+ assert.equal(calls,0);assert.equal(dispatchQueueDepth('unit/invalid-deadline'),0);
+});
