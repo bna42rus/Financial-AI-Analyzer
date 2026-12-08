@@ -3473,6 +3473,7 @@ test('R11 frozen public acceptance fixture executes real HTTP with exact ledger 
 test('R11 frozen public acceptance fixture preserves explicit category and bank context and refuses invented balances',async t=>runLocalLedgerFixture(t,'standard-ledger-followups'));
 test('R11 frozen public acceptance fixture verifies credit ledger accounting and actual payments',async t=>runLocalLedgerFixture(t,'credit-ledger-variants'));
 test('R11 frozen public acceptance fixture verifies rolling and calendar date oracles',async t=>runLocalLedgerFixture(t,'standard-ledger-calendar'));
+test('R11 frozen public acceptance fixture verifies financial grouping, amount and period variants',async t=>runLocalLedgerFixture(t,'standard-ledger-functional-variants'));
 
 async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,emptyFixtureName:string,generatedBytes?:string){
  const {readFileSync}=await import('node:fs');
