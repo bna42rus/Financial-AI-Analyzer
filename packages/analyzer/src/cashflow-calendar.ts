@@ -10,10 +10,15 @@ const kinds=['income','mandatory','discretionary','savings'] as const;
 const certainties=['confirmed','conditional'] as const;
 const amendmentSchema=closed({op:en(['cancel','change','add']),label:{type:'string',minLength:1,maxLength:80},kind:en(kinds),from:date,through:date,date,amountRubles:amount,remainingPercent:amount,certainty:en(certainties)},['op','label','kind']);
 export const calendarScheduleFacts=['payment_schedule','contribution_schedule','deposit_maturity'] as const;
-export type CalendarScheduleFact=typeof calendarScheduleFacts[number];
+// Historical inventory is immutable for receipt fingerprints.
+export const runtimeCalendarScheduleFacts=[...calendarScheduleFacts,'deposit_opening'] as const;
+export type CalendarScheduleFact=typeof runtimeCalendarScheduleFacts[number];
 const calendarEntriesSchema={type:'array',maxItems:120,items:closed({label:{type:'string',minLength:1,maxLength:80},kind:en(['income','mandatory','discretionary','savings']),certainty:en(['confirmed','conditional']),amountRubles:amount,firstDate:date,repeat:en(['once','days','months']),interval:{type:'integer',minimum:1,maximum:366},endDate:date,dayRule:en(['anchor','end_of_month'])},['label','kind','certainty','amountRubles','firstDate','repeat'])};
 const scheduleAnchorSchema=closed({step:{type:'string',pattern:'^[a-z][a-z0-9_]{0,31}$'},fact:en(calendarScheduleFacts),label:{type:'string',minLength:1,maxLength:80},firstDate:date,dayRule:en(['anchor','end_of_month'])},['step','fact','label','firstDate','dayRule']);
-export type CalendarScheduleAnchor={step:string;fact:CalendarScheduleFact;label:string;firstDate:string;dayRule:'anchor'|'end_of_month'};
+const fundedMaturitySchema=closed({...scheduleAnchorSchema.properties,fact:en(['deposit_maturity']),funding:en(['already_funded','new_opening'])},[...scheduleAnchorSchema.required,'funding']);
+const nonMaturityAnchorSchema=closed({...scheduleAnchorSchema.properties,fact:en(['payment_schedule','contribution_schedule','deposit_opening'])});
+export const calendarFundingAnchorsSchema={type:'array',minItems:1,maxItems:12,items:{anyOf:[nonMaturityAnchorSchema,fundedMaturitySchema]}};
+export type CalendarScheduleAnchor={step:string;fact:CalendarScheduleFact;label:string;firstDate:string;dayRule:'anchor'|'end_of_month';funding?:'already_funded'|'new_opening'};
 export const registrySelectionSchema=closed({scope:en(['all','include','exclude']),names:{type:'array',maxItems:120,items:{type:'string',minLength:1,maxLength:80}},settlementMode:en(['planned','actual'])});
 export type RegistrySelection={scope:'all'|'include'|'exclude';names:string[];settlementMode:'planned'|'actual'};
 export const cashflowCalendarSchema=closed({
@@ -24,6 +29,8 @@ export const cashflowCalendarSchema=closed({
  manualEntries:calendarEntriesSchema,scheduleAnchors:{type:'array',minItems:1,maxItems:12,items:scheduleAnchorSchema},
  amendments:{type:'array',minItems:1,maxItems:120,items:amendmentSchema}
 },['kind','initialRubles','asOf','through','reserveRubles','planCoverage','entries']);
+// Runtime accepts historical anchors as well as the new funding contract.
+export const cashflowCalendarRuntimeSchema={...cashflowCalendarSchema,properties:{...cashflowCalendarSchema.properties,scheduleAnchors:{...calendarFundingAnchorsSchema,items:{anyOf:[scheduleAnchorSchema,...calendarFundingAnchorsSchema.items.anyOf]}}}};
 export type CalendarEntry={label:string;kind:'income'|'mandatory'|'discretionary'|'savings';certainty:'confirmed'|'conditional';amountRubles:string;firstDate:string;repeat:'once'|'days'|'months';interval?:number;endDate?:string;dayRule?:'anchor'|'end_of_month'};
 export type CalendarAmendment={op:'cancel'|'change'|'add';label:string;kind:CalendarEntry['kind'];from?:string;through?:string;date?:string;amountRubles?:string;remainingPercent?:string;certainty?:CalendarEntry['certainty']};
 export type CashflowCalendarInput={kind:'cashflow_calendar';initialRubles:string;asOf:string;through:string;reserveRubles:string;planCoverage:'declared_complete'|'partial';entries:CalendarEntry[];amendments?:CalendarAmendment[];manualEntries?:CalendarEntry[];scheduleAnchors?:CalendarScheduleAnchor[];registrySelection?:RegistrySelection};
@@ -152,7 +159,12 @@ export function calculateCashflowCalendar(input:CashflowCalendarInput,money:(v:s
   result.days!.push({date,amountMinor:String(v.confirmed+v.conditional-out),closingMinor:String(balance)});
   rows.push({date,confirmedIncomeMinor:String(v.confirmed),conditionalIncomeMinor:String(v.conditional),mandatoryMinor:String(v.mandatory),discretionaryMinor:String(v.discretionary),savingsMinor:String(v.savings),closingMinor:String(balance),conservativeClosingMinor:String(conservative),minimumIntradayMinor:String(intraday),conservativeMinimumIntradayMinor:String(stressIntraday)});
  }
- const free=input.planCoverage==='declared_complete'?max(0n,stressLowest-reserve):null;
+ // Different labels alone do not prove distinct obligations. Never silently
+ // merge user events; withhold free funds when identity remains ambiguous.
+ const sameMoney=new Map<string,number>();
+ for(const e of changes.events){const key=JSON.stringify([e.date,e.kind==='income'?'income':'outflow',String(e.amount)]);sameMoney.set(key,(sameMoney.get(key)??0)+1);}
+ const possibleDuplicateGroups=[...sameMoney.values()].filter(n=>n>1).length;
+ const free=input.planCoverage==='declared_complete'&&!possibleDuplicateGroups?max(0n,stressLowest-reserve):null;
  metric('Остаток к концу срока (все заданные доходы)',balance);
  metric('Минимальный остаток при списаниях до поступлений',lowest);
  metric('Дополнительные средства для сохранения резерва без условных доходов',max(0n,reserve-stressLowest));
@@ -175,7 +187,8 @@ export function calculateCashflowCalendar(input:CashflowCalendarInput,money:(v:s
   firstShortageDate?'Первый возможный кассовый разрыв базового сценария: '+firstShortageDate+'.':'Базовый сценарий не показывает кассового разрыва.',
   conservativeFirstShortageDate?'Первый возможный кассовый разрыв без условных доходов: '+conservativeFirstShortageDate+'.':'Консервативный сценарий не показывает кассового разрыва.',
   conservativeFirstReserveBreachDate?'Первое нарушение защищённого резерва без условных доходов: '+conservativeFirstReserveBreachDate+'.':'В консервативном сценарии заданный резерв не нарушается.',
-  free===null?'Полнота плана не заявлена. Свободные средства не рассчитаны; неизвестные платежи не подменены нулём.':'Условное изъятие рассчитывается только в начале заданного плана при его заявленной полноте. Это не подтверждённая сумма на банковском счёте и не рекомендация совершить платёж. Неучтённые обязательства меняют результат.'
+  ...(possibleDuplicateGroups?['В '+possibleDuplicateGroups+' группах событий совпадают дата, сумма и направление движения денег при разных названиях. Проверьте, не один ли это платёж. Все заданные события сохранены, автоматически не объединены; свободные средства до уточнения не рассчитаны.']:[]),
+  free===null?(input.planCoverage==='partial'?'Полнота плана не заявлена. Свободные средства не рассчитаны; неизвестные платежи не подменены нулём.':'Свободные средства не рассчитаны из-за возможного повторного учёта событий.'):'Условное изъятие рассчитывается только в начале заданного плана при его заявленной полноте. Это не подтверждённая сумма на банковском счёте и не рекомендация совершить платёж. Неучтённые обязательства меняют результат.'
  ];
  if(input.amendments){
   let originalBalance=initial,originalStress=initial,originalMinimum=initial;

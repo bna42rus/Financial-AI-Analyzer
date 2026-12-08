@@ -4,7 +4,7 @@ import {compositionRevisionContract} from './analyzer-next-revision-contract.ts'
 import {sourceCompositionContract} from './analyzer-next-source-composition-contract.ts';
 import {registryUnderstandingContract} from './analyzer-next-registry-contract.ts';
 import {bankOfferContract} from './analyzer-next-bank-contract.ts';
-import {cashflowCalendarContract} from './analyzer-next-cashflow-contract.ts';
+import {cashflowCalendarContract,calendarFundingContract} from './analyzer-next-cashflow-contract.ts';
 import {standaloneInvestmentContract,standaloneInvestmentGraphContract,bondCalendarContract,historicalDepositTaxContract,investmentDiagnosticContract} from './analyzer-next-investment-contract.ts';
 import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema,ledgerSubjectSchemas} from '../../../packages/analyzer/src/next/intent.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
@@ -69,7 +69,9 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(scalar))return scalar;
  const fresh=freshScenarioContract(scalar,input);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(fresh))return fresh;
- return unlabelledScenarioContract(fresh,input);
+ const unlabelled=unlabelledScenarioContract(fresh,input);
+ if(stored?.phase==='understand'&&(stored.fingerprint===nextCallFingerprint(unlabelled)||stored.fingerprint===nextCallFingerprint(availableTopLevelBindings(unlabelled,input))))return unlabelled;
+ return calendarFundingContract(unlabelled);
 }
 
 /** The complete pre-scope-optimization wire, also needed by historical probes. */
@@ -86,7 +88,7 @@ export function nextUnderstandingCall(input:ProviderInput,stored?:CallReceipt,pr
   if(stored.fingerprint===nextCallFingerprint(previous))return previous;
  }
  const projected=independentFreshModelInput(input);
- const current=unprojectedNextUnderstandingCall(projected,undefined,undefined,false);
+ const current=unprojectedNextUnderstandingCall(projected,stored,undefined,false);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(current))return current;
  return availableTopLevelBindings(current,projected);
 }

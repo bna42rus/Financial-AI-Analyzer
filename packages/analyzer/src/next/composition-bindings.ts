@@ -10,7 +10,7 @@ import {parseCalculatorInput} from '../calculators.ts';
 import {assertReadResultScope} from './composition-errors.ts';
 import {assessMonthlyFlow,fullCalendarMonths} from '../../../finance-core/src/monthly-flow-evidence.ts';
 import type {MonthlyFlowEvidence} from '../../../finance-core/src/monthly-flow-evidence.ts';
-import {calendarScheduleFacts} from '../cashflow-calendar.ts';
+import {runtimeCalendarScheduleFacts} from '../cashflow-calendar.ts';
 import {supportsCalendarSchedule,resolveCalendarSchedules} from './calendar-schedule-bindings.ts';
 import type {LoanInput} from '../calculators.ts';
 import type {GeneralCalculatorInput,GeneralCalculatorKind} from './calculation.ts';
@@ -73,7 +73,7 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
  return result&&compositionFactAccepts(result,field)?result:null;
 }
 export function supportsCompositionBinding(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):boolean{
- return binding.field==='entries'?(calendarScheduleFacts as readonly string[]).includes(binding.fact)&&supportsCalendarSchedule(section,binding.fact):descriptor(section,binding,asOf)!==null;
+ return binding.field==='entries'?(runtimeCalendarScheduleFacts as readonly string[]).includes(binding.fact)&&supportsCalendarSchedule(section,binding.fact):descriptor(section,binding,asOf)!==null;
 }
 /** Explicitly selected monetary amount, not evidence of affordability,
  * availability of funds or bank approval. No generic unit coercion. */

@@ -2,7 +2,7 @@
  * from the deterministic source calculator, never from model-supplied rows. */
 import {calculateFinancial} from '../calculators.ts';
 import type {CalculatorInput,CalculatorResult} from '../calculators.ts';
-import {calendarScheduleFacts,recurringDay} from '../cashflow-calendar.ts';
+import {runtimeCalendarScheduleFacts,recurringDay} from '../cashflow-calendar.ts';
 import type {CalendarEntry,CalendarScheduleAnchor} from '../cashflow-calendar.ts';
 import {dateFact} from '../../../finance-core/src/model.ts';
 import type {Fact} from '../report.ts';
@@ -19,6 +19,7 @@ export function supportsCalendarSchedule(section:CompositionDraftSection,fact:st
  if(section.kind==='loan')return fact==='payment_schedule'&&section.inputs.length===1;
  if(section.kind==='pending_loan'||section.kind==='bound_loan')return fact==='payment_schedule'&&!!section.input.payment;
  const kind=section.kind==='bound_calculation'?section.calculator:section.input.kind;
+ if(fact==='deposit_opening')return kind==='deposit';
  if(fact==='payment_schedule')return kind==='loan_term';
  if(fact==='contribution_schedule')return ['deposit','savings_goal','goal_term','savings_schedule'].includes(kind);
  return fact==='deposit_maturity'&&kind==='deposit'&&(section.kind==='bound_calculation'?section.input.capitalization===true:section.input.kind==='deposit'&&section.input.capitalization);
@@ -49,6 +50,8 @@ function rowsFor(result:CalculatorResult,anchor:CalendarScheduleAnchor):{month:n
  }else if(anchor.fact==='contribution_schedule'){
   if(result.kind==='deposit')return result.rows.map(r=>({month:r.month,amount:BigInt(r.additionMinor),kind:'savings'}));
   if((result.kind==='savings_goal'||result.kind==='goal_term'||result.kind==='savings_schedule')&&'metrics'in result)return result.rows.map(r=>({month:r.month,amount:BigInt(r.amountMinor),kind:'savings'}));
+ }else if(anchor.fact==='deposit_opening'&&result.kind==='deposit'){
+  return [{month:1,amount:BigInt(result.rows[0]!.openingMinor),kind:'savings'}];
  }else if(anchor.fact==='deposit_maturity'&&result.kind==='deposit'&&result.input.capitalization){
   return [{month:1,amount:BigInt(result.endingMinor),kind:'income'}];
  }
@@ -67,13 +70,29 @@ export function resolveCalendarSchedules(raw:Record<string,unknown>,bindings:rea
  const manualLabels=new Set(output.map(e=>identity(e.label)));
  for(const binding of bindings){
   const anchor=byKey.get(key(binding.step,binding.fact)),index=previous.findIndex(s=>s.key===binding.step),source=previous[index],result=results[index];
-  if(!anchor||!source||!result||binding.field!=='entries'||!(calendarScheduleFacts as readonly string[]).includes(binding.fact)||typeof anchor.label!=='string'||anchor.label.length>80||!identity(anchor.label)||selected.has(identity(anchor.label))||manualLabels.has(identity(anchor.label)))return bad();
+  if(!anchor||!source||!result||binding.field!=='entries'||!(runtimeCalendarScheduleFacts as readonly string[]).includes(binding.fact)||typeof anchor.label!=='string'||anchor.label.length>80||!identity(anchor.label)||selected.has(identity(anchor.label))||manualLabels.has(identity(anchor.label)))return bad();
   selected.add(identity(anchor.label));
   const first=anchorDay(anchor,0);if(first<asOf||first>through)return bad();
   const actual=sourceCalculation(source,result,binding.fact),rows=rowsFor(actual,anchor);
-  if(actual.kind==='deposit'&&anchor.fact==='contribution_schedule'){
-   const maturity=byKey.get(key(binding.step,'deposit_maturity'));
-   if(maturity&&anchorDay(anchor,actual.rows.length-1)>anchorDay(maturity,0))return bad();
+  if(actual.kind==='deposit'){
+   const opening=byKey.get(key(binding.step,'deposit_opening')),contribution=byKey.get(key(binding.step,'contribution_schedule')),maturity=byKey.get(key(binding.step,'deposit_maturity'));
+   if(maturity){
+    if(maturity.funding==='new_opening'&&!opening||maturity.funding==='already_funded'&&opening)return bad();
+    if(contribution&&anchorDay(contribution,actual.rows.length-1)!==anchorDay(maturity,0))return bad();
+    if(!contribution&&actual.rows.some(r=>BigInt(r.additionMinor)>0n))return bad();
+   }
+   if(opening){
+    const opened=anchorDay(opening,0);
+    const periodDate=(month:number,rule:CalendarScheduleAnchor['dayRule'])=>{
+     if(rule==='anchor')return recurringDay(opened,month,'anchor')??bad();
+     if(opened.endsWith('-01'))return recurringDay(opened,month-1,'end_of_month')??bad();
+     if(recurringDay(opened,0,'end_of_month')!==opened)return bad();
+     return recurringDay(opened,month,'end_of_month')??bad();
+    };
+    if(contribution)for(let i=0;i<actual.rows.length;i++)if(anchorDay(contribution,i)!==periodDate(i+1,contribution.dayRule))return bad();
+    if(maturity&&anchorDay(maturity,0)!==periodDate(actual.rows.length,contribution?.dayRule??maturity.dayRule))return bad();
+    if(!contribution&&rest.planCoverage==='declared_complete'&&actual.rows.some(r=>BigInt(r.additionMinor)>0n))return bad();
+   }
   }
   let count=0;
   for(const row of rows){

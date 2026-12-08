@@ -4,7 +4,7 @@
 import {budgetViews,budgetReadSchema} from '../budget-read.ts';
 import type {BudgetTaskRequest} from '../budget-read.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
-import {legacyCalculatorCapabilities,standaloneInvestmentCapabilities,standaloneInvestmentRuntimeCapabilities,cashflowCalendarCapabilities} from '../calculators.ts';
+import {legacyCalculatorCapabilities,standaloneInvestmentCapabilities,standaloneInvestmentRuntimeCapabilities,cashflowCalendarCapabilities,cashflowCalendarRuntimeCapabilities} from '../calculators.ts';
 import type {CalculatorInput} from '../calculators.ts';
 import {assistantChangeSchema} from '../assistant-changes.ts';
 import {localChangeSchema} from './change.ts';
@@ -84,6 +84,7 @@ export const goalIntentSchema=envelope('goal',goalParametersSchema);
 export const standaloneInvestmentIntentSchema=envelope('calculate',standaloneInvestmentCalculationSchema);
 export const standaloneInvestmentRuntimeIntentSchema=envelope('calculate',calculatorEdits(standaloneInvestmentRuntimeCapabilities));
 export const registryCalendarIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarCapabilities));
+const registryCalendarRuntimeIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarRuntimeCapabilities));
 export const cashflowCalendarIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarCapabilities.map(c=>({...c,schema:{...c.schema,properties:Object.fromEntries(Object.entries(c.schema.properties).filter(([field])=>field!=='registrySelection'))}}))));
 export const registryReadIntentSchema=envelope('explain',closed({subject:registryReadSubjectSchema}));
 export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,view:en(budgetViews)}});
@@ -155,8 +156,8 @@ export function parseIntent(raw:unknown):Intent {
        assertClosedSchema(frame,reportRevisionSchema({type:'null'},params.revision));
       }else assertClosedSchema(frame,reportSchema({type:'null'},quoted));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
-        assertClosedSchema(step.intent,{anyOf:params?.revision?reportRevisionChildSchemas:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema]});
-    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema,registryReadIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
+        assertClosedSchema(step.intent,{anyOf:params?.revision?reportRevisionChildSchemas.map(s=>s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s):[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema]});
+    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,registryReadIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
   if(intent.action!=='report') {checkSimple(intent); return intent;}

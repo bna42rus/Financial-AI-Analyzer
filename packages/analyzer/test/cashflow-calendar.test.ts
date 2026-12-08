@@ -66,3 +66,11 @@ test('reject unknown or conflicting amendments, ambiguous move, collision and ou
   assert.throws(()=>parseCalculatorInput({...base,entries,amendments}));
  }
 });
+
+test('same-date same-direction equal events are not merged but prevent a free-funds recommendation',()=>{
+ const r=result({...base,entries:[entry('rent','mandatory','100','2026-12-05'),entry('other rent','discretionary','100','2026-12-05')]});
+ assert.equal(r.metrics[0]!.value,'30000');assert.equal(r.calendar!.conditionalFreeMinor,null);
+ assert.ok(r.assumptions.some(x=>x.includes('не один ли это платёж')));
+ const distinct=result({...base,entries:[entry('rent','mandatory','100','2026-12-05'),entry('other rent','discretionary','100','2026-12-06')]});
+ assert.equal(distinct.calendar!.conditionalFreeMinor,'20000');
+});

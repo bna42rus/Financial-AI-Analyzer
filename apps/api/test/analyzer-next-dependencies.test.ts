@@ -807,3 +807,21 @@ test('a period total and its percentage remain a one-time sum; a monthly rate ca
   }else assert.throws(()=>resolveBoundCompositionInput(deposit(s2.key,'share'),[ledger,s,s2],[first,sr,sr2]),/TASK_COMPOSITION_FACT_UNAVAILABLE/);
  }
 });
+
+test('new deposit opening is a separate outflow and maturity must match the funded term',async()=>{
+ const e={...env,question:scheduleQuestion},p=compileTask(emptyState(scope),e,scheduleRaw()).preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('report');
+ const out=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('unexpected read')});
+ if(out.kind!=='composed_report')assert.fail('report');
+ const section=p.task.sections[2];if(section?.kind!=='bound_calculation')assert.fail('calendar');
+ const anchors=structuredClone(scheduleInput.scheduleAnchors).map(a=>a.fact==='deposit_maturity'?{...a,funding:'new_opening'}:a);
+ const opening={step:'deposit',fact:'deposit_opening',label:'Открытие',firstDate:'2027-01-01',dayRule:'anchor'};
+ const next={...section,bindings:[...section.bindings,{field:'entries',step:'deposit',fact:'deposit_opening'}],input:{...section.input,scheduleAnchors:[...anchors,opening]}};
+ const resolved=resolveBoundCompositionInput(next,p.task.sections.slice(0,2),out.sections.slice(0,2));
+ const r=calculateFinancial(resolved.input);if(!('metrics'in r)||!r.calendar)assert.fail('calendar');
+ assert.equal(r.metrics[0]!.value,'-10000');assert.equal(r.calendar.rows[0]!.savingsMinor,'100000');
+ for(const wrong of [{...opening,firstDate:'2027-02-01'},{...opening,firstDate:'2027-01-15'}]){
+  assert.throws(()=>resolveBoundCompositionInput({...next,input:{...next.input,scheduleAnchors:[...anchors,wrong]}},p.task.sections.slice(0,2),out.sections.slice(0,2)));
+ }
+ assert.throws(()=>resolveBoundCompositionInput({...next,bindings:section.bindings,input:{...next.input,scheduleAnchors:anchors}},p.task.sections.slice(0,2),out.sections.slice(0,2)));
+});

@@ -1,7 +1,7 @@
 import {scenarioSchemas,parseScenarioInput,calculateScenario} from './scenario-calculators.ts';
 import type {ScenarioInput,ScenarioResult} from './scenario-calculators.ts';
 import {assertClosedSchema} from './closed-schema.ts';
-import {cashflowCalendarSchema,parseCashflowCalendar,calculateCashflowCalendar} from './cashflow-calendar.ts';
+import {cashflowCalendarSchema,cashflowCalendarRuntimeSchema,parseCashflowCalendar,calculateCashflowCalendar} from './cashflow-calendar.ts';
 import {parseInvestmentTrajectory,calculateInvestmentTrajectory} from './planning-calculators.ts';
 import {standaloneInvestmentSchemas,standaloneInvestmentRuntimeSchemas,standaloneInvestmentKinds,parseStandaloneInvestment,calculateStandaloneInvestment} from './standalone-investments.ts';
 
@@ -33,6 +33,7 @@ export const legacyCalculatorCapabilities=capabilitiesFor(calculatorSchema.anyOf
 export const standaloneInvestmentCapabilities=capabilitiesFor(standaloneInvestmentSchemas);
 export const standaloneInvestmentRuntimeCapabilities=capabilitiesFor(standaloneInvestmentRuntimeSchemas);
 export const cashflowCalendarCapabilities=capabilitiesFor([cashflowCalendarSchema]);
+export const cashflowCalendarRuntimeCapabilities=capabilitiesFor([cashflowCalendarRuntimeSchema]);
 export const calculatorCapabilities=[...legacyCalculatorCapabilities,...standaloneInvestmentRuntimeCapabilities,...cashflowCalendarCapabilities];
 export type LoanInput={kind:'loan';principalRubles:string;annualRatePercent:string;months:number;payment:'annuity'|'differentiated';prepayments?:{month:number;amountRubles:string;strategy:'reduce_term'|'reduce_payment'}[];rateChanges?:{month:number;annualRatePercent:string}[]};
 export type BasicCalculatorInput=LoanInput|{kind:'deposit';principalRubles:string;annualRatePercent:string;months:number;capitalization:boolean;monthlyAdditionRubles?:string;rateChanges?:{month:number;annualRatePercent:string}[]}|{kind:'real_return';netReturnPercent:string;inflationPercent:string};

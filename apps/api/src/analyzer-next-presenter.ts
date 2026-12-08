@@ -139,6 +139,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
       boundFacts.push({...fact,ref:fact.ref.replace(/^s\d+\./u,'s'+displayIndex+'.')});
       narrative.push({kind:'explanation',text:'Расчёт '+displayIndexes[i]+' использует раздел '+displayIndex+': '+fact.label+' — '+fact.display+(fact.flowRole==='monthly_rate'||fact.flowRole===undefined&&fact.periodMonths===1?' в месяц':'')+'.'});
      }
+     if(expected.bindings.some(b=>b.fact==='deposit_maturity'&&!expected.bindings.some(o=>o.step===b.step&&o.fact==='deposit_opening')))narrative.push({kind:'limitation',text:'Выплата вклада предполагает, что первоначальный капитал уже находится вне начальных ликвидных средств. Если вклад открывается в периоде плана, необходимо учесть отдельный отток первоначального взноса.'});
      sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Расчёт по предыдущим результатам',calculation:structuredClone(result.result)});
     }else{
      if(expected.kind!=='loan'||result.results.length!==expected.inputs.length)throw new TypeError('NEXT_RESULT_INVALID');
@@ -151,7 +152,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     const existing=facts.find(entry=>entry.ref===fact.ref);
     if(existing&&(existing.unit!==fact.unit||existing.value!==fact.value))throw new TypeError('NEXT_RESULT_INVALID');
     if(!existing)facts.push(structuredClone(fact));
-    else if(fact.flowRole){existing.flowRole=fact.flowRole;if(fact.monthlyFlowEvidence)existing.monthlyFlowEvidence=structuredClone(fact.monthlyFlowEvidence);}
+    else if(fact.flowRole){existing.flowRole=fact.flowRole;if(fact.flow)existing.flow=true;if(fact.periodMonths!==undefined)existing.periodMonths=fact.periodMonths;if(fact.monthlyFlowEvidence)existing.monthlyFlowEvidence=structuredClone(fact.monthlyFlowEvidence);}
    }
    const flowEvidence=[...new Map(boundFacts.flatMap(f=>f.monthlyFlowEvidence??[]).map(e=>[JSON.stringify(e),e])).values()];
    for(const e of flowEvidence)narrative.push({kind:'limitation',text:'Среднемесячная сумма по сохранённым операциям за '+e.from+' — '+e.through+': '+e.observedMonths+' из '+e.months+' месяцев с наблюдениями. '+(e.status==='reconciled'?'Заявленные интервалы известных счетов сверены. Месяцы без операций учтены как ноль только при сверенном покрытии.':'Покрытие выписками '+(e.status==='partial'?'частичное':'не подтверждено')+'; расчёт и все зависящие от него суммы — условный сценарий, а не подтверждённый бюджет.')+' Не подтверждаются неучтённые счета, наличные и будущие обязательства.'});

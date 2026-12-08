@@ -28,7 +28,7 @@ export function strongPilotUnderstanding(input:ProviderInput,stored?:CallReceipt
  }
  const {version,question,date,context}=input;
  const projected=independentFreshModelInput({version,question,date,context});
- const current=unprojectedStrongPilotUnderstanding(projected,undefined,false);
+ const current=unprojectedStrongPilotUnderstanding(projected,stored,false);
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(current))return current;
  return availableTopLevelBindings(current,projected);
 }
