@@ -200,7 +200,7 @@ function naturalNamedFilter(tail:string,env:Environment,metric:Parameters['metri
  const cat=/^(?:на|по категории|в категории) ([\p{L}\p{N} -]{1,160})$/u.exec(label);
  if(cat&&metric==='expenses'){
   const name=cat[1]!,matches=Object.values(env.catalog).flat().filter(item=>foldSource(item.name)===name);
-  if(matches.length!==1||!env.catalog.categories.some(item=>foldSource(item.name)===name&&!item.hidden&&(item.role==='expense'||item.role==='both')))return null;
+  if(matches.length!==1||!env.catalog.categories.some(item=>foldSource(item.name)===name&&(!('hidden' in item)||item.hidden!==true)&&(item.role==='expense'||item.role==='both')))return null;
   try{sourceNameIndex('categories',name,env.question,env.catalog.categories.map(item=>item.name));}
   catch(error){if(error instanceof TypeError)return null;throw error;}
   return {period,edit:{field:'categories',op:'set',expression:name}};
