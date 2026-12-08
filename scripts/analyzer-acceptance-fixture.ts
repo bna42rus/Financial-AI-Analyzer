@@ -14,9 +14,9 @@ type Check={id:string;path:string;op:'eq'|'absent'|'length'|'contains'|'point_va
 type SectionSelection={path:string;labels:number[]};
 type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];sectionSelections?:SectionSelection[];rowSelections?:SectionSelection[]};
 type Scenario={id:string;links:string[];variant:Variant;turns:Turn[]};
-export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger';corpus:'public_dev'|'independent_holdout';scenarios:Scenario[];sha256:string};
+export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger'|'goal_history';corpus:'public_dev'|'independent_holdout';scenarios:Scenario[];sha256:string};
 /** Single source of truth for currently provisioned live dataset types. */
-export const liveAcceptanceDatasets:readonly AcceptanceFixture['dataSet'][]=Object.freeze(['empty_workspace','standard_ledger']);
+export const liveAcceptanceDatasets:readonly AcceptanceFixture['dataSet'][]=Object.freeze(['empty_workspace','standard_ledger','goal_history']);
 export type FixtureTurn={scenario:string;links:string[];variant:Variant;turn:number;expected:Turn};
 export type FixtureLiveCase=LiveCase&{acceptance:FixtureTurn;route?:'local'|'model'};
 const invalid=():never=>{throw Error('ACCEPTANCE_FIXTURE_INVALID');};
@@ -55,7 +55,7 @@ function check(raw:unknown):Check{
 export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
  if(Buffer.byteLength(bytes)>2_000_000)invalid();
  const x=obj(JSON.parse(bytes),['version','id','dataSet','corpus','scenarios']);
- if(x.version!=='cashneuro-acceptance-fixture/1'||(x.dataSet!=='empty_workspace'&&x.dataSet!=='standard_ledger')||x.corpus!=='public_dev'&&x.corpus!=='independent_holdout')return invalid();
+ if(x.version!=='cashneuro-acceptance-fixture/1'||(x.dataSet!=='empty_workspace'&&x.dataSet!=='standard_ledger'&&x.dataSet!=='goal_history')||x.corpus!=='public_dev'&&x.corpus!=='independent_holdout')return invalid();
  const scenarios=list(x.scenarios,1,80).map(raw=>{
   const s=obj(raw,['id','links','variant','turns']),id=str(s.id,idPattern);
   const links=list(s.links,1,20).map(v=>str(v,linkPattern));unique(links);

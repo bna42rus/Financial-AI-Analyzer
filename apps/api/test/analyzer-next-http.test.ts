@@ -3471,6 +3471,11 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
  const {readFileSync}=await import('node:fs');
  const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
  await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
+ if(emptyFixtureName==='goal-history-advice'){
+  const {seedAnalyzerGoalHistory}=await import('../src/analyzer-standard-ledger.ts');
+  await within(db=>seedAnalyzerGoalHistory(db,'first',new Date(),account));
+ }
+ const originalRevision=await within(async db=>(await financeView(db,'first')).revision);
  const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+emptyFixtureName+'.json',import.meta.url),'utf8'));
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
  const resetTestRate=()=>pg.owner.query('DELETE FROM identity.rate_limit');
@@ -3501,7 +3506,7 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
    }
    if(c.acceptance.scenario==='goal-role-disambiguation'&&c.acceptance.turn===1)
     outputs=[intent('goal',{purpose:'первоначальный взнос',edits:[{field:'targetRubles',value:'3500000',quote:'первоначальный взнос 3,5 млн'},{field:'monthlyIncomeRubles',value:'200000',quote:'зп 200к'}]})];
-   if((['goal-investment-stress','goal-income-stress'].includes(c.acceptance.scenario)||emptyFixtureName==='empty-goal-advice')&&c.acceptance.turn===1)
+   if((['goal-investment-stress','goal-income-stress'].includes(c.acceptance.scenario)||emptyFixtureName==='empty-goal-advice'||emptyFixtureName==='goal-history-advice')&&c.acceptance.turn===1)
     outputs=[intent('goal',{purpose:null,edits:[]})];
    if(['alternative-free-numbered','alternative-free-unnumbered'].includes(c.acceptance.scenario)){
     const numbered=c.acceptance.scenario==='alternative-free-numbered';
@@ -3531,11 +3536,13 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
   }
   assert.deepEqual(failures,[]);assert.ok(calls>0);
   assert.equal(strongCalls,emptyFixtureName==='empty-calculators-and-routes'?1:0);
+  assert.equal(await within(async db=>(await financeView(db,'first')).revision),originalRevision);
  }finally{await target.close();}
 }
 test('R11 frozen empty-workspace fixture verifies actual local, weak and strong routes with scripted transports',async t=>runEmptyAcceptanceFixture(t,'empty-calculators-and-routes'));
 test('R11 frozen empty-workspace fixture verifies advanced model dialogues and calculations',async t=>runEmptyAcceptanceFixture(t,'empty-advanced-dialogues'));
 test('R11 frozen goal advice fixture verifies affordable plans, deficit, mortgage and investment context',async t=>runEmptyAcceptanceFixture(t,'empty-goal-advice'));
+test('R11 frozen goal history fixture verifies numeric advice, confirmation and unchanged financial data',async t=>runEmptyAcceptanceFixture(t,'goal-history-advice'));
 
 
 // Real authenticated HTTP and PostgreSQL, but deliberately no real provider POSTs.
@@ -3652,4 +3659,23 @@ test('R11 sealed standard acceptance dataset is bound to an exact fresh workspac
  await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='second'");
  assert.equal(await inspect(),null);
  assert.equal(calls,0);
+});
+
+test('R11 goal history seal binds the dedicated account, content and current calendar month',async()=>{
+ const {prepareStandardAcceptance}=await import('../src/analyzer-acceptance-provision.ts');
+ const {inspectAcceptanceSeal,parseAcceptanceSeal}=await import('../src/analyzer-acceptance-seal.ts');
+ const source='a'.repeat(64),now=new Date('2026-12-03T12:00:00Z');
+ await assert.rejects(within(db=>prepareStandardAcceptance(db,'first',source,'goal_history',now)),/ACCEPTANCE_FRESH_DEDICATED_WORKSPACE_REQUIRED/);
+ const permit=await within(db=>prepareStandardAcceptance(db,'second',source,'goal_history',now),'second');
+ assert.equal(permit.labels.length,9);assert.equal(permit.version,'cashneuro-goal-history-acceptance-seal/1');
+ const inspect=(at=now)=>within(db=>inspectAcceptanceSeal(db,'second',source,permit,at),'second');
+ const ready=await inspect();assert.ok(ready);assert.equal(ready.dataSet,'goal_history');assert.equal(ready.workspaceTotal,9);
+ assert.equal(await within(db=>inspectAcceptanceSeal(db,'first',source,permit,now)),null);
+ assert.equal(await within(db=>inspectAcceptanceSeal(db,'second','b'.repeat(64),permit,now),'second'),null);
+ assert.equal(await inspect(new Date('2027-01-01T00:00:00Z')),null);
+ assert.throws(()=>parseAcceptanceSeal({...permit,labels:Array(9).fill(permit.labels[0])}),/ACCEPTANCE_SEAL_INVALID/);
+ const totals=await pg.owner.query("SELECT count(*)::int AS n FROM finance.transaction WHERE user_id='second'");
+ assert.equal(totals.rows[0].n,9);
+ await pg.owner.query("UPDATE finance.transaction SET comment='contaminated' WHERE user_id='second' AND id=$1",[permit.labels[0]]);
+ assert.equal(await inspect(),null);
 });

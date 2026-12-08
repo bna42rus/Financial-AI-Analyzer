@@ -4,10 +4,12 @@ import type {PoolClient} from 'pg';
 import {starterCategories} from '../../../packages/finance-core/src/starter.ts';
 import {prepareFinance,financeView} from './finance.ts';
 import {financeProfile} from './finance-profile.ts';
-import {seedAnalyzerStandardLedger,seedAnalyzerStandardBudgets} from './analyzer-standard-ledger.ts';
-import {makeAcceptanceSeal} from './analyzer-acceptance-seal.ts';
+import {seedAnalyzerStandardLedger,seedAnalyzerStandardBudgets,seedAnalyzerGoalHistory} from './analyzer-standard-ledger.ts';
+import {makeAcceptanceSeal,makeGoalHistoryAcceptanceSeal} from './analyzer-acceptance-seal.ts';
+import type {SealedDataSet} from './analyzer-acceptance-seal.ts';
 
-export async function prepareStandardAcceptance(db:PoolClient,userId:string,sourceSha256:string){
+export async function prepareStandardAcceptance(db:PoolClient,userId:string,sourceSha256:string,dataSet:SealedDataSet='standard_ledger',now=new Date()){
+ if(dataSet!=='standard_ledger'&&dataSet!=='goal_history')throw Error('ACCEPTANCE_DATASET_INVALID');
  const workspace=await prepareFinance(db,userId);
  // Refuse existing history, even if a user deleted their financial records.
  const existing=(await db.query(`SELECT 1 WHERE EXISTS(SELECT 1 FROM finance.transaction WHERE user_id=$1)
@@ -29,6 +31,7 @@ export async function prepareStandardAcceptance(db:PoolClient,userId:string,sour
  if(first.categories.some(c=>c.hidden)||JSON.stringify(actual)!==JSON.stringify(expected)||Object.keys(first.categoryBindings??{}).length)
   throw Error('ACCEPTANCE_STARTER_CATEGORIES_REQUIRED');
  await financeProfile(db,userId,{timezone:'Europe/Moscow',followsDevice:false});
+ if(dataSet==='goal_history')return makeGoalHistoryAcceptanceSeal(db,userId,sourceSha256,await seedAnalyzerGoalHistory(db,userId,now),now);
  const labels=await seedAnalyzerStandardLedger(db,userId);
  await seedAnalyzerStandardBudgets(db,userId);
  return makeAcceptanceSeal(db,userId,sourceSha256,[...labels.values()]);

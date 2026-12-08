@@ -45,7 +45,7 @@ export async function validateCoverage(matrix,source) {
 }
 export async function loadPublicAcceptanceFixtures(){
  const directory=new URL('docs/architecture/analyzer-v2/fixtures/',root);
- return Promise.all(['standard-ledger-variants.json','empty-calculators-and-routes.json','standard-ledger-model-routes.json','empty-advanced-dialogues.json','empty-goal-advice.json'].map(async name=>parseAcceptanceFixture(await readFile(new URL(name,directory),'utf8'))));
+ return Promise.all(['standard-ledger-variants.json','empty-calculators-and-routes.json','standard-ledger-model-routes.json','empty-advanced-dialogues.json','empty-goal-advice.json','goal-history-advice.json'].map(async name=>parseAcceptanceFixture(await readFile(new URL(name,directory),'utf8'))));
 }
 /** Export developer-visible obligations from the approved sources. Fixture
  * authors still supply frozen executable oracles and authored utterances. */

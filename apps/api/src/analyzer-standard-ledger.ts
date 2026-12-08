@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import type {Kind} from '../../../packages/finance-core/src/model.ts';
+import {calendarDay} from '../../../packages/finance-core/src/budgets.ts';
 import {acceptAccount,acceptObservation,commitFinance,editFinance,financeView,importEpoch,previewFinance} from './finance.ts';
 
 const categories={
@@ -79,4 +80,28 @@ export async function seedAnalyzerStandardBudgets(db:PoolClient,user:string){
   await db.query('INSERT INTO finance.budget(user_id,id,name,definition,limits) VALUES($1,$2,$3,$4,$5)',
    [user,randomUUID(),`Продукты ${month}.2026`,JSON.stringify(definition),JSON.stringify([{from,limitMinor:limit}])]);
  }
+}
+
+/** Three complete calendar months, one account, 200000 income, café
+ * 20000/25000/30000 and food 500 each month. No fabricated coverage. */
+export const goalHistoryAnchorMonth=(now:Date)=>calendarDay(now,'Europe/Moscow').slice(0,7);
+export async function seedAnalyzerGoalHistory(db:PoolClient,user:string,now=new Date(),existingAccount?:string){
+ const first=await financeView(db,user),accountId=existingAccount??randomUUID(),[y,m]=goalHistoryAnchorMonth(now).split('-').map(Number);
+ if(!existingAccount)await acceptAccount(db,user,importEpoch(first),{id:accountId,bankId:'tbank',type:'bank_account',systemName:'Учебный счёт накоплений'});
+ const labels:string[]=[];
+ for(let i=0;i<3;i++){
+  const day=new Date(Date.UTC(y!,m!-4+i,15)).toISOString().slice(0,10),date={precision:'day' as const,date:day};
+  for(const [kind,rubles,merchant,categoryName] of [
+   ['transfer_in',200000,'Учебный работодатель','Зарплата'],['purchase',-(20000+i*5000),'Учебное кафе','Еда вне дома'],['purchase',-500,'Учебный повторный платеж','Продукты'],
+  ] as const){
+   const category=first.categories.find(c=>c.name===categoryName&&c.parentId===null);assert.ok(category);
+   const {transactionId}=await acceptObservation(db,user,importEpoch(first),randomUUID(),null,{
+    accountId,operationDate:date,postedDate:date,amountMinor:String(rubles*100),currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,
+    versions:{parser:'synthetic-goal-history-1',normalizer:'1',sanitizer:'1'},
+   },kind);
+   labels.push(transactionId);const current=await financeView(db,user);
+   await editFinance(db,user,{actionId:randomUUID(),generation:current.generation,revision:current.revision,intent:{kind:'operation',id:transactionId,patch:{role:kind==='purchase'?'expense':'income',categoryId:category.id,subcategoryId:null}}});
+  }
+ }
+ return labels;
 }

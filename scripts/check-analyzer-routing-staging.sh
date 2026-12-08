@@ -35,6 +35,8 @@ for i in "${!selector[@]}"; do
       selector[$i]="--acceptance-fixture=$work/docs/architecture/analyzer-v2/fixtures/empty-calculators-and-routes.json" ;;
     --acceptance-fixture=builtin:standard-ledger-variants)
       selector[$i]="--acceptance-fixture=$work/docs/architecture/analyzer-v2/fixtures/standard-ledger-variants.json" ;;
+    --acceptance-fixture=builtin:goal-history-advice)
+      selector[$i]="--acceptance-fixture=$work/docs/architecture/analyzer-v2/fixtures/goal-history-advice.json" ;;
     --acceptance-fixture=builtin:empty-goal-advice)
       selector[$i]="--acceptance-fixture=$work/docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json" ;;
     --acceptance-fixture=builtin:empty-advanced-dialogues)

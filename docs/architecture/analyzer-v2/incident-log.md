@@ -559,3 +559,7 @@ Advanced fixture CI af943e01: root coverage failed because the literal test decl
 ### R11 — goal deadline correction and staging selection audit
 
 The new HTTP suite fdb1faf5 found one failure (goal-deadline-insufficient-t03): the explicit correction «Исправь срок накопления на 36 месяцев» went to the provider because the general duration grammar did not accept the preposition. Extend the named saving-deadline evidence grammar, preserve rejection of alternatives; unit and existing HTTP oracle exercise the correction. Include the new frozen goal suite in the free staging wrapper. Re-run CI; no actual paid requests.
+
+### R11 — sealed goal-history live fixture
+
+Three last complete Moscow calendar months; 9 synthetic operations, 200000 monthly income, café 20000/25000/30000, food 500. No invented coverage. Distinct root permit bound to user, release, revision, full snapshot and calendar month; refuse any pre-existing personal workspace or stale month. Existing standard seal unchanged. Added executable numeric optimization, individual reductions, no double deduction, budget confirmation and restoration. Source changes require new deployed release; no staging provisioning or paid calls performed. Fresh CI required.

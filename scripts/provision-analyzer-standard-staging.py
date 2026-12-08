@@ -33,6 +33,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sha', required=True)
     parser.add_argument('--account', required=True)
+    parser.add_argument('--dataset', choices=('standard_ledger','goal_history'), default='standard_ledger')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--prepare', action='store_true')
     mode.add_argument('--verify', action='store_true')
@@ -77,7 +78,7 @@ def main():
     owners = module.run(['docker', 'exec', '-i', module.database(), 'sh', '-c', 'exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d finance_staging -Atq'], sql).splitlines()
     if len(owners) != 1 or not re.fullmatch('[A-Za-z0-9_-]{1,256}', owners[0]):
         raise RuntimeError('ACCEPTANCE_ACCOUNT_NOT_UNIQUE')
-    payload = {'email': email, 'userId': owners[0], 'databaseUrl': db_url, 'sourceSha256': settings['sourceSha256']}
+    payload = {'email': email, 'userId': owners[0], 'databaseUrl': db_url, 'sourceSha256': settings['sourceSha256'], 'dataSet': args.dataset}
     result = subprocess.run(['/usr/bin/node', '--import', 'tsx', 'src/analyzer-acceptance-provision-main.ts', '--prepare' if args.prepare else '--verify'],
                             cwd=api, input=json.dumps(payload), text=True, capture_output=True, timeout=120,
                             env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'NODE_ENV': 'production'})
@@ -85,7 +86,7 @@ def main():
         code = result.stderr.strip()
         raise RuntimeError(code if re.fullmatch('ACCEPTANCE_[A-Z0-9_]+', code) else 'ACCEPTANCE_PREPARATION_FAILED')
     evidence = json.loads(result.stdout)
-    if evidence != {'status': 'PREPARED' if args.prepare else 'VERIFIED', 'dataSet': 'standard_ledger', 'operations': 20, 'paidCalls': 0}:
+    if evidence != {'status': 'PREPARED' if args.prepare else 'VERIFIED', 'dataSet': args.dataset, 'operations': 9 if args.dataset == 'goal_history' else 20, 'paidCalls': 0}:
         raise RuntimeError('ACCEPTANCE_PREPARATION_EVIDENCE_INVALID')
     print(json.dumps(evidence))
 

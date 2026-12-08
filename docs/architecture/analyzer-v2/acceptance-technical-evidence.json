@@ -276,6 +276,18 @@
       "path": "apps/api/test/analyzer-next-http.test.ts",
       "test": "R11 frozen goal advice fixture verifies affordable plans, deficit, mortgage and investment context",
       "suite": "full"
+    },
+    {
+      "id": "goal-history-seal",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 goal history seal binds the dedicated account, content and current calendar month",
+      "suite": "full"
+    },
+    {
+      "id": "goal-history-oracle",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 frozen goal history fixture verifies numeric advice, confirmation and unchanged financial data",
+      "suite": "full"
     }
   ]
 }

@@ -1,5 +1,6 @@
 import {assertRoutingChatCapacity} from './analyzer-live-chat-slots.ts';
 import {routingChatCount} from './analyzer-live-cases.ts';
+import {calendarDay} from '../packages/finance-core/src/budgets.ts';
 
 type Post=(path:string,body:unknown)=>Promise<any>;
 type ProjectBudget={spentAtoms:string;heldAtoms:string;limitAtoms:string};
@@ -14,30 +15,33 @@ export async function verifyRoutingSession(get:(path:string)=>Promise<any>,login
  return session.email as string;
 }
 
-export type RoutingDataSet='empty_workspace'|'standard_ledger';
+export type RoutingDataSet='empty_workspace'|'standard_ledger'|'goal_history';
 export type StandardRoutingSeal={dataSet:'standard_ledger';generation:string;revision:string;workspaceTotal:20;labels:string[];sealSha256:string};
+export type GoalHistoryRoutingSeal=Omit<StandardRoutingSeal,'dataSet'|'workspaceTotal'>&{dataSet:'goal_history';workspaceTotal:9;anchorMonth:string};
+type RoutingSeal=StandardRoutingSeal|GoalHistoryRoutingSeal;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu;
-export function verifiedStandardRoutingSeal(workspace:any,state:any):StandardRoutingSeal{
- const seal=state?.syntheticAcceptance;
- if(state?.syntheticStrongEligible!==true||!seal||seal.dataSet!=='standard_ledger'||seal.workspaceTotal!==20||workspace.workspaceTotal!==20||
-   seal.generation!==workspace.generation||seal.revision!==workspace.revision||!Array.isArray(seal.labels)||seal.labels.length!==20||
-   seal.labels.some((id:unknown)=>typeof id!=='string'||!uuid.test(id))||new Set(seal.labels).size!==20||
-   typeof seal.sealSha256!=='string'||!/^[a-f0-9]{64}$/u.test(seal.sealSha256))throw Error('ROUTING_STANDARD_SEAL_REQUIRED');
+function verifiedRoutingSeal(workspace:any,state:any,dataSet:'standard_ledger'|'goal_history'):RoutingSeal{
+ const seal=state?.syntheticAcceptance,count=dataSet==='goal_history'?9:20;
+ if(state?.syntheticStrongEligible!==true||!seal||seal.dataSet!==dataSet||seal.workspaceTotal!==count||workspace.workspaceTotal!==count||
+   seal.generation!==workspace.generation||seal.revision!==workspace.revision||!Array.isArray(seal.labels)||seal.labels.length!==count||
+   seal.labels.some((id:unknown)=>typeof id!=='string'||!uuid.test(id))||new Set(seal.labels).size!==count||
+   typeof seal.sealSha256!=='string'||!/^[a-f0-9]{64}$/u.test(seal.sealSha256)||dataSet==='goal_history'&&seal.anchorMonth!==calendarDay(new Date(),'Europe/Moscow').slice(0,7))throw Error(dataSet==='goal_history'?'ROUTING_GOAL_HISTORY_SEAL_REQUIRED':'ROUTING_STANDARD_SEAL_REQUIRED');
  return seal;
 }
-export async function assertUnchangedRoutingWorkspace(post:Post,summary:any,seal:StandardRoutingSeal|undefined){
+export function verifiedStandardRoutingSeal(workspace:any,state:any):StandardRoutingSeal{return verifiedRoutingSeal(workspace,state,'standard_ledger') as StandardRoutingSeal;}
+export async function assertUnchangedRoutingWorkspace(post:Post,summary:any,seal:RoutingSeal|undefined){
  const workspace=await post('/finance/operations-page',{limit:1});
- if(workspace.generation!==summary.generation||workspace.revision!==summary.revision||workspace.workspaceTotal!==(seal?20:0))
+ if(workspace.generation!==summary.generation||workspace.revision!==summary.revision||workspace.workspaceTotal!==(seal?.workspaceTotal??0))
   throw Error('ROUTING_WORKSPACE_CHANGED');
  if(seal){
-  const current=verifiedStandardRoutingSeal(workspace,await post('/finance/analyzer-state',{}));
+  const current=verifiedRoutingSeal(workspace,await post('/finance/analyzer-state',{}),seal.dataSet);
   if(current.sealSha256!==seal.sealSha256||current.labels.some((id,i)=>id!==seal.labels[i]))throw Error('ROUTING_WORKSPACE_CHANGED');
  }
 }
 export async function inspectRoutingWorkspace(post:Post,budget:ProjectBudget,chatCount:number=routingChatCount,dataSet:RoutingDataSet='empty_workspace'){
  const workspace=await post('/finance/operations-page',{limit:1});
  if(dataSet==='empty_workspace'&&workspace.workspaceTotal!==0)throw Error('ROUTING_EMPTY_TEST_WORKSPACE_REQUIRED');
- if(dataSet!=='empty_workspace'&&dataSet!=='standard_ledger')throw Error('ROUTING_DATASET_INVALID');
+ if(dataSet!=='empty_workspace'&&dataSet!=='standard_ledger'&&dataSet!=='goal_history')throw Error('ROUTING_DATASET_INVALID');
  if(BigInt(budget.heldAtoms)!==0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
  const summary=await post('/finance/summary',{compact:true});
  const state=await post('/finance/analyzer-state',{});
@@ -50,6 +54,6 @@ export async function inspectRoutingWorkspace(post:Post,budget:ProjectBudget,cha
  if(food.length!==1||food[0].hidden||!['expense','both'].includes(food[0].role))throw Error('ROUTING_FOOD_CATEGORY_REQUIRED');
  const context=await post('/finance/analyzer-context',{generation:summary.generation});
  if(!context.filter||Object.keys(context.filter).length>0)throw Error('ROUTING_ACTIVE_GLOBAL_FILTERS');
- const seal=dataSet==='standard_ledger'?verifiedStandardRoutingSeal(workspace,state):undefined;
+ const seal=dataSet==='empty_workspace'?undefined:verifiedRoutingSeal(workspace,state,dataSet);
  return {summary,state,context,seal};
 }
