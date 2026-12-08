@@ -1044,7 +1044,19 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(prior&&prior.kind!=='budgets')fail('TASK_CONTEXT_INCOMPATIBLE');
   const request={...intent.parameters};
   for(const name of request.names??[])questionQuote(name,env.question);
-  if(request.date){
+  if(request.relatedMonth!==undefined){
+   if(intent.binding.mode!=='continue'||prior?.kind!=='budgets'||prior.request.names?.length!==1||request.names||request.date||request.view!=='actual')fail('TASK_CONTEXT_INCOMPATIBLE');
+   const expression=request.relatedMonth;
+   // For a bare month name in a saved dated budget, keep its calendar
+   // year. Explicit years/relative periods still use their own evidence.
+   const anchor=/^\p{L}+$/u.test(expression)&&prior.request.date?prior.request.date:env.date;
+   const period=periodExpression(expression,env.question,anchor);
+   if(!period.from||!period.through||!period.from.endsWith('-01')||period.from.slice(0,7)!==period.through.slice(0,7))fail('TASK_PERIOD_EVIDENCE_MISMATCH');
+   const end=new Date(period.from+'T00:00:00Z');end.setUTCMonth(end.getUTCMonth()+1,0);
+   if(period.through!==end.toISOString().slice(0,10)||period.from>env.date)fail('TASK_PERIOD_EVIDENCE_MISMATCH');
+   request.relatedMonth=period.from.slice(0,7);
+   request.date=period.through>env.date?env.date:period.through;
+  }else if(request.date){
    dateFact({precision:'day',date:request.date});
    if(!env.question.includes(request.date))periodExpression(request.date,env.question,env.date);
   }else if(/(?:на (?:дату|середину|конец)|по состоянию на) \d{1,2}\s/iu.test(env.question)){
@@ -1052,7 +1064,9 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    if(dates.length!==1||!dates[0])fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
    request.date=dates[0];
   }
-  return start(state,env,{kind:'budgets',request:{...(prior?.request??{}),...request}},intent.presentation,prior?.handle??null);
+  const merged={...(prior?.request??{}),...request};
+  if(!request.relatedMonth&&(request.names||request.date))delete merged.relatedMonth;
+  return start(state,env,{kind:'budgets',request:merged},intent.presentation,prior?.handle??null);
  }
  if(intent.action==='source'){
   const contextual=intent.binding.mode==='continue'&&asksForSourceDate(env.question)&&canonical(state.lastSource?.request)===canonical(intent.parameters);

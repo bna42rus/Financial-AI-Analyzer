@@ -3750,3 +3750,13 @@ test('standard S-A HTTP refund origin explanation uses active confirmed relation
  assert.match(explicit.json().answer.text,/2026-10-02.*2026-11-10.*400 ₽/u);
  assert.equal(calls,0);assert.equal(await within(async db=>(await financeView(db,'first')).revision),before);
 });
+
+test('standard S-A HTTP budget period continuation refuses ambiguous replacement',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ await within(db=>seedAnalyzerStandardBudgets(db,'first'));
+ const b=await body(),ask=(text:string)=>run({...b,id:randomUUID(),text});
+ const opening=await ask('Сколько осталось по бюджету «Продукты 10.2026» на 2026-10-31?');assert.equal(opening.json().result.status,'completed',opening.body);
+ // A second November budget with exactly the same scope makes a continuation ambiguous.
+ await pg.owner.query("INSERT INTO finance.budget(user_id,id,name,definition,limits) SELECT user_id,$1,'Другой бюджет',definition,limits FROM finance.budget WHERE user_id='first' AND name='Продукты 11.2026'",[randomUUID()]);
+ const next=await ask('А за ноябрь?');assert.equal(next.statusCode,200,next.body);assert.notEqual(next.json().result.status,'completed',next.body);assert.equal(calls,0);
+});

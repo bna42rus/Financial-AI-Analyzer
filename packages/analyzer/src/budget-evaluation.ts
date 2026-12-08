@@ -1,5 +1,6 @@
 import {assertClosedSchema} from './closed-schema.ts';
-import {budgetReadSchema} from './budget-read.ts';
+import {budgetScopedReadSchema} from './budget-read.ts';
+import {canonicalFilter} from './next/financial-equality.ts';
 import type {BudgetReadRequest,BudgetReadExecution,BudgetView,BudgetForecastQuality} from './budget-read.ts';
 import {calculateBudget,calendarDay,budgetWindow} from '../../finance-core/src/budgets.ts';
 import type {Budget} from '../../finance-core/src/budgets.ts';
@@ -36,14 +37,29 @@ function budgetScenario(budget:Budget,actual:ReturnType<typeof calculateBudget>,
 }
 
 export function evaluateBudgetRead(data:Dataset,all:Budget[],request:BudgetReadRequest,now:Date,view:BudgetView='actual'):BudgetReadExecution{
- assertClosedSchema(request,budgetReadSchema);if(request.date)dateFact({precision:'day',date:request.date});
+ assertClosedSchema(request,budgetScopedReadSchema);if(request.date)dateFact({precision:'day',date:request.date});
  const fold=(s:string)=>s.normalize('NFKC').toLocaleLowerCase('ru').trim();
  if(all.length>500)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
- const chosen=request.names?[...new Set(request.names.map(fold))].map(name=>{
+ let chosen=request.names?[...new Set(request.names.map(fold))].map(name=>{
   const matches=all.filter(b=>fold(b.name)===name);
   if(matches.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
   return matches[0]!;
  }):all;
+ if(request.relatedMonth){
+  if(chosen.length!==1||request.names?.length!==1||!request.date||request.date.slice(0,7)!==request.relatedMonth)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const reference=chosen[0]!,from=request.relatedMonth+'-01';
+  const next=new Date(from+'T00:00:00Z');next.setUTCMonth(next.getUTCMonth()+1,0);const through=next.toISOString().slice(0,10);
+  // Match actual saved definitions, not month tokens embedded in a name.
+  // Different accounts, categories, bases, timezones or overlapping choices
+  // are not silently substituted. An explicitly selected recurring budget
+  // already covering the requested month stays selected.
+  const covers=(b:Budget)=>{const w=budgetWindow(b.definition.period,request.date!);return w.from===from&&w.through===through;};
+  if(!covers(reference)){
+   const sameScope=all.filter(b=>b.enabled&&b.dependencyStatus==='ready'&&b.definition.basis===reference.definition.basis&&b.definition.timezone===reference.definition.timezone&&canonicalFilter(b.definition.filter)===canonicalFilter(reference.definition.filter)&&covers(b));
+   if(sameScope.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+   chosen=sameScope;
+  }
+ }
  const dependencies=new Set<string>(),items=[];
  for(const b of chosen){
   const today=calendarDay(now,b.definition.timezone),date=request.date??today;

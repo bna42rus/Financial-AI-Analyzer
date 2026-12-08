@@ -583,3 +583,7 @@ S-C is now a separate two-operation dataset with actual mixed account settings a
 ### R11 — factual refund explanation and relative calendar HTTP regression
 
 Added narrowly anchored, evidence-backed refund relationship explanation: dates and effect are derived from active confirmed links and actual included parts, not a model's guess. Unknown or multiple matches are explicitly limited. Added three frozen cases plus independent relative previous-month and implicit-year HTTP regressions; the rolling previous-month oracle is not represented as a fixed dated staging fixture. No paid calls. Fresh CI pending.
+
+### R11 — budget period context and exact variance explanation
+
+Period-only budget continuation retains the prior named scope and resolves the actual saved month by equal normalized filters, basis and timezone, never by a synthetic naming convention. Ambiguous replacement fails closed. Follow-up explanation re-reads the exact selected scope and shows actual use/limit/remaining or excess. Two frozen dialogues and isolated ambiguity regression. No financial mutation or paid requests. CI pending.

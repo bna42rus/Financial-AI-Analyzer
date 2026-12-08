@@ -88,7 +88,7 @@ export const registryCalendarIntentSchema=envelope('calculate',calculatorEdits(c
 const registryCalendarRuntimeIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarRuntimeCapabilities));
 export const cashflowCalendarIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarCapabilities.map(c=>({...c,schema:{...c.schema,properties:Object.fromEntries(Object.entries(c.schema.properties).filter(([field])=>field!=='registrySelection'))}}))));
 export const registryReadIntentSchema=envelope('explain',closed({subject:registryReadSubjectSchema}));
-export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,view:en(budgetViews)}});
+export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,relatedMonth:text,view:en(budgetViews)}});
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
 export const sourceIntentSchema=envelope('source',financialSourceSchema);
 export const bankOfferIntentSchema=envelope('source',bankOfferSchema);

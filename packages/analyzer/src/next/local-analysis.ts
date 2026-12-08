@@ -3,7 +3,8 @@ import type {SimpleIntent} from './intent.ts';
 import type {BudgetView} from '../budget-read.ts';
 import type {State} from './tasks.ts';
 import {foldSource} from './source-literals.ts';
-import {isExactPeriodLiteral} from './period.ts';
+import {isExactPeriodLiteral,periodExpression} from './period.ts';
+import {resolveLexeme} from './lexicon.ts';
 import {asksForRecentRecurringPayments} from './source-intent.ts';
 
 /** Whole requests with one unambiguous read. Any additional condition goes
@@ -34,6 +35,17 @@ export function localAnalysisIntent(question:string,state:State,date:string):Sim
    conditions:[{field:'period',op:'set',expression:savings[1]!},{field:'categories',op:'set',expression:savings[2]!}],options:{purpose:'savings',reductionPercent}}};
  }
  const current=state.history.find(task=>task.handle===state.active);
+ if(!state.pending&&!state.running&&!state.failure&&current?.kind==='budgets'&&current.request.names?.length===1&&current.request.view==='actual'){
+  const month=/^(?:а )?за ([\p{L}]+(?: \d{4}(?: года)?)?)$/u.exec(q);
+  if(month&&resolveLexeme('calendar_month',month[1]!.split(' ')[0]!,false).status==='known'){
+   const expression=month[1]!,anchor=/^\p{L}+$/u.test(expression)&&current.request.date?current.request.date:date;
+   try{const p=periodExpression(expression,question,anchor);if(p.from?.endsWith('-01')&&p.through&&p.from.slice(0,7)===p.through.slice(0,7)&&p.from<=date)
+    return {...frame,action:'budgets',binding:{mode:'continue',conditions:'pin'},parameters:{view:'actual',relatedMonth:expression}};
+   }catch(error){if(!(error instanceof TypeError))throw error;}
+  }
+  if(/^(?:почему|почему (?:не хватило лимита|превышен бюджет)|объясни отклонение)$/u.test(q))
+   return {...frame,action:'budgets',binding:{mode:'continue',conditions:'pin'},parameters:{view:'actual'},presentation:{format:'auto',detail:'detailed'}};
+ }
  if(!state.pending&&!state.running&&!state.failure&&current?.kind==='budgets'&&current.request.names?.length===1&&
    /^(?:а )?сколько могу тратить в неделю по этому бюджету$/u.test(q)){
   return {...frame,action:'budgets',binding:{mode:'continue',conditions:'pin'},parameters:{view:'weekly'}};
