@@ -10,7 +10,7 @@ test('readiness never counts a single linked prompt as a completed dialogue or a
  const r=acceptanceReadiness(m,[pub],[hidden]);
  assert.equal(r.status,'BLOCKED');assert.deepEqual(r.missingTaskSlots,[]);assert.deepEqual(r.standardMissing,[]);assert.deepEqual(r.standardDialogueMissing,['SD05']);
  assert.deepEqual(r.dialogueGaps,[{id:'D01',publicFull:0,unseenFull:0}]);assert.deepEqual(r.openMissing,['X01']);assert.equal(r.independent.candidateOpenCases,0);
- assert.ok(r.blockers.includes('HOLDOUT_DUPLICATE_OR_PUBLIC_OVERLAP'));assert.deepEqual(r.missingLiveDataSets,['standard_ledger']);
+ assert.ok(r.blockers.includes('HOLDOUT_DUPLICATE_OR_PUBLIC_OVERLAP'));assert.deepEqual(r.missingLiveDataSets,[]);assert.equal(r.stagingDatasetProvisioning,'NOT_VERIFIED');
 });
 test('full declared dialogue variants and unique open candidate do not establish independent review or paid admission',()=>{
  const pub=f([s('read',['A01-01','S01','X01'],['Вопрос']),s('dialog',['D01','SD05'],['А','Б','В','Г'])],'public_dev','empty_workspace');

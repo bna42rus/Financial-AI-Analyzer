@@ -41,14 +41,14 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[]){
  if(openMissing.length)blockers.push('PUBLIC_OPEN_EXAMPLES_MISSING');
  if(independentOpenCount<120)blockers.push('INDEPENDENT_OPEN_FLOOR_MISSING');
  if(hidden.length!==independentCandidates.length)blockers.push('HOLDOUT_DUPLICATE_OR_PUBLIC_OVERLAP');
- if(missingLiveDataSets.length)blockers.push('LIVE_DATASET_NOT_PROVISIONED');
+ if(missingLiveDataSets.length)blockers.push('LIVE_DATASET_IMPLEMENTATION_MISSING');
  // A file declaring independent_holdout is not evidence of independent
  // authorship, family coverage, novelty, reviewed gold or current CI.
  blockers.push('INDEPENDENT_REVIEW_AND_OFFLINE_EVIDENCE_REQUIRED','STAGING_PREFLIGHT_REQUIRED');
  return {version:'cashneuro-acceptance-readiness/1',status:'BLOCKED',paidCalls:0,
   scope:'authoring_inventory_only_not_acceptance',blockers,missingTaskSlots,dialogueGaps,standardMissing,standardDialogueMissing,openMissing,
   independent:{candidateOpenCases:independentOpenCount,requiredOpenCases:120,declaredScenarios:hidden.length,uniqueUnseenCandidates:independentCandidates.length,authorship:'NOT_VERIFIED',families:'NOT_VERIFIED',novelty:'NOT_VERIFIED'},
-  missingLiveDataSets,publicFixtures:manifest.publicFixtures};
+  missingLiveDataSets,stagingDatasetProvisioning:'NOT_VERIFIED',publicFixtures:manifest.publicFixtures};
 }
 
 async function privateFixture(path){

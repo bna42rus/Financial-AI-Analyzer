@@ -1,6 +1,6 @@
 /** Closed declarative test format. Only synthetic read-only, empty-workspace
- * batches are admitted by the current live runner. Populated-ledger and
- * mutation/confirmation scenarios require separate isolated HTTP fixtures.
+ * and root-sealed standard-ledger read-only batches are admitted by the
+ * live runner. Mutation/confirmation scenarios require isolated HTTP fixtures.
  * Fixture expectations are NEVER sent to the model. */
 import {createHash} from 'node:crypto';
 import {cloudOssModel,deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
@@ -16,7 +16,7 @@ type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selec
 type Scenario={id:string;links:string[];variant:Variant;turns:Turn[]};
 export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger';corpus:'public_dev'|'independent_holdout';scenarios:Scenario[];sha256:string};
 /** Single source of truth for currently provisioned live dataset types. */
-export const liveAcceptanceDatasets:readonly AcceptanceFixture['dataSet'][]=Object.freeze(['empty_workspace']);
+export const liveAcceptanceDatasets:readonly AcceptanceFixture['dataSet'][]=Object.freeze(['empty_workspace','standard_ledger']);
 export type FixtureTurn={scenario:string;links:string[];variant:Variant;turn:number;expected:Turn};
 export type FixtureLiveCase=LiveCase&{acceptance:FixtureTurn;route?:'local'|'model'};
 const invalid=():never=>{throw Error('ACCEPTANCE_FIXTURE_INVALID');};

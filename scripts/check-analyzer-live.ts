@@ -10,13 +10,13 @@ import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalo
 import type {LiveCase,RoutingCase,RoutingCanaryCase} from './analyzer-live-cases.ts';
 import {novelCases} from './analyzer-live-novel-cases.ts';
 import {makeTestChatRoom,resumeFailedTestCases,resumeTestChats} from './analyzer-live-chat-slots.ts';
-import {inspectRoutingWorkspace,verifyRoutingSession} from './analyzer-routing-preflight.ts';
+import {inspectRoutingWorkspace,verifyRoutingSession,assertUnchangedRoutingWorkspace} from './analyzer-routing-preflight.ts';
 import {calculatorRublesMinor} from '../packages/analyzer/src/calculators.ts';
 import {knownRoutingResponseFailure,routingLedgerSafe,routingResumeResults,selectRoutingCases,stopsRoutingRun} from './analyzer-routing-selection.ts';
 import {performance} from 'node:perf_hooks';
 import {summarizeAnalyzerRun,accountProjectPeriodCost} from './analyzer-run-metrics.ts';
 import type {RouteSample} from './analyzer-run-metrics.ts';
-import {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence,liveAcceptanceDatasets} from './analyzer-acceptance-fixture.ts';
+import {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence,liveAcceptanceDatasets,acceptanceValueAt} from './analyzer-acceptance-fixture.ts';
 import type {FixtureLiveCase} from './analyzer-acceptance-fixture.ts';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
 const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
@@ -141,7 +141,7 @@ try{
   if(health.status!=='ok'||health.profile!=='finance'||needsWeak&&health.models?.weak!=='ready'||
      needsStrong&&health.models?.strong!=='ready'||!canary&&needsWeak&&health.models?.strong!=='disabled')throw Error('ROUTING_MODEL_NOT_READY');
  }
- const prepared=routing?await inspectRoutingWorkspace(post,accounting,new Set(virtual.map(c=>c.chat.chatId)).size):null;
+ const prepared=routing?await inspectRoutingWorkspace(post,accounting,new Set(virtual.map(c=>c.chat.chatId)).size,acceptanceFixture?.dataSet??'empty_workspace'):null;
  if((needsStrong||acceptanceFixture)&&prepared?.state.syntheticStrongEligible!==true)throw Error('ROUTING_STRONG_WORKSPACE_DENIED');
  if(prepared){
   const weak=tokenCost(accounting.price,131072,2400);
@@ -163,7 +163,7 @@ try{
  if(novelRetest&&!resumed)await makeTestChatRoom(post,state,testChatLog);
  const context=prepared?.context??await post('/finance/analyzer-context',{generation:summary.generation});
  if(routingAccount){
-  console.log('ROUTING_PREFLIGHT '+JSON.stringify({authenticated:true,accountVerified:true,analyzerAccess:true,emptyWorkspace:true,budgetAvailable:true}));
+  console.log('ROUTING_PREFLIGHT '+JSON.stringify({authenticated:true,accountVerified:true,analyzerAccess:true,emptyWorkspace:!prepared?.seal,dataSet:acceptanceFixture?.dataSet??'empty_workspace',budgetAvailable:true}));
  }
  if(preflightOnly){
   console.log('ACCEPTANCE_PREFLIGHT_ONLY; NO CASES RUN');
@@ -199,24 +199,34 @@ try{
   if(failedChats.has(c.chat.chatId)&&!c.independent){console.log(`SKIP ${c.name}: prior dependent case failed; no request sent`);caseStatuses.set(c.name,'BLOCKED');console.log('ACCEPTANCE_CASE '+JSON.stringify({case:c.name,status:'BLOCKED',reason:'DEPENDENCY_FAILED',ms:null,calls:null}));continue;}
   if(runSpent(accounting)>=stopAtoms||BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms)-initialOccupied>=stopAtoms){stopped=true;console.log('STOP: RUN_COST_THRESHOLD; remaining questions were not sent.');break;}
   if(novel)checkNovelBudget(cost());
-  if(routing){
-   const current=await post('/finance/operations-page',{limit:1});
-   if(current.generation!==summary.generation||current.revision!==summary.revision||current.workspaceTotal!==0)
-    throw Error('ROUTING_WORKSPACE_CHANGED');
-  }
+  if(routing)await assertUnchangedRoutingWorkspace(post,summary,prepared?.seal);
   const id=randomUUID();requestIds.push(id);const started=performance.now();activeCase={name:c.name,id,started};const r=await post('/finance/analyzer-task',{id,...c.chat,generation:summary.generation,globalRevision:context.revision,text:c.text});
   const ms=Math.round(performance.now()-started);accounting=cost();
   const receipt=accounting.requests.find((v:any)=>v.id===id);if(!receipt)throw Error('COST_RECEIPT_MISSING');
-  if(routing){
-   const after=await post('/finance/operations-page',{limit:1});
-   if(after.generation!==summary.generation||after.revision!==summary.revision||after.workspaceTotal!==0)throw Error('ROUTING_WORKSPACE_CHANGED');
-  }
+  if(routing)await assertUnchangedRoutingWorkspace(post,summary,prepared?.seal);
   const code=r.code??r.result?.code??r.answer?.notice?.code;
   const routeOk=c.route==='model'?Number(receipt.calls)>0:!(localOnly||c.route==='local')||Number(receipt.calls)===0;
   const path=c.path?checkCanaryPath(c.path,receipt):null;
   semanticObserved||=path?.semanticObserved===true;
   const billingSafe=!routing||routingLedgerSafe(receipt,canary,accounting.price);
-  const fixtureResult=c.acceptance?evaluateFixtureTurn(c.acceptance,r,receipt):null;
+  let selection:number[]|undefined;
+  const sectionSelections=new Map<string,number[]>();
+  if(c.acceptance&&prepared?.seal){
+   const labels=new Map(prepared.seal.labels.map((id,i)=>[id,i+1]));
+   const selected=async(query:any)=>{
+    if(!query||typeof query.metric!=='string'||!query.filter)return undefined;
+    const value=await post('/finance/operations-selection',{generation:summary.generation,revision:summary.revision,query:{filter:{...query.filter,metric:query.metric}}});
+    if(!Array.isArray(value.operationIds))throw Error('ACCEPTANCE_SELECTION_INVALID');
+    return value.operationIds.map((id:string)=>labels.get(id)??-1);
+   };
+   if(c.acceptance.expected.selection!==undefined)selection=await selected(r.answer?.query);
+   for(const expected of c.acceptance.expected.sectionSelections??[]){
+    const ids=await selected(acceptanceValueAt(r,expected.path));
+    if(ids)sectionSelections.set(expected.path,ids);
+   }
+   await assertUnchangedRoutingWorkspace(post,summary,prepared.seal);
+  }
+  const fixtureResult=c.acceptance?evaluateFixtureTurn(c.acceptance,r,receipt,selection,sectionSelections):null;
   const modelOk=!routing||billingSafe&&(fixtureResult?fixtureResult.routeOk:path?path.ok:Number(receipt.calls)<=2);
   const answerOk=c.check(r.answer)&&(!fixtureResult||fixtureResult.checks.length===0&&r.answer?.proposal===undefined),statusOk=(!c.status||r.result?.status===c.status)&&(!fixtureResult||fixtureResult.statusOk);
   const ok=answerOk&&routeOk&&modelOk&&statusOk;failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
