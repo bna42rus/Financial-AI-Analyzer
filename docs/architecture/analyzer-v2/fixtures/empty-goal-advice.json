@@ -1,0 +1,1835 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "empty-goal-advice",
+  "dataSet": "empty_workspace",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "goal-purpose-travel",
+      "links": [
+        "O030"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Хочу накопить на отпуск, цель 300000 рублей, зарплата 100к, на жизнь 70000 рублей, уже накоплено 30000 рублей",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "300000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "30000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "9"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь на жизнь 80000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "300000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "30000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "14"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-purpose-education",
+      "links": [
+        "O031"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Хочу накопить на обучение, цель 300000 рублей, зарплата 100к, на жизнь 70000 рублей, уже накоплено 30000 рублей",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "300000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "30000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "9"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь на жизнь 80000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "300000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "30000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "14"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-purpose-reserve",
+      "links": [
+        "O032"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Хочу накопить на финансовую подушку, цель 300000 рублей, зарплата 100к, на жизнь 70000 рублей, уже накоплено 30000 рублей",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "300000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "30000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "9"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь на жизнь 80000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "300000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "30000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "14"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-purpose-move",
+      "links": [
+        "O033"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Хочу накопить на переезд, цель 300000 рублей, зарплата 100к, на жизнь 70000 рублей, уже накоплено 30000 рублей",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "300000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "30000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "9"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь на жизнь 80000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "300000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "30000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "14"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-income-deficit",
+      "links": [
+        "O034"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь на жизнь 210000 рублей",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_BUDGET_CONFLICT"
+            },
+            {
+              "id": "reason-text",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "расходы превышают доход"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь на жизнь 200000 рублей",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_BUDGET_CONFLICT"
+            },
+            {
+              "id": "reason-text",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Свободных денег"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь на жизнь 100000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-deadline-insufficient",
+      "links": [
+        "O035"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Срок накопления 12 месяцев",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_BUDGET_CONFLICT"
+            },
+            {
+              "id": "reason-text",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "доступно не более"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Исправь срок накопления на 36 месяцев",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_goal"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 36
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "9583334"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 36
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-gross-net",
+      "links": [
+        "O036"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Хочу накопить 3500000 рублей, зарплата 200к до налогов, сколько откладывать?",
+          "status": "waiting",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_INPUT_REQUIRED"
+            },
+            {
+              "id": "reason-text",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на руки"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "На руки 174000 рублей в месяц",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_INPUT_REQUIRED"
+            },
+            {
+              "id": "reason-text",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сколько уже накоплено"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Накоплено 50000 рублей, на жизнь 74000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь на жизнь 84000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "9000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "39"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-apartment-mortgage",
+      "links": [
+        "O037"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Хочу купить квартиру, нужно накопить на первоначальный взнос 3,5 млн, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, цена квартиры 10 млн, сколько откладывать?",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сравни способы накопления",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_RELATED_INPUT_REQUIRED"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Ставка вклада 10%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "without-interest",
+              "path": "answer.report.sections.0.calculation.endingMinor",
+              "op": "eq",
+              "value": "355000000"
+            },
+            {
+              "id": "contributed",
+              "path": "answer.report.sections.0.calculation.contributedMinor",
+              "op": "eq",
+              "value": "355000000"
+            },
+            {
+              "id": "term",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "31-м месяце"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Рассчитай ипотеку",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_RELATED_INPUT_REQUIRED"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Ставка ипотеки 10%, срок ипотеки 20 лет",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "principal-0",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "650000000"
+            },
+            {
+              "id": "months-0",
+              "path": "answer.report.sections.0.calculation.months",
+              "op": "eq",
+              "value": 240
+            },
+            {
+              "id": "type-0",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "principal-1",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "650000000"
+            },
+            {
+              "id": "months-1",
+              "path": "answer.report.sections.1.calculation.months",
+              "op": "eq",
+              "value": 240
+            },
+            {
+              "id": "type-1",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "not-all-costs",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "содержание жилья и страховку не указаны"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Расходы на содержание жилья 10000 рублей в месяц",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "housing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дополнительные ежемесячные расходы на жильё учтены"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Вернись к накоплениям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Рассчитай ипотеку",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "principal",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "650000000"
+            },
+            {
+              "id": "housing-retained",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дополнительные ежемесячные расходы на жильё учтены"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-family-mortgage-split",
+      "links": [
+        "O038"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Хочу купить квартиру, нужно накопить на первоначальный взнос 3,5 млн, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, цена квартиры 10 млн, сколько откладывать?",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Семейная ипотека",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_RELATED_INPUT_REQUIRED"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Ставка ипотеки 6%, срок ипотеки 15 лет, льготная часть 5 млн, ставка рыночной части 18%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "subsidized",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "500000000"
+            },
+            {
+              "id": "market",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "150000000"
+            },
+            {
+              "id": "subsidized-rate",
+              "path": "answer.report.sections.0.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "6"
+            },
+            {
+              "id": "market-rate",
+              "path": "answer.report.sections.1.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "18"
+            },
+            {
+              "id": "subsidized-label",
+              "path": "answer.report.sections.0.label",
+              "op": "contains",
+              "value": "льготная часть"
+            },
+            {
+              "id": "market-label",
+              "path": "answer.report.sections.1.label",
+              "op": "contains",
+              "value": "рыночная часть"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Вернись к накоплениям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-monthly-investment",
+      "links": [
+        "O039"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сравни вклад и инвестиции",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_RELATED_INPUT_REQUIRED"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Ставка вклада 10%, срок сравнения 12 месяцев, оптимистичная годовая доходность портфеля 12%, негативная годовая доходность портфеля -12%, годовая комиссия за управление 1,2%, комиссия при выходе 1000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.report.sections.2.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "125000000"
+            },
+            {
+              "id": "negative-rows",
+              "path": "answer.report.sections.3.calculation.rows",
+              "op": "length",
+              "value": 12
+            },
+            {
+              "id": "basis",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "капиталу на начало месяца"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Вернись к накоплениям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-investment-coupon-roles",
+      "links": [
+        "O040"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?",
+          "status": "completed",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сравни вклад и инвестиции",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_RELATED_INPUT_REQUIRED"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Ставка вклада 12%; срок сравнения 2 месяца; оптимистичная годовая доходность портфеля 0%; негативная годовая доходность портфеля 0%; ежемесячный взнос 10000 рублей; годовая инфляция 12%; налог на положительный результат портфеля 10%; купон каждые 1 месяц по 1000 рублей",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_RELATED_INPUT_REQUIRED"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Годовая доходность портфеля без купонов",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_RELATED_INPUT_REQUIRED"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Купоны выплачиваются отдельно",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "contributions",
+              "path": "answer.report.sections.0.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "7000000"
+            },
+            {
+              "id": "coupons",
+              "path": "answer.report.sections.2.calculation.metrics.9.value",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "tax",
+              "path": "answer.report.sections.2.calculation.metrics.12.value",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "net",
+              "path": "answer.report.sections.2.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "7180000"
+            },
+            {
+              "id": "tax-limit",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не налоговый расчёт по закону"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Вернись к накоплениям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

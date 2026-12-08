@@ -551,3 +551,7 @@ Advanced fixture CI af943e01: root coverage failed because the literal test decl
 ### R11 — дополнительные модельные выборки и полный базовый диалог вклада
 
 - 8 новых отчетов (4 strong direct, 4 weak one) с независимыми суммами и номерами операций на октябре, ноябре и декабре, включая возвраты и доходы с нулевым результатом. Модельный транспорт задает только типы метрик и периоды, не суммы эталона. Продолжение SD05 проверяет разницу процентов 10 ₽ и два сохраненных вклада. В новых сценариях явное указание месяца и года исключает зависимость от дня запуска. До CI статус NOT_RUN, платные вызовы 0.
+
+### R11 — acceptance of personal financial advice (08.12.2026)
+
+3102ed70 both full/isolated CI passed (48134766546 / 48134766577). Added separate public empty-goal-advice fixture: variable saving purposes and monthly corrections, deficit/zero capacity and infeasible deadline, gross/net income, future mortgage plus housing costs, split family mortgage, monthly investment path and coupon/tax clarification. Populated ledger adds history/coverage/optimization and restoration of the goal. Register existing three-month numerical optimization, source privacy and mortgage tests explicitly as technical evidence. Source HTTP is mocked in offline tests, no real model calls. All new cases require fresh CI. No claim that incomplete standard ledger is representative of a full three-month budget or independent holdout.

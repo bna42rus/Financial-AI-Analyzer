@@ -3501,7 +3501,7 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
    }
    if(c.acceptance.scenario==='goal-role-disambiguation'&&c.acceptance.turn===1)
     outputs=[intent('goal',{purpose:'первоначальный взнос',edits:[{field:'targetRubles',value:'3500000',quote:'первоначальный взнос 3,5 млн'},{field:'monthlyIncomeRubles',value:'200000',quote:'зп 200к'}]})];
-   if(['goal-investment-stress','goal-income-stress'].includes(c.acceptance.scenario)&&c.acceptance.turn===1)
+   if((['goal-investment-stress','goal-income-stress'].includes(c.acceptance.scenario)||emptyFixtureName==='empty-goal-advice')&&c.acceptance.turn===1)
     outputs=[intent('goal',{purpose:null,edits:[]})];
    if(['alternative-free-numbered','alternative-free-unnumbered'].includes(c.acceptance.scenario)){
     const numbered=c.acceptance.scenario==='alternative-free-numbered';
@@ -3535,6 +3535,7 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
 }
 test('R11 frozen empty-workspace fixture verifies actual local, weak and strong routes with scripted transports',async t=>runEmptyAcceptanceFixture(t,'empty-calculators-and-routes'));
 test('R11 frozen empty-workspace fixture verifies advanced model dialogues and calculations',async t=>runEmptyAcceptanceFixture(t,'empty-advanced-dialogues'));
+test('R11 frozen goal advice fixture verifies affordable plans, deficit, mortgage and investment context',async t=>runEmptyAcceptanceFixture(t,'empty-goal-advice'));
 
 
 // Real authenticated HTTP and PostgreSQL, but deliberately no real provider POSTs.
@@ -3577,6 +3578,7 @@ test('R11 populated ledger independently verifies both model routes, sums, exact
    const spec=readSpecs[c.acceptance.scenario as keyof typeof readSpecs],reportSpec=reportSpecs[c.acceptance.scenario];
    strongReply=reportSpec?report(reportSpec.metrics,reportSpec.period,reportSpec.grouping):defaultStrongReply;
    scriptedWeak=spec?intent('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2026'},{field:'categories',op:'set',expression:spec.category},{field:'bank',op:'set',expression:spec.bank},...(spec.amount?[{field:'amount',op:'set',expression:spec.amount}]:[]),...(spec.purchase?[{field:'kind',op:'set',expression:'покупки'}]:[])],options:{}}):reportSpec?report(reportSpec.metrics,reportSpec.period,reportSpec.grouping):weakReply;
+   if(c.acceptance.scenario==='goal-ledger-incomplete'&&c.acceptance.turn===1)scriptedWeak=intent('goal',{purpose:'накопить',edits:[{field:'targetRubles',value:'3500000',quote:'накопить 3500000 рублей'},{field:'monthlyIncomeRubles',value:'200000',quote:'зарплата 200к'}]});
    const before=weakCalls+strongCalls;
    const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now();
    let emitted=false;

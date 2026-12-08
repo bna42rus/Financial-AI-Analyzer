@@ -1719,6 +1719,158 @@
           ]
         }
       ]
+    },
+    {
+      "id": "goal-ledger-incomplete",
+      "links": [
+        "O041"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Хочу накопить 3500000 рублей, зарплата 200к, сколько откладывать?",
+          "status": "waiting",
+          "route": "weak_review",
+          "checks": [
+            {
+              "id": "clarification",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "result.preparation.code",
+              "op": "eq",
+              "value": "TASK_GOAL_INPUT_REQUIRED"
+            },
+            {
+              "id": "reason-text",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на жизнь"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Проанализируй мои расходы",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "diagnosis",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Диагностика по сохранённым операциям"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота импорта не подтверждаются"
+            },
+            {
+              "id": "statement",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покрытие по периодам выписок"
+            },
+            {
+              "id": "recurrence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Проверка регулярности поступлений и списаний"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "На чем можно сэкономить?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "optimization",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Варианты оптимизации расходов"
+            },
+            {
+              "id": "no-mutation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "исходный бюджет не изменены"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Накоплено 50000 рублей, на жизнь 100000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_term"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "3500000.00"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000.00"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contribution",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "months",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

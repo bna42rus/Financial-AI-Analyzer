@@ -216,6 +216,66 @@
       "path": "apps/api/test/analyzer-next-http.test.ts",
       "test": "R11 populated ledger independently verifies both model routes, sums, exact sections and tenant isolation",
       "suite": "full"
+    },
+    {
+      "id": "goal-affordability",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 goal context keeps down payment, initial savings, income and price separate and calculates a budget-constrained baseline",
+      "suite": "full"
+    },
+    {
+      "id": "goal-budget-history",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 goal budget diagnosis reads historical facts without replacing the open goal or calling AI again",
+      "suite": "full"
+    },
+    {
+      "id": "goal-optimization-history",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 goal optimization uses three observed months and recurring payments to produce numeric scenario alternatives",
+      "suite": "full"
+    },
+    {
+      "id": "goal-mortgage",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 related goals compare deposit alternatives and continue into a future mortgage without losing the saving objective",
+      "suite": "full"
+    },
+    {
+      "id": "goal-portfolio-trajectory",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 monthly portfolio trajectory preserves contributions and goal context through HTTP",
+      "suite": "full"
+    },
+    {
+      "id": "goal-portfolio-cashflows",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 related investment cashflows retain typed evidence, clarification and common contribution through HTTP",
+      "suite": "full"
+    },
+    {
+      "id": "goal-income-stress",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 income stress checks a separate reserve and keeps the original savings plan",
+      "suite": "full"
+    },
+    {
+      "id": "goal-public-source",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 market reference delegation preserves savings context and does not send personal facts to the external source",
+      "suite": "full"
+    },
+    {
+      "id": "goal-family-military",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 split mortgage and conditional NIS coverage continue the saved objective without a new model call",
+      "suite": "full"
+    },
+    {
+      "id": "goal-frozen-advice",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 frozen goal advice fixture verifies affordable plans, deficit, mortgage and investment context",
+      "suite": "full"
     }
   ]
 }
