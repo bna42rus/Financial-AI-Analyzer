@@ -97,6 +97,7 @@ export const ledgerSubjectSchemas=[
   closed({kind:en(['category_children']),categoryQuote:text}),
   closed({kind:en(['operation_dates']),dateQuote:text,amountQuote:text}),
   closed({kind:en(['category_origin']),merchantQuote:text,categoryQuote:text,periodQuote:text}),
+  closed({kind:en(['refund_origin']),purchaseQuote:text,refundQuote:text}),
 ];
 const simpleSchemas = [
   readSchema,

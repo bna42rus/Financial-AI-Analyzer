@@ -579,3 +579,7 @@ Frozen additional independent integer-cent checks of net deposits, early closing
 ### R11 — sealed credit ledger acceptance
 
 S-C is now a separate two-operation dataset with actual mixed account settings and exact frozen payment/expense selection oracles. Root seal is independent of S-A and goal history; the fixture parser bounds selection labels by the dataset. Added rejection of existing workspace and changed snapshot. Staging provisioning remains operator-only. New CI pending, no actual provider calls.
+
+### R11 — factual refund explanation and relative calendar HTTP regression
+
+Added narrowly anchored, evidence-backed refund relationship explanation: dates and effect are derived from active confirmed links and actual included parts, not a model's guess. Unknown or multiple matches are explicitly limited. Added three frozen cases plus independent relative previous-month and implicit-year HTTP regressions; the rolling previous-month oracle is not represented as a fixed dated staging fixture. No paid calls. Fresh CI pending.

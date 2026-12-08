@@ -484,6 +484,133 @@
           ]
         }
       ]
+    },
+    {
+      "id": "refund-cross-month-origin",
+      "links": [
+        "S60",
+        "A21-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Почему возврат за покупку в октябре 2026 уменьшил расходы в ноябре 2026?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purchase",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10-02"
+            },
+            {
+              "id": "refund",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-11-10"
+            },
+            {
+              "id": "effect",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на 400 ₽"
+            },
+            {
+              "id": "rule",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "в день возврата, а не задним числом"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "no-recalculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "refund-origin-no-match",
+      "links": [
+        "O306"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Почему возврат за покупку в ноябре 2026 уменьшил расходы в декабре 2026?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "limitation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не удалось однозначно подтвердить"
+            },
+            {
+              "id": "no-guess",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "без подтверждённой связи"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "no-recalculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "refund-origin-other-year",
+      "links": [
+        "O307"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Почему возврат за покупку в октябре 2025 уменьшил расходы в ноябре 2026?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "limitation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не удалось однозначно подтвердить"
+            },
+            {
+              "id": "no-guess",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "без подтверждённой связи"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "no-recalculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

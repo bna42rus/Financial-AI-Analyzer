@@ -1,5 +1,5 @@
 import {operationDay} from '../../../packages/finance-core/src/model.ts';
-import {queryOperations} from '../../../packages/finance-core/src/operations.ts';
+import {queryOperations,operationPartMatches} from '../../../packages/finance-core/src/operations.ts';
 import type {OperationRow,OperationsCatalog} from '../../../packages/finance-core/src/operations.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -9,12 +9,31 @@ import type {LedgerEvidence} from '../../../packages/analyzer/src/next/ledger-ev
 const names={user:'вручную',personal_rule:'личным правилом',global_rule:'общим правилом',bank:'из сведений банка',
  deterministic_system_rule:'системным правилом',ai:'по подсказке Анализатора'} as const;
 
-export function ledgerEvidence(input:LedgerEvidence,env:Environment,dataset:{catalog:OperationsCatalog;rows:OperationRow[]}){
+export function ledgerEvidence(input:LedgerEvidence,env:Environment,dataset:{catalog:OperationsCatalog;rows:OperationRow[];links?:readonly {id:string;kind:string;source_id:string;target_id:string}[];activeLinkIds?:ReadonlySet<string>}){
  const {catalog,rows}=dataset;
  const say=(text:string,dependencyIds:string[]=[])=>({text,dependencyIds});
  if(input.kind==='category_children'){
   const children=catalog.categories.filter(c=>c.parentId===input.categoryId).map(c=>c.name+(c.hidden?' (скрыта)':''));
   return say(children.length?'Дочерние категории: '+children.join(', ')+'.':'У выбранной категории нет видимых подкатегорий.');
+ }
+ if(input.kind==='refund_origin'){
+  const base={...env.global.filter,calendarBasis:'operation' as const};
+  const refundFilter={...base,...input.refund,metric:'refunds' as const};
+  const purchaseFilter={...base,...input.purchase,metric:'gross_expenses' as const};
+  const purchases=new Map(queryOperations(rows,catalog,{filter:purchaseFilter,sort:'date',direction:'asc',group:'none'}).operations.map(row=>[row.id,row]));
+  const refunds=new Map(queryOperations(rows,catalog,{filter:refundFilter,sort:'date',direction:'asc',group:'none'}).operations.map(row=>[row.id,row]));
+  const pairs=(dataset.links??[]).flatMap(link=>{
+   if(link.kind!=='refund'||!dataset.activeLinkIds?.has(link.id))return [];
+   const refund=refunds.get(link.source_id),purchase=purchases.get(link.target_id);
+   if(!refund||!purchase)return [];
+   const amount=refund.parts.filter(part=>part.basis.includes(link.id)&&operationPartMatches(part,refund,refundFilter)&&(part.included||refundFilter.includeExcluded)).reduce((n,part)=>n+BigInt(part.amountMinor),0n);
+   return amount>0n?[{refund,purchase,amount}]:[];
+  });
+  const rule='В отчёте по датам операций чистые расходы уменьшаются в день возврата, а не задним числом в день покупки.';
+  if(pairs.length!==1)return say(rule+' Не удалось однозначно подтвердить один учитываемый возврат, связанный с покупкой в указанном периоде. Уточните даты или сумму; без подтверждённой связи причину не предполагаю.');
+  const {refund,purchase,amount}=pairs[0]!;
+  const money=(amount/100n).toLocaleString('ru-RU').replace(/\s/gu,' ')+(amount%100n?','+(amount%100n).toString().padStart(2,'0'):'')+' ₽';
+  return say('Подтверждена связь: покупка от '+operationDay(purchase.date)+', возврат от '+operationDay(refund.date)+'. Возврат уменьшает чистые расходы на '+money+'. '+rule,[purchase.id,refund.id]);
  }
  if(input.kind==='operation_dates'){
   const operations=queryOperations(rows,catalog,{filter:{...env.global.filter,from:input.date,through:input.date,calendarBasis:'operation',

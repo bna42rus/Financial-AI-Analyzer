@@ -3,17 +3,49 @@ import {calculatorRublesMinor} from '../calculators.ts';
 import {periodExpression} from './period.ts';
 import {foldSource,sourceNameIndex} from './source-literals.ts';
 import type {Environment} from './tasks.ts';
+import {intentVersion} from './intent.ts';
+import type {SimpleIntent} from './intent.ts';
+import {resolveLexeme} from './lexicon.ts';
 
 export type LedgerSubject=
  |{kind:'category_children';categoryQuote:string}
  |{kind:'operation_dates';dateQuote:string;amountQuote:string}
- |{kind:'category_origin';merchantQuote:string;categoryQuote:string;periodQuote:string};
+ |{kind:'category_origin';merchantQuote:string;categoryQuote:string;periodQuote:string}
+ |{kind:'refund_origin';purchaseQuote:string;refundQuote:string};
 export type LedgerEvidence=
  |{kind:'category_children';categoryId:string}
  |{kind:'operation_dates';date:string;minor:string}
- |{kind:'category_origin';merchant:string;categoryId:string;period:{from?:string;through?:string}};
+ |{kind:'category_origin';merchant:string;categoryId:string;period:{from?:string;through?:string}}
+ |{kind:'refund_origin';purchase:{from:string;through:string};refund:{from:string;through:string}};
 
+// An explicit refund-to-purchase relationship is a factual read, never
+// a free-form concept explanation or a guessed relationship. The grammar
+// is anchored; additional requests and ambiguous periods are reviewed.
+const monthAdjectives=['январскую','февральскую','мартовскую','апрельскую','майскую','июньскую','июльскую','августовскую','сентябрьскую','октябрьскую','ноябрьскую','декабрьскую'];
+function refundQuestion(question:string){
+ const plain=question.trim().replace(/[?!.]+$/u,'').trimEnd();
+ const explicit=/^почему возврат за покупку (?:в|за) ([\p{L}]+ \d{4})(?: года)? уменьшил (?:расходы|траты) (?:в|за) ([\p{L}]+ \d{4})(?: года)?$/iu.exec(plain);
+ if(explicit)return {purchaseQuote:explicit[1]!,refundQuote:explicit[2]!,adjective:false};
+ const short=/^почему возврат за ([\p{L}]+) покупку уменьшил (?:(?:расходы|траты) (?:в|за) )?([\p{L}]+)$/iu.exec(plain);
+ if(short&&monthAdjectives.includes(foldSource(short[1]!))&&resolveLexeme('calendar_month',short[2]!,false).status==='known')
+  return {purchaseQuote:short[1]!,refundQuote:short[2]!,adjective:true};
+ return null;
+}
+export function localLedgerEvidenceIntent(question:string):SimpleIntent|null{
+ const match=refundQuestion(question);if(!match)return null;
+ return {version:intentVersion,action:'explain',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},
+  parameters:{subject:{kind:'refund_origin',purchaseQuote:match.purchaseQuote,refundQuote:match.refundQuote}}};
+}
 export function resolveLedgerEvidence(subject:LedgerSubject,env:Environment):LedgerEvidence{
+ if(subject.kind==='refund_origin'){
+  const match=refundQuestion(env.question);
+  if(!match||match.purchaseQuote!==questionQuote(subject.purchaseQuote,env.question)||match.refundQuote!==questionQuote(subject.refundQuote,env.question))
+   throw new TypeError('TASK_LEDGER_EVIDENCE_INVALID');
+  const purchase=match.adjective?periodExpression(env.date.slice(0,4)+'-'+String(monthAdjectives.indexOf(foldSource(match.purchaseQuote))+1).padStart(2,'0'),env.date.slice(0,4)+'-'+String(monthAdjectives.indexOf(foldSource(match.purchaseQuote))+1).padStart(2,'0'),env.date):periodExpression(match.purchaseQuote,env.question,env.date);
+  const refund=periodExpression(match.refundQuote,env.question,env.date);
+  if(!purchase.from||!purchase.through||!refund.from||!refund.through)throw new TypeError('TASK_LEDGER_EVIDENCE_INVALID');
+  return {kind:subject.kind,purchase:{from:purchase.from,through:purchase.through},refund:{from:refund.from,through:refund.through}};
+ }
  if(subject.kind==='operation_dates'){
   const quote=questionQuote(subject.dateQuote,env.question);
   const {from,through}=periodExpression(quote,quote,env.date);

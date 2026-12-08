@@ -141,7 +141,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     }),
     ledgerEvidence:request=>within(async db=>{
      const dataset=await timed('readMs',()=>operationsDataset(db,userId));
-     return ledgerEvidence(request,env,{catalog:dataset.state,rows:dataset.operations});
+     return ledgerEvidence(request,env,{catalog:dataset.state,rows:dataset.operations,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id))});
     }),
     budgets:({view,...request})=>within(db=>readAnalyzerBudgets(db,userId,request,calendar.now,view)),
     inspect:(inspection,sourceAnswerId)=>within(db=>inspectAnalyzerChange(db,userId,inspection,sourceAnswerId,{...calendar,currentDate:env.date})),

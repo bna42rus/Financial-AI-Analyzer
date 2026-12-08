@@ -3718,3 +3718,35 @@ test('R11 credit seal binds mixed loan accounting and two exact operation labels
  await pg.owner.query("UPDATE finance.transaction SET comment='contaminated' WHERE user_id='second' AND id=$1",[permit.labels[0]]);
  assert.equal(await inspect(),null);
 });
+
+test('standard S-A HTTP relative previous month uses the user calendar and exact independent ledger amounts',async()=>{
+ const labels=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ // Independently use Moscow UTC+3; all fixture dates are ordinary calendar days.
+ const now=new Date(Date.now()+3*3600000),end=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),0)),from=end.toISOString().slice(0,7)+'-01',through=end.toISOString().slice(0,10);
+ const gold:Record<string,{minor:string;labels:number[]}>={'2026-10':{minor:'610000',labels:[1,2,3,4,8]},'2026-11':{minor:'740000',labels:[10,11,12,13,15,16,17]},'2026-12':{minor:'110000',labels:[18,19]}};
+ const expected=gold[from.slice(0,7)]??{minor:'0',labels:[]};
+ const rev=await within(async db=>(await financeView(db,'first')).revision);
+ const b={...await body(),text:'Сколько потратил за прошлый месяц?'};
+ const response=await run(b);assert.equal(response.statusCode,200,response.body);
+ const {answer,result}=response.json();assert.equal(result.status,'completed',response.body);
+ assert.equal(answer.query.metric,'expenses');assert.equal(answer.query.filter.from,from);assert.equal(answer.query.filter.through,through);
+ assert.equal(answer.analysis.value,expected.minor);
+ const selection=await request('/finance/operations-selection',{generation:b.generation,revision:rev,query:{filter:{...answer.query.filter,metric:'expenses'}}});
+ assert.equal(selection.statusCode,200,selection.body);
+ assert.deepEqual(selection.json().operationIds.sort(),expected.labels.map(label=>labels.get(label)).sort());
+ assert.equal(calls,0);assert.equal(await within(async db=>(await financeView(db,'first')).revision),rev);
+});
+test('standard S-A HTTP refund origin explanation uses active confirmed relationships and calendar year',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b=await body(),ask=(text:string)=>run({...b,id:randomUUID(),text});
+ const year=calendarDay(new Date(),'Europe/Moscow').slice(0,4);
+ const short=await ask('Почему возврат за октябрьскую покупку уменьшил ноябрь?');
+ assert.equal(short.statusCode,200,short.body);assert.equal(short.json().result.status,'explanation',short.body);
+ if(year==='2026')assert.match(short.json().answer.text,/2026-10-02.*2026-11-10.*400 ₽/u);
+ else assert.match(short.json().answer.text,/Не удалось однозначно подтвердить/u);
+ const before=await within(async db=>(await financeView(db,'first')).revision);
+ const explicit=await ask('Почему возврат за покупку в октябре 2026 уменьшил расходы в ноябре 2026?');
+ assert.equal(explicit.json().result.status,'explanation',explicit.body);
+ assert.match(explicit.json().answer.text,/2026-10-02.*2026-11-10.*400 ₽/u);
+ assert.equal(calls,0);assert.equal(await within(async db=>(await financeView(db,'first')).revision),before);
+});
