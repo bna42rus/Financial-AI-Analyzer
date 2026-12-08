@@ -253,6 +253,15 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
   const result=localReportIntent({...env,question:fresh},freshTaskParsingState(state));
   return result?.binding.mode==='new'?result:null;
  }
+ // A discourse marker before a complete explicit report starts a new
+ // report; a bare period or filter after the marker is still a follow-up.
+ // Reparse only a complete read against isolated task state. Never strip
+ // an unknown trailing condition or guess the old task's metric.
+ const shift=/^(?:а )?теперь[,:]?\s+(.+)$/iu.exec(env.question.trim());
+ if(shift&&/^(?:(?:покажи|посчитай|выведи|подбей)\s+)?(?:мои\s+|общие\s+)?(?:расходы|траты|доходы)(?:\s|$)/iu.test(shift[1]!)){
+  const next=localReportIntent({...env,question:shift[1]!},freshTaskParsingState(state));
+  if(next?.action==='read'&&next.binding.mode==='new'&&next.parameters.metric!==null)return next;
+ }
  const phrase=foldSource(env.question).replace(/[?!.]+$/u,'').trimEnd()
   .replace(/^(?:скажи|подскажи),?\s+/u,'').replace(/^(?:начнем )?новый вопрос:\s*/u,'');
  const active=simpleActive(state);

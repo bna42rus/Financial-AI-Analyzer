@@ -3495,3 +3495,15 @@ test('R11 populated ledger independently verifies both model routes, sums, exact
   assert.equal(await within(async db=>(await financeView(db,'second')).revision,'second'),secondRevision);
  }finally{await target.close();}
 });
+
+
+test('R11 discourse marker starts a complete new report but keeps context for period-only continuation',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b=await body(),ask=(text:string)=>run({...b,id:randomUUID(),text});
+ const before=await ask('Покажи доходы за ноябрь 2026');assert.equal(before.json().answer.analysis.value,'4700000',before.body);
+ const after=await ask('А теперь покажи расходы за октябрь 2026');assert.equal(after.json().result.status,'completed',after.body);
+ assert.equal(after.json().answer.query.metric,'expenses');assert.equal(after.json().answer.analysis.value,'610000');
+ const next=await ask('А теперь за ноябрь?');assert.equal(next.json().answer.query.metric,'expenses',next.body);assert.equal(next.json().answer.analysis.value,'740000');
+ const income=await ask('Теперь доходы за октябрь 2026');assert.equal(income.json().answer.query.metric,'income',income.body);assert.equal(income.json().answer.analysis.value,'4530000');
+ assert.equal(calls,0);
+});
