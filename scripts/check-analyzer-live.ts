@@ -262,7 +262,7 @@ try{
   const actual=observedAcceptanceRoute(receipt);
   acceptanceRows.set(c.name,{expected:c.acceptance?.expected.route??c.path,actual,ok});caseStatuses.set(c.name,ok?'PASS':'FAIL');
   console.log('ACCEPTANCE_CASE '+JSON.stringify({runId,case:c.name,requestId:id,status:ok?'PASS':'FAIL',links:c.acceptance?.links??[],variant:c.acceptance?.variant,scenario:c.acceptance?.scenario,turn:c.acceptance?.turn,
-   expectedRoute:c.acceptance?.expected.route??c.path??c.route,actualRoute:actual,route:receipt.timings?.route,routeReason:receipt.timings?.routeReason,reviewDecision:receipt.timings?.reviewDecision,
+   expectedRoute:c.acceptance?.expected.route??c.path??c.route,actualStatus:r.result?.status??null,actualRoute:actual,route:receipt.timings?.route,routeReason:receipt.timings?.routeReason,reviewDecision:receipt.timings?.reviewDecision,
    firstFailure:receipt.timings?.firstFailure??null,code:code??null,billingChecked:routing,checks:{answer:answerOk,status:statusOk,route:routeOk&&modelOk,billing:routing?billingSafe:null},failedAssertions:fixtureResult?.checks??[],
    failureClass:ok?null:!billingSafe?'BILLING_OR_RECEIPT':!statusOk?'OUTCOME_MISMATCH':!routeOk||!modelOk?'ROUTE_MISMATCH':'ANSWER_ORACLE_MISMATCH',
    ms,calls:receipt.calls,inputTokens:receipt.inputTokens,outputTokens:receipt.outputTokens,spentAtoms:receipt.spentAtoms,heldAtoms:receipt.heldAtoms,models:receipt.models,billing:receipt.billing,timings:receipt.timings,replayed:false}));

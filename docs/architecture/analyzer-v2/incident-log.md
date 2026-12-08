@@ -543,3 +543,7 @@ Added six ordinary HTTP synthetic model cases on the same ledger: bank/category 
 ### 08.12.2026 — acceptance oracle audit and paid admission evidence
 
 Advanced fixture CI af943e01: root coverage failed because the literal test declaration was renamed; restored exact technical evidence test name. HTTP job 147711029731 found two new oracle errors: incompatible deposit comparison returns failed with precise clarification code; adding the existing identical 6% alternative is correctly rejected. Assert both negative outcomes, then add a distinct 9% variant and remove the previous one, proving state remains usable. No production calculation changed. Added full public synthetic evidence admission bound to exact runner SHA, receipt pricing/final accounting/run ID, explicit wrapper postcheck/exit and server-side free evidence export. Route observation summary no longer hides missing/mismatched expected routes behind a successful observation. New CI pending; paid calls 0.
+
+### R11 — проверяемый пакетный план и проверка живых свидетельств (08.12.2026)
+
+- Добавлены офлайн-планировщик целых диалогов и верификатор отдельного staging-лога: SHA, полный набор реплик, фактические модели/маршруты, сверка резервов/затрат, финальный учет, postcheck, код выхода. Независимость не считается доказанной. Платных вызовов нет. Регрессии включены в isolated CI. Инструкция: `live-batch-runbook.md`.
