@@ -4,14 +4,14 @@
 import {intentVersion} from './intent.ts';
 import type {Intent,ReportStep} from './intent.ts';
 import type {Environment,State} from './tasks.ts';
-import {explicitDependencyGraphSignal,explicitDependencyReference,independentReportClauses,sourceQuotedClauses} from './independent-composition.ts';
+import {explicitDependencyGraphSignal,explicitDependencyReference,maxCompositionSections,runtimeReportClauses,sourceQuotedClauses} from './independent-composition.ts';
 import {localBoundCalculation,localCalculatorIntent} from './local-calculators.ts';
 import {localLoanIntent} from './local-loan.ts';
 import {localReportIntent} from './local-report.ts';
 import {explicitFactKey} from './composition-fact-registry.ts';
 export function explicitDependencyIntent(state:State,env:Environment):Extract<Intent,{action:'report'}>|null{
- if(state.running||state.pending||state.failure||!explicitDependencyGraphSignal(env.question))return null;
- const clauses=independentReportClauses(env.question);
+ if(state.running||state.pending||state.failure||!explicitDependencyGraphSignal(env.question,maxCompositionSections))return null;
+ const clauses=runtimeReportClauses(env.question);
  if(!clauses)return null;
  // Each source is new. No hidden reuse of the active financial result.
  const isolated:State={...state,active:null,history:[],pending:null,running:null,failure:null};

@@ -16,7 +16,7 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
 import {calculationUnderstandingPrompt,calculationUnderstandingSchema,groupedCalculationSchema,groupedCalculationPrompt,additionalCalculatorBranches} from '../../../packages/analyzer/src/next/calculation-understanding.ts';
 import {sharedReportEvidence} from './analyzer-next-report-proof.ts';
 import {projectExplicitNewTask,specializedUnderstanding,understandingFamily,independentFreshModelInput,availableTopLevelBindings} from './analyzer-next-contract.ts';
-import {dependentCompositionSignal,dependentAmountFilterSignal,independentReportClauses,explicitNewTaskBody} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {dependentCompositionSignal,dependentAmountFilterSignal,independentReportClauses,explicitNewTaskBody,longReportClauses,maxCompositionSections} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {compositionBindingFields,compositionFactKeys,compositionReadBindingFields} from '../../../packages/analyzer/src/next/composition-bindings.ts';
 
 import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract,typedCompositionContract,coherentTypedCompositionContract,educationalCompositionContract} from './analyzer-next-composition-contract.ts';
@@ -71,7 +71,12 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
  if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(fresh))return fresh;
  const unlabelled=unlabelledScenarioContract(fresh,input);
  if(stored?.phase==='understand'&&(stored.fingerprint===nextCallFingerprint(unlabelled)||stored.fingerprint===nextCallFingerprint(availableTopLevelBindings(unlabelled,input))))return unlabelled;
- return calendarFundingContract(unlabelled);
+ const funded=calendarFundingContract(unlabelled);
+ if(stored?.phase==='understand'&&(stored.fingerprint===nextCallFingerprint(funded)||stored.fingerprint===nextCallFingerprint(availableTopLevelBindings(funded,input))))return funded;
+ const longer=longReportClauses(explicitNewTaskBody(input.question)??input.question);
+ if(!longer||longer.length>maxCompositionSections)return funded;
+ const expanded=sourceCompositionContract(funded,input,true);
+ return calendarFundingContract({...expanded,prompt:expanded.prompt+'\nДопустимо до 8 самостоятельных разделов. Не обрезай список; каждый раздел должен сохранять все свои условия и зависимости.'});
 }
 
 /** The complete pre-scope-optimization wire, also needed by historical probes. */

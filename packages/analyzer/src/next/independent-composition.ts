@@ -3,7 +3,9 @@ import type {State} from './tasks.ts';
  * a structural boundary, not a proof of semantic independence. A composed
  * candidate still needs the ordinary semantic gate unless each entire clause
  * has an independently complete server parse. */
-export function independentReportClauses(question:string):string[]|null{
+// Keep the default bound unchanged for historical model-call reconstruction.
+export const maxCompositionSections=8;
+export function independentReportClauses(question:string,limit=5):string[]|null{
  const parts:string[]=[],brackets:string[]=[];
  let start=0,quote:string|null=null;
  for(let i=0;i<question.length;i++){
@@ -18,13 +20,13 @@ export function independentReportClauses(question:string):string[]|null{
   if(char!==';'&&(!/[.!?]/u.test(char)||!/\s/u.test(question[i+1]??'')))continue;
   const clause=question.slice(start,char===';'?i:i+1).trim();
   if(!clause)return null;
-  parts.push(clause);if(parts.length>5)return null;start=i+1;
+  parts.push(clause);if(parts.length>limit)return null;start=i+1;
  }
  if(quote||brackets.length)return null;
  const last=question.slice(start).trim();
  if(last)parts.push(last);
  else if(question.trimEnd().endsWith(';'))return null;
- return parts.length>=2&&parts.length<=5?parts:null;
+ return parts.length>=2&&parts.length<=limit?parts:null;
 }
 
 /** A reference to a preceding result is an affordance, not semantic proof.
@@ -32,14 +34,14 @@ export function independentReportClauses(question:string):string[]|null{
 export function explicitDependencyReference(clause:string){
  return /(?<!\p{L})из раздела\s+\d+\s*\([^()]+\)/iu.test(clause.replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' '));
 }
-export function explicitDependencyGraphSignal(question:string){return !!independentReportClauses(question)?.slice(1).some(explicitDependencyReference);}
+export function explicitDependencyGraphSignal(question:string,limit=5){return !!independentReportClauses(question,limit)?.slice(1).some(explicitDependencyReference);}
 export function compositionReference(clause:string):boolean{
  if(explicitDependencyReference(clause))return true;
  const text=clause.toLocaleLowerCase('ru-RU').replace(/ё/g,'е').replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' ');
  return /(?<!\p{L})(?:на (?:основе|основании)|исходя из|от (?:этой|полученной|рассчитанной) суммы|по (?:этому|полученному|рассчитанному) результату|использу(?:й|йте|я) (?:эт[иуо]|полученн|рассчитанн)|возьми (?:эту|полученную|рассчитанную|этот) (?:сумм|результат|итог|значени)|с учетом (?:этого|полученного|рассчитанного)|(?:не\s+)?(?:менее|более|выше|ниже|больше|меньше|дороже|дешевле) (?:(?:этой|полученной|рассчитанной) сумм|(?:этого|полученного|рассчитанного) (?:значени|результат|итог)))(?=$|[\s\p{L},.!?])/u.test(text);
 }
-export function dependentCompositionSignal(question:string):boolean{
- return independentReportClauses(question)?.slice(1).some(compositionReference)??false;
+export function dependentCompositionSignal(question:string,limit=5):boolean{
+ return independentReportClauses(question,limit)?.slice(1).some(compositionReference)??false;
 }
 
 /** Explicit abandonment is never inferred from a bare value. */
@@ -93,7 +95,7 @@ function topLevelBoundaries(question:string):Set<number>|null{
 }
 const separators=/^[\s,;.!?]+(?:(?:и(?:\s+затем)?|а\s+(?:затем|также)|затем|потом|после\s+этого)\s+)?$/iu;
 export function sourceQuotedClauses(question:string,steps:readonly {sourceQuote?:string}[],mode:'composition'|'alternatives'='composition'):string[]|null{
- if(steps.length<2||steps.length>5||question.length>2000)return null;
+ if(steps.length<2||steps.length>maxCompositionSections||question.length>2000)return null;
  const boundaries=topLevelBoundaries(question);
  if(!boundaries)return null;
  let cursor=0;
@@ -130,4 +132,24 @@ export function sourceCompositionSignal(question:string):boolean{
   return true;
  }
  return false;
+}
+
+/** Extended graph affordance, not semantic proof. A condition-only sentence
+ * cannot become a separate action. The old five-section splitter remains
+ * available unchanged to every historical wire builder. */
+export function explicitFinancialAction(clause:string):boolean{
+ const q=clause.trim().toLocaleLowerCase('ru-RU').replace(/ё/g,'е');
+ return /^(?:пожалуйста[, ]+)?(?:рассчитай|рассчитайте|посчитай|посчитайте|вычисли|вычислите|покажи|покажите|выведи|выведите|найди|найдите|определи|определите|составь|составьте|сколько|каков|какая|какие)(?=$|[^\p{L}])/u.test(q)||
+  /^(?:\d+(?:[.,]\d{1,2})?\s*%\s+от\s+\d)/u.test(q);
+}
+export function longReportClauses(question:string):string[]|null{
+ if(question.length>2000)return null;
+ const clauses=independentReportClauses(question,2000);
+ return clauses&&clauses.length>5&&clauses.every(explicitFinancialAction)?clauses:null;
+}
+export function runtimeReportClauses(question:string):string[]|null{
+ const old=independentReportClauses(question);
+ if(old)return old;
+ const longer=longReportClauses(question);
+ return longer&&longer.length<=maxCompositionSections?longer:null;
 }

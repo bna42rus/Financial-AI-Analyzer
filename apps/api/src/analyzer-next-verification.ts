@@ -1,5 +1,5 @@
 import {explicitDependencyIntent} from '../../../packages/analyzer/src/next/explicit-dependencies.ts';
-import {explicitDependencyGraphSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {explicitDependencyGraphSignal,maxCompositionSections,runtimeReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {compileTask,PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {CompiledTask,Environment,Prepared,State} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -69,17 +69,17 @@ function proveEducationComposition(state:State,env:Environment){
 }
 export function proveLocalComposition(state:State,env:Environment){
  if(state.running||state.pending||state.failure)return null;
- if(explicitDependencyGraphSignal(env.question)){
+ if(explicitDependencyGraphSignal(env.question,maxCompositionSections)){
   const intent=explicitDependencyIntent(state,env);if(!intent)return null;
   try{
    const compiled=compileTask(state,env,intent),p=compiled.preparation;
    return p.status==='ready'&&p.task.kind==='composed_report'||p.status==='waiting'&&p.code==='TASK_COMPOSITION_INPUT_REQUIRED'?{intent:compiled.intent,compiled}:null;
   }catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
  }
- if(dependentCompositionSignal(env.question))return null;
+ if(dependentCompositionSignal(env.question,maxCompositionSections))return null;
  const education=educationCompositionClauses(env.question);
  if(education)return proveEducationComposition(state,env);
- const clauses=independentReportClauses(env.question);
+ const clauses=runtimeReportClauses(env.question);
  if(!clauses)return null;
  const parts=clauses.map(question=>{
   const e={...env,question},proved=proveLocalTask(state,e);
@@ -190,4 +190,28 @@ export function contradictsIndependentProof(raw:unknown,state:State,env:Environm
   if(error instanceof PreparationError||error instanceof TypeError)return false;
   throw error;
  }
+}
+
+/** Independently compile every read, then compare the entire guarded report.
+ * Used for local execution during weak-provider unavailability, not as a
+ * license to accept an unverified strong-model response. */
+export function proveIndependentReadComposition(state:State,env:Environment){
+ if(state.running||state.pending||state.failure)return null;
+ const clauses=runtimeReportClauses(env.question);
+ if(!clauses||dependentCompositionSignal(env.question,maxCompositionSections))return null;
+ const parts=clauses.map(question=>proveLocalTask(state,{...env,question}));
+ if(parts.some(part=>!part||part.intent.action!=='read'||part.intent.binding.mode!=='new'||part.compiled.preparation.status!=='ready'||part.compiled.preparation.task.kind!=='read'||part.compiled.preparation.task.parent!==null))return null;
+ try{
+  const intent=parseIntent({version:intentVersion,action:'report',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},
+   parameters:{steps:parts.map((part,index)=>({key:'s'+(index+1),sourceQuote:clauses[index],after:[],bindings:[],intent:part!.intent}))}});
+  const compiled=compileTask(state,env,intent),p=compiled.preparation;
+  const expected=parts.map(part=>{const x=part!.compiled.preparation;return x.status==='ready'&&x.task.kind==='read'?{query:x.task.node.query,presentation:x.task.presentation}:null;});
+  return p.status==='ready'&&p.task.kind==='read_report'&&isDeepStrictEqual(p.task.queries,expected)?{intent:compiled.intent,compiled}:null;
+ }catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
+}
+export function independentlyVerifiedComposition(state:State,env:Environment,compiled:CompiledTask|null){
+ const candidate=compiled?.preparation;
+ if(candidate?.status!=='ready'||!['read_report','composed_report'].includes(candidate.task.kind))return false;
+ const proof=candidate.task.kind==='read_report'?proveIndependentReadComposition(state,env):proveLocalComposition(state,env);
+ return proof?.compiled.preparation.status==='ready'&&isDeepStrictEqual(candidate.task,proof.compiled.preparation.task);
 }

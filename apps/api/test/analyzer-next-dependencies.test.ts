@@ -841,3 +841,32 @@ test('new deposit opening is a separate outflow and maturity must match the fund
  }
  assert.throws(()=>resolveBoundCompositionInput({...next,bindings:section.bindings,input:{...next.input,scheduleAnchors:anchors}},previous,results));
 });
+
+
+test('eight independent calculations keep every section and reject an over-limit or truncated graph',async()=>{
+ const clauses=Array.from({length:8},(_,i)=>'Посчитай 10% от '+(1000+i*100)+' рублей.');
+ const question=clauses.join(' '),e={...env,question};
+ const {proveLocalComposition}=await import('../src/analyzer-next-verification.ts');
+ const proof=proveLocalComposition(emptyState(scope),e);
+ assert.ok(proof);
+ const p=proof.compiled.preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('eight sections');
+ const out=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('read')});
+ if(out.kind!=='composed_report')assert.fail('report');
+ assert.equal(out.sections.length,8);
+ for(const [i,s] of out.sections.entries()){
+  if(s.kind!=='calculation'||!('metrics'in s.result))assert.fail('calculation');
+  assert.equal(s.result.metrics[1]!.value,String(10000+i*1000));
+ }
+ assert.equal(presentNextResult({status:'completed',outcome:out,replayed:false,understandingCalls:0,asOfRevision:e.dataRevision,historical:false},p.task).report?.sections.length,8);
+ const short=structuredClone(proof.intent);
+ if(short.action!=='report')assert.fail('report');
+ short.parameters.steps.pop();
+ assert.notEqual(compileTask(emptyState(scope),e,short).preparation.status,'ready');
+ const overflow=compileTask(emptyState(scope),{...e,question:question+' Посчитай 10% от 2000 рублей.'},proof.intent).preparation;
+ assert.equal(overflow.status,'unsupported');if(overflow.status==='unsupported')assert.equal(overflow.code,'TASK_COMPOSITION_LIMIT');
+ const input:ProviderInput={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(emptyState(scope))};
+ const call=nextUnderstandingCall(input);
+ assert.match(call.prompt,/до 8 самостоятельных разделов/u);
+ assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
+});

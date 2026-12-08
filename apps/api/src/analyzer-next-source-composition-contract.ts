@@ -8,13 +8,14 @@ import {standaloneInvestmentFactKeys,investmentDiagnosticFactKeys,cashflowCalend
 import {calendarScheduleFacts} from '../../../packages/analyzer/src/cashflow-calendar.ts';
 import {registryReferenceSignal} from '../../../packages/analyzer/src/obligations.ts';
 
-export function sourceCompositionContract(call:CompletionInput,input:ProviderInput):CompletionInput{
- if(input.context.pending||!needsSourceComposition(input.question))return call;
+export function sourceCompositionContract(call:CompletionInput,input:ProviderInput,extended=false):CompletionInput{
+ if(input.context.pending||!extended&&!needsSourceComposition(input.question))return call;
  const schema=structuredClone(call.schema) as any;
  const actions=schema.anyOf?.[0]?.properties?.intent?.anyOf;
  if(!Array.isArray(actions))return call;
  const action=(a:any)=>a?.properties?.action?.enum?.[0];
  const graph=structuredClone(independentReadReportSchema) as any;
+ if(extended)graph.properties.parameters.properties.steps.maxItems=8;
  const step=graph.properties.parameters.properties.steps.items;
  const properties=step.properties;
  const binding={type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}};
@@ -28,7 +29,7 @@ export function sourceCompositionContract(call:CompletionInput,input:ProviderInp
  explain.properties.parameters.properties.subject.anyOf=explain.properties.parameters.properties.subject.anyOf.filter((s:any)=>['concept','result'].includes(s.properties.kind.enum[0]));
  properties.intent={anyOf:[read,calculate,explain]};
  properties.sourceQuote={type:'string',minLength:1,maxLength:1000};step.required.push('sourceQuote');
- properties.after={type:'array',maxItems:5,items:properties.key};
+ properties.after={type:'array',maxItems:extended?7:5,items:properties.key};
  properties.bindings={type:'array',maxItems:20,items:{type:'object',additionalProperties:false,required:['field','step','fact'],properties:{
   field:{type:'string',enum:[...new Set([...compositionBindingFields,...compositionLoanBindingFields,...compositionReadBindingFields,...compositionExtraBindingFields,'entries'])]},
   step:properties.key,fact:{type:'string',enum:[...new Set([...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys,...calendarScheduleFacts])]}}}};

@@ -11,7 +11,7 @@ import {nextModelCall,nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {asksToCheckPreviousTotal,previousMerchantReport,reviewNextUnderstanding} from './analyzer-next-review.ts';
 import {presentNextResult} from './analyzer-next-presenter.ts';
 import {nextUnderstandingCall} from './analyzer-next-understanding.ts';
-import {contradictsIndependentProof,independentlyVerified,proveLocalComposition,proveLocalTask,restoreBareUnderstanding} from './analyzer-next-verification.ts';
+import {contradictsIndependentProof,independentlyVerified,proveLocalComposition,proveLocalTask,restoreBareUnderstanding,proveIndependentReadComposition,independentlyVerifiedComposition} from './analyzer-next-verification.ts';
 import {assessInterpretation,confirmedTruncation,knownInvalidWire,knownInvalidReviewWire,mayRecoverInterpretation,nextModelDeadlineMs,requiresIndependentStrongInterpretation,strongUnderstandingIndex} from './analyzer-next-routing.ts';
 import {sharedReportEvidence,sharedReportVerified} from './analyzer-next-report-proof.ts';
 import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
@@ -26,7 +26,7 @@ import {localSourceIntent} from '../../../packages/analyzer/src/next/local-sourc
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {conceptDialogue} from '../../../packages/analyzer/src/next/concept-dialogue.ts';
 import {courtesyText} from '../../../packages/analyzer/src/next/courtesy.ts';
-import {dependentCompositionSignal,explicitNewCompositionTask,explicitDependencyGraphSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {dependentCompositionSignal,explicitNewCompositionTask,explicitDependencyGraphSignal,maxCompositionSections,longReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {compositionReadError} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
@@ -99,9 +99,10 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const localOnly=localOnlyQuestion(env.question);
   const localText=localOnly??env.question;
   // A source-span affordance must not suppress a complete existing local grammar.
-  const dependent=dependentCompositionSignal(localText);
+  const dependent=dependentCompositionSignal(localText,maxCompositionSections);
+  const extended=longReportClauses(localText);
   const registryTask=registryReferenceSignal(localText);
-  const explicitGraph=explicitDependencyGraphSignal(localText);
+  const explicitGraph=explicitDependencyGraphSignal(localText,maxCompositionSections);
   const revisionTask=!explicitGraph&&(reportRevisionSignal(env.question)||reportRevisionSignal(env.question,true)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question)));
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const obligationRequest=!hasRoute&&!revisionTask&&!needsSourceComposition(localText)&&additional?.obligations?obligationDialogRequest(localText):null;
@@ -206,7 +207,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const goalLocal:Intent|null=goalEdits?{version:intentVersion,action:'goal',binding:pendingGoal?{mode:'answer',clarification:pendingGoal.handle,option:null}:{mode:'continue',conditions:'pin'},parameters:goalEdits,presentation:{format:'auto',detail:'normal'}}:null;
   const pendingComposition=!!pendingGoal||state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
   const clarification=state&&!dependent?(localCalculatorClarification(localText,state)??localComposedLoanClarification(localText,state)??localComposedReadClarification(localText,state)):null;
-  const composed=state&&!fresh&&!scenarioLocal&&!revisionTask&&!pendingComposition&&(!dependent||explicitGraph)&&!clarification?proveLocalComposition(state,{...env,question:localText}):null;
+  const composed=state&&!fresh&&!scenarioLocal&&!revisionTask&&!pendingComposition&&(!dependent||explicitGraph)&&!clarification?
+   proveLocalComposition(state,{...env,question:localText})??(additional?.weakReady===false||extended?proveIndependentReadComposition(state,{...env,question:localText}):null):null;
+  if(extended&&extended.length>maxCompositionSections&&!hasRoute){
+   recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
+   const code='TASK_COMPOSITION_LIMIT';const result:TurnResult={status:'unsupported',preparation:{status:'unsupported',code},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
+   return {result,answer:presentNextResult(result,undefined)};
+  }
   if(explicitGraph&&!composed&&!hasRoute){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const code='TASK_COMPOSITION_BINDING_UNSUPPORTED';const result:TurnResult={status:'unsupported',preparation:{status:'unsupported',code},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
@@ -254,7 +261,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const weakReady=additional?.weakReady!==false;
    const currentState=session.snapshot();
    const evidence=currentState.pending||currentState.running||currentState.failure?null:sharedReportEvidence(env.question,env.date);
-   const proofOnly=!!evidence;
+   const proofOnly=!!evidence||!!serverProof()||!!proveIndependentReadComposition(currentState,env)||!!proveLocalComposition(currentState,env);
    const independentReport=evidence&&(evidence.keys.length>2||evidence.grouping!=='none');
    if(!weakReady&&!hasRoute&&(!strong||!proofOnly))throw new AssistantError('ASSISTANT_MODEL_UNAVAILABLE');
    if(strong&&(weakReady||proofOnly)&&!input.context.pending&&!hasRoute&&dispatch==='allow'&&(!weakReady&&proofOnly||independentReport||!proofOnly&&requiresIndependentStrongInterpretation(input.question)))await recordRoute('complex_scope');
@@ -333,7 +340,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     const existingReview=journal.receipt.calls[index];
     const recovering=journal.receipt.route?.reason==='invalid_review';
     const completeProof=serverProof();
-    const verified=independentlyVerified(snapshot,env,compiled,completeProof)||sharedReportVerified(snapshot,env,compiled);
+    const verified=independentlyVerified(snapshot,env,compiled,completeProof)||sharedReportVerified(snapshot,env,compiled)||independentlyVerifiedComposition(snapshot,env,compiled);
     additional?.observe?.('verify',performance.now()-verifyStarted);
     if(verified&&!existingReview){additional?.reviewDecision?.('server_proof');return true;}
     if(journal.receipt.route?.reason==='semantic_contradiction'||additional?.weakReady===false)return false;

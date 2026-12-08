@@ -1,5 +1,5 @@
 import {explicitDependencyIntent} from './explicit-dependencies.ts';
-import {explicitDependencyGraphSignal} from './independent-composition.ts';
+import {explicitDependencyGraphSignal,maxCompositionSections,longReportClauses,runtimeReportClauses} from './independent-composition.ts';
 import {explicitCapitalFields} from './composition-fact-registry.ts';
 import {sameScalar} from './clarification-scalars.ts';
 import {resolveContextEdits,structuredEditSignal,matchesContextEdits} from './local-calculators.ts';
@@ -351,7 +351,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
  if(graph.generation!==env.scope.generation||graph.accessRevision!==env.accessRevision||graph.timezone!==(env.timezone??null)||canonicalGlobal(graph.global)!==canonicalGlobal(env.global))
   return unsupported('TASK_COMPOSITION_CONTEXT_CHANGED');
  const source=graph.sections;
- if(source.length<2||source.length>5)return unsupported('TASK_COMPOSITION_REVISION_UNAVAILABLE');
+ if(source.length<2||source.length>maxCompositionSections)return unsupported('TASK_COMPOSITION_REVISION_UNAVAILABLE');
  const refreshed=saved.dataRevision!==env.dataRevision||graph.date!==env.date;
  const sections:CompositionDraftSection[]=clone(source);
  // Preserve raw registry selections, not previously materialized dated
@@ -587,7 +587,7 @@ function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{a
 export function compileTask(state:State,env:Environment,raw:unknown):CompiledTask{
  check(state,env);
  let intent=parseIntent(raw);
- try{if(!freshScenarioSignal(env.question)&&!scenarioRequest(env.question)&&!explicitDependencyGraphSignal(env.question))intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
+ try{if(!freshScenarioSignal(env.question)&&!scenarioRequest(env.question)&&!explicitDependencyGraphSignal(env.question,maxCompositionSections))intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(explicitNewCompositionTask(env.question)){
   if(intent.binding.mode!=='new')fail('TASK_CONTEXT_DECISION_CONFLICT');
   // Drop only the implicit selection, not the historical archive. Commit
@@ -660,7 +660,10 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  if(metricReply?.action==='read'&&intent.action!=='clarify'&&
     (intent.action!=='read'||intent.binding.mode!=='answer'||intent.binding.clarification!==state.pending?.handle||
      intent.parameters.metric!==metricReply.parameters.metric))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
- const explicitGraph=explicitDependencyGraphSignal(env.question);
+ const extended=longReportClauses(env.question);
+ if(extended&&intent.action!=='clarify'&&(extended.length>maxCompositionSections||intent.action!=='report'||intent.parameters.steps.length!==extended.length))
+  return {status:'unsupported',state:clone(state),code:extended.length>maxCompositionSections?'TASK_COMPOSITION_LIMIT':'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+ const explicitGraph=explicitDependencyGraphSignal(env.question,maxCompositionSections);
  if(explicitGraph&&intent.action!=='clarify'){
   const proved=explicitDependencyIntent(state,env);
   // A full explicit source reference is a deterministic contract: the
@@ -792,7 +795,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  }
  if(educationCompositionClauses(env.question)&&intent.action!=='report'&&intent.action!=='clarify')
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
- if(dependentCompositionSignal(env.question)&&intent.action!=='report'&&intent.action!=='clarify')
+ if(dependentCompositionSignal(env.question,maxCompositionSections)&&intent.action!=='report'&&intent.action!=='clarify')
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
  if(intent.action==='explain'){
   const subject=intent.parameters.subject;
@@ -839,10 +842,10 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(quoted&&!sourceClauses||!quoted&&needsSourceComposition(env.question))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
   const education=sourceClauses?educationCompositionParts(sourceClauses):educationCompositionClauses(env.question);
   const reference=(clause:string)=>compositionReference(clause);
-  const hasDependency=sourceClauses?sourceClauses.slice(1).some(reference):dependentCompositionSignal(env.question);
+  const hasDependency=sourceClauses?sourceClauses.slice(1).some(reference):dependentCompositionSignal(env.question,maxCompositionSections);
   const dependent=steps.some(step=>step.after.length||step.bindings.length);
   const financialDependency=steps.some(step=>step.intent.action!=='explain'&&(step.after.length||step.bindings.length));
-  if(intent.binding.mode!=='new'||steps.length<2||steps.length>5||
+  if(intent.binding.mode!=='new'||steps.length<2||steps.length>maxCompositionSections||
      steps.some(step=>!['read','calculate','explain'].includes(step.intent.action)||step.intent.binding.mode!=='new')||
      steps.some(step=>step.intent.action==='explain')&&!education)
    return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
@@ -854,7 +857,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    // Every child uses the ordinary compiler. Ordered, typed edges can
    // supply missing required calculator fields, never overwrite literals
    // or expand a read filter at execution time.
-   const clauses=sourceClauses??education?.parts??independentReportClauses(env.question);
+   const clauses=sourceClauses??education?.parts??runtimeReportClauses(env.question);
    if(!clauses||clauses.length!==steps.length)
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
    if(intent.presentation.format!=='auto'||intent.presentation.detail!=='normal')
@@ -958,8 +961,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    // Multi-variant loans require an explicit variant reference, not a guess.
    if(financialDependency&&sections.some(section=>section.kind==='loan'&&section.inputs.length!==1||section.kind==='pending_loan'&&!section.input.payment))
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
-   // The existing report renderer/fact namespace is bounded to five sections.
-   if(sections.reduce((count,s)=>count+(s.kind==='loan'?s.inputs.length:s.kind==='pending_loan'&&!s.input.payment?2:1),0)>5)
+   // Bound visible output as well as the graph, including loan variants.
+   if(sections.reduce((count,s)=>count+(s.kind==='loan'?s.inputs.length:s.kind==='pending_loan'&&!s.input.payment?2:1),0)>maxCompositionSections)
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_LIMIT'};
    return finishComposition(state,env,{kind:'composed_report',version:'cashneuro-composition-draft/1',sections,
     presentation:intent.presentation,date:env.date,timezone:env.timezone??null,generation:env.scope.generation,
