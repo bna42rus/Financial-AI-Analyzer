@@ -1,3 +1,4 @@
+import {maxCompositionSections} from './independent-composition.ts';
 /** Next semantic wire contract. Parsing proves structure only. Preparation, semantic review and authorization
  * remain separate gates; never execute this value as a Registry command.
  */
@@ -117,10 +118,10 @@ const reportSchema = (stepIntent:unknown,quoted=false) => envelope('report',clos
 }),12,1)}));
 export const intentSchema = {anyOf:[...simpleSchemas,reportSchema({anyOf:simpleSchemas})]};
 // Separate continuation frame. Legacy report wire and paid receipts stay unchanged.
-export function reportRevisionSchema(stepIntent:unknown,mode:'edit'|'retry'){
+export function reportRevisionSchema(stepIntent:unknown,mode:'edit'|'retry',limit=5){
  const binding={anyOf:[closed({mode:en(['continue']),conditions:en(['pin'])}),closed({mode:en(['reference']),handle:alias,conditions:en(['pin'])})]};
  const step=closed({key:alias,sourceQuote:text,after:list({type:'null'},0),bindings:list({type:'null'},0),intent:stepIntent});
- const frame=envelope('report',closed({revision:en([mode]),steps:list(step,mode==='retry'?0:5,mode==='retry'?0:1)}));
+ const frame=envelope('report',closed({revision:en([mode]),steps:list(step,mode==='retry'?0:limit,mode==='retry'?0:1)}));
  return {...frame,properties:{...frame.properties,binding,presentation:closed({format:en(['auto']),detail:en(['normal'])})}};
 }
 export const reportRevisionChildSchemas=[readSchema,envelope('calculate',calculationSchema),standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema];
@@ -153,7 +154,7 @@ export function parseIntent(raw:unknown):Intent {
       const quoted=!!params?.steps?.some(step=>step&&typeof step==='object'&&Object.hasOwn(step,'sourceQuote'));
       if(params&&Object.hasOwn(params,'revision')){
        if(params.revision!=='edit'&&params.revision!=='retry')invalid();
-       assertClosedSchema(frame,reportRevisionSchema({type:'null'},params.revision));
+       assertClosedSchema(frame,reportRevisionSchema({type:'null'},params.revision,maxCompositionSections));
       }else assertClosedSchema(frame,reportSchema({type:'null'},quoted));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
         assertClosedSchema(step.intent,{anyOf:params?.revision?reportRevisionChildSchemas.map(s=>s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s):[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema]});

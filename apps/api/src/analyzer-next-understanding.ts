@@ -1,6 +1,6 @@
 import {freshScenarioContract,unlabelledScenarioContract} from './analyzer-next-fresh-scenario-contract.ts';
 import {scalarContinuationContract} from './analyzer-next-scalar-contract.ts';
-import {compositionRevisionContract} from './analyzer-next-revision-contract.ts';
+import {compositionRevisionContract,expandedRevisionContract} from './analyzer-next-revision-contract.ts';
 import {sourceCompositionContract} from './analyzer-next-source-composition-contract.ts';
 import {registryUnderstandingContract} from './analyzer-next-registry-contract.ts';
 import {bankOfferContract} from './analyzer-next-bank-contract.ts';
@@ -25,56 +25,58 @@ import {goalUnderstandingContract} from './analyzer-next-goal-contract.ts';
 
 /** Reconstruct every historical stage before applying the current scope
  * projection. Used by both model profiles with the same extension chain. */
-export function extendNextUnderstandingContract(previous:CompletionInput,input:ProviderInput,stored?:CallReceipt,allowCorrections=false):CompletionInput{
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
+export function extendNextUnderstandingContract(previous:CompletionInput,input:ProviderInput,stored?:CallReceipt,allowCorrections=false,legacyThroughFunding=false):CompletionInput{
+ const matches=(call:CompletionInput)=>stored?.phase==='understand'&&(stored.fingerprint===nextCallFingerprint(call)||
+  explicitNewTaskBody(input.question)!==null&&stored.fingerprint===nextCallFingerprint(availableTopLevelBindings(call,input)));
+ if(matches(previous))return previous;
  const compacted=compactCompositionContract(previous,input,allowCorrections);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(compacted))return compacted;
+ if(matches(compacted))return compacted;
  const extended=extendedCompositionFactContract(compacted,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(extended))return extended;
+ if(matches(extended))return extended;
  const bound=boundLoanCompositionContract(extended,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(bound))return bound;
+ if(matches(bound))return bound;
  const goal=goalUnderstandingContract(bound,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(goal))return goal;
+ if(matches(goal))return goal;
  const typed=typedCompositionContract(goal,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(typed))return typed;
+ if(matches(typed))return typed;
  const coherent=coherentTypedCompositionContract(typed,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(coherent))return coherent;
+ if(matches(coherent))return coherent;
  const education=educationalCompositionContract(coherent,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(education))return education;
+ if(matches(education))return education;
  const investment=standaloneInvestmentContract(education,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(investment))return investment;
+ if(matches(investment))return investment;
  const graph=standaloneInvestmentGraphContract(investment,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(graph))return graph;
+ if(matches(graph))return graph;
  const calendar=bondCalendarContract(graph);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(calendar))return calendar;
+ if(matches(calendar))return calendar;
  const historicalTax=historicalDepositTaxContract(calendar);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(historicalTax))return historicalTax;
+ if(matches(historicalTax))return historicalTax;
  const diagnostic=investmentDiagnosticContract(historicalTax,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(diagnostic))return diagnostic;
+ if(matches(diagnostic))return diagnostic;
  const bank=bankOfferContract(diagnostic,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(bank))return bank;
+ if(matches(bank))return bank;
  if(stored?.phase==='understand'){
   const oldCashflow=cashflowCalendarContract(bank,input,true);
-  if(stored.fingerprint===nextCallFingerprint(oldCashflow))return oldCashflow;
+  if(matches(oldCashflow))return oldCashflow;
  }
  const cashflow=cashflowCalendarContract(bank,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(cashflow))return cashflow;
+ if(matches(cashflow))return cashflow;
  const registry=registryUnderstandingContract(cashflow,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(registry))return registry;
+ if(matches(registry))return registry;
  const source=sourceCompositionContract(registry,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(source))return source;
+ if(matches(source))return source;
  const revision=compositionRevisionContract(source,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(revision))return revision;
+ if(matches(revision))return revision;
  const scalar=scalarContinuationContract(revision,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(scalar))return scalar;
+ if(matches(scalar))return scalar;
  const fresh=freshScenarioContract(scalar,input);
- if(stored?.phase==='understand'&&stored.fingerprint===nextCallFingerprint(fresh))return fresh;
+ if(matches(fresh))return fresh;
  const unlabelled=unlabelledScenarioContract(fresh,input);
- if(stored?.phase==='understand'&&(stored.fingerprint===nextCallFingerprint(unlabelled)||stored.fingerprint===nextCallFingerprint(availableTopLevelBindings(unlabelled,input))))return unlabelled;
+ if(matches(unlabelled))return unlabelled;
  const funded=calendarFundingContract(unlabelled);
- if(stored?.phase==='understand'&&(stored.fingerprint===nextCallFingerprint(funded)||stored.fingerprint===nextCallFingerprint(availableTopLevelBindings(funded,input))))return funded;
+ if(matches(funded)||legacyThroughFunding)return funded;
  const longer=longReportClauses(explicitNewTaskBody(input.question)??input.question);
- if(input.context.pending||!longer||longer.length>maxCompositionSections)return funded;
+ if(input.context.pending||!longer||longer.length>maxCompositionSections)return expandedRevisionContract(funded,input);
  const expanded=sourceCompositionContract(funded,input,true);
  return calendarFundingContract({...expanded,prompt:expanded.prompt+'\nДопустимо до 8 самостоятельных разделов. Не обрезай список; каждый раздел должен сохранять все свои условия и зависимости.'});
 }

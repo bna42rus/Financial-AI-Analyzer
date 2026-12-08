@@ -1,5 +1,5 @@
 import {scalarContextIntent} from './scalar-context.ts';
-import {independentReportClauses,explicitNewTaskBody,freshTaskParsingState} from './independent-composition.ts';
+import {independentReportClauses,explicitNewTaskBody,freshTaskParsingState,maxCompositionSections} from './independent-composition.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
 import {calculateFinancial,calculatorCapabilities,calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
@@ -337,7 +337,7 @@ export function localBoundCalculation(question:string){
   const source=/^из раздела\s+(\d+)\s*\(([^()]+)\)$/u.exec(body);
   if(!source){literal.push(part);continue;}
   const index=Number(source[1])-1;
-  if(!Number.isSafeInteger(index)||index<0||index>=5)return null;
+  if(!Number.isSafeInteger(index)||index<0||index>=maxCompositionSections)return null;
   references.push({field:field[0],index,factPhrase:source[2]!.trim()});
  }
  if(!references.length)return null;

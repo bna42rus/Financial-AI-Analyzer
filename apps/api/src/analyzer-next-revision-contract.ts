@@ -1,3 +1,4 @@
+import {maxCompositionSections} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import type {CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {reportRevisionSignal,revisionReportHandle,variantRevisionTarget,variantRevisionParts} from '../../../packages/analyzer/src/next/composition-revision.ts';
@@ -37,4 +38,18 @@ export function compositionRevisionContract(call:CompletionInput,input:ProviderI
  frame.properties.binding=handle?{type:'object',additionalProperties:false,required:['mode','handle','conditions'],properties:{mode:{type:'string',enum:['reference']},handle:{type:'string',enum:[handle]},conditions:{type:'string',enum:['pin']}}}:{type:'object',additionalProperties:false,required:['mode','conditions'],properties:{mode:{type:'string',enum:['continue']},conditions:{type:'string',enum:['pin']}}};
  schema.anyOf[0].properties.intent=frame;
  return {...call,schema,prompt:call.prompt+'\nПродолжение составного отчёта. Используй report с parameters.revision=edit и steps только для явно изменяемых разделов. key — ключ указанного номера либо однозначно названного инструмента из graph; sourceQuote — точная полная часть question с указанием своего раздела. При двух однотипных разделах без номера верни ambiguous. При одном шаге sourceQuote — весь question, при нескольких — все исходные слова в порядке без потерь. after и bindings пусты: старый граф и связи остаются на сервере. Для read используй только изменяемые условия, null для прежних metric/grouping/comparison, пустые options для сохранения. Для calculate выбери тот же calculator, edits только явно изменяемых параметров, точные цитаты. Не подставляй boundFields и не меняй значения независимых разделов. Если цель или новое значение неоднозначно — ambiguous. Не исполняй новую задачу вместо корректировки.'+(selected?.kind==='composed_report'&&selected.alternatives&&(variantRevisionTarget(input.question)||variantRevisionParts(input.question))?'\nДля набора альтернатив «вариант N» означает раздел N. При изменении одного элемента массива верни полный изменённый массив с сохранением всех остальных элементов; для вложенного объекта сохрани все незатронутые поля. Не меняй принадлежность вариантов к набору.':'')};
+}
+
+/** Only a new extended graph can have more than five revision targets.
+ * Historical schemas and alternative collections keep their old limit. */
+export function expandedRevisionContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ const handle=revisionReportHandle(input.question),selected=input.context.tasks.find(t=>t.handle===(handle??input.context.active));
+ if(selected?.kind==='composed_report'&&selected.alternatives)return call;
+ const graph=selected?.kind==='composed_report'&&selected.graph?selected.graph:!handle?input.context.failedComposition:undefined;
+ if(!graph||graph.length<=5||graph.length>maxCompositionSections)return call;
+ const schema=structuredClone(call.schema) as any,frame=schema.anyOf?.[0]?.properties?.intent;
+ const params=frame?.properties?.parameters?.properties;
+ if(frame?.properties?.action?.enum?.[0]!=='report'||params?.revision?.enum?.[0]!=='edit'||params.steps?.maxItems!==5)return call;
+ params.steps.maxItems=maxCompositionSections;
+ return {...call,schema,prompt:call.prompt+'\nВ сохранённом расширенном отчёте разрешено изменить до восьми явно указанных разделов, без изменения остальных.'};
 }

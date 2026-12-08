@@ -206,6 +206,9 @@ function pendingComposition(state:State,env:Environment,draft:CompositionDraft):
  return {...p,composition:compositionQuestion(target)};
 }
 function finishComposition(state:State,env:Environment,draft:CompositionDraft):Preparation{
+ const limit=draft.alternatives?5:maxCompositionSections;
+ if(draft.sections.length<2||draft.sections.length>limit||new TextEncoder().encode(JSON.stringify(draft.sections)).length>128*1024)
+  return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_LIMIT'};
  if(compositionPendingTarget(draft))return pendingComposition(state,env,draft);
  const sections:CompositionSection[]=draft.sections.map(section=>{
   if(section.kind==='pending_read')return fail('TASK_COMPOSITION_DRAFT_INVALID');
@@ -222,6 +225,8 @@ function finishComposition(state:State,env:Environment,draft:CompositionDraft):P
   if(input.kind==='loan')fail('TASK_COMPOSITION_DRAFT_INVALID');
   return {key:section.key,kind:'calculation',input,presentation:section.presentation,...(source?{obligationSource:source}:{})};
  });
+ if(sections.reduce((count,s)=>count+(s.kind==='loan'?s.inputs.length:1),0)>limit||new TextEncoder().encode(JSON.stringify(sections)).length>128*1024)
+  return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_LIMIT'};
  if(!compositionBindingsValid({...draft,sections}))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
  if(draft.alternatives){
   const inputs=sections.map(s=>s.kind==='calculation'&&!s.obligationSource?s.input:s.kind==='loan'&&s.inputs.length===1?s.inputs[0]!:null);
@@ -793,7 +798,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   }
   return resumeComposition(state,env,intent,open);
  }
- if(independentActionClauses(env.question)&&intent.action!=='report'&&intent.action!=='clarify')
+ const independentActions=independentActionClauses(env.question);
+ if(independentActions&&intent.action!=='clarify'&&(intent.action!=='report'||intent.parameters.steps.length!==independentActions.length))
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
  if(educationCompositionClauses(env.question,maxCompositionSections)&&intent.action!=='report'&&intent.action!=='clarify')
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
@@ -971,7 +977,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     global:clone(env.global),dataRevision:env.dataRevision,accessRevision:env.accessRevision});
   }
   const queries=steps.map((step,index)=>{
-   const part=sourceClauses?.[index]??extended?.[index];
+   const part=sourceClauses?.[index]??independentActions?.[index];
    const p=prepareTask(state,part?{...env,question:part}:env,step.intent);
    if(p.status!=='ready'||p.task.kind!=='read'||p.task.parent!==null)fail('TASK_REPORT_READ_INCOMPLETE');
    return {query:p.task.node.query,presentation:p.task.presentation};

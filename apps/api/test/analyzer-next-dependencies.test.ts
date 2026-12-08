@@ -920,3 +920,65 @@ test('weak unavailable: complete independent reads are executed on server, not s
  assert.equal(response.result.status,'completed',JSON.stringify(response.result));assert.equal(response.result.understandingCalls,0);
  assert.equal(response.answer.report?.sections.length,2);assert.equal(journal.receipt.calls.length,0);
 });
+
+
+test('extended graph can reference section six, restore a checkpoint and edit only its dependent branch',async()=>{
+ const clauses=Array.from({length:6},(_,i)=>'Посчитай 10% от '+(1000+i*100)+' рублей.');
+ const question=clauses.join(' ')+' Рассчитай процент от суммы: сумма из раздела 6 (доля), процент 50. Посчитай 5% от 100 рублей.';
+ const e={...env,question};
+ const {proveLocalComposition}=await import('../src/analyzer-next-verification.ts');
+ const proof=proveLocalComposition(emptyState(scope),e);assert.ok(proof);
+ const p=proof.compiled.preparation;
+ if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('eight sections');
+ const out=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('read')});
+ if(out.kind!=='composed_report'||out.sections[6]?.kind!=='bound_calculation'||!('metrics'in out.sections[6].result))assert.fail('dependency');
+ assert.equal(out.sections[6].result.metrics[1]!.value,'7500');
+ const stored=finishTask(p.state,e,p.task,out);assert.ok(stored.applied);
+ const key=new Uint8Array(32).fill(11),restored=restoreNextSession(scope,sealNextSession(PrototypeSession.fromTrustedCheckpoint(scope,stored.state),key),key).snapshot();
+ const {localReportRevision}=await import('../../../packages/analyzer/src/next/composition-revision.ts');
+ const correction='В разделе 6: процент 20%',intent=localReportRevision(restored,correction);assert.ok(intent);
+ const next=compileTask(restored,{...e,requestId:id(2500),question:correction},intent).preparation;
+ if(next.status!=='ready'||next.task.kind!=='composed_report')assert.fail('revision');
+ assert.deepEqual(next.task.revisionInfo?.affected,[6,7]);
+ const recalculated=await executeTask(next.task,{guard:async()=>{},read:async()=>assert.fail('read')});
+ if(recalculated.kind!=='composed_report'||recalculated.sections[6]?.kind!=='bound_calculation'||!('metrics'in recalculated.sections[6].result))assert.fail('dependent recalculation');
+ assert.equal(recalculated.sections[6].result.metrics[1]!.value,'15000');assert.deepEqual(recalculated.sections[7],out.sections[7]);
+});
+
+test('fresh extended graph does not inherit pending calculation and historical weak/strong wires remain reproducible',async()=>{
+ const {proveLocalComposition}=await import('../src/analyzer-next-verification.ts');
+ const {extendNextUnderstandingContract,previousNextUnderstandingCall}=await import('../src/analyzer-next-understanding.ts');
+ const {previousStrongPilotUnderstanding,strongPilotUnderstanding}=await import('../src/analyzer-next-strong-pilot.ts');
+ const {independentFreshModelInput,availableTopLevelBindings}=await import('../src/analyzer-next-contract.ts');
+ const missing='Рассчитай вклад 10000 рублей',initial=compileTask(emptyState(scope),{...env,question:missing},envelope('calculate',{calculator:'deposit',edits:[edit('principalRubles','10000','10000 рублей')]})).preparation;
+ assert.equal(initial.status,'waiting');if(initial.status!=='waiting')assert.fail('pending');
+ const question='Новый вопрос: '+Array.from({length:6},(_,i)=>'Посчитай 10% от '+(1000+i*100)+' рублей.').join(' '),e={...env,requestId:id(2501),question};
+ const proof=proveLocalComposition(initial.state,e);assert.ok(proof);assert.equal(proof.compiled.preparation.status,'ready');assert.ok(initial.state.pending);
+ const input:ProviderInput={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(initial.state,question)};
+ const projected=independentFreshModelInput(input);
+ for(const strong of [false,true]){
+  const oldBase=strong?previousStrongPilotUnderstanding(projected,undefined,false):previousNextUnderstandingCall(projected,undefined,undefined,false);
+  const old=availableTopLevelBindings(extendNextUnderstandingContract(oldBase,projected,undefined,true,true),projected);
+  const call=strong?strongPilotUnderstanding(input):nextUnderstandingCall(input);
+  const receipt={phase:'understand' as const,state:'sent' as const,fingerprint:nextCallFingerprint(old)};
+  assert.notEqual(nextCallFingerprint(call),receipt.fingerprint);
+  assert.deepEqual(strong?strongPilotUnderstanding(input,receipt):nextUnderstandingCall(input,receipt),old);
+  const current={...receipt,fingerprint:nextCallFingerprint(call)};
+  assert.deepEqual(strong?strongPilotUnderstanding(input,current):nextUnderstandingCall(input,current),call);
+ }
+});
+
+test('known malformed weak interpretation of a dependency graph recovers once with independent strong input and weak review',async()=>{
+ const q={...env,requestId:id(2502)};
+ const journal:AssistantJournal={receipt:{fingerprint:'d'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}};
+ let weakCalls=0,strongCalls=0,reads=0;
+ const model=(name:string,complete:AssistantModel['complete']):AssistantModel=>({bound:{modelVersion:name,inputTokens:131072,outputTokens:2400},complete});
+ const weak=model('weak',async(call,before)=>{await before();weakCalls++;return {value:call.phase==='understand'?{relevance:'financial',intent:{}}:{version:nextReviewVersion,decision:'accept',conditions:[{quote:q.question,covered:true}]},usage:{modelVersion:'weak',inputTokens:100,outputTokens:50}};});
+ const strong=model('strong',async(call,before)=>{assert.equal(call.phase,'understand');assert.ok(!Object.hasOwn(call.input as object,'candidate'));await before();strongCalls++;return {value:{relevance:'financial',intent:candidate},usage:{modelVersion:'strong',inputTokens:100,outputTokens:50}};});
+ const additional={strong:()=>strong,readReport:async(queries:ReportRead[])=>{reads++;return queries.map(part=>({answer:{registryVersion,mode:'deterministic' as const,text:'Отчёт',query:part.query,result:readResult(part)},dependencyIds:[]}));}};
+ const reply=await executeNextTurn(new PrototypeSession(scope),q,()=>weak,journal,async()=>{},async()=>assert.fail('single read'),'allow',additional);
+ assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));assert.deepEqual([weakCalls,strongCalls,reads],[2,1,1]);
+ assert.equal(journal.receipt.route?.reason,'invalid_interpretation');assert.deepEqual(journal.receipt.calls.map(c=>c.phase),['understand','understand','check_changes']);
+ const replay=await executeNextTurn(new PrototypeSession(scope),q,()=>weak,journal,async()=>{},async()=>assert.fail('single read'),'replay_only',additional);
+ assert.equal(replay.result.status,'completed',JSON.stringify(replay.result));assert.deepEqual([weakCalls,strongCalls,reads],[2,1,2]);
+});

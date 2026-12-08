@@ -113,7 +113,7 @@ export function sourceQuotedClauses(question:string,steps:readonly {sourceQuote?
    if(/[\p{L}\p{N}]/u.test(question[cursor-1]??'')&&/^[.,]\s*$/u.test(gap)&&/^\d/u.test(q)&&/\d$/u.test(parts.at(-1)!))return null;
   }else if(!/^\s*$/u.test(gap)){
    const body=explicitNewTaskBody(question);
-   if(body===null||question.trim().slice(question.trim().length-body.length)!==body||question.slice(start).trim()!==body)return null;
+   if(body===null||question.slice(start).trim()!==body)return null;
   }
   parts.push(q);cursor=end;
  }
@@ -143,6 +143,8 @@ export function sourceCompositionSignal(question:string):boolean{
 export function explicitFinancialAction(clause:string):boolean{
  const q=clause.trim().toLocaleLowerCase('ru-RU').replace(/ё/g,'е');
  // A request to display the same result is not a new financial action.
+ if(/^(?:сколько получится(?: в итоге)?|каков (?:итог|результат)|какая сумма получится(?: в итоге| в конце)?|что получится в итоге)[.!?]*$/u.test(q))return false;
+ if(/^(?:покажи|покажите|выведи|выведите)\s+(?:по (?:категориям|счетам|банкам|магазинам|контрагентам|месяцам|дням|неделям)|в (?:таблице|виде графика|виде диаграммы))(?=$|[\s.!?])/u.test(q))return false;
  if(/^(?:покажи|покажите|выведи|выведите|построй|постройте)\s+(?:(?:его|ее|их|это|этот|оба|общий|подробный)\s+)?(?:график|диаграмм|таблиц|результат|итог|расчет|сводк|разбивк|формул)/u.test(q))return false;
  if(/^(?:мои\s+)?(?:расход\p{L}*|доход\p{L}*|поступлен\p{L}*|возврат\p{L}*|перевод\p{L}*|покупк\p{L}*|операци\p{L}*|траты)\s+(?:за|с|в|по)\s+/u.test(q))return true;
  if(compositionReference(clause)&&/(?<!\p{L})(?:рассчитай|рассчитайте|посчитай|посчитайте|покажи|выведи|найди)(?!\p{L})/u.test(q))return true;

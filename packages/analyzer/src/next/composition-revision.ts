@@ -8,7 +8,7 @@ import {intentVersion} from './intent.ts';
 import {calculatorCapabilities} from '../calculators.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {analyzerLexicon} from './lexicon.ts';
-import {independentReportClauses,sourceQuotedClauses} from './independent-composition.ts';
+import {independentReportClauses,sourceQuotedClauses,maxCompositionSections} from './independent-composition.ts';
 import {resolveContextEdits,structuredEditSignal} from './local-calculators.ts';
 
 export type SavedCompositionGraph={sections:CompositionSection[];presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;accessRevision:string;errors:{key:string;code:CompositionErrorCode}[];alternatives?:true;scenarioCriterion?:import('./fresh-scenarios.ts').ScenarioCriterionSelection};
@@ -132,8 +132,9 @@ export function localReportRevision(state:State,question:string):Intent|null{
  if(retry)return {version:intentVersion,action:'report',binding,presentation:revisionPresentation,parameters:{revision:'retry',steps:[]}};
  if(!selected)return null;
  const variants=selected.graph.alternatives?variantRevisionParts(question):null;
- const parts=variants??independentReportClauses(question)??[question.trim()];
- if(parts.length>5||parts.length>1&&!variants&&!sourceQuotedClauses(question,parts.map(sourceQuote=>({sourceQuote}))))return null;
+ const limit=selected.graph.alternatives?5:maxCompositionSections;
+ const parts=variants??independentReportClauses(question,limit)??[question.trim()];
+ if(parts.length>limit||parts.length>1&&!variants&&!sourceQuotedClauses(question,parts.map(sourceQuote=>({sourceQuote}))))return null;
  const steps:ReportStep[]=[];
  for(const part of parts){
   const target=graphRevisionTarget(part,selected.graph),resolved=resolveRevisionSection(part,selected.graph);

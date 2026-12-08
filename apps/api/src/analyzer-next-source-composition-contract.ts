@@ -1,3 +1,4 @@
+import {maxCompositionSections} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import type {CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
 import {needsSourceComposition} from '../../../packages/analyzer/src/next/education-composition.ts';
@@ -15,7 +16,7 @@ export function sourceCompositionContract(call:CompletionInput,input:ProviderInp
  if(!Array.isArray(actions))return call;
  const action=(a:any)=>a?.properties?.action?.enum?.[0];
  const graph=structuredClone(independentReadReportSchema) as any;
- if(extended)graph.properties.parameters.properties.steps.maxItems=8;
+ if(extended)graph.properties.parameters.properties.steps.maxItems=maxCompositionSections;
  const step=graph.properties.parameters.properties.steps.items;
  const properties=step.properties;
  const binding={type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}};
@@ -29,7 +30,7 @@ export function sourceCompositionContract(call:CompletionInput,input:ProviderInp
  explain.properties.parameters.properties.subject.anyOf=explain.properties.parameters.properties.subject.anyOf.filter((s:any)=>['concept','result'].includes(s.properties.kind.enum[0]));
  properties.intent={anyOf:[read,calculate,explain]};
  properties.sourceQuote={type:'string',minLength:1,maxLength:1000};step.required.push('sourceQuote');
- properties.after={type:'array',maxItems:extended?7:5,items:properties.key};
+ properties.after={type:'array',maxItems:extended?maxCompositionSections-1:5,items:properties.key};
  properties.bindings={type:'array',maxItems:20,items:{type:'object',additionalProperties:false,required:['field','step','fact'],properties:{
   field:{type:'string',enum:[...new Set([...compositionBindingFields,...compositionLoanBindingFields,...compositionReadBindingFields,...compositionExtraBindingFields,'entries'])]},
   step:properties.key,fact:{type:'string',enum:[...new Set([...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys,...calendarScheduleFacts])]}}}};
