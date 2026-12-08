@@ -3467,7 +3467,7 @@ test('R11 frozen public acceptance fixture executes real HTTP with exact ledger 
 });
 
 
-for(const emptyFixtureName of ['empty-calculators-and-routes','empty-advanced-dialogues'])test('R11 frozen empty-workspace fixture verifies actual local, weak and strong routes with scripted transports: '+emptyFixtureName,async t=>{
+async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,emptyFixtureName:string){
  const {readFileSync}=await import('node:fs');
  const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
  await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
@@ -3532,7 +3532,9 @@ for(const emptyFixtureName of ['empty-calculators-and-routes','empty-advanced-di
   assert.deepEqual(failures,[]);assert.ok(calls>0);
   assert.equal(strongCalls,emptyFixtureName==='empty-calculators-and-routes'?1:0);
  }finally{await target.close();}
-});
+}
+test('R11 frozen empty-workspace fixture verifies actual local, weak and strong routes with scripted transports',async t=>runEmptyAcceptanceFixture(t,'empty-calculators-and-routes'));
+test('R11 frozen empty-workspace fixture verifies advanced model dialogues and calculations',async t=>runEmptyAcceptanceFixture(t,'empty-advanced-dialogues'));
 
 
 // Real authenticated HTTP and PostgreSQL, but deliberately no real provider POSTs.

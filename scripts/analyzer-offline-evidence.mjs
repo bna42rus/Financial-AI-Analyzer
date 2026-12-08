@@ -6,7 +6,7 @@ import {fixtureRouteMatches} from './analyzer-acceptance-fixture.ts';
 const sha=/^[a-f0-9]{64}$/u,revision=/^[a-f0-9]{40}$/u;
 const integer=v=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const atoms=v=>typeof v==='string'&&/^\d{1,40}$/u.test(v);
-const routeCallCounts={server:[0],weak_one:[1],weak_review:[2],strong_direct:[1],strong_direct_review:[2],recovery_truncation:[2,3],recovery_invalid_interpretation:[2,3],recovery_semantic:[2],recovery_invalid_review:[3]};
+export const routeCallCounts={server:[0],weak_one:[1],weak_review:[2],strong_direct:[1],strong_direct_review:[2],recovery_truncation:[2,3],recovery_invalid_interpretation:[2,3],recovery_semantic:[2],recovery_invalid_review:[3]};
 const code=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,100}$/u.test(v)?v:null;
 const id=v=>typeof v==='string'&&/^[a-z0-9-]{1,100}$/u.test(v)?v:null;
 export function offlineEvidence(fixtures,log,commit){
@@ -42,6 +42,34 @@ export function offlineEvidence(fixtures,log,commit){
  const samples=rows.filter(r=>r.ms!==null).map(r=>r.ms).sort((a,b)=>a-b),percentile=p=>samples.length?samples[Math.ceil(p*samples.length)-1]:null;
  const sum=k=>rows.reduce((n,r)=>n+(r[k]??0),0);
  return {version:'cashneuro-offline-acceptance-evidence/1',commit,kind:'synthetic_http',paidCalls:0,actualProviderSpendAtoms:'0',status:counts.PASS===rows.length&&rows.length>0&&!violations.length?'PASS':'INCOMPLETE_OR_FAILED',planned:rows.length,counts,violations,measurements:{observed:seen.size,msP50:percentile(.5),msP95:percentile(.95),simulatedCalls:sum('calls'),simulatedInputTokens:sum('inputTokens'),simulatedOutputTokens:sum('outputTokens'),simulatedSpentAtoms:rows.reduce((n,r)=>n+BigInt(r.simulatedSpentAtoms??'0'),0n).toString()},rows};
+}
+/** Validate the entire report against the immutable public fixture inventory.
+ * A caller may not substitute a selected subset or a report from another SHA.
+ * This is a structural gate for operator-supplied CI/staging evidence, not an
+ * authentication signature, nor an independent-quality certificate. */
+export function verifyOfflineAcceptanceEvidence(fixtures,report,commit){
+ const fail=()=>{throw Error('ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED');};
+ if(!revision.test(commit)||!report||report.version!=='cashneuro-offline-acceptance-evidence/1'||report.kind!=='synthetic_http'||report.commit!==commit||
+    report.paidCalls!==0||report.actualProviderSpendAtoms!=='0'||report.status!=='PASS'||!Array.isArray(report.violations)||report.violations.length||!Array.isArray(report.rows))fail();
+ const expected=new Map();
+ for(const f of fixtures)for(const s of f.scenarios)for(const [i,t] of s.turns.entries()){
+  const name=s.id+'-t'+String(i+1).padStart(2,'0'),key=f.sha256+'/'+name;
+  if(expected.has(key))fail();
+  expected.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1});
+ }
+ if(!expected.size||report.planned!==expected.size||report.rows.length!==expected.size||
+    report.counts?.PASS!==expected.size||['FAIL','BLOCKED','NOT_RUN'].some(k=>report.counts?.[k]!==0))fail();
+ for(const row of report.rows){
+  const key=row?.sha256+'/'+row?.case,want=expected.get(key);
+  if(!want||Object.keys(want).some(k=>JSON.stringify(row[k])!==JSON.stringify(want[k]))||row.status!=='PASS'||row.reason!==null||
+     !Array.isArray(row.failedAssertions)||row.failedAssertions.length||!fixtureRouteMatches(want.expectedRoute,row.actualRoute)||
+     !Object.hasOwn(routeCallCounts,row.actualRoute)||!routeCallCounts[row.actualRoute].includes(row.calls)||
+     ![row.ms,row.calls,row.inputTokens,row.outputTokens].every(integer)||!atoms(row.simulatedSpentAtoms)||row.heldAtoms!=='0'||
+     row.actualRoute==='server'&&(row.inputTokens!==0||row.outputTokens!==0||row.simulatedSpentAtoms!=='0'))fail();
+  expected.delete(key);
+ }
+ if(expected.size)fail();
+ return {commit,planned:report.planned,status:'PUBLIC_SYNTHETIC_OFFLINE_PASS',paidCalls:0};
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  const [path,commit,...extra]=process.argv.slice(2);

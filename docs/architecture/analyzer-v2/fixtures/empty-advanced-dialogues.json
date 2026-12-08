@@ -276,7 +276,7 @@
         },
         {
           "text": "Сравни последние два вклада",
-          "status": "ambiguous",
+          "status": "failed",
           "route": "server",
           "checks": [
             {
@@ -1457,6 +1457,29 @@
         },
         {
           "text": "Добавь вариант на основе варианта 1: ставка 6%",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "duplicate",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "TASK_SCENARIO_ALTERNATIVE_CONFLICT"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь вариант на основе варианта 1: ставка 9%",
           "status": "completed",
           "route": "server",
           "checks": [
@@ -1467,10 +1490,22 @@
               "value": 3
             },
             {
+              "id": "first-rate",
+              "path": "answer.report.sections.0.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "second-rate",
+              "path": "answer.report.sections.1.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "6"
+            },
+            {
               "id": "third-rate",
               "path": "answer.report.sections.2.calculation.input.annualRatePercent",
               "op": "eq",
-              "value": "6"
+              "value": "9"
             },
             {
               "id": "no-write",
@@ -1500,7 +1535,7 @@
               "id": "second-rate",
               "path": "answer.report.sections.1.calculation.input.annualRatePercent",
               "op": "eq",
-              "value": "6"
+              "value": "9"
             },
             {
               "id": "first-principal",

@@ -198,6 +198,10 @@ export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any,se
 export function routeObservationSummary(selected:readonly {expected?:string;actual?:ReturnType<typeof observedAcceptanceRoute>;ok:boolean}[],aborted:boolean){
  return Object.fromEntries(requiredRouteClasses.map(route=>{
   const intended=selected.filter(x=>x.expected===route),observed=selected.filter(x=>x.actual===route),passed=observed.filter(x=>x.ok).length;
-  return [route,{selected:intended.length,observed:observed.length,passed,status:observed.length?(passed===observed.length?'PASS':'FAIL'):intended.length?(aborted?'BLOCKED':'NOT_OBSERVED'):'NOT_SELECTED'}];
+  const matched=intended.filter(x=>x.actual===route&&x.ok).length;
+  const mismatched=intended.filter(x=>x.actual!==undefined&&x.actual!==route).length;
+  const missing=intended.filter(x=>x.actual===undefined).length;
+  const status=mismatched||observed.some(x=>!x.ok)?'FAIL':missing?(aborted?'BLOCKED':'NOT_OBSERVED'):observed.length?'PASS':intended.length?'NOT_OBSERVED':'NOT_SELECTED';
+  return [route,{selected:intended.length,observed:observed.length,passed,matchedExpected:matched,missingExpected:missing,mismatchedExpected:mismatched,status}];
  }));
 }

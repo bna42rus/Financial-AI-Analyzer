@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {offlineEvidence} from './analyzer-offline-evidence.mjs';
+import {offlineEvidence,verifyOfflineAcceptanceEvidence} from './analyzer-offline-evidence.mjs';
 const sha='a'.repeat(64),commit='b'.repeat(40);
 const f={id:'fixture',sha256:sha,corpus:'public_dev',scenarios:[{id:'one',links:['S01'],variant:'baseline',turns:[{route:'server'},{route:'server'}]}]};
 const row={fixture:sha,case:'one-t01',kind:'synthetic_http',links:['S01'],variant:'baseline',status:'PASS',ms:2,calls:0,inputTokens:0,outputTokens:0,spentAtoms:'0',heldAtoms:'0',actualRoute:'server',statusOk:true,routeOk:true,checks:[]};
@@ -21,4 +21,13 @@ test('safe route is not a wildcard for unclassified or invented dispatch; model 
  const model={...row,actualRoute:'weak_one',calls:1,inputTokens:700,outputTokens:80,spentAtoms:'1'};
  assert.equal(offlineEvidence([flexible],line(model),commit).status,'PASS');
  for(const bad of [{...model,actualRoute:'made_up'},{...model,actualRoute:'unclassified'},{...model,calls:0},{...model,calls:2},{...model,actualRoute:'recovery_invalid_review',calls:2}])assert.equal(offlineEvidence([flexible],line(bad),commit).status,'INCOMPLETE_OR_FAILED');
+});
+
+test('paid admission evidence binds the full denominator, exact fixture hash, case identity and revision',()=>{
+ const second={...row,case:'one-t02'},good=offlineEvidence([f],line(row)+line(second),commit);
+ assert.equal(verifyOfflineAcceptanceEvidence([f],good,commit).planned,2);
+ for(const bad of [{...good,commit:'c'.repeat(40)},{...good,rows:[good.rows[0]]},{...good,counts:{...good.counts,FAIL:1}},
+  {...good,rows:[good.rows[0],good.rows[0]]},{...good,rows:[good.rows[0],{...good.rows[1],sha256:'c'.repeat(64)}]},
+  {...good,rows:[good.rows[0],{...good.rows[1],actualRoute:'weak_one'}]},{...good,rows:[good.rows[0],{...good.rows[1],simulatedSpentAtoms:'1'}]}])
+  assert.throws(()=>verifyOfflineAcceptanceEvidence([f],bad,commit),/ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED/);
 });

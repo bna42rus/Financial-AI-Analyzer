@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Run the standard HTTP batch against a disposable database on the staging host.
 set -euo pipefail
+umask 077
 repo=$1
 sha=$2
+evidence=$(mktemp -d /tmp/cashneuro-offline-evidence-XXXXXXXX)
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
 test "$(git -C "$repo" rev-parse "$sha^{commit}")" = "$sha"
 
@@ -48,6 +50,12 @@ done
 sudo docker exec "$db" pg_isready -h 127.0.0.1 -q
 
 cd "$tmp/apps/api"
+status=0
 sudo env "SECURITY_TEST_DATABASE_URL=postgresql://postgres:$password@127.0.0.1:$port/postgres" \
   /usr/bin/node --import tsx --test \
-  --test-name-pattern='standard S-[AC] HTTP|R11 frozen public acceptance fixture|R11 frozen empty-workspace fixture|R11 populated ledger independently verifies both model routes' test/analyzer-next-http.test.ts
+  --test-name-pattern='standard S-[AC] HTTP|R11 frozen public acceptance fixture|R11 frozen empty-workspace fixture|R11 populated ledger independently verifies both model routes' test/analyzer-next-http.test.ts | tee "$evidence/http.log" || status=$?
+report_status=0
+cd "$tmp"
+/usr/bin/node --experimental-transform-types scripts/analyzer-offline-evidence.mjs "$evidence/http.log" "$sha" > "$evidence/evidence.json" || report_status=$?
+printf 'ACCEPTANCE_OFFLINE_REPORT %s\n' "$evidence/evidence.json"
+if ((status || report_status)); then exit 1; fi

@@ -57,4 +57,5 @@ if ! sudo -n /usr/bin/python3 -B "$work/scripts/update-staging-release.py" --ins
   exit 1
 fi
 printf 'ACCEPTANCE_RELEASE_POSTCHECK %s\n' "$active_sha"
+printf 'ACCEPTANCE_RUNNER_EXIT %s\n' "$status"
 exit "$status"

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseAcceptanceFixture,evaluateFixtureTurn} from './analyzer-acceptance-fixture.ts';
+import {parseAcceptanceFixture,evaluateFixtureTurn,routeObservationSummary} from './analyzer-acceptance-fixture.ts';
 const check={id:'groups',path:'answer.result.points',op:'point_values',value:{metric:'expenses',values:['100','200','200']}};
 const data={version:'cashneuro-acceptance-fixture/1',id:'proof',corpus:'public_dev',dataSet:'standard_ledger',scenarios:[{id:'one',links:['S27'],variant:'baseline',turns:[{text:'Расходы',status:'completed',route:'server',checks:[check],rowSelections:[{path:'answer.result.points',labels:[1,2,3]}]}]}]};
 const turn=()=>({scenario:'one',turn:1,links:['S27'],variant:'baseline',expected:parseAcceptanceFixture(JSON.stringify(data)).scenarios[0].turns[0]});
@@ -18,4 +18,11 @@ test('closed fixture rejects arbitrary projection path, invalid labels and malfo
  for(const patch of [{checks:[{...check,path:'answer.text'}]},{checks:[{...check,value:{metric:'__proto__',values:['1']}}]},{checks:[{...check,value:{metric:'expenses',values:[1]}}]},{rowSelections:[{path:'answer.result.points',labels:[1,1]}]}]){
   const copy=structuredClone(data);Object.assign(copy.scenarios[0].turns[0],patch);assert.throws(()=>parseAcceptanceFixture(JSON.stringify(copy)),/ACCEPTANCE_FIXTURE_INVALID/);
  }
+});
+
+test('a successful observation cannot conceal an expected route that failed, was different or not executed',()=>{
+ const one={expected:'strong_direct',actual:'strong_direct',ok:true};
+ assert.equal(routeObservationSummary([one,{expected:'strong_direct',actual:'weak_one',ok:false}],false).strong_direct.status,'FAIL');
+ assert.equal(routeObservationSummary([one,{expected:'strong_direct',ok:false}],true).strong_direct.status,'BLOCKED');
+ assert.equal(routeObservationSummary([one],false).strong_direct.status,'PASS');
 });
