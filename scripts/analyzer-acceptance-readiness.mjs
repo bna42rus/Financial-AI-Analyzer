@@ -1,5 +1,6 @@
 /** No network, model calls, writes or test account changes. Preparation is
  * distinct from offline execution, live quality and release approval. */
+import {loadPublicCasebook,summarizeCasebook} from './analyzer-public-casebook.mjs';
 import {createHash} from 'node:crypto';
 import {readFile,lstat} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
@@ -63,7 +64,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
  await validateCoverage(matrix,await readFile(sourceUrl,'utf8'));
  const manifest=await r11AcceptanceManifest(matrix),fixtures=await loadPublicAcceptanceFixtures();
  const holdout=await Promise.all(args.map(a=>privateFixture(a.slice('--private-holdout='.length))));
- const report=acceptanceReadiness(manifest,fixtures,holdout);
+ const report={...acceptanceReadiness(manifest,fixtures,holdout),publicAuthoring:summarizeCasebook(await loadPublicCasebook(manifest))};
  console.log(JSON.stringify(report,null,2));
  if(mode==='--require-ready'&&report.status!=='READY')process.exitCode=2;
 }
