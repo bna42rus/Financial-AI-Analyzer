@@ -856,6 +856,312 @@
           ]
         }
       ]
+    },
+    {
+      "id": "loan-both-zero",
+      "links": [
+        "S52"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Кредит 120000 рублей под 0% на 1 год.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "s1-principal",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "s1-interest",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s1-total",
+              "path": "answer.report.sections.0.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "s1-monthly",
+              "path": "answer.report.sections.0.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "s1-months",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "length",
+              "value": 12
+            },
+            {
+              "id": "s1-payment",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "s2-principal",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "s2-interest",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s2-total",
+              "path": "answer.report.sections.1.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "s2-monthly",
+              "path": "answer.report.sections.1.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "s2-months",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "length",
+              "value": 12
+            },
+            {
+              "id": "s2-payment",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "loan-context-zero",
+      "links": [
+        "SD04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Кредит 120000 рублей под 0% на 1 год.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "s1-principal",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "s1-interest",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s1-total",
+              "path": "answer.report.sections.0.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "s1-monthly",
+              "path": "answer.report.sections.0.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "s1-months",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "length",
+              "value": 12
+            },
+            {
+              "id": "s1-payment",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "s2-principal",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "s2-interest",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s2-total",
+              "path": "answer.report.sections.1.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "s2-monthly",
+              "path": "answer.report.sections.1.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "s2-months",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "length",
+              "value": 12
+            },
+            {
+              "id": "s2-payment",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Аннуитетный",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "payment",
+              "path": "answer.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "total",
+              "path": "answer.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "monthly",
+              "path": "answer.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 12
+            },
+            {
+              "id": "closing",
+              "path": "answer.calculation.rows.11.closingMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А если на 2 года?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "payment",
+              "path": "answer.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "total",
+              "path": "answer.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "monthly",
+              "path": "answer.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 24
+            },
+            {
+              "id": "closing",
+              "path": "answer.calculation.rows.23.closingMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
