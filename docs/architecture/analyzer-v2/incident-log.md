@@ -567,3 +567,7 @@ Three last complete Moscow calendar months; 9 synthetic operations, 200000 month
 ### R11 — generated private candidates and goal history month audit
 
 Private secret-seed generator builds 120 scenarios across 12 families with exact integer gold, including four savings-advice families and ledger selections. Corpus is generated_holdout, explicitly excluded from the independent authorship floor; no live calls or generated private files in Git. Fixed goal-history seal refresh at a month boundary by checking the original issuance instant. Added tests and operator instructions; fresh CI required.
+
+### R11 — generated candidate regression audit
+
+The first generator CI identified two missing closing parentheses; simplified arithmetic expressions and added multi-seed uniqueness regression. Added a public fixed-seed HTTP regression through existing authenticated harness, separate GENERATED_REGRESSION logs (not included in public frozen denominator). The private output seed remains ungenerated, outside Git, and does not receive independent credit. Real provider calls 0. New CI pending.

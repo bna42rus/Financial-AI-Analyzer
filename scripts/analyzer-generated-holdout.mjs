@@ -40,12 +40,12 @@ export function buildGeneratedHoldout(seed){
  };
  for(let j=0;j<10;j++){
   const purpose=purposes[j%purposes.length],i=1000*(choose(1,30)+j*31),contribution=1000*choose(10,45),income=contribution+1000*choose(40,100),living=income-contribution,t=i+contribution*choose(5,20)+500;
-  const n=Number(ceil(BigInt(t-i),BigInt(contribution))),revised=contribution-1000;
-  add('goal-horizon',[turn(opening(purpose,t,i,income,living),goal(t,i,contribution,n),'weak'),turn('Теперь на жизнь '+(living+1000)+' рублей',goal(t,i,revised,Number(ceil(BigInt(t-i),BigInt(revised))))]);
+  const n=Number(ceil(BigInt(t-i),BigInt(contribution))),revised=contribution-1000,revisedMonths=Number(ceil(BigInt(t-i),BigInt(revised)));
+  add('goal-horizon',[turn(opening(purpose,t,i,income,living),goal(t,i,contribution,n),'weak'),turn('Теперь на жизнь '+(living+1000)+' рублей',goal(t,i,revised,revisedMonths))]);
   const term=choose(6,24),need=1000*choose(8,30),target=i+term*need,available=need+2000;
   add('goal-deadline',[turn(opening(purpose,target,i,income+available,income,', срок накопления '+term+' месяцев'),goalFixed(target,i,need,term),'weak')]);
-  const blockedLiving=income+(j%2?1000*choose(1,8):0),feasible=1000*choose(10,25);
-  add('goal-deficit',[goalWait(opening(purpose,t,i,income,blockedLiving),'TASK_GOAL_BUDGET_CONFLICT',j%2?'расходы превышают доход':'Свободных денег','weak'),turn('Теперь на жизнь '+(income-feasible)+' рублей',goal(t,i,feasible,Number(ceil(BigInt(t-i),BigInt(feasible))))]);
+  const blockedLiving=income+(j%2?1000*choose(1,8):0),feasible=1000*choose(10,25),feasibleMonths=Number(ceil(BigInt(t-i),BigInt(feasible)));
+  add('goal-deficit',[goalWait(opening(purpose,t,i,income,blockedLiving),'TASK_GOAL_BUDGET_CONFLICT',j%2?'расходы превышают доход':'Свободных денег','weak'),turn('Теперь на жизнь '+(income-feasible)+' рублей',goal(t,i,feasible,feasibleMonths))]);
   const net=income-10000,netLiving=net-contribution;
   add('goal-net-income',[goalWait('Хочу накопить '+t+' рублей, зарплата '+income+' рублей до налогов, накоплено '+i+' рублей, на жизнь '+netLiving+' рублей, сколько откладывать?','TASK_GOAL_INPUT_REQUIRED','на руки','weak'),turn('На руки '+net+' рублей в месяц',goal(t,i,contribution,n))]);
   const p=1000*(choose(10,99)+j*100),rate=[6,12,24][j%3],months=2+j%3,addition=1000*choose(1,8);
@@ -56,12 +56,12 @@ export function buildGeneratedHoldout(seed){
   };
   add('deposit-comparison',[turn('Вклад '+p+' рублей под '+rate+'% годовых на '+months+' месяца с капитализацией.',deposit(true,0),'server'),turn('Без капитализации.',deposit(false,0),'server')]);
   add('deposit-addition',[turn('Вклад '+p+' рублей под '+rate+'% годовых на '+months+' месяца с капитализацией и пополнением '+addition+' рублей в конце каждого месяца.',deposit(true,addition),'server')]);
-  const pay=1000*choose(1,12),period=choose(6,18),principal=pay*period;
+  const pay=1000*(choose(1,12)+j*12),period=choose(6,18),principal=pay*period;
   const loan=(prefix,term,extra)=>[eq('principal',prefix+'principalMinor',cash(principal)),eq('interest',prefix+'interestMinor','0'),eq('total',prefix+'totalPaidMinor',cash(principal)),len('rows',prefix+'rows',term),eq('closing',prefix+'rows.'+(term-1)+'.closingMinor','0'),...(extra?[eq('extra',prefix+'rows.'+(extra.month-1)+'.extraMinor',cash(extra.amount))]:[])];
-  add('loan-zero',[turn('Кредит '+principal+' рублей под 0% на '+period+' месяцев, аннуитет.',[...loan(C,period),eq('payment',C+'regularPaymentMinor',cash(pay)),eq('type',C+'input.payment','annuity')],'server')]);
+  add('loan-zero',[turn('Кредит '+principal+' рублей под 0% на '+period+' месяцев, аннуитетный платёж.',[...loan(C,period),eq('payment',C+'regularPaymentMinor',cash(pay)),eq('type',C+'input.payment','annuity')],'server')]);
   const k=choose(1,3),reduction=choose(1,period-k-1);
   add('loan-prepayment',[turn('Кредит: сумма '+principal+' рублей; ставка 0%; срок '+period+' месяцев; схема аннуитетная; досрочные взносы '+k+':'+(pay*reduction)+' рублей уменьшить срок',loan(C,period-reduction,{month:k,amount:pay*reduction}),'server')]);
-  const expense=1000*(choose(10,50)+j),reserveMonths=choose(2,8),saved=expense*choose(0,reserveMonths-1);
+  const expense=1000*(choose(10,50)+j*41),reserveMonths=choose(2,8),saved=expense*choose(0,reserveMonths-1);
   add('reserve-gap',[turn('Финансовая подушка: ежемесячные расходы '+expense+' рублей, запас '+reserveMonths+' месяцев, доступно '+saved+' рублей.',[eq('kind',C+'kind','reserve'),eq('needed',C+'metrics.0.value',cash(expense*reserveMonths)),eq('available',C+'metrics.1.value',cash(saved)),eq('gap',C+'metrics.2.value',cash(expense*reserveMonths-saved))],'server')]);
   const percent=choose(1,50),base=1000*(choose(1,20)+j*21);
   add('percentage',[turn('Посчитай '+percent+'% от '+base+' рублей.',[eq('kind',C+'kind','percentage'),eq('amount',C+'metrics.1.value',String(BigInt(percent)*BigInt(base)))],'server')]);

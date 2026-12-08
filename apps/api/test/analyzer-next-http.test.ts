@@ -3467,7 +3467,7 @@ test('R11 frozen public acceptance fixture executes real HTTP with exact ledger 
 });
 
 
-async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,emptyFixtureName:string){
+async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,emptyFixtureName:string,generatedBytes?:string){
  const {readFileSync}=await import('node:fs');
  const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
  await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
@@ -3476,7 +3476,8 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
   await within(db=>seedAnalyzerGoalHistory(db,'first',new Date(),account));
  }
  const originalRevision=await within(async db=>(await financeView(db,'first')).revision);
- const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+emptyFixtureName+'.json',import.meta.url),'utf8'));
+ const fixture=parseAcceptanceFixture(generatedBytes??readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+emptyFixtureName+'.json',import.meta.url),'utf8'));
+ const marker=fixture.corpus==='public_dev'?'ACCEPTANCE_OFFLINE ':'GENERATED_REGRESSION ';
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
  const resetTestRate=()=>pg.owner.query('DELETE FROM identity.rate_limit');
  const cases=await acceptanceFixtureCases(fixture,async()=>{await resetTestRate();const b=await body();chats.set(b.chatId,b);return b;});
@@ -3491,7 +3492,7 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
  const failures:string[]=[],blocked=new Set<string>();
  try{
   for(const c of cases){
-   if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
+   if(blocked.has(c.chat.chatId)){t.diagnostic(marker+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
    if(c.independent)await resetTestRate();
    outputs=c.acceptance.scenario==='weak-report'?[planReport(['expenses','income'],'за октябрь 2026 года','none')]:[];
    strongReply=c.acceptance.scenario==='direct-strong-report'?planReport(['expenses','refunds'],'сентябрь 2026 года','category'):null;
@@ -3506,7 +3507,7 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
    }
    if(c.acceptance.scenario==='goal-role-disambiguation'&&c.acceptance.turn===1)
     outputs=[intent('goal',{purpose:'первоначальный взнос',edits:[{field:'targetRubles',value:'3500000',quote:'первоначальный взнос 3,5 млн'},{field:'monthlyIncomeRubles',value:'200000',quote:'зп 200к'}]})];
-   if((['goal-investment-stress','goal-income-stress'].includes(c.acceptance.scenario)||emptyFixtureName==='empty-goal-advice'||emptyFixtureName==='goal-history-advice')&&c.acceptance.turn===1)
+   if((['goal-investment-stress','goal-income-stress'].includes(c.acceptance.scenario)||emptyFixtureName==='empty-goal-advice'||emptyFixtureName==='goal-history-advice'||c.acceptance.scenario.startsWith('generated-goal-'))&&c.acceptance.turn===1)
     outputs=[intent('goal',{purpose:null,edits:[]})];
    if(['alternative-free-numbered','alternative-free-unnumbered'].includes(c.acceptance.scenario)){
     const numbered=c.acceptance.scenario==='alternative-free-numbered';
@@ -3530,9 +3531,9 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
     const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
     const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms});
     const ok=result.statusOk&&result.routeOk&&!result.checks.length&&calls+strongCalls-before===billing.length;
-    t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
+    t.diagnostic(marker+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
     emitted=true;assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
-   }catch(error){if(!emitted)t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
+   }catch(error){if(!emitted)t.diagnostic(marker+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
   }
   assert.deepEqual(failures,[]);assert.ok(calls>0);
   assert.equal(strongCalls,emptyFixtureName==='empty-calculators-and-routes'?1:0);
@@ -3546,14 +3547,15 @@ test('R11 frozen goal history fixture verifies numeric advice, confirmation and 
 
 
 // Real authenticated HTTP and PostgreSQL, but deliberately no real provider POSTs.
-test('R11 populated ledger independently verifies both model routes, sums, exact sections and tenant isolation',async t=>{
+async function runPopulatedAcceptanceFixture(t:import('node:test').TestContext,generatedBytes?:string){
  const {readFileSync}=await import('node:fs');
  const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,acceptanceValueAt}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
  const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
  await within(db=>seedAnalyzerStandardLedger(db,'second',['2026-10-25','T','purchase',-99999,'Изолированный чужой магазин','food']),'second');
  const firstRevision=await within(async db=>(await financeView(db,'first')).revision);
  const secondRevision=await within(async db=>(await financeView(db,'second')).revision,'second');
- const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-model-routes.json',import.meta.url),'utf8'));
+ const fixture=parseAcceptanceFixture(generatedBytes??readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/standard-ledger-model-routes.json',import.meta.url),'utf8'));
+ const marker=fixture.corpus==='public_dev'?'ACCEPTANCE_OFFLINE ':'GENERATED_REGRESSION ';
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
  const resetTestRate=()=>pg.owner.query('DELETE FROM identity.rate_limit');
  const cases=await acceptanceFixtureCases(fixture,async()=>{await resetTestRate();const b=await body();chats.set(b.chatId,b);return b;});
@@ -3580,11 +3582,15 @@ test('R11 populated ledger independently verifies both model routes, sums, exact
   const reverse=new Map([...transactions].map(([n,id])=>[id,n]));
   const failures:string[]=[],blocked=new Set<string>();
   for(const c of cases){
-   if(blocked.has(c.chat.chatId)){t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
+   if(blocked.has(c.chat.chatId)){t.diagnostic(marker+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'BLOCKED',reason:'DEPENDENCY_FAILED'}));continue;}
    if(c.independent)await resetTestRate();
    const spec=readSpecs[c.acceptance.scenario as keyof typeof readSpecs],reportSpec=reportSpecs[c.acceptance.scenario];
    strongReply=reportSpec?report(reportSpec.metrics,reportSpec.period,reportSpec.grouping):defaultStrongReply;
    scriptedWeak=spec?intent('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2026'},{field:'categories',op:'set',expression:spec.category},{field:'bank',op:'set',expression:spec.bank},...(spec.amount?[{field:'amount',op:'set',expression:spec.amount}]:[]),...(spec.purchase?[{field:'kind',op:'set',expression:'покупки'}]:[])],options:{}}):reportSpec?report(reportSpec.metrics,reportSpec.period,reportSpec.grouping):weakReply;
+   if(c.acceptance.scenario.startsWith('generated-ledger-')){
+    const period=/с \d+ по \d+ (?:октября|ноября) 2026/u.exec(c.text)?.[0],bank=/(?:Т-Банку|Сберу)/u.exec(c.text)?.[0];assert.ok(period,c.text);
+    scriptedWeak=intent('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:period},...(bank?[{field:'bank',op:'set',expression:bank}]:[])],options:{}});
+   }
    if(c.acceptance.scenario==='goal-ledger-incomplete'&&c.acceptance.turn===1)scriptedWeak=intent('goal',{purpose:'накопить',edits:[{field:'targetRubles',value:'3500000',quote:'накопить 3500000 рублей'},{field:'monthlyIncomeRubles',value:'200000',quote:'зарплата 200к'}]});
    const before=weakCalls+strongCalls;
    const b={...chats.get(c.chat.chatId)!,id:randomUUID(),text:c.text},started=performance.now();
@@ -3605,16 +3611,18 @@ test('R11 populated ledger independently verifies both model routes, sums, exact
    const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
    const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},selectedLabels,selections,reverse);
    const ok=result.statusOk&&result.routeOk&&!result.checks.length&&weakCalls+strongCalls-before===billing.length;
-   t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
+   t.diagnostic(marker+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:billing.length,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
    emitted=true;assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
-   }catch(error){if(!emitted)t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
+   }catch(error){if(!emitted)t.diagnostic(marker+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
   }
   assert.deepEqual(failures,[]);
-  assert.ok(weakCalls>=15);assert.equal(strongCalls,5);
+  if(!generatedBytes){assert.ok(weakCalls>=15);assert.equal(strongCalls,5);}
   assert.equal(await within(async db=>(await financeView(db,'first')).revision),firstRevision);
   assert.equal(await within(async db=>(await financeView(db,'second')).revision,'second'),secondRevision);
  }finally{await target.close();}
-});
+}
+test('R11 populated ledger independently verifies both model routes, sums, exact sections and tenant isolation',async t=>runPopulatedAcceptanceFixture(t));
+
 
 
 test('R11 discourse marker starts a complete new report but keeps context for period-only continuation',async()=>{
@@ -3678,4 +3686,15 @@ test('R11 goal history seal binds the dedicated account, content and current cal
  assert.equal(totals.rows[0].n,9);
  await pg.owner.query("UPDATE finance.transaction SET comment='contaminated' WHERE user_id='second' AND id=$1",[permit.labels[0]]);
  assert.equal(await inspect(),null);
+});
+
+test('R11 generated financial arithmetic regression exercises unseen numeric combinations through HTTP',async t=>{
+ const {buildGeneratedHoldout}=await import('../../../scripts/analyzer-generated-holdout.mjs');
+ const suite=buildGeneratedHoldout(Buffer.alloc(32,7));
+ for(const f of suite.fixtures.filter(f=>f.dataSet==='empty_workspace'))await runEmptyAcceptanceFixture(t,f.id,JSON.stringify(f));
+});
+test('R11 generated ledger regression verifies selections on new date and bank combinations',async t=>{
+ const {buildGeneratedHoldout}=await import('../../../scripts/analyzer-generated-holdout.mjs');
+ const suite=buildGeneratedHoldout(Buffer.alloc(32,7));
+ for(const f of suite.fixtures.filter(f=>f.dataSet==='standard_ledger'))await runPopulatedAcceptanceFixture(t,JSON.stringify(f));
 });

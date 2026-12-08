@@ -17,3 +17,5 @@ test('independent arithmetic sanity: goal term and deposit comparison are not co
  }
  for(const d of s.filter(x=>x.id.startsWith('generated-deposit-comparison-'))){const [x,y]=d.turns.map(values);assert.ok(BigInt(x.interest)>=BigInt(y.interest));assert.equal(BigInt(x.ending),BigInt(x.contributed)+BigInt(x.interest));assert.equal(BigInt(y.ending),BigInt(y.contributed)+BigInt(y.interest));}
 });
+
+test('many seeds generate full unique candidate inventories without collisions',()=>{for(let i=0;i<32;i++)assert.equal(buildGeneratedHoldout(Buffer.alloc(32,i)).scenarios,120);});
