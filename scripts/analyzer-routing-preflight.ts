@@ -14,7 +14,7 @@ export async function verifyRoutingSession(get:(path:string)=>Promise<any>,login
  return session.email as string;
 }
 
-export async function inspectRoutingWorkspace(post:Post,budget:ProjectBudget,chatCount=routingChatCount){
+export async function inspectRoutingWorkspace(post:Post,budget:ProjectBudget,chatCount:number=routingChatCount){
  const workspace=await post('/finance/operations-page',{limit:1});
  if(workspace.workspaceTotal!==0)throw Error('ROUTING_EMPTY_TEST_WORKSPACE_REQUIRED');
  if(BigInt(budget.heldAtoms)!==0n)throw Error('AI_COST_RECONCILIATION_REQUIRED');
