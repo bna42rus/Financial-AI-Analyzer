@@ -67,3 +67,15 @@ test('same roles and calculator apply to different savings purposes without purp
  assert.throws(()=>mergeGoal({purpose:null,edits:[]},'не цель 50000 рублей',d),/TASK_GOAL_ROLE_EVIDENCE/);
  assert.throws(()=>mergeGoal({purpose:null,edits:[]},'накоплено 50000 или 60000 рублей',d),/TASK_GOAL_ROLE_EVIDENCE/);
 });
+
+test('explicit saving deadline correction with a preposition retains all other budget roles',()=>{
+ const opening=mergeGoal({purpose:null,edits:[]},'Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, сколько откладывать?');
+ const short=mergeGoal({purpose:null,edits:[]},'Срок накопления 12 месяцев',opening);
+ assert.equal(short.values.months,12);assert.ok('missing' in goalPlan(short));
+ for(const q of ['Исправь срок накопления на 36 месяцев','Теперь срок накопления 36 месяцев']){
+  const edits=goalLocalEdits(q,short);assert.ok(edits,q);
+  const revised=mergeGoal(edits!,q,short);assert.deepEqual(revised.values,{...short.values,months:36});
+  const plan=goalPlan(revised);assert.ok('execution' in plan,q);
+ }
+ assert.throws(()=>mergeGoal({purpose:null,edits:[]},'Исправь срок накопления на 36 месяцев или 48',short),/TASK_GOAL_ROLE_EVIDENCE/);
+});

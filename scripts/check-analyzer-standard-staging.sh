@@ -53,7 +53,7 @@ cd "$tmp/apps/api"
 status=0
 sudo env "SECURITY_TEST_DATABASE_URL=postgresql://postgres:$password@127.0.0.1:$port/postgres" \
   /usr/bin/node --import tsx --test \
-  --test-name-pattern='standard S-[AC] HTTP|R11 frozen public acceptance fixture|R11 frozen empty-workspace fixture|R11 populated ledger independently verifies both model routes' test/analyzer-next-http.test.ts | tee "$evidence/http.log" || status=$?
+  --test-name-pattern='standard S-[AC] HTTP|R11 frozen public acceptance fixture|R11 frozen empty-workspace fixture|R11 frozen goal advice fixture|R11 populated ledger independently verifies both model routes' test/analyzer-next-http.test.ts | tee "$evidence/http.log" || status=$?
 report_status=0
 cd "$tmp"
 /usr/bin/node --experimental-transform-types scripts/analyzer-offline-evidence.mjs "$evidence/http.log" "$sha" > "$evidence/evidence.json" || report_status=$?

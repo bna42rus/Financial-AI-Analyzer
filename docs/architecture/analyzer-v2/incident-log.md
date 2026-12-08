@@ -555,3 +555,7 @@ Advanced fixture CI af943e01: root coverage failed because the literal test decl
 ### R11 — acceptance of personal financial advice (08.12.2026)
 
 3102ed70 both full/isolated CI passed (48134766546 / 48134766577). Added separate public empty-goal-advice fixture: variable saving purposes and monthly corrections, deficit/zero capacity and infeasible deadline, gross/net income, future mortgage plus housing costs, split family mortgage, monthly investment path and coupon/tax clarification. Populated ledger adds history/coverage/optimization and restoration of the goal. Register existing three-month numerical optimization, source privacy and mortgage tests explicitly as technical evidence. Source HTTP is mocked in offline tests, no real model calls. All new cases require fresh CI. No claim that incomplete standard ledger is representative of a full three-month budget or independent holdout.
+
+### R11 — goal deadline correction and staging selection audit
+
+The new HTTP suite fdb1faf5 found one failure (goal-deadline-insufficient-t03): the explicit correction «Исправь срок накопления на 36 месяцев» went to the provider because the general duration grammar did not accept the preposition. Extend the named saving-deadline evidence grammar, preserve rejection of alternatives; unit and existing HTTP oracle exercise the correction. Include the new frozen goal suite in the free staging wrapper. Re-run CI; no actual paid requests.

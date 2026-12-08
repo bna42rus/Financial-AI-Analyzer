@@ -66,7 +66,7 @@ export function goalEvidence(question:string):Evidence[]{
   }
   if(suffix[field])for(const m of q.matchAll(new RegExp(boundary+'('+amount+')\\s+'+suffix[field]+'(?!\\p{L})','gu')))add(field,money(m[1]!),m);
  }
- for(const m of q.matchAll(/(?<!\p{L})(?:срок накопления|накопить за)\s*[:=—–-]?\s*(\d{1,3})\s*(лет|год(?:а)?|месяц(?:а|ев)?|мес\.?)(?!\p{L})/gu)){
+ for(const m of q.matchAll(/(?<!\p{L})(?:срок накопления(?:\s+на)?|накопить за)\s*[:=—–-]?\s*(\d{1,3})\s*(лет|год(?:а)?|месяц(?:а|ев)?|мес\.?)(?!\p{L})/gu)){
   const n=Number(m[1])*(m[2]!.startsWith('мес')?1:12);if(n>=1&&n<=600)add('months',n,m);
  }
  for(const m of q.matchAll(/(?<!\p{L})(?:доходность накоплений|доходность вклада|ставка (?:по )?вклад(?:а|у|е)?|процент по вкладу)\s*[:=—–-]?\s*(\d+(?:[.,]\d{1,2})?\s*(?:%|процент(?:а|ов)?)(?: годовых)?)(?!\p{L})/gu))add('annualRatePercent',localLoanRate(m[1]!),m);
