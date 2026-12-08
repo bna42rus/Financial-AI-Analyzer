@@ -1078,7 +1078,9 @@ test('A16 reads recurring increases and estimated dates from saved operations wi
  const sql=execFileSync('python3',['-B','-c',`import runpy,sys
 diagnostic=runpy.run_path(sys.argv[1]); print(diagnostic['query']({'realm':'staging/finance','monthly':{'limitRub':'100'},'allowedEmails':['first@example.test','second@example.test'],'cost':{'projectId':'test/analyzer-next-http'}}, [sys.argv[2]], account_email='first@example.test'))`,diagnosticPath,selection.json().id],{encoding:'utf8'});
  const results=await pg.owner.query(sql) as unknown as {rows:Record<string,any>[]}[];
- const receipt=results.flatMap(result=>result.rows).find(row=>row.json_build_object)?.json_build_object?.requests?.[0];
+ const diagnostic=results.flatMap(result=>result.rows).find(row=>row.json_build_object)?.json_build_object;
+ const receipt=diagnostic?.requests?.[0];
+ assert.deepEqual([diagnostic?.accountAssistantSpentAtoms,diagnostic?.accountAssistantHeldAtoms,diagnostic?.accountClassificationSpentAtoms,diagnostic?.accountClassificationHeldAtoms],['0','0','0','0']);
  assert.deepEqual({found:receipt?.requestFound,modelCalls:receipt?.modelCalls,calls:receipt?.calls,cost:receipt?.spentAtoms},{found:true,modelCalls:0,calls:0,cost:'0'});
  assert.equal(calls,0);
 });
@@ -2915,7 +2917,7 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
     const ids=tasks.map(task=>task.body.id);
     const receipts=(await pg.owner.query("SELECT request_id,receipt FROM finance.assistant_run WHERE request_id=ANY($1::uuid[])",[ids])).rows;
     assert.equal(receipts.length,tasks.length);
-    const settled=(await pg.owner.query("SELECT request_id,step,state,settled_atoms FROM commerce.ai_cost_reservation WHERE project_id=$1 AND request_id=ANY($2::uuid[])",[project,ids])).rows;
+    const settled=(await pg.owner.query("SELECT request_id,step,state,settled_atoms,reported_input_tokens,reported_output_tokens FROM commerce.ai_cost_reservation WHERE project_id=$1 AND request_id=ANY($2::uuid[])",[project,ids])).rows;
     assert.equal(settled.length,assistantPosts-beforeAssistant);assert.ok(settled.every(r=>r.state==='settled'&&BigInt(r.settled_atoms)>0n));
     const modeledMs:number[]=[],overheadMs:number[]=[],failedAdmissionMs:number[]=[];
     for(const row of receipts){
@@ -2957,8 +2959,22 @@ test('R11 realistic synthetic load',{skip:!process.env.R11_LOAD_DELAY_MS,timeout
      assert.equal(sent,previousPosts);
      assert.equal((await pg.owner.query("SELECT state FROM finance.classification_dispatch WHERE user_id=$1",[classifier!.id])).rows[0].state,'completed');
     }
-    const modelCount=sent;
-    const replay=await ask(tasks[0]!);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);assert.equal(sent,modelCount);
+    const modelCount=sent,replayStart=performance.now();
+    const replay=await ask(tasks[0]!);const replayMs=Math.round(performance.now()-replayStart);
+    assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().result.replayed,true);assert.equal(sent,modelCount);
+    const {summarizeAnalyzerRun}=await import('../../../scripts/analyzer-run-metrics.ts');
+    const fresh=replies.map(({task,response,ms})=>{
+     const row=receipts.find(r=>r.request_id===task.body.id)!;const slots=settled.filter(s=>s.request_id===task.body.id),timing=row.receipt.result.timings;
+     return {ok:response.json().result.status==='completed',ms,calls:slots.length,inputTokens:slots.reduce((n,s)=>n+Number(s.reported_input_tokens),0),outputTokens:slots.reduce((n,s)=>n+Number(s.reported_output_tokens),0),
+      spentAtoms:slots.reduce((n,s)=>n+BigInt(s.settled_atoms),0n).toString(),heldAtoms:'0',route:timing.route,routeReason:timing.routeReason,reviewDecision:timing.reviewDecision,readCache:timing.readCache};
+    });
+    const localIds=local.map(t=>t.body.id);
+    assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE request_id=ANY($1::uuid[])',[localIds])).rows[0].n,0);
+    const localReceipts=(await pg.owner.query('SELECT request_id,receipt FROM finance.assistant_run WHERE request_id=ANY($1::uuid[])',[localIds])).rows;
+    const localSamples=local.map((task,i)=>{const timing=localReceipts.find(r=>r.request_id===task.body.id)!.receipt.result.timings;return {ok:true,ms:localMs[i]!,calls:0,inputTokens:0,outputTokens:0,spentAtoms:'0',heldAtoms:'0',route:timing.route,routeReason:timing.routeReason,reviewDecision:timing.reviewDecision,readCache:timing.readCache};});
+    const sampleRows=[...fresh,...localSamples,{ok:replay.json().result.status==='completed',ms:replayMs,calls:0,inputTokens:0,outputTokens:0,spentAtoms:'0',heldAtoms:'0',replayed:true}];
+    const metrics=summarizeAnalyzerRun(sampleRows,sampleRows.length,'synthetic');assert.equal(metrics.fresh.calls,assistantPosts-beforeAssistant);assert.equal(metrics.replay.calls,0);
+    t.diagnostic('R11_ROUTE_METRICS '+JSON.stringify({scenario:round.name,...metrics}));
     t.diagnostic('R11_REAL_LOAD '+JSON.stringify({delay,mode,projectLimit:dispatchLimits.activeProject,scenario:round.name,requests:tasks.length,outcomes,posts:sent-before,assistantPosts:assistantPosts-beforeAssistant,classificationPosts:classificationPosts-beforeClass,
      peakProvider:peak,peakUser,peakPoolWaiting:poolWaiting,peakPoolBusy:poolBusy,poolTotal,peakQueueDepth:queueDepth,idleWhileModelSamples:quietSamples,
      durationMs:Math.round(performance.now()-started),all:sample(elapsed),completed:sample(completedMs),busy:sample(busyMs),local:sample(localMs),

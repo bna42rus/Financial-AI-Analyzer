@@ -270,3 +270,12 @@ test('partial family rules never cache failed supplemental guidance, then comple
  assert.equal(complete.sources.length,2);assert.deepEqual([main,cbr],[2,2]);
  assert.deepEqual(await readFinancialSources(request,'2026-11-17',fetcher,now),complete);assert.deepEqual([main,cbr],[2,2]);
 });
+
+test('dated family rule before supplemental publication is not a failed live source',async()=>{
+ let main=0,cbr=0;
+ const fetcher:typeof fetch=async u=>{if(String(u).includes('cbr.ru')){cbr++;throw Error('not published');}main++;return new Response(familyFixture);};
+ const request={kind:'market_reference',product:'mortgage_family'};
+ const first=await readFinancialSources(request,'2026-10-05',fetcher,now);
+ assert.equal(first.sources.length,1);assert.match(first.sources[0]!.notice!,/ещё не было опубликовано/u);
+ assert.deepEqual(await readFinancialSources(request,'2026-10-05',fetcher,now),first);assert.deepEqual([main,cbr],[1,0]);
+});

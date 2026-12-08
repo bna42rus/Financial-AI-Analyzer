@@ -106,10 +106,16 @@ async function familyReferences(date:string,fetcher:typeof fetch,retrievedAt:str
  if(!/ставка по льготному кредиту на строительство частного дома[\s\S]{0,250}останется 6%/iu.test(text)||!/максимальный срок субсидирования льготного ипотечного кредита\s*[–—-]\s*до 15 лет/iu.test(text))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
  facts.push({label:'Строительство частного дома по условиям программы',value:'6% годовых',unit:'percent'},{label:'Максимальный срок субсидирования',value:'15 лет',unit:'text'});
  const sources:VerifiedSource[]=[{id:'s1',title:'Объясняем.рф: опубликованные изменения семейной ипотеки',url:familyRuleUrl,retrievedAt,publishedDate:publication,facts,notice:'Датированная публикация о правилах с 01.10.2026, не средневзвешенная ставка, не подтверждение действующих на дату обращения условий или права на льготу. Не охватывает все особые категории, исключения и банковские требования; применимость нужно проверить отдельно.'}];
+ // The supplementary announcement did not yet exist on these historical
+ // dates. Do not fetch it or mark the dated primary observation as a failure.
+ if(date<'2026-10-09'){
+  sources[0]!.notice+=' Дополнительное разъяснение Банка России от 09.10.2026 ещё не было опубликовано на запрошенную дату.';
+  return sources;
+ }
  // Verify the duration guidance separately; it never becomes a future key-rate forecast.
  try{
   const cbr=clean(await bounded(fetcher,familyDurationUrl,{},'html')).replace(/\u00a0|\u202f/gu,' ');
-  if(date<'2026-10-09'||!cbr.includes('9 октября 2026 года')||!/период государственного субсидирования ставки теперь ограничен 15 годами/iu.test(cbr)||!/увеличена не более чем на 4 процентных пункта/iu.test(cbr)||!/ключевой ставки на тот момент плюс 3 процентных пункта/iu.test(cbr))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+  if(!cbr.includes('9 октября 2026 года')||!/период государственного субсидирования ставки теперь ограничен 15 годами/iu.test(cbr)||!/увеличена не более чем на 4 процентных пункта/iu.test(cbr)||!/ключевой ставки на тот момент плюс 3 процентных пункта/iu.test(cbr))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
   sources.push({id:'s2',title:'Банк России: семейная ипотека свыше 15 лет',url:familyDurationUrl,retrievedAt,publishedDate:'2026-10-09',facts:[{label:'Субсидирование',value:'до 15 лет',unit:'text'},{label:'Сценарий изменения ставки после льготного периода',value:'до +4 процентных пунктов, с ограничением по будущей ключевой ставке и условиям договора',unit:'text'}],notice:'Разъяснение от 09.10.2026. Будущая ключевая ставка неизвестна; это не прогноз и не обязательное повышение по конкретному договору.'});
  }catch{onPartial();sources[0]!.notice+=' Дополнительное разъяснение Банка России не удалось подтвердить.';}
  return sources;

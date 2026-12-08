@@ -109,18 +109,24 @@ export function awaitDispatchAdmission(project:string,attempt:(stopAt:number)=>P
 export function assertDispatchTime(stopAt:number){
  if(!Number.isFinite(stopAt)||performance.now()>=stopAt)throw new AssistantError('ASSISTANT_DISPATCH_BUSY');
 }
+// pg does not expose a cancellation API for a queued connect(). Keep
+// a timed-out acquisition as a fence until the pool actually releases it;
+// do not create an unbounded hidden queue behind a saturated pool.
+const abandonedConnections=new WeakMap<Pool,number>();
 function dispatchConnection(pool:Pool,stopAt:number):Promise<PoolClient>{
  assertDispatchTime(stopAt);
+ if(abandonedConnections.has(pool))throw new AssistantError('ASSISTANT_DISPATCH_BUSY');
  return new Promise((resolve,reject)=>{
   let expired=false;
-  const timer=setTimeout(()=>{expired=true;reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));},Math.max(1,Math.ceil(stopAt-performance.now())));
+  const done=()=>{const left=(abandonedConnections.get(pool)??1)-1;if(left>0)abandonedConnections.set(pool,left);else abandonedConnections.delete(pool);};
+  const timer=setTimeout(()=>{expired=true;abandonedConnections.set(pool,(abandonedConnections.get(pool)??0)+1);reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));},Math.max(1,Math.ceil(stopAt-performance.now())));
   void pool.connect().then(db=>{
    clearTimeout(timer);
    if(expired||performance.now()>=stopAt){
     db.release();
-    if(!expired)reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));
+    if(expired)done();else reject(new AssistantError('ASSISTANT_DISPATCH_BUSY'));
    }else resolve(db);
-  },error=>{clearTimeout(timer);if(!expired)reject(error);});
+  },error=>{clearTimeout(timer);if(expired)done();else reject(error);});
  });
 }
 /** PostgreSQL 18: transaction timeout is cumulative, unlike statement and

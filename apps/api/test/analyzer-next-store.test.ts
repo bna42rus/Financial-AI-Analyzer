@@ -509,3 +509,41 @@ test('fatal cumulative timeout while checked out is handled without publishing a
  assert.equal((await pg.owner.query("SELECT timezone FROM finance.assistant_profile WHERE user_id='first'")).rows[0].timezone,'Europe/Moscow');
  assert.equal((await pg.finance.query('SELECT 1 AS n')).rows[0].n,1);
 });
+
+test('expired pool acquisition is drained once, never leaves an unbounded hidden admission queue',async()=>{
+ const {dispatchTransaction}=await import('../src/analyzer-dispatch-admission.ts');
+ const clients=await Promise.all(Array.from({length:pg.finance.options.max??10},()=>pg.finance.connect()));
+ let entered=0;
+ try{
+  await assert.rejects(dispatchTransaction(pg.finance,'first',performance.now()+50,async()=>{entered++;}),/ASSISTANT_DISPATCH_BUSY/);
+  assert.equal(pg.finance.waitingCount,1);
+  for(let i=0;i<5;i++)await assert.rejects(dispatchTransaction(pg.finance,'first',performance.now()+200,async()=>{entered++;}),/ASSISTANT_DISPATCH_BUSY/);
+  assert.equal(pg.finance.waitingCount,1);assert.equal(entered,0);
+ }finally{for(const db of clients)db.release();}
+ const until=performance.now()+1000;
+ while(pg.finance.waitingCount>0&&performance.now()<until)await new Promise(r=>setTimeout(r,10));
+ assert.equal(pg.finance.waitingCount,0);
+ // A late checkout is released, without BEGIN or any side effect.
+ await dispatchTransaction(pg.finance,'first',performance.now()+1000,async db=>{assert.equal((await db.query('SELECT 1 AS n')).rows[0].n,1);entered++;});
+ assert.equal(entered,1);
+});
+
+test('a timed-out database admission cannot commit a paid slot, journal marker or model transport',async()=>{
+ const b=await body(),lock=await pg.owner.connect();
+ try{
+  await lock.query('BEGIN');
+  await lock.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['assistant-monthly:'+provider.policy.projectId]);
+  const reply=await run(b,async({journal,environment})=>{
+   const fingerprint='b'.repeat(64);
+   await assert.rejects(journal.recordDispatch!(0,provider.model.bound,{phase:'understand',state:'sent',fingerprint},performance.now()+180),/ASSISTANT_DISPATCH_BUSY/);
+   assert.equal(journal.receipt.calls.length,0);
+   return {result:{status:'failed',code:'ASSISTANT_DISPATCH_BUSY',replayed:false,understandingCalls:0,asOfRevision:environment.dataRevision,historical:false},
+    answer:{registryVersion,mode:'unavailable',text:'Отказ допуска'}};
+  });
+  assert.equal(reply.result.status,'failed');
+ }finally{await lock.query('ROLLBACK');lock.release();}
+ assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM commerce.ai_cost_reservation WHERE request_id=$1',[b.id])).rows[0].n,0);
+ assert.equal((await pg.owner.query('SELECT count(*)::int AS n FROM commerce.analyzer_request WHERE request_id=$1',[b.id])).rows[0].n,0);
+ assert.equal((await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[b.id])).rows[0].receipt.calls.length,0);
+ assert.equal(posts,0);
+});

@@ -200,8 +200,8 @@ export function contradictsIndependentProof(raw:unknown,state:State,env:Environm
 }
 
 /** Independently compile every read, then compare the entire guarded report.
- * Used for local execution during weak-provider unavailability, not as a
- * license to accept an unverified strong-model response. */
+ * A complete proof is eligible for local execution with either model state;
+ * it is not a license to accept an unverified model response. */
 export function proveIndependentReadComposition(state:State,env:Environment){
  if(state.running)return null;
  if(explicitNewTaskBody(env.question)!==null){

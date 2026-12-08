@@ -35,7 +35,7 @@ export function summarizeAnalyzerRun(samples:readonly RouteSample[],planned:numb
  if(!natural(planned)||samples.length>planned)throw Error('METRIC_SAMPLE_INVALID');
  samples.forEach(validate);
  const fresh=samples.filter(s=>!s.replayed),summary=group(fresh),replay=group(samples.filter(s=>s.replayed));
- const complete=samples.length===planned&&summary.costComplete;
+ const complete=planned>0&&samples.length===planned&&summary.costComplete;
  const spent=BigInt(summary.settledAtoms),n=fresh.length;
  const projections=complete&&n>0?[100,300,1000].map(requests=>{
   const projected=(spent*BigInt(requests)+BigInt(n)-1n)/BigInt(n);
@@ -43,6 +43,7 @@ export function summarizeAnalyzerRun(samples:readonly RouteSample[],planned:numb
  }):[];
  const routes=Object.fromEntries([...new Set(samples.map(route))].sort().map(key=>[key,group(samples.filter(s=>route(s)===key))]));
  const cache=Object.fromEntries(['hit','miss'].map(key=>[key,group(fresh.filter(s=>s.readCache===key))]));
+ const recovery=Object.fromEntries(['confirmed_truncation','invalid_interpretation','semantic_contradiction','invalid_review'].map(key=>[key,group(fresh.filter(s=>s.route==='strong_escalated'&&s.routeReason===key))]));
  return {version:'cashneuro-analyzer-run-metrics/1',kind,planned,tested:samples.length,notRun:planned-samples.length,complete,
-  fresh:summary,replay,routes,cache,projectionBasis:'observed_sample_mix_not_population',baseMonthlyAtoms:baseMonthlyCost.toString(),projections};
+  fresh:summary,replay,routes,cache,recovery,projectionBasis:'observed_sample_mix_not_population',baseMonthlyAtoms:baseMonthlyCost.toString(),projections};
 }
