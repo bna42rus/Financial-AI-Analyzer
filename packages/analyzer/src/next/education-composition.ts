@@ -2,7 +2,7 @@
  * the immediately preceding section. No model-generated numbers, prose,
  * cross-chat handles, private rows, or additional provider calls. */
 import {conceptDialogue} from './concept-dialogue.ts';
-import {independentReportClauses,sourceCompositionSignal} from './independent-composition.ts';
+import {independentReportClauses,sourceCompositionSignal,runtimeReportClauses} from './independent-composition.ts';
 import {foldSource} from './source-literals.ts';
 import {calculatorText} from '../calculators.ts';
 import type {CalculatorResult} from '../calculators.ts';
@@ -51,19 +51,19 @@ function educationSplit(clause:string):string[]|null{
  }
  return complete[0]!;
 }
-export function educationCompositionClauses(question:string){
+export function educationCompositionClauses(question:string,limit=5){
  if(conceptDialogue(question))return null;
- const sentences=independentReportClauses(question)??[question.trim()];
+ const sentences=(limit===5?independentReportClauses(question):runtimeReportClauses(question))??[question.trim()];
  const parts:string[]=[];
  for(const sentence of sentences){
   const split=educationSplit(sentence);
   if(!split)return null;
   parts.push(...split);
  }
- return educationCompositionParts(parts);
+ return educationCompositionParts(parts,limit);
 }
-export function educationCompositionParts(parts:string[]){
- if(parts.length<2||parts.length>5)return null;
+export function educationCompositionParts(parts:string[],limit=5){
+ if(parts.length<2||parts.length>limit)return null;
  const roles=parts.map((clause,i)=>{const role=roleOf(clause);return role==='section'&&i===0?null:role;});
  return roles.some(Boolean)&&roles.some(role=>role===null)?{parts,roles}:null;
 }

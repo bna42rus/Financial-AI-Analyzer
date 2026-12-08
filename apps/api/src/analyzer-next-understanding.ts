@@ -74,7 +74,7 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
  const funded=calendarFundingContract(unlabelled);
  if(stored?.phase==='understand'&&(stored.fingerprint===nextCallFingerprint(funded)||stored.fingerprint===nextCallFingerprint(availableTopLevelBindings(funded,input))))return funded;
  const longer=longReportClauses(explicitNewTaskBody(input.question)??input.question);
- if(!longer||longer.length>maxCompositionSections)return funded;
+ if(input.context.pending||!longer||longer.length>maxCompositionSections)return funded;
  const expanded=sourceCompositionContract(funded,input,true);
  return calendarFundingContract({...expanded,prompt:expanded.prompt+'\nДопустимо до 8 самостоятельных разделов. Не обрезай список; каждый раздел должен сохранять все свои условия и зависимости.'});
 }

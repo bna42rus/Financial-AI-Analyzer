@@ -111,7 +111,10 @@ export function sourceQuotedClauses(question:string,steps:readonly {sourceQuote?
    const separator=mode==='alternatives'?/^(?:[\s,;.!?]*(?:или|либо|против|и)\s+|[\s]*[;.!?]\s+)$/iu:separators;
    if(!separator.test(gap)||!/\s/u.test(gap))return null;
    if(/[\p{L}\p{N}]/u.test(question[cursor-1]??'')&&/^[.,]\s*$/u.test(gap)&&/^\d/u.test(q)&&/\d$/u.test(parts.at(-1)!))return null;
-  }else if(!/^\s*$/u.test(gap))return null;
+  }else if(!/^\s*$/u.test(gap)){
+   const body=explicitNewTaskBody(question);
+   if(body===null||question.trim().slice(question.trim().length-body.length)!==body||question.slice(start).trim()!==body)return null;
+  }
   parts.push(q);cursor=end;
  }
  return /^[\s.!?]*$/u.test(question.slice(cursor))?parts:null;
@@ -139,17 +142,28 @@ export function sourceCompositionSignal(question:string):boolean{
  * available unchanged to every historical wire builder. */
 export function explicitFinancialAction(clause:string):boolean{
  const q=clause.trim().toLocaleLowerCase('ru-RU').replace(/ё/g,'е');
- return /^(?:пожалуйста[, ]+)?(?:рассчитай|рассчитайте|посчитай|посчитайте|вычисли|вычислите|покажи|покажите|выведи|выведите|найди|найдите|определи|определите|составь|составьте|сколько|каков|какая|какие)(?=$|[^\p{L}])/u.test(q)||
+ // A request to display the same result is not a new financial action.
+ if(/^(?:покажи|покажите|выведи|выведите|построй|постройте)\s+(?:(?:его|ее|их|это|этот|оба|общий|подробный)\s+)?(?:график|диаграмм|таблиц|результат|итог|расчет|сводк|разбивк|формул)/u.test(q))return false;
+ if(/^(?:мои\s+)?(?:расход\p{L}*|доход\p{L}*|поступлен\p{L}*|возврат\p{L}*|перевод\p{L}*|покупк\p{L}*|операци\p{L}*|траты)\s+(?:за|с|в|по)\s+/u.test(q))return true;
+ if(compositionReference(clause)&&/(?<!\p{L})(?:рассчитай|рассчитайте|посчитай|посчитайте|покажи|выведи|найди)(?!\p{L})/u.test(q))return true;
+ return /^(?:пожалуйста[, ]+)?(?:рассчитай|рассчитайте|посчитай|посчитайте|вычисли|вычислите|покажи|покажите|выведи|выведите|найди|найдите|определи|определите|составь|составьте|сколько|каков|какая|какие|объясни|объясните|поясни|поясните)(?=$|[^\p{L}])/u.test(q)||
   /^(?:\d+(?:[.,]\d{1,2})?\s*%\s+от\s+\d)/u.test(q);
 }
 export function longReportClauses(question:string):string[]|null{
  if(question.length>2000)return null;
- const clauses=independentReportClauses(question,2000);
+ const clauses=independentReportClauses(explicitNewTaskBody(question)??question,2000);
  return clauses&&clauses.length>5&&clauses.every(explicitFinancialAction)?clauses:null;
 }
 export function runtimeReportClauses(question:string):string[]|null{
- const old=independentReportClauses(question);
+ const old=independentReportClauses(explicitNewTaskBody(question)??question);
  if(old)return old;
  const longer=longReportClauses(question);
  return longer&&longer.length<=maxCompositionSections?longer:null;
 }
+
+export function independentActionClauses(question:string):string[]|null{
+ const clauses=independentReportClauses(explicitNewTaskBody(question)??question,2000);
+ return clauses&&clauses.every(explicitFinancialAction)?clauses:null;
+}
+export function runtimeDependencySignal(question:string){return runtimeReportClauses(question)?.slice(1).some(compositionReference)??false;}
+export function runtimeExplicitGraphSignal(question:string){return runtimeReportClauses(question)?.slice(1).some(explicitDependencyReference)??false;}

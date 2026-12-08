@@ -15,7 +15,8 @@ export type InterpretationFailure='invalid_wire'|'missing_evidence';
 export function mayRecoverInterpretation(state:State,env:Environment){
  if(state.running||state.failure||state.pending&&explicitNewTaskBody(env.question)===null)return false;
  const question=explicitNewTaskBody(env.question)??env.question;
- if(sharedReportEvidence(question,env.date)||['read','savings','loan','calculator'].includes(understandingFamily(question)))return true;
+ if(writeRequestSignal(question))return false;
+ if(sharedReportEvidence(question,env.date)||['read','savings','loan','calculator','budget','source','comparison'].includes(understandingFamily(question)))return true;
  if(readOnlyCompositionEvidence(question))return true;
  const text=foldSource(question).replace(/[.!?]+$/u,'');
  return /^(?:что показывают|что видно по|что можно узнать из) (?:сохраненн\p{L}* )?операци\p{L}* по (?:расходам|доходам|возвратам) за [^.;!?]+$/u.test(text)&&
@@ -39,6 +40,9 @@ export function assessInterpretation(raw:unknown,state:State,env:Environment):{
  if(!reply.intent)return {eligible:false};
  try{
   const compiled=compileTask(state,env,reply.intent);
+  const graph=readOnlyCompositionEvidence(explicitNewTaskBody(env.question)??env.question);
+  if(graph&&reply.intent.action!=='clarify'&&['read','calculate','report'].includes(reply.intent.action)&&
+   (reply.intent.action!=='report'||compiled.preparation.status==='unsupported'&&['TASK_COMPOSITION_SCOPE_UNRESOLVED','TASK_COMPOSITION_DEPENDENCY_REQUIRED','TASK_COMPOSITION_INPUT_REQUIRED'].includes(compiled.preparation.code)))return {failure:'missing_evidence',eligible};
   if(sharedReportEvidence(env.question,env.date)&&!sharedReportVerified(state,env,compiled))
    return {failure:'missing_evidence',eligible};
   return {prepared:{intent:reply.intent,compiled},eligible:false};
@@ -47,7 +51,7 @@ export function assessInterpretation(raw:unknown,state:State,env:Environment):{
   if(error instanceof TypeError||error instanceof PreparationError){
    const code=error instanceof PreparationError?error.code:error.message;
    if(['TASK_EVIDENCE_MISSING','TASK_PERIOD_EVIDENCE_MISMATCH'].includes(code))
-    return {failure:'missing_evidence',eligible:eligible&&['read','calculate','report'].includes(reply.intent.action)};
+    return {failure:'missing_evidence',eligible:eligible&&readOnlyRecoveryAction(reply.intent)};
    return {eligible:false};
   }
   throw error;
@@ -60,11 +64,12 @@ export function confirmedTruncation(call:CallReceipt|undefined){
 }
 
 export function requiresIndependentStrongInterpretation(question:string){
+ if(writeRequestSignal(question))return false;
+ const text=foldSource(question).replace(/«[^»]*»|"[^"]*"|“[^”]*”/gu,' ');
+ if(/не (?:указал|помню)|какие именно/u.test(text))return false;
  const structural=readOnlyCompositionEvidence(explicitNewTaskBody(question)??question);
  // The complete clause structure selects sufficiently complex graphs.
  if(structural&&(structural.clauses.length>3||structural.dependent&&structural.clauses.length>2))return true;
- const text=foldSource(question).replace(/«[^»]*»|"[^"]*"|“[^”]*”/gu,' ');
- if(/не (?:указал|помню)|какие именно/u.test(text))return false;
  // Separate requested sections are a compositional read. A date-basis
  // explanation is complex only when a second, grouped output is requested.
  const ledgerGoals=[/расход|потрат|трат/u,/доход|поступлен/u,/возврат/u,/перевод/u,/остаток|баланс/u]
@@ -136,7 +141,7 @@ export function readOnlyCompositionEvidence(question:string){
  if(!clauses)return null;
  const goals=clauses.map(clause=>{
   const q=foldSource(actionableClause(clause)).replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' ');
-  if(/(?<!\p{L})(?:удали|удалить|измени|изменить|исключи|исключить|создай|создать|сохрани|сохранить|запусти|запустить|подтверди|подтвердить|переведи|перевести|оплати|оплатить)(?!\p{L})/u.test(q))return null;
+  if(writeRequestSignal(q))return null;
   const family=understandingFamily(clause);
   if(['read','loan','savings','calculator'].includes(family))return family;
   if(/^(?:(?:посчитай|рассчитай)\s+)?\d+(?:[.,]\d{1,2})?\s*%\s+от\s+\d/u.test(q))return 'calculator';
@@ -144,4 +149,18 @@ export function readOnlyCompositionEvidence(question:string){
   return null;
  });
  return goals.every(g=>g!==null)?{clauses,goals,dependent:clauses.slice(1).some(compositionReference)}:null;
+}
+
+function writeRequestSignal(question:string){
+ const q=foldSource(question).replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' ');
+ return /(?<!\p{L})(?:удал(?:и|ите|ить)|измен(?:и|ите|ить)|исключ(?:и|ите|ить)|созда(?:й|йте|ть)|сохран(?:и|ите|ить)|запуст(?:и|ите|ить)|подтверд(?:и|ите|ить)|перевед(?:и|ите)|перевести|оплат(?:и|ите|ить)|добав(?:ь|ьте|ить)|переимену(?:й|йте)|исправ(?:ь|ьте|ить)|отмет(?:ь|ьте|ить))(?!\p{L})/u.test(q);
+}
+function readOnlyRecoveryAction(intent:Intent){return ['read','calculate','report','compare','budgets','source','clarify'].includes(intent.action);}
+export function recoveryResultAllowed(intent:Intent|null,compiled:CompiledTask|null){
+ if(!intent)return compiled===null;
+ if(!readOnlyRecoveryAction(intent)||!compiled)return false;
+ const p=compiled.preparation;
+ if(p.status==='ready')return ['read','calculation','loan','read_report','composed_report','loan_comparison','deposit_comparison','calculation_comparison','budgets','source'].includes(p.task.kind);
+ if(p.status==='waiting')return ['read','loan','calculation','composed_report'].includes(p.state.pending?.draft.kind??'');
+ return p.status==='unsupported';
 }

@@ -1,5 +1,5 @@
 import {explicitDependencyIntent} from '../../../packages/analyzer/src/next/explicit-dependencies.ts';
-import {explicitDependencyGraphSignal,maxCompositionSections,runtimeReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {runtimeExplicitGraphSignal,maxCompositionSections,runtimeReportClauses,runtimeDependencySignal,explicitNewTaskBody,freshTaskParsingState} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {compileTask,PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {CompiledTask,Environment,Prepared,State} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -9,7 +9,6 @@ import {localReportIntent} from '../../../packages/analyzer/src/next/local-repor
 import {defaultDepositMonthlyAdditionRubles} from '../../../packages/analyzer/src/calculators.ts';
 import {actionableClause} from './analyzer-next-clause.ts';
 import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
-import {dependentCompositionSignal,independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {parseUnderstanding} from '../../../packages/analyzer/src/next/workflow.ts';
 import {educationCompositionClauses} from '../../../packages/analyzer/src/next/education-composition.ts';
 import type {ReportStep} from '../../../packages/analyzer/src/next/intent.ts';
@@ -43,7 +42,7 @@ export function proveLocalTask(state:State,env:Environment){
  * Prove either every executable section or the exact saved graph and first
  * missing-field question. A waiting proof authorizes no financial read. */
 function proveEducationComposition(state:State,env:Environment){
- const plan=educationCompositionClauses(env.question);
+ const plan=educationCompositionClauses(env.question,maxCompositionSections);
  if(!plan)return null;
  const steps:ReportStep[]=[];
  for(const [i,question] of plan.parts.entries()){
@@ -68,16 +67,24 @@ function proveEducationComposition(state:State,env:Environment){
  }catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
 }
 export function proveLocalComposition(state:State,env:Environment){
- if(state.running||state.pending||state.failure)return null;
- if(explicitDependencyGraphSignal(env.question,maxCompositionSections)){
+ if(state.running)return null;
+ if(explicitNewTaskBody(env.question)!==null){
+  const isolated=freshTaskParsingState(state),body=explicitNewTaskBody(env.question)!;
+  const proof=proveLocalComposition(isolated,{...env,question:body});
+  if(!proof)return null;
+  try{const compiled=compileTask(state,env,proof.intent);return compiled.preparation.status==='ready'||compiled.preparation.status==='waiting'?{intent:compiled.intent,compiled}:null;}
+  catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
+ }
+ if(state.pending||state.failure)return null;
+ if(runtimeExplicitGraphSignal(env.question)){
   const intent=explicitDependencyIntent(state,env);if(!intent)return null;
   try{
    const compiled=compileTask(state,env,intent),p=compiled.preparation;
    return p.status==='ready'&&p.task.kind==='composed_report'||p.status==='waiting'&&p.code==='TASK_COMPOSITION_INPUT_REQUIRED'?{intent:compiled.intent,compiled}:null;
   }catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
  }
- if(dependentCompositionSignal(env.question,maxCompositionSections))return null;
- const education=educationCompositionClauses(env.question);
+ if(runtimeDependencySignal(env.question))return null;
+ const education=educationCompositionClauses(env.question,maxCompositionSections);
  if(education)return proveEducationComposition(state,env);
  const clauses=runtimeReportClauses(env.question);
  if(!clauses)return null;
@@ -196,9 +203,16 @@ export function contradictsIndependentProof(raw:unknown,state:State,env:Environm
  * Used for local execution during weak-provider unavailability, not as a
  * license to accept an unverified strong-model response. */
 export function proveIndependentReadComposition(state:State,env:Environment){
- if(state.running||state.pending||state.failure)return null;
+ if(state.running)return null;
+ if(explicitNewTaskBody(env.question)!==null){
+  const proof=proveIndependentReadComposition(freshTaskParsingState(state),{...env,question:explicitNewTaskBody(env.question)!});
+  if(!proof)return null;
+  try{const compiled=compileTask(state,env,proof.intent);return compiled.preparation.status==='ready'&&compiled.preparation.task.kind==='read_report'?{intent:compiled.intent,compiled}:null;}
+  catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
+ }
+ if(state.pending||state.failure)return null;
  const clauses=runtimeReportClauses(env.question);
- if(!clauses||dependentCompositionSignal(env.question,maxCompositionSections))return null;
+ if(!clauses||runtimeDependencySignal(env.question))return null;
  const parts=clauses.map(question=>proveLocalTask(state,{...env,question}));
  if(parts.some(part=>!part||part.intent.action!=='read'||part.intent.binding.mode!=='new'||part.compiled.preparation.status!=='ready'||part.compiled.preparation.task.kind!=='read'||part.compiled.preparation.task.parent!==null))return null;
  try{

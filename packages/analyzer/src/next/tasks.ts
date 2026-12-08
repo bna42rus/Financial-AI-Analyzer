@@ -1,5 +1,5 @@
 import {explicitDependencyIntent} from './explicit-dependencies.ts';
-import {explicitDependencyGraphSignal,maxCompositionSections,longReportClauses,runtimeReportClauses} from './independent-composition.ts';
+import {runtimeExplicitGraphSignal,runtimeDependencySignal,maxCompositionSections,longReportClauses,runtimeReportClauses,independentActionClauses} from './independent-composition.ts';
 import {explicitCapitalFields} from './composition-fact-registry.ts';
 import {sameScalar} from './clarification-scalars.ts';
 import {resolveContextEdits,structuredEditSignal,matchesContextEdits} from './local-calculators.ts';
@@ -55,7 +55,7 @@ import {asksForSourceDate,resolveFinancialSource} from './local-source.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import {reportFollowUp} from './report-followup.ts';
 import {localComposedReadClarification} from './local-report.ts';
-import {compositionReference,dependentCompositionSignal,dependentAmountFilterRoles,explicitNewCompositionTask,independentReportClauses,sourceQuotedClauses} from './independent-composition.ts';
+import {compositionReference,dependentAmountFilterRoles,explicitNewCompositionTask,sourceQuotedClauses} from './independent-composition.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,supportsCompositionBinding,supportsLoanCompositionBinding,supportsReadCompositionBinding} from './composition-bindings.ts';
 import {compositionDomainError,compositionReadError,assertReadResultScope,compositionDependencyFailed,compositionResultsValid,partitionReadReportResults,readReportResultsValid,compositionErrorCodes} from './composition-errors.ts';
 import type {ReadReportFailure} from './composition-errors.ts';
@@ -587,7 +587,7 @@ function prepareCalculation(state:State,env:Environment,intent:Extract<Intent,{a
 export function compileTask(state:State,env:Environment,raw:unknown):CompiledTask{
  check(state,env);
  let intent=parseIntent(raw);
- try{if(!freshScenarioSignal(env.question)&&!scenarioRequest(env.question)&&!explicitDependencyGraphSignal(env.question,maxCompositionSections))intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
+ try{if(!freshScenarioSignal(env.question)&&!scenarioRequest(env.question)&&!runtimeExplicitGraphSignal(env.question))intent=normalizeSourceIntent(intent,state,env);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(explicitNewCompositionTask(env.question)){
   if(intent.binding.mode!=='new')fail('TASK_CONTEXT_DECISION_CONFLICT');
   // Drop only the implicit selection, not the historical archive. Commit
@@ -663,7 +663,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  const extended=longReportClauses(env.question);
  if(extended&&intent.action!=='clarify'&&(extended.length>maxCompositionSections||intent.action!=='report'||intent.parameters.steps.length!==extended.length))
   return {status:'unsupported',state:clone(state),code:extended.length>maxCompositionSections?'TASK_COMPOSITION_LIMIT':'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
- const explicitGraph=explicitDependencyGraphSignal(env.question,maxCompositionSections);
+ const explicitGraph=runtimeExplicitGraphSignal(env.question);
  if(explicitGraph&&intent.action!=='clarify'){
   const proved=explicitDependencyIntent(state,env);
   // A full explicit source reference is a deterministic contract: the
@@ -793,9 +793,11 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   }
   return resumeComposition(state,env,intent,open);
  }
- if(educationCompositionClauses(env.question)&&intent.action!=='report'&&intent.action!=='clarify')
+ if(independentActionClauses(env.question)&&intent.action!=='report'&&intent.action!=='clarify')
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
- if(dependentCompositionSignal(env.question,maxCompositionSections)&&intent.action!=='report'&&intent.action!=='clarify')
+ if(educationCompositionClauses(env.question,maxCompositionSections)&&intent.action!=='report'&&intent.action!=='clarify')
+  return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+ if(runtimeDependencySignal(env.question)&&intent.action!=='report'&&intent.action!=='clarify')
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
  if(intent.action==='explain'){
   const subject=intent.parameters.subject;
@@ -840,9 +842,9 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   const quoted=steps.some(step=>step.sourceQuote!==undefined);
   const sourceClauses=quoted?sourceQuotedClauses(env.question,steps):null;
   if(quoted&&!sourceClauses||!quoted&&needsSourceComposition(env.question))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
-  const education=sourceClauses?educationCompositionParts(sourceClauses):educationCompositionClauses(env.question);
+  const education=sourceClauses?educationCompositionParts(sourceClauses,maxCompositionSections):educationCompositionClauses(env.question,maxCompositionSections);
   const reference=(clause:string)=>compositionReference(clause);
-  const hasDependency=sourceClauses?sourceClauses.slice(1).some(reference):dependentCompositionSignal(env.question,maxCompositionSections);
+  const hasDependency=sourceClauses?sourceClauses.slice(1).some(reference):runtimeDependencySignal(env.question);
   const dependent=steps.some(step=>step.after.length||step.bindings.length);
   const financialDependency=steps.some(step=>step.intent.action!=='explain'&&(step.after.length||step.bindings.length));
   if(intent.binding.mode!=='new'||steps.length<2||steps.length>maxCompositionSections||
@@ -969,7 +971,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     global:clone(env.global),dataRevision:env.dataRevision,accessRevision:env.accessRevision});
   }
   const queries=steps.map((step,index)=>{
-   const p=prepareTask(state,sourceClauses?{...env,question:sourceClauses[index]!}:env,step.intent);
+   const part=sourceClauses?.[index]??extended?.[index];
+   const p=prepareTask(state,part?{...env,question:part}:env,step.intent);
    if(p.status!=='ready'||p.task.kind!=='read'||p.task.parent!==null)fail('TASK_REPORT_READ_INCOMPLETE');
    return {query:p.task.node.query,presentation:p.task.presentation};
   });

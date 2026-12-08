@@ -890,3 +890,33 @@ test('structural recovery recognizes read-only compositions but not writes or pa
  assert.equal(assessInterpretation({relevance:'ambiguous',intent:null},st,{...env,question:q}).eligible,false);
  assert.ok(pending);
 });
+
+
+test('lost independent action cannot execute even with a syntactically valid single result',async()=>{
+ const {assessInterpretation,recoveryResultAllowed}=await import('../src/analyzer-next-routing.ts');
+ const q='Покажи расходы за октябрь 2025 года. Посчитай 20% от 1500 рублей.',e={...env,question:q};
+ const only=envelope('calculate',{calculator:'percentage',edits:[edit('baseRubles','1500','1500 рублей'),edit('percent','20','20%')]});
+ const p=compileTask(emptyState(scope),e,only);
+ assert.equal(p.preparation.status,'unsupported');
+ assert.deepEqual(assessInterpretation({relevance:'financial',intent:only},emptyState(scope),e),{failure:'missing_evidence',eligible:true});
+ assert.equal(recoveryResultAllowed({...p.intent,action:'interface'} as any,p),false);
+ assert.equal(recoveryResultAllowed(null,null),true);
+ assert.equal(recoveryResultAllowed(p.intent,p),true);
+});
+
+test('weak unavailable: complete independent reads are executed on server, not sent to either model',async()=>{
+ const e={...env,question:'Сколько я потратил за октябрь 2025 года? Сколько я потратил за сентябрь 2025 года?'};
+ const {proveIndependentReadComposition,independentlyVerifiedComposition}=await import('../src/analyzer-next-verification.ts');
+ const state=emptyState(scope),proof=proveIndependentReadComposition(state,e);assert.ok(proof);
+ assert.equal(independentlyVerifiedComposition(state,e,proof.compiled),true);
+ const altered=structuredClone(proof.compiled);
+ if(altered.preparation.status!=='ready'||altered.preparation.task.kind!=='read_report')assert.fail('read report');
+ altered.preparation.task.queries.reverse();
+ assert.equal(independentlyVerifiedComposition(state,e,altered),false);
+ const journal:AssistantJournal={receipt:{fingerprint:'c'.repeat(64),calls:[]},async persist(){},async reserve(){assert.fail('reservation');},async settle(){assert.fail('settlement');}};
+ const response=await executeNextTurn(new PrototypeSession(scope),e,()=>assert.fail('weak model'),journal,async()=>{},async()=>assert.fail('single read'),'allow',{
+  weakReady:false,strong:()=>assert.fail('strong model'),readReport:async queries=>queries.map(q=>({answer:{registryVersion,mode:'deterministic',text:'Отчёт',query:q.query,result:readResult(q)},dependencyIds:[]}))
+ });
+ assert.equal(response.result.status,'completed',JSON.stringify(response.result));assert.equal(response.result.understandingCalls,0);
+ assert.equal(response.answer.report?.sections.length,2);assert.equal(journal.receipt.calls.length,0);
+});
