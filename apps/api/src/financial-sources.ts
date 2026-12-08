@@ -189,25 +189,34 @@ async function marketReference(request:Extract<FinancialSourceRequest,{kind:'mar
 function money(n:bigint){const a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+','+(a%100n).toString().padStart(2,'0')+' ₽';}
 export async function readFinancialSources(raw:unknown,currentDate:string,fetcher:typeof fetch=fetch,now=()=>new Date()):Promise<FinancialSourcesResult>{
  const request=parseFinancialSourceRequest(raw),today=day(currentDate),date='date'in request&&request.date?request.date:today;if(date>today)error('FINANCIAL_SOURCE_FUTURE_DATE');
- // Only public topic/currency/date are keys. User questions, amounts and IDs never leave the process.
- const cacheKey=JSON.stringify(request.kind==='currency'?{kind:request.kind,currency:request.currency,date}:request.kind==='key_rate'?{kind:request.kind,date}:request.kind==='market_reference'?{kind:request.kind,product:request.product,date}:request.kind==='bank_offers'?{kind:request.kind,product:request.product,banks:[...request.banks].sort(),date}:{kind:request.kind,topic:request.topic,date});
  const at=now().getTime();
  if(!Number.isFinite(at))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
- const promise=publicCache.get(fetcher,cacheKey,at,(request.kind==='bank_offers'?5:15)*60000,async onPartial=>{
-   const retrievedAt=new Date(at).toISOString();
-   if(request.kind==='market_reference')return marketReference(request,date,fetcher,retrievedAt,onPartial);
-   if(request.kind==='bank_offers')return Promise.all([...request.banks].sort().map(async(bank,index)=>{
-    try{
-     const html=await bounded(fetcher,bankOfferUrl(bank,request.product),{},'html',2_000_000);
-     const offer=parseBankOfferPage(bank,request.product,html,retrievedAt,index);
-     // A verified product heading is not a complete numerical observation.
-     // Credit needs both PSK and the separately qualified nominal range.
-     if(offer.facts.filter(fact=>fact.unit==='percent').length<(request.product==='deposit'?1:2)){
+ // Bank observations have independent lifetimes. One incomplete bank must
+ // neither freeze its stale conditions nor force all healthy banks to reload.
+ if(request.kind==='bank_offers'){
+  const retrievedAt=new Date(at).toISOString(),product=request.product;
+  const sources=await Promise.all([...request.banks].sort().map(async(bank,index):Promise<VerifiedSource>=>{
+   const key=JSON.stringify({kind:'bank_offers',product,bank,date});
+   try{
+    const result=await publicCache.get(fetcher,key,at,5*60000,async onPartial=>{
+     const html=await bounded(fetcher,bankOfferUrl(bank,product),{},'html',2_000_000);
+     const offer=parseBankOfferPage(bank,product,html,retrievedAt,0);
+     if(offer.facts.filter(fact=>fact.unit==='percent').length<(product==='deposit'?1:2)){
       onPartial();offer.notice+=' Часть числовых условий не подтверждена; при следующем запросе проверка будет выполнена заново.';
      }
      return offer;
-    }catch{onPartial();return unavailableBankOffer(bank,request.product,retrievedAt,index);}
-   }));
+    });
+    if(Array.isArray(result))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
+    return {...structuredClone(result),id:'s'+(index+1)};
+   }catch{return unavailableBankOffer(bank,product,retrievedAt,index);}
+  }));
+  return {version:'cashneuro-financial-sources/1',request,sources};
+ }
+ // Only public topic/currency/date are keys. User questions, amounts and IDs never leave the process.
+ const cacheKey=JSON.stringify(request.kind==='currency'?{kind:request.kind,currency:request.currency,date}:request.kind==='key_rate'?{kind:request.kind,date}:request.kind==='market_reference'?{kind:request.kind,product:request.product,date}:{kind:request.kind,topic:request.topic,date});
+ const promise=publicCache.get(fetcher,cacheKey,at,15*60000,async onPartial=>{
+   const retrievedAt=new Date(at).toISOString();
+   if(request.kind==='market_reference')return marketReference(request,date,fetcher,retrievedAt,onPartial);
    if(request.kind==='official_guidance'){
     const source=guidance[request.topic],html=await bounded(fetcher,source.url,{},'html'),title=clean(/<title[^>]*>([\s\S]*?)<\/title>/iu.exec(html)?.[1]??'');if(!title)error('FINANCIAL_SOURCE_FORMAT_CHANGED');
     return {id:'s1',title:source.title,url:source.url,retrievedAt,facts:[{label:'Проверенная официальная страница',value:title.slice(0,240),unit:'text' as const}],notice:'Проверена доступность первичного источника. Сама ссылка не подтверждает применимость конкретной нормы. Для точного налога/страхового покрытия нужны период, статус и условия; числовые правила без проверки документа не подставляются.'};

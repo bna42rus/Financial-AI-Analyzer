@@ -127,7 +127,9 @@ test('bank product source reads only pinned public endpoints and labels headline
  const r=await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['sber','vtb','domrf']},'2026-11-17',fetcher,now);
  assert.equal(r.sources.length,3);assert.equal(r.sources.find(s=>s.url.includes('sberbank'))?.facts[1]?.value,'до 13.5% годовых');assert.equal(r.sources.find(s=>s.url.includes('vtb.ru'))?.facts[1]?.value,'до 14% годовых');assert.equal(r.sources.find(s=>s.url.includes('domrf'))?.facts.length,1);
  assert.ok(r.sources.every(s=>s.notice?.includes('не является минимальной гарантированной ставкой')));
- assert.equal(urls.length,3);await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['vtb','domrf','sber']},'2026-11-17',fetcher,now);assert.equal(urls.length,3);
+ assert.equal(urls.length,3);const again=await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['vtb','domrf','sber']},'2026-11-17',fetcher,now);assert.equal(urls.length,4);assert.match(urls.at(-1)!,/domrfbank/u);
+ assert.deepEqual(again.sources,r.sources);
+ const subset=await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['vtb']},'2026-11-17',fetcher,now);assert.equal(urls.length,4);assert.equal(subset.sources[0]!.id,'s1');assert.equal(subset.sources[0]!.facts[1]!.value,'до 14% годовых');
  const credit=await readFinancialSources({kind:'bank_offers',product:'cash_credit',banks:['vtb']},'2026-11-17',async()=>new Response('<h1>Кредит наличными</h1><p>Полная стоимость кредита (ПСК) – 19,900%-55,400% годовых, ставка 9,6%-40,9% годовых с услугой «Максимум выгоды»(МВ).</p>'),now);
  assert.equal(credit.sources[0]!.facts[1]!.value,'19.900–55.400% годовых');assert.match(credit.sources[0]!.facts[2]!.label,/Максимум выгоды/);assert.equal(credit.sources[0]!.facts[2]!.value,'9.6–40.9% годовых');
 });
@@ -310,4 +312,18 @@ test('bank pages with a verified heading but missing numeric conditions are not 
  const confirmed=await readFinancialSources(q,'2026-11-17',fetcher,now);
  assert.equal(confirmed.sources[0]!.facts.filter(f=>f.unit==='percent').length,1);
  assert.deepEqual(await readFinancialSources(q,'2026-11-17',fetcher,now),confirmed);assert.equal(calls,2);
+});
+
+
+test('overlapping bank selections coalesce per bank and reindex cloned facts independently',async()=>{
+ let calls=0,release!:()=>void;
+ const gate=new Promise<void>(r=>{release=r;});
+ const fetcher:typeof fetch=async u=>{calls++;await gate;return new Response(String(u).includes('vtb.ru')?'<h1>ВТБ-Вклад в рублях до 14% годовых</h1>':'<h1>СберВклад до 13% годовых</h1>');};
+ const group=readFinancialSources({kind:'bank_offers',product:'deposit',banks:['vtb','sber']},'2026-11-17',fetcher,now);
+ const subset=readFinancialSources({kind:'bank_offers',product:'deposit',banks:['vtb']},'2026-11-17',fetcher,now);
+ assert.equal(calls,2);release();const [a,b]=await Promise.all([group,subset]);
+ assert.equal(a.sources[1]!.id,'s2');assert.equal(b.sources[0]!.id,'s1');assert.equal(b.sources[0]!.facts[1]!.value,'до 14% годовых');
+ a.sources[1]!.facts[1]!.value='changed';
+ const again=await readFinancialSources({kind:'bank_offers',product:'deposit',banks:['vtb']},'2026-11-17',fetcher,now);
+ assert.equal(again.sources[0]!.facts[1]!.value,'до 14% годовых');assert.equal(calls,2);
 });
