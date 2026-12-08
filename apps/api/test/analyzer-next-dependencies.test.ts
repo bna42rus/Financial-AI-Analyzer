@@ -924,7 +924,7 @@ test('weak unavailable: complete independent reads are executed on server, not s
 
 test('extended graph can reference section six, restore a checkpoint and edit only its dependent branch',async()=>{
  const clauses=Array.from({length:6},(_,i)=>'Посчитай 10% от '+(1000+i*100)+' рублей.');
- const question=clauses.join(' ')+' Рассчитай процент от суммы: сумма из раздела 6 (доля), процент 50. Посчитай 5% от 100 рублей.';
+ const question=clauses.join(' ')+' Рассчитай процент от суммы: сумма из раздела 6 (доля), процент 50%. Посчитай 5% от 100 рублей.';
  const e={...env,question};
  const {proveLocalComposition}=await import('../src/analyzer-next-verification.ts');
  const proof=proveLocalComposition(emptyState(scope),e);assert.ok(proof);
