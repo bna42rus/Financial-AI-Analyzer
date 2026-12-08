@@ -15,18 +15,19 @@ export const acceptanceSealDirectory='/etc/cashneuro-analyzer-acceptance';
 export const acceptanceSealPath=acceptanceSealDirectory+'/standard-ledger.json';
 const version='cashneuro-standard-acceptance-seal/1' as const;
 const goalVersion='cashneuro-goal-history-acceptance-seal/1' as const;
-export type SealedDataSet='standard_ledger'|'goal_history';
-export const acceptanceSealPathFor=(dataSet:SealedDataSet)=>dataSet==='standard_ledger'?acceptanceSealPath:acceptanceSealDirectory+'/goal-history.json';
+const creditVersion='cashneuro-credit-ledger-acceptance-seal/1' as const;
+export type SealedDataSet='standard_ledger'|'goal_history'|'credit_ledger';
+export const acceptanceSealPathFor=(dataSet:SealedDataSet)=>dataSet==='standard_ledger'?acceptanceSealPath:acceptanceSealDirectory+(dataSet==='goal_history'?'/goal-history.json':'/credit-ledger.json');
 const month=(now:Date)=>calendarDay(now,'Europe/Moscow').slice(0,7);
 const hash=/^[a-f0-9]{64}$/u,uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu;
 type SealBase={sourceSha256:string;userId:string;generation:string;revision:string;snapshotSha256:string;labels:string[];expiresAt:string};
-export type AcceptanceSeal=SealBase&({version:typeof version}|{version:typeof goalVersion;anchorMonth:string});
-export const sealDataSet=(seal:AcceptanceSeal):SealedDataSet=>seal.version===goalVersion?'goal_history':'standard_ledger';
-export type AcceptanceWorkspace={generation:string;revision:string;labels:string[];sealSha256:string}&({dataSet:'standard_ledger';workspaceTotal:20}|{dataSet:'goal_history';workspaceTotal:9;anchorMonth:string});
+export type AcceptanceSeal=SealBase&({version:typeof version}|{version:typeof creditVersion}|{version:typeof goalVersion;anchorMonth:string});
+export const sealDataSet=(seal:AcceptanceSeal):SealedDataSet=>seal.version===goalVersion?'goal_history':seal.version===creditVersion?'credit_ledger':'standard_ledger';
+export type AcceptanceWorkspace={generation:string;revision:string;labels:string[];sealSha256:string}&({dataSet:'standard_ledger';workspaceTotal:20}|{dataSet:'credit_ledger';workspaceTotal:2}|{dataSet:'goal_history';workspaceTotal:9;anchorMonth:string});
 export function parseAcceptanceSeal(raw:unknown):AcceptanceSeal{
  if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('ACCEPTANCE_SEAL_INVALID');
- const x=raw as Record<string,unknown>,goal=x.version===goalVersion,keys=['version','sourceSha256','userId','generation','revision','snapshotSha256','labels','expiresAt',...(goal?['anchorMonth']:[])],count=goal?9:20;
- if(Object.keys(x).length!==keys.length||keys.some(k=>!Object.hasOwn(x,k))||x.version!==version&&!goal||goal&&(typeof x.anchorMonth!=='string'||!/^\d{4}-(?:0[1-9]|1[0-2])$/u.test(x.anchorMonth))||
+ const x=raw as Record<string,unknown>,goal=x.version===goalVersion,keys=['version','sourceSha256','userId','generation','revision','snapshotSha256','labels','expiresAt',...(goal?['anchorMonth']:[])],count=goal?9:x.version===creditVersion?2:20;
+ if(Object.keys(x).length!==keys.length||keys.some(k=>!Object.hasOwn(x,k))||x.version!==version&&x.version!==creditVersion&&!goal||goal&&(typeof x.anchorMonth!=='string'||!/^\d{4}-(?:0[1-9]|1[0-2])$/u.test(x.anchorMonth))||
   typeof x.sourceSha256!=='string'||!hash.test(x.sourceSha256)||typeof x.snapshotSha256!=='string'||!hash.test(x.snapshotSha256)||
   typeof x.userId!=='string'||!/^[A-Za-z0-9_-]{1,256}$/u.test(x.userId)||typeof x.generation!=='string'||!uuid.test(x.generation)||
   typeof x.revision!=='string'||!/^(?:0|[1-9]\d{0,19})$/u.test(x.revision)||!Array.isArray(x.labels)||x.labels.length!==count||
@@ -53,7 +54,7 @@ const digest=(v:unknown)=>createHash('sha256').update(stableJSON(v)).digest('hex
 /** Bound the reads before projecting. All hashes and identifiers stay inside
  * Staging; the model receives only its ordinary authorized request/context. */
 async function acceptanceSnapshot(db:PoolClient,userId:string,labels:readonly string[],dataSet:SealedDataSet){
- const total=dataSet==='goal_history'?9:20,accountCount=dataSet==='goal_history'?1:2,budgetCount=dataSet==='goal_history'?0:2;
+ const total=dataSet==='goal_history'?9:dataSet==='credit_ledger'?2:20,accountCount=dataSet==='goal_history'?1:2,budgetCount=dataSet==='standard_ledger'?2:0;
  if(labels.length!==total||new Set(labels).size!==total)return null;
  const count=(await db.query(`SELECT
   (SELECT count(*) FROM finance.transaction WHERE user_id=$1)::int AS transactions,
@@ -79,6 +80,11 @@ export async function makeAcceptanceSeal(db:PoolClient,userId:string,sourceSha25
  if(!snapshot)throw Error('ACCEPTANCE_STANDARD_DATASET_MISMATCH');
  return parseAcceptanceSeal({version,userId,sourceSha256,labels,...snapshot,expiresAt:new Date(now.getTime()+24*3600000).toISOString()});
 }
+export async function makeCreditAcceptanceSeal(db:PoolClient,userId:string,sourceSha256:string,labels:string[],now=new Date()):Promise<AcceptanceSeal>{
+ const snapshot=await acceptanceSnapshot(db,userId,labels,'credit_ledger');
+ if(!snapshot)throw Error('ACCEPTANCE_CREDIT_DATASET_MISMATCH');
+ return parseAcceptanceSeal({version:creditVersion,userId,sourceSha256,labels,...snapshot,expiresAt:new Date(now.getTime()+24*3600000).toISOString()});
+}
 export async function makeGoalHistoryAcceptanceSeal(db:PoolClient,userId:string,sourceSha256:string,labels:string[],now=new Date()):Promise<AcceptanceSeal>{
  const snapshot=await acceptanceSnapshot(db,userId,labels,'goal_history');
  if(!snapshot)throw Error('ACCEPTANCE_GOAL_HISTORY_DATASET_MISMATCH');
@@ -92,5 +98,5 @@ export async function inspectAcceptanceSeal(db:PoolClient,userId:string,sourceSh
  const snapshot=await acceptanceSnapshot(db,userId,seal.labels,sealDataSet(seal));
  if(!snapshot||snapshot.generation!==seal.generation||snapshot.revision!==seal.revision||snapshot.snapshotSha256!==seal.snapshotSha256)return null;
  const base={generation:seal.generation,revision:seal.revision,labels:[...seal.labels],sealSha256:digest(seal)};
- return seal.version===goalVersion?{...base,dataSet:'goal_history',workspaceTotal:9,anchorMonth:seal.anchorMonth}:{...base,dataSet:'standard_ledger',workspaceTotal:20};
+ return seal.version===goalVersion?{...base,dataSet:'goal_history',workspaceTotal:9,anchorMonth:seal.anchorMonth}:seal.version===creditVersion?{...base,dataSet:'credit_ledger',workspaceTotal:2}:{...base,dataSet:'standard_ledger',workspaceTotal:20};
 }

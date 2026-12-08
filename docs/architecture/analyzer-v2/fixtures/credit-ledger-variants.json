@@ -1,0 +1,542 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "credit-ledger-variants",
+  "dataSet": "credit_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "credit-payments",
+      "links": [
+        "S58",
+        "N27"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи выплаты по кредиту за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "loan_payments"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "id": "credit-accounting",
+      "links": [
+        "S59"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "id": "credit-tbank",
+      "links": [
+        "S59",
+        "O303"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы по Т-Банку за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "tbank"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "credit-sber",
+      "links": [
+        "S59",
+        "O304"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы по Сберу за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "sber"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "id": "credit-empty",
+      "links": [
+        "N27"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи выплаты по кредиту за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "loan_payments"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "credit-mixed-dialogue",
+      "links": [
+        "O305"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2
+          ]
+        },
+        {
+          "text": "По Т-Банку",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "tbank"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1
+          ]
+        },
+        {
+          "text": "По Сберу",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "sber"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            2
+          ]
+        },
+        {
+          "text": "По всем банкам",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2
+          ]
+        },
+        {
+          "text": "Покажи выплаты по кредиту за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "loan_payments"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -33,7 +33,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sha', required=True)
     parser.add_argument('--account', required=True)
-    parser.add_argument('--dataset', choices=('standard_ledger','goal_history'), default='standard_ledger')
+    parser.add_argument('--dataset', choices=('standard_ledger','goal_history','credit_ledger'), default='standard_ledger')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--prepare', action='store_true')
     mode.add_argument('--verify', action='store_true')
@@ -86,7 +86,7 @@ def main():
         code = result.stderr.strip()
         raise RuntimeError(code if re.fullmatch('ACCEPTANCE_[A-Z0-9_]+', code) else 'ACCEPTANCE_PREPARATION_FAILED')
     evidence = json.loads(result.stdout)
-    if evidence != {'status': 'PREPARED' if args.prepare else 'VERIFIED', 'dataSet': args.dataset, 'operations': 9 if args.dataset == 'goal_history' else 20, 'paidCalls': 0}:
+    if evidence != {'status': 'PREPARED' if args.prepare else 'VERIFIED', 'dataSet': args.dataset, 'operations': {'goal_history': 9, 'credit_ledger': 2, 'standard_ledger': 20}[args.dataset], 'paidCalls': 0}:
         raise RuntimeError('ACCEPTANCE_PREPARATION_EVIDENCE_INVALID')
     print(json.dumps(evidence))
 

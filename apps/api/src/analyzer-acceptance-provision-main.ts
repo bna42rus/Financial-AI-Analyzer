@@ -8,7 +8,7 @@ import {stagingDatabase} from './runtime-key.ts';
 import {assistantRuntimeManifest} from './analyzer-assistant-manifest.ts';
 import {prepareFinance} from './finance.ts';
 import {prepareStandardAcceptance} from './analyzer-acceptance-provision.ts';
-import {acceptanceSealDirectory,acceptanceSealPathFor,readAcceptanceSeal,parseAcceptanceSeal,inspectAcceptanceSeal,makeAcceptanceSeal,makeGoalHistoryAcceptanceSeal,sealDataSet} from './analyzer-acceptance-seal.ts';
+import {acceptanceSealDirectory,acceptanceSealPathFor,readAcceptanceSeal,parseAcceptanceSeal,inspectAcceptanceSeal,makeAcceptanceSeal,makeGoalHistoryAcceptanceSeal,makeCreditAcceptanceSeal,sealDataSet} from './analyzer-acceptance-seal.ts';
 import type {AcceptanceSeal,SealedDataSet} from './analyzer-acceptance-seal.ts';
 import {goalHistoryAnchorMonth} from './analyzer-standard-ledger.ts';
 
@@ -27,9 +27,9 @@ try{
  if(!input||typeof input.email!=='string'||typeof input.userId!=='string'||!/^[A-Za-z0-9_-]{1,256}$/u.test(input.userId)||
   typeof input.databaseUrl!=='string'||typeof input.sourceSha256!=='string')throw Error('ACCEPTANCE_PREPARATION_INPUT_INVALID');
  const dataSet:SealedDataSet=input.dataSet??'standard_ledger';
- if(dataSet!=='standard_ledger'&&dataSet!=='goal_history')throw Error('ACCEPTANCE_DATASET_INVALID');
- const acceptanceSealPath=acceptanceSealPathFor(dataSet),pending=dataSet==='goal_history'?acceptanceSealDirectory+'/.pending-goal-history.json':acceptanceSealDirectory+'/.pending-standard-ledger.json';
- const operations=dataSet==='goal_history'?9:20;
+ if(dataSet!=='standard_ledger'&&dataSet!=='goal_history'&&dataSet!=='credit_ledger')throw Error('ACCEPTANCE_DATASET_INVALID');
+ const acceptanceSealPath=acceptanceSealPathFor(dataSet),pending=acceptanceSealDirectory+'/.pending-'+dataSet.replaceAll('_','-')+'.json';
+ const operations=dataSet==='goal_history'?9:dataSet==='credit_ledger'?2:20;
  stagingDatabase('staging',input.databaseUrl);
  const url=new URL(input.databaseUrl);
  if(url.username!=='finance_api'||url.pathname!=='/finance_staging')throw Error('ACCEPTANCE_DATABASE_DENIED');
@@ -65,7 +65,8 @@ try{
     if(prior.version==='cashneuro-goal-history-acceptance-seal/1'){
      if(prior.anchorMonth!==goalHistoryAnchorMonth(new Date()))throw Error('ACCEPTANCE_GOAL_HISTORY_MONTH_CHANGED');
      permit=await makeGoalHistoryAcceptanceSeal(db,input.userId,source,prior.labels);
-    }else permit=await makeAcceptanceSeal(db,input.userId,source,prior.labels);
+    }else if(prior.version==='cashneuro-credit-ledger-acceptance-seal/1')permit=await makeCreditAcceptanceSeal(db,input.userId,source,prior.labels);
+    else permit=await makeAcceptanceSeal(db,input.userId,source,prior.labels);
    }else permit=await prepareStandardAcceptance(db,input.userId,source,dataSet);
    if(unpublished)await unlink(pending);
    const file=await open(pending,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);

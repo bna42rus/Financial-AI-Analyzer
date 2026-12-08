@@ -105,3 +105,27 @@ export async function seedAnalyzerGoalHistory(db:PoolClient,user:string,now=new 
  }
  return labels;
 }
+
+/** Standard S-C: independently specified mixed loan accounting, not part of
+ * S-A. Two full 20000 RUB payments, each 15000 principal, 4000 interest,
+ * 1000 fee. A uses cashflow, B inherits economic. */
+export async function seedAnalyzerCreditLedger(db:PoolClient,user:string){
+ const ids=new Map<number,string>();
+ const accounts=[randomUUID(),randomUUID()];
+ const command=async(intent:unknown)=>{
+  const w=await financeView(db,user),actionId=randomUUID();
+  await previewFinance(db,user,{actionId,generation:w.generation,revision:w.revision,intent});
+  await commitFinance(db,user,{actionId});
+ };
+ for(const [i,id] of accounts.entries()){
+  const w=await financeView(db,user);
+  await acceptAccount(db,user,importEpoch(w),{id,bankId:i===0?'tbank':'sber',systemName:'Учебный кредит '+(i+1),type:'loan'});
+  const state=await financeView(db,user);
+  const p=await acceptObservation(db,user,importEpoch(state),randomUUID(),null,{accountId:id,operationDate:{precision:'day',date:'2026-10-10'},postedDate:null,amountMinor:'-2000000',currency:'RUB',merchantText:'Учебный кредитный платеж',description:'Synthetic S-C',bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-credit-1',normalizer:'1',sanitizer:'1'}},'loan_payment');
+  ids.set(i+1,p.transactionId);
+  await command({kind:'components',id:p.transactionId,parts:[{type:'principal',amountMinor:'-1500000'},{type:'interest',amountMinor:'-400000'},{type:'fee',amountMinor:'-100000'}]});
+ }
+ await command({kind:'analytics',value:'economic'});
+ await command({kind:'account',id:accounts[0],patch:{loanMode:'cashflow'}});
+ return ids;
+}

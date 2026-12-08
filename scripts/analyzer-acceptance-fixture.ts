@@ -14,9 +14,9 @@ type Check={id:string;path:string;op:'eq'|'absent'|'length'|'contains'|'point_va
 type SectionSelection={path:string;labels:number[]};
 type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];sectionSelections?:SectionSelection[];rowSelections?:SectionSelection[]};
 type Scenario={id:string;links:string[];variant:Variant;turns:Turn[]};
-export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger'|'goal_history';corpus:'public_dev'|'independent_holdout'|'generated_holdout';scenarios:Scenario[];sha256:string};
+export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger'|'goal_history'|'credit_ledger';corpus:'public_dev'|'independent_holdout'|'generated_holdout';scenarios:Scenario[];sha256:string};
 /** Single source of truth for currently provisioned live dataset types. */
-export const liveAcceptanceDatasets:readonly AcceptanceFixture['dataSet'][]=Object.freeze(['empty_workspace','standard_ledger','goal_history']);
+export const liveAcceptanceDatasets:readonly AcceptanceFixture['dataSet'][]=Object.freeze(['empty_workspace','standard_ledger','goal_history','credit_ledger']);
 export type FixtureTurn={scenario:string;links:string[];variant:Variant;turn:number;expected:Turn};
 export type FixtureLiveCase=LiveCase&{acceptance:FixtureTurn;route?:'local'|'model'};
 const invalid=():never=>{throw Error('ACCEPTANCE_FIXTURE_INVALID');};
@@ -55,7 +55,8 @@ function check(raw:unknown):Check{
 export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
  if(Buffer.byteLength(bytes)>2_000_000)invalid();
  const x=obj(JSON.parse(bytes),['version','id','dataSet','corpus','scenarios']);
- if(x.version!=='cashneuro-acceptance-fixture/1'||(x.dataSet!=='empty_workspace'&&x.dataSet!=='standard_ledger'&&x.dataSet!=='goal_history')||x.corpus!=='public_dev'&&x.corpus!=='independent_holdout'&&x.corpus!=='generated_holdout')return invalid();
+ if(x.version!=='cashneuro-acceptance-fixture/1'||(x.dataSet!=='empty_workspace'&&x.dataSet!=='standard_ledger'&&x.dataSet!=='goal_history'&&x.dataSet!=='credit_ledger')||x.corpus!=='public_dev'&&x.corpus!=='independent_holdout'&&x.corpus!=='generated_holdout')return invalid();
+ const labelCount=x.dataSet==='credit_ledger'?2:x.dataSet==='standard_ledger'?20:0;
  const scenarios=list(x.scenarios,1,80).map(raw=>{
   const s=obj(raw,['id','links','variant','turns']),id=str(s.id,idPattern);
   const links=list(s.links,1,20).map(v=>str(v,linkPattern));unique(links);
@@ -68,16 +69,16 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
    if(!checks.some(c=>c.path.startsWith('answer.')))invalid();
    let selection:number[]|undefined;
    if(t.selection!==undefined){
-    if(x.dataSet!=='standard_ledger')invalid();
-    selection=list(t.selection,0,20).map(v=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>20)return invalid();return v;});
+    if(!labelCount)invalid();
+    selection=list(t.selection,0,labelCount).map(v=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>labelCount)return invalid();return v;});
     if(new Set(selection).size!==selection.length)invalid();
    }
    let sectionSelections:SectionSelection[]|undefined;
    if(t.sectionSelections!==undefined){
-    if(x.dataSet!=='standard_ledger')invalid();
+    if(!labelCount)invalid();
     sectionSelections=list(t.sectionSelections,1,20).map(raw=>{
      const item=obj(raw,['path','labels']),path=str(item.path,/^answer\.report\.sections\.(?:0|[1-9]|1\d)\.answer\.query$/u);
-     const labels=list(item.labels,0,20).map(v=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>20)return invalid();return v;});
+     const labels=list(item.labels,0,labelCount).map(v=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>labelCount)return invalid();return v;});
      if(new Set(labels).size!==labels.length)invalid();
      return {path,labels};
     });
@@ -85,10 +86,10 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
    }
    let rowSelections:SectionSelection[]|undefined;
    if(t.rowSelections!==undefined){
-    if(x.dataSet!=='standard_ledger')invalid();
+    if(!labelCount)invalid();
     rowSelections=list(t.rowSelections,1,20).map(raw=>{
      const item=obj(raw,['path','labels']),path=str(item.path,/^answer(?:\.report\.sections\.(?:0|[1-9]|1\d)\.answer)?\.result\.points$/u);
-     const labels=list(item.labels,0,20).map(v=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>20)return invalid();return v;});
+     const labels=list(item.labels,0,labelCount).map(v=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>labelCount)return invalid();return v;});
      if(new Set(labels).size!==labels.length)invalid();return {path,labels};
     });unique(rowSelections.map(item=>item.path));
    }

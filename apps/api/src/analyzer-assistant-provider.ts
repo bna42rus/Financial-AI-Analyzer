@@ -133,7 +133,7 @@ export async function createStagingAssistantProvider(pool: Pool, raw: unknown, f
     forRequest: requestModel,
     ...(options.sealedAcceptance&&strongEmail?{async acceptanceWorkspace(db:PoolClient,userId:string,email:string|undefined){
       if(email?.toLowerCase()!==strongEmail)return undefined;
-      try{const permits=(await Promise.all([readAcceptanceSeal('standard_ledger'),readAcceptanceSeal('goal_history')])).filter(p=>p!==undefined);
+      try{const permits=(await Promise.all([readAcceptanceSeal('standard_ledger'),readAcceptanceSeal('goal_history'),readAcceptanceSeal('credit_ledger')])).filter(p=>p!==undefined);
        const matching=permits.filter(p=>p.userId===userId);
        return matching.length===1?await inspectAcceptanceSeal(db,userId,sourceSha256,matching[0]!,now()):permits.length?null:undefined;}
       catch{return null;}

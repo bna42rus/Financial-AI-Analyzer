@@ -3424,10 +3424,11 @@ test('a repeated deterministic multi-section report reuses all plain reads witho
 async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureName:string){
  const {readFileSync}=await import('node:fs');
  const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,acceptanceValueAt}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
- const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
- await within(db=>seedAnalyzerStandardBudgets(db,'first'));
- const revision=await within(async db=>(await financeView(db,'first')).revision);
  const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+fixtureName+'.json',import.meta.url),'utf8'));
+ const {seedAnalyzerCreditLedger}=await import('../src/analyzer-standard-ledger.ts');
+ const transactions=fixture.dataSet==='credit_ledger'?await within(db=>seedAnalyzerCreditLedger(db,'first')):await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ if(fixture.dataSet==='standard_ledger')await within(db=>seedAnalyzerStandardBudgets(db,'first'));
+ const revision=await within(async db=>(await financeView(db,'first')).revision);
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
  // This suite tests financial answers, not cumulative HTTP throttling. Its
  // PostgreSQL cluster is disposable and contains no real requests. Keep
@@ -3467,6 +3468,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
 }
 test('R11 frozen public acceptance fixture executes real HTTP with exact ledger selections and route evidence',async t=>runLocalLedgerFixture(t,'standard-ledger-variants'));
 test('R11 frozen public acceptance fixture preserves explicit category and bank context and refuses invented balances',async t=>runLocalLedgerFixture(t,'standard-ledger-followups'));
+test('R11 frozen public acceptance fixture verifies credit ledger accounting and actual payments',async t=>runLocalLedgerFixture(t,'credit-ledger-variants'));
 
 async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,emptyFixtureName:string,generatedBytes?:string){
  const {readFileSync}=await import('node:fs');
@@ -3700,4 +3702,19 @@ test('R11 generated ledger regression verifies selections on new date and bank c
  const {buildGeneratedHoldout}=await import('../../../scripts/analyzer-generated-holdout.mjs');
  const suite=buildGeneratedHoldout(Buffer.alloc(32,7));
  for(const f of suite.fixtures.filter(f=>f.dataSet==='standard_ledger'))await runPopulatedAcceptanceFixture(t,JSON.stringify(f));
+});
+
+test('R11 credit seal binds mixed loan accounting and two exact operation labels',async()=>{
+ const {prepareStandardAcceptance}=await import('../src/analyzer-acceptance-provision.ts');
+ const {inspectAcceptanceSeal,parseAcceptanceSeal}=await import('../src/analyzer-acceptance-seal.ts');
+ const source='a'.repeat(64),now=new Date('2026-12-03T12:00:00Z');
+ await assert.rejects(within(db=>prepareStandardAcceptance(db,'first',source,'credit_ledger',now)),/ACCEPTANCE_FRESH_DEDICATED_WORKSPACE_REQUIRED/);
+ const permit=await within(db=>prepareStandardAcceptance(db,'second',source,'credit_ledger',now),'second');
+ assert.equal(permit.labels.length,2);
+ const inspect=()=>within(db=>inspectAcceptanceSeal(db,'second',source,permit,now),'second');
+ const ready=await inspect();assert.ok(ready);assert.equal(ready.dataSet,'credit_ledger');assert.equal(ready.workspaceTotal,2);
+ assert.throws(()=>parseAcceptanceSeal({...permit,labels:[permit.labels[0],permit.labels[0]]}),/ACCEPTANCE_SEAL_INVALID/);
+ assert.equal(await within(db=>inspectAcceptanceSeal(db,'first',source,permit,now)),null);
+ await pg.owner.query("UPDATE finance.transaction SET comment='contaminated' WHERE user_id='second' AND id=$1",[permit.labels[0]]);
+ assert.equal(await inspect(),null);
 });
