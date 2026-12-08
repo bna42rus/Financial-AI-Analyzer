@@ -110,9 +110,11 @@ test('RES12 selectors replay prerequisites only and safe known provider syntax e
   assert.equal(stopsRoutingRun(code),true,code);
  const price={version:'synthetic-price',currency:'RUB' as const,inputRubPerMillion:'0.01',outputRubPerMillion:'0.02'};
  const safe={calls:1,heldAtoms:'0',spentAtoms:'30',inputTokens:1,outputTokens:1,models:[usage.modelVersion],
-  billing:[{slot:'assistant_0',state:'settled',priceVersion:price.version,model:usage.modelVersion,inputTokens:1,outputTokens:1,settledAtoms:'30',reservedAtoms:'50'}],
+  billing:[{slot:'assistant_0',state:'settled',priceVersion:price.version,model:usage.modelVersion,reportedModel:usage.modelVersion,inputTokens:1,outputTokens:1,settledAtoms:'30',reservedAtoms:'50'}],
   transport:[{slot:'assistant_0',code:'BENCH_RESPONSE_INVALID',responsePhase:'JSON',state:'failed'}]};
  assert.equal(routingLedgerSafe(safe,false,price),true);
+ assert.equal(routingLedgerSafe({...safe,billing:[{...safe.billing[0],reportedModel:undefined}]},false,price),false);
+ assert.equal(routingLedgerSafe({...safe,billing:[{...safe.billing[0],reportedModel:'different-model'}]},false,price),false);
  assert.equal(routingLedgerSafe({...safe,spentAtoms:'11'},false,price),false);
  assert.equal(routingLedgerSafe({...safe,heldAtoms:'10'},true,price),false);
  assert.equal(routingLedgerSafe({...safe,billing:[{...safe.billing[0],priceVersion:'swapped'}]},true,price),false);
