@@ -13,6 +13,20 @@ on:
       - 'scripts/**'
       - 'package.json'
       - 'pnpm-lock.yaml'
+      - 'docs/architecture/analyzer-v2/**'
+      - 'docs/product/analyzer-capabilities-20261117.md'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'scripts/**'
+      - 'docs/architecture/analyzer-v2/**'
+      - 'docs/product/analyzer-capabilities-20261117.md'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/analyzer-r11-full-regression.yml'
+      - '.github/scripts/start-isolated-postgres.sh'
   workflow_dispatch:
 permissions:
   contents: read

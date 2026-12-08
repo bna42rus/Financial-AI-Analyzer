@@ -318,3 +318,38 @@ test('account project-period economics includes classification but never asserts
  assert.equal(over.overBusinessTarget,true);assert.equal(over.remainingToBusinessTargetAtoms,'0');assert.equal(over.accountingComplete,true);
  assert.throws(()=>accountProjectPeriodCost({accountAssistantSpentAtoms:'-1',accountAssistantHeldAtoms:'0',accountClassificationSpentAtoms:'0',accountClassificationHeldAtoms:'0'}),/METRIC_RECEIPT_INVALID/);
 });
+
+
+test('acceptance fixture freezes exact bytes, checks all conditions and isolates dialogues',async()=>{
+ const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const input={version:'cashneuro-acceptance-fixture/1',id:'public-fixture',dataSet:'empty_workspace',corpus:'public_dev',scenarios:[{id:'deposit-base',links:['A14-01'],variant:'baseline',turns:[
+  {text:'Вклад 1000 рублей под 12% годовых на 2 месяца с капитализацией.',status:'completed',route:'server',checks:[{id:'ending',path:'answer.calculation.endingMinor',op:'eq',value:'102010'},{id:'no-write',path:'answer.proposal',op:'absent'}]},
+  {text:'Без капитализации.',status:'completed',route:'server',checks:[{id:'ending',path:'answer.calculation.endingMinor',op:'eq',value:'102000'}]}]}]};
+ const fixture=parseAcceptanceFixture(JSON.stringify(input));
+ assert.notEqual(fixture.sha256,parseAcceptanceFixture(JSON.stringify(input,null,2)).sha256);
+ const cases=await acceptanceFixtureCases(fixture,async title=>({chatId:title,chatEpoch:title}));
+ assert.equal(cases.length,2);assert.equal(cases[0]!.chat.chatId,cases[1]!.chat.chatId);assert.equal(cases[1]!.independent,false);
+ const receipt={calls:0,billing:[],heldAtoms:'0',timings:{route:'server',calls:[]}};
+ const result=evaluateFixtureTurn(cases[0]!.acceptance,{result:{status:'completed'},answer:{calculation:{endingMinor:'102010'}}},receipt);
+ assert.equal(result.routeOk,true);assert.equal(result.statusOk,true);assert.deepEqual(result.checks,[]);
+ assert.equal(evaluateFixtureTurn(cases[0]!.acceptance,{result:{status:'completed'},answer:{calculation:{endingMinor:'102000'},proposal:{}}},receipt).checks.length,2);
+ for(const changed of [{...input,dataSet:'private'}, {...input,scenarios:[...input.scenarios,...input.scenarios]}, {...input,scenarios:[{...input.scenarios[0],turns:[{...input.scenarios[0]!.turns[0],checks:[{id:'bad',path:'answer.constructor.name',op:'eq',value:'Object'}]}]}]}])assert.throws(()=>parseAcceptanceFixture(JSON.stringify(changed)),/ACCEPTANCE_FIXTURE_INVALID/);
+});
+
+test('acceptance route evidence distinguishes server, both models and every recovery class from unobserved or blocked',async()=>{
+ const {observedAcceptanceRoute,routeObservationSummary}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const {cloudOssModel:w,deepSeekStrongPilotProfile:{model:s}}=await import('../../../packages/analyzer/src/cloud-model-prices.ts');
+ const u=(model:string)=>({model,phase:'understand',reserved:true}),r=(model:string)=>({model,phase:'check_changes',reserved:true});
+ const receipt=(route:string,routeReason:string|undefined,calls:ReturnType<typeof u>[],reviewDecision='server_proof')=>({calls:calls.length,heldAtoms:'0',timings:{route,routeReason,calls,reviewDecision},billing:calls.map((c,i)=>({slot:'assistant_'+i,state:'settled',model:c.model,reportedModel:c.model}))});
+ for(const [expected,actual] of [
+  ['server',receipt('server',undefined,[])],['weak_one',receipt('primary',undefined,[u(w)])],['weak_review',receipt('primary',undefined,[u(w),r(w)])],
+  ['strong_direct',receipt('strong_direct','complex_scope',[u(s)])],['strong_direct_review',receipt('strong_direct','complex_scope',[u(s),r(w)])],
+  ['recovery_truncation',receipt('strong_escalated','confirmed_truncation',[u(w),u(s),r(w)])],
+  ['recovery_invalid_interpretation',receipt('strong_escalated','invalid_interpretation',[u(w),u(s)])],
+  ['recovery_semantic',receipt('strong_escalated','semantic_contradiction',[u(w),u(s)])],
+  ['recovery_invalid_review',receipt('strong_escalated','invalid_review',[u(w),r(w),r(s)])],
+ ] as const)assert.equal(observedAcceptanceRoute(actual),expected);
+ const wrong=receipt('strong_direct','complex_scope',[u(s)]);wrong.billing[0]!.reportedModel=w;assert.equal(observedAcceptanceRoute(wrong),'unclassified');
+ const selected=[{expected:'server',actual:'server' as const,ok:true},{expected:'weak_one',ok:false},{expected:'strong_direct',actual:'strong_direct' as const,ok:false}];
+ const summary=routeObservationSummary(selected,false);assert.equal(summary.server?.status,'PASS');assert.equal(summary.weak_one?.status,'NOT_OBSERVED');assert.equal(summary.strong_direct?.status,'FAIL');assert.equal(summary.recovery_semantic?.status,'NOT_SELECTED');assert.equal(routeObservationSummary(selected,true).weak_one?.status,'BLOCKED');
+});

@@ -16,6 +16,8 @@ import {knownRoutingResponseFailure,routingLedgerSafe,routingResumeResults,selec
 import {performance} from 'node:perf_hooks';
 import {summarizeAnalyzerRun,accountProjectPeriodCost} from './analyzer-run-metrics.ts';
 import type {RouteSample} from './analyzer-run-metrics.ts';
+import {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary} from './analyzer-acceptance-fixture.ts';
+import type {FixtureLiveCase} from './analyzer-acceptance-fixture.ts';
 const extended=process.argv.includes('--extended'),focused=process.argv.includes('--focused'),efficiency=process.argv.includes('--efficiency'),catalogue=process.argv.includes('--a14-a19');
 const finalCatalogue=process.argv.includes('--a20-a24'), catalogueSuite=catalogue||finalCatalogue;
 const novelRetest=process.argv.includes('--novel-retest');
@@ -32,6 +34,9 @@ function option(name:string){
  return args[0]?.slice(name.length+1);
 }
 const names=option('--cases')?.split(','),group=option('--group'),resume=option('--resume-results');
+const fixtureFile=option('--acceptance-fixture');
+if(fixtureFile&&(!canary||names||group||resume))throw Error('ACCEPTANCE_FIXTURE_SELECTOR_INVALID');
+const acceptanceFixture=fixtureFile?parseAcceptanceFixture(readFileSync(fixtureFile,'utf8')):null;
 if(names?.some(name=>!/^[a-z0-9-]{1,80}$/u.test(name))||group&&!['server','weak','strong','recovery'].includes(group)||
    group==='recovery'&&!canary)throw Error('ROUTING_SELECTOR_INVALID');
 const testChatLog=process.env.CASHNEURO_CONFIRMED_TEST_CHAT_LOG;
@@ -45,7 +50,7 @@ const routingAccount=process.env.CASHNEURO_ROUTING_ACCOUNT;
 if(routing!==Boolean(routingAccount)||routing&&!useStdin)throw Error('ROUTING_ACCOUNT_SCOPE_INVALID');
 const localOnly=focused||catalogueSuite||!!failedLog;
 if([extended,focused,efficiency,catalogue,finalCatalogue,novel,routing].filter(Boolean).length>1)throw Error('ONE_SUITE_REQUIRED');
-const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing','--routing-canary','--preflight-only'].includes(v)&&!['--cases=','--group=','--resume-results='].some(prefix=>v.startsWith(prefix))).join(' '))?.[1];
+const serverCap=/^--live --within-server-cap-rub=(100|150)$/.exec(process.argv.slice(2).filter(v=>!['--extended','--focused','--efficiency','--a14-a19','--a20-a24','--novel','--novel-retest','--credentials-stdin','--routing','--routing-canary','--preflight-only'].includes(v)&&!['--cases=','--group=','--resume-results=','--acceptance-fixture='].some(prefix=>v.startsWith(prefix))).join(' '))?.[1];
 if(!serverCap)throw Error('Use the authorized live wrapper');
 const stopRub=process.env.CASHNEURO_SMOKE_STOP_RUB??'5',stopAtoms=rubAmount(stopRub);
 if(stopAtoms<=0n||stopAtoms>rubAmount(serverCap))throw Error('RUN_STOP_INVALID');
@@ -70,6 +75,9 @@ async function request(method:'GET'|'POST',path:string,body?:unknown){
 const post=(path:string,body:unknown)=>request('POST',path,body);
 const get=(path:string)=>request('GET',path);
 const requestIds:string[]=[],measurements:{ms:number;calls:number}[]=[],routeSamples:RouteSample[]=[];
+const acceptanceRows=new Map<string,{expected?:string;actual?:ReturnType<typeof observedAcceptanceRoute>;ok:boolean}>();
+let plannedCases:{name:string;expected?:string}[]=[];
+let activeCase:{name:string;id:string;started:number}|undefined;
 const rub=(atoms:string|bigint)=>{const n=BigInt(atoms);return (n/1000000000n)+'.'+(n%1000000000n).toString().padStart(9,'0');};
 function cost(){
  const args=[fileURLToPath(new URL('./diagnose-analyzer-cost-staging.py',import.meta.url)),'--request-ids-stdin'];
@@ -105,18 +113,19 @@ try{
  console.log(`RUN_STOP: ${stopRub} RUB; checked before the next question. An in-flight question settles under the ${serverCap} RUB server cap.`);
  checkNovelBudget(accounting);
  const login=await post('/auth/sign-in/email',{email,password});
- let virtual:RoutingCase[]|RoutingCanaryCase[]=[], needsStrong=false;
+ type SelectedCase=LiveCase&{route?:'local'|'model';status?:RoutingCanaryCase['status'];path?:RoutingCanaryCase['path'];acceptance?:FixtureLiveCase['acceptance']};
+ let virtual:SelectedCase[]=[], needsStrong=false;
  if(routingAccount){
   await verifyRoutingSession(get,login,routingAccount);
   const health=await get('/health');
   const virtualChat=async(title:string)=>({chatId:title,chatEpoch:title});
-  const base=canary?await routingCanaryCases(virtualChat):await routingCases(virtualChat);
+  const base=acceptanceFixture?await acceptanceFixtureCases(acceptanceFixture,virtualChat):canary?await routingCanaryCases(virtualChat):await routingCases(virtualChat);
   const recovery=canary&&(group==='strong'||group==='recovery'||names?.some(name=>name.startsWith('recovery-'))||resume)?
    await routingRecoveryCases(virtualChat):[];
   const previous=resume?routingResumeResults(readFileSync(resume,'utf8')):undefined;
-  virtual=selectRoutingCases([...base,...recovery],{names,group,previous}) as typeof virtual;
-  const needsWeak=virtual.some(c=>c.route==='model'&&(!('path' in c)||c.path!=='direct_strong'));
-  needsStrong=virtual.some(c=>'path' in c&&['direct_strong','conditional_wire','conditional_semantic'].includes(c.path));
+  virtual=acceptanceFixture?base:selectRoutingCases([...base,...recovery],{names,group,previous});
+  const needsWeak=virtual.some(c=>c.acceptance?c.acceptance.expected.route!=='server':c.route==='model'&&c.path!=='direct_strong');
+  needsStrong=virtual.some(c=>c.acceptance?c.acceptance.expected.route!=='server':c.path!==undefined&&['direct_strong','conditional_wire','conditional_semantic'].includes(c.path));
   if(health.status!=='ok'||health.profile!=='finance'||needsWeak&&health.models?.weak!=='ready'||
      needsStrong&&health.models?.strong!=='ready'||!canary&&needsWeak&&health.models?.strong!=='disabled')throw Error('ROUTING_MODEL_NOT_READY');
  }
@@ -126,8 +135,8 @@ try{
   const weak=tokenCost(accounting.price,131072,2400);
   const strong=tokenCost(deepSeekStrongPilotProfile.price,deepSeekStrongPilotProfile.inputTokens,deepSeekStrongPilotProfile.outputTokens);
   const maximum=virtual.reduce((max,c)=>{
-   const path='path' in c?c.path:null;
-   const pending=c.route==='local'?0n:path==='direct_strong'?strong:path==='conditional_wire'||path==='conditional_semantic'?2n*weak+strong:2n*weak;
+   const path=c.path;
+   const pending=c.route==='local'?0n:c.acceptance?2n*weak+strong:path==='direct_strong'?strong:path==='conditional_wire'||path==='conditional_semantic'?2n*weak+strong:2n*weak;
    return pending>max?pending:max;
   },0n);
   const {remaining,extra}=prepared.state.customerBudget;
@@ -154,7 +163,7 @@ try{
  const calc=(payment:string,rate='22')=>(a:any)=>a?.calculation?.kind==='loan'&&calculatorRublesMinor(a.calculation.input.principalRubles)==='50000000'&&a.calculation.input.months===60&&a.calculation.input.payment===payment&&calculatorRublesMinor(a.calculation.input.annualRatePercent)===calculatorRublesMinor(rate);
  const selectedChats=new Map<string,Awaited<ReturnType<typeof create>>>();
  if(routing)for(const {chat} of virtual)if(!selectedChats.has(chat.chatId))selectedChats.set(chat.chatId,await create(chat.chatId));
- const cases:(LiveCase&Partial<Pick<RoutingCase,'route'>> & Partial<Pick<RoutingCanaryCase,'status'|'path'>>)[]=routing?virtual.map(c=>({...c,chat:selectedChats.get(c.chat.chatId)!})):novel?(resumed??await novelCases(create,!novelRetest)):dates&&loan?[
+ const cases:SelectedCase[]=routing?virtual.map(c=>({...c,chat:selectedChats.get(c.chat.chatId)!})):novel?(resumed??await novelCases(create,!novelRetest)):dates&&loan?[
   {name:'expenses-october',chat:dates,text:'Сколько я потратил за октябрь 2026 года?',check:query('10')},
   {name:'group-followup',chat:dates,text:'А по категориям?',check:query('10','category')},
   {name:'month-followup',chat:dates,text:'А за сентябрь?',check:query('09','category')},
@@ -169,9 +178,11 @@ try{
  ]:await (finalCatalogue?catalogueA20toA24Cases(create):catalogueA14toA19Cases(create));
  const failedChats=new Set<string>();
  if(focused)cases.splice(0,cases.length,...await focusedCases(create));else if(efficiency)cases.splice(0,cases.length,...await efficiencyCases(create));else if(extended)cases.push(...await extendedCases(create));total=cases.length;
+ plannedCases=cases.map(c=>({name:c.name,expected:c.acceptance?.expected.route??c.path}));
+ console.log('ACCEPTANCE_MANIFEST '+JSON.stringify({version:'cashneuro-live-evidence/1',kind:'staging_live',fixture:acceptanceFixture?{id:acceptanceFixture.id,sha256:acceptanceFixture.sha256,corpus:acceptanceFixture.corpus,dataSet:acceptanceFixture.dataSet}:null,planned:plannedCases}));
  const checked=new Map<string,{ok:boolean;ms:number;cost:bigint}>();
  for(const c of cases){
-  if(failedChats.has(c.chat.chatId)&&!c.independent){console.log(`SKIP ${c.name}: prior dependent case failed; no request sent`);continue;}
+  if(failedChats.has(c.chat.chatId)&&!c.independent){console.log(`SKIP ${c.name}: prior dependent case failed; no request sent`);console.log('ACCEPTANCE_CASE '+JSON.stringify({case:c.name,status:'BLOCKED',reason:'DEPENDENCY_FAILED',ms:null,calls:null}));continue;}
   if(runSpent(accounting)>=stopAtoms||BigInt(accounting.spentAtoms)+BigInt(accounting.heldAtoms)-initialOccupied>=stopAtoms){stopped=true;console.log('STOP: RUN_COST_THRESHOLD; remaining questions were not sent.');break;}
   if(novel)checkNovelBudget(cost());
   if(routing){
@@ -179,7 +190,7 @@ try{
    if(current.generation!==summary.generation||current.revision!==summary.revision||current.workspaceTotal!==0)
     throw Error('ROUTING_WORKSPACE_CHANGED');
   }
-  const id=randomUUID();requestIds.push(id);const started=performance.now(),r=await post('/finance/analyzer-task',{id,...c.chat,generation:summary.generation,globalRevision:context.revision,text:c.text});
+  const id=randomUUID();requestIds.push(id);const started=performance.now();activeCase={name:c.name,id,started};const r=await post('/finance/analyzer-task',{id,...c.chat,generation:summary.generation,globalRevision:context.revision,text:c.text});
   const ms=Math.round(performance.now()-started);accounting=cost();
   const receipt=accounting.requests.find((v:any)=>v.id===id);if(!receipt)throw Error('COST_RECEIPT_MISSING');
   const code=r.code??r.result?.code??r.answer?.notice?.code;
@@ -187,13 +198,23 @@ try{
   const path=c.path?checkCanaryPath(c.path,receipt):null;
   semanticObserved||=path?.semanticObserved===true;
   const billingSafe=!routing||routingLedgerSafe(receipt,canary,accounting.price);
-  const modelOk=!routing||billingSafe&&(path?path.ok:Number(receipt.calls)<=2);
-  const ok=c.check(r.answer)&&routeOk&&modelOk&&(!c.status||r.result?.status===c.status);failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
+  const fixtureResult=c.acceptance?evaluateFixtureTurn(c.acceptance,r,receipt):null;
+  const modelOk=!routing||billingSafe&&(fixtureResult?fixtureResult.routeOk:path?path.ok:Number(receipt.calls)<=2);
+  const answerOk=c.check(r.answer)&&(!fixtureResult||fixtureResult.checks.length===0),statusOk=(!c.status||r.result?.status===c.status)&&(!fixtureResult||fixtureResult.statusOk);
+  const ok=answerOk&&routeOk&&modelOk&&statusOk;failed+=Number(!ok);if(!ok)failedChats.add(c.chat.chatId);tested++;measurements.push({ms,calls:Number(receipt.calls)});
   checked.set(c.name,{ok,ms,cost:BigInt(receipt.spentAtoms)});
   if(r.result?.replayed===true)throw Error('LIVE_REQUEST_UNEXPECTED_REPLAY');
   routeSamples.push({ok,ms,calls:Number(receipt.calls),inputTokens:Number(receipt.inputTokens),outputTokens:Number(receipt.outputTokens),
    spentAtoms:receipt.spentAtoms,heldAtoms:receipt.heldAtoms,route:receipt.timings?.route,reviewDecision:receipt.timings?.reviewDecision,
    routeReason:receipt.timings?.routeReason,readCache:receipt.timings?.readCache,billing:receipt.billing});
+  const actual=observedAcceptanceRoute(receipt);
+  acceptanceRows.set(c.name,{expected:c.acceptance?.expected.route??c.path,actual,ok});
+  console.log('ACCEPTANCE_CASE '+JSON.stringify({case:c.name,requestId:id,status:ok?'PASS':'FAIL',links:c.acceptance?.links??[],variant:c.acceptance?.variant,scenario:c.acceptance?.scenario,turn:c.acceptance?.turn,
+   expectedRoute:c.acceptance?.expected.route??c.path??c.route,actualRoute:actual,route:receipt.timings?.route,routeReason:receipt.timings?.routeReason,reviewDecision:receipt.timings?.reviewDecision,
+   firstFailure:receipt.timings?.firstFailure??null,code:code??null,checks:{answer:answerOk,status:statusOk,route:routeOk&&modelOk,billing:billingSafe},failedAssertions:fixtureResult?.checks??[],
+   failureClass:ok?null:!billingSafe?'BILLING_OR_RECEIPT':!statusOk?'OUTCOME_MISMATCH':!routeOk||!modelOk?'ROUTE_MISMATCH':'ANSWER_ORACLE_MISMATCH',
+   ms,calls:receipt.calls,inputTokens:receipt.inputTokens,outputTokens:receipt.outputTokens,spentAtoms:receipt.spentAtoms,heldAtoms:receipt.heldAtoms,billing:receipt.billing,timings:receipt.timings}));
+  activeCase=undefined;
   console.log(`${ok?'PASS':'FAIL'} ${c.name}: ${code??r.answer?.mode}, ${ms} ms, ${rub(receipt.spentAtoms)} RUB, ${receipt.calls} model calls, ${receipt.inputTokens}/${receipt.outputTokens} tokens`);
   if(receipt.transport?.length)console.log('TRANSPORT_DIAGNOSTIC '+JSON.stringify({case:c.name,requestId:id,heldRub:rub(receipt.heldAtoms),calls:receipt.transport}));
   if(novel||routing)console.log('RESULT_JSON '+JSON.stringify({case:c.name,requestId:id,
@@ -214,6 +235,7 @@ try{
  console.log('RUN_METRICS '+JSON.stringify(summarizeAnalyzerRun(routeSamples,total,'staging_live')));
  completedSummary=true;
  if(canary)console.log('SEMANTIC_ESCALATION '+(semanticObserved?'OBSERVED':'NOT_OBSERVED'));
+ console.log('ACCEPTANCE_ROUTES '+JSON.stringify(routeObservationSummary(plannedCases.map(c=>acceptanceRows.get(c.name)??{expected:c.expected,ok:false}),stopped)));
  console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}; no financial data changed; diagnostic chats retained.`);
  if(novel||finalCatalogue)for(const block of [...(novel?['A14','A15','A16','A17','A18','A19']:[]),'A20','A21','A22','A23','A24']){
   const targets=cases.filter(c=>c.name.startsWith(block+'-'));
@@ -227,6 +249,8 @@ try{
  const sum=runSpent(accounting);console.log(`RUN_COST: ${rub(sum)} RUB; MONTH_SPENT: ${rub(accounting.spentAtoms)} RUB; MONTH_HELD: ${rub(accounting.heldAtoms)} RUB`);
  for(const kind of ['local','model'] as const){const values=measurements.filter(v=>(v.calls>0)===(kind==='model')).map(v=>v.ms).sort((a,b)=>a-b);if(values.length)console.log(`LATENCY ${kind}: n=${values.length}, p50=${values[Math.floor((values.length-1)*.5)]} ms, p95=${values[Math.ceil((values.length-1)*.95)]} ms`);}
  process.exitCode=failed||stopped?1:0;
-}catch(e){if(total&&!completedSummary){try{console.log('RUN_METRICS '+JSON.stringify(summarizeAnalyzerRun(routeSamples,total,'staging_live')));}catch{console.error('RUN_METRICS_UNAVAILABLE');}}if((novel||routing)&&total&&!completedSummary)console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}`);console.error(e instanceof Error&&/^[A-Z0-9_]+$/.test(e.message)?e.message:'LIVE_CHECK_STOPPED');process.exitCode=1;}
+}catch(e){if(activeCase)console.log('ACCEPTANCE_CASE '+JSON.stringify({case:activeCase.name,requestId:activeCase.id,status:'BLOCKED',reason:'REQUEST_OR_RECEIPT_INCOMPLETE',ms:Math.round(performance.now()-activeCase.started),calls:null,inputTokens:null,outputTokens:null,spentAtoms:null,heldAtoms:null}));
+ if(total&&!completedSummary)console.log('ACCEPTANCE_ROUTES '+JSON.stringify(routeObservationSummary(plannedCases.map(c=>acceptanceRows.get(c.name)??{expected:c.expected,ok:false}),true)));
+ if(total&&!completedSummary){try{console.log('RUN_METRICS '+JSON.stringify(summarizeAnalyzerRun(routeSamples,total,'staging_live')));}catch{console.error('RUN_METRICS_UNAVAILABLE');}}if((novel||routing)&&total&&!completedSummary)console.log(`RESULT: ${tested-failed}/${total}; tested ${tested}, failures ${failed}, not run ${total-tested}`);console.error(e instanceof Error&&/^[A-Z0-9_]+$/.test(e.message)?e.message:'LIVE_CHECK_STOPPED');process.exitCode=1;}
 finally{if(requestIds.length){try{const r=cost();console.log(`ACCOUNTING: run ${rub(runSpent(r))} RUB, monthly available ${rub(BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms)>0n?BigInt(r.limitAtoms)-BigInt(r.spentAtoms)-BigInt(r.heldAtoms):0n)} RUB`);
  console.log('ACCOUNT_PROJECT_PERIOD '+JSON.stringify(accountProjectPeriodCost(r)));}catch{console.error('COST_DIAGNOSTIC_FAILED');process.exitCode=1;}}if(cookies.size)await post('/auth/sign-out',{}).catch(()=>{});cookies.clear();}

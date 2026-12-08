@@ -62,11 +62,16 @@ export async function r11AcceptanceManifest(matrix){
   ...headings.map(([header,id])=>({id,title:header.slice(header.indexOf(' — ')+3),excerpt:dialogueBodies.get(id).trim()}))];
  const standardQuestions=rows(standard.split(/^## 3\. /m)[1]?.split(/^## 4\. /m)[0]??'',/^S\d{2}$/u);
  const standardDialogs=rows(standard,/^SD\d{2}$/u);
+ const independent=await readFile(new URL('independent-acceptance-20261203.md',architecture),'utf8');
+ const openExamples=rows(independent,/^X\d{2}$/u);
+ if(openExamples.length!==60||new Set(openExamples.map(x=>x.id)).size!==60)fail('open-scope inventory mismatch');
  if(active.length!==279||dialogs.length!==30||standardQuestions.length!==60||standardDialogs.length!==8||
   new Set(tasks.map(t=>t.id)).size!==299||new Set(dialogs.map(t=>t.id)).size!==30)fail('R11 source inventory does not reconcile');
  const status='NOT_RUN';
  return {version:'cashneuro-analyzer-r11-acceptance/1',paidCalls:0,
   minimumVariants:{task:4,dialogue:2,independentOpen:120},status,
+  requiredVariants:['baseline','conversational','structural','boundary'],requiredLayers:['static','finance','local','model','compiler','synthetic_http','fresh_live','browser','resource_security'],
+  technicalEvidence:'separate_exact_test_inventory_not_live_acceptance',openExamples:openExamples.map(x=>({...x,live:status})),
   active:active.map(({id,cells,priority})=>({id,priority,question:cells[0],sourceEvidence:cells.slice(1),
    localEvidence:linked.get(id)??[],executableOracle:'NOT_MAPPED',authoredVariants:0,live:status})),
   deferred:tasks.filter(row=>row.priority==='P2').map(t=>t.id),

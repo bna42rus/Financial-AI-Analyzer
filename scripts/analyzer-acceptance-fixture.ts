@@ -1,0 +1,138 @@
+/** Closed declarative test format. Only synthetic read-only, empty-workspace
+ * batches are admitted by the current live runner. Populated-ledger and
+ * mutation/confirmation scenarios require separate isolated HTTP fixtures.
+ * Fixture expectations are NEVER sent to the model. */
+import {createHash} from 'node:crypto';
+import {cloudOssModel,deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
+import type {LiveCase,LiveChat} from './analyzer-live-cases.ts';
+const variantNames=['baseline','conversational','structural','boundary','open'] as const;
+type Variant=typeof variantNames[number];
+export const requiredRouteClasses=['server','weak_one','weak_review','strong_direct','strong_direct_review','recovery_truncation','recovery_invalid_interpretation','recovery_semantic','recovery_invalid_review'] as const;
+type RouteClass=typeof requiredRouteClasses[number];
+type RouteExpectation=RouteClass|'weak'|'strong'|'any_safe';
+type Check={id:string;path:string;op:'eq'|'absent'|'length';value?:unknown};
+type Turn={text:string;status:string;route:RouteExpectation;checks:Check[]};
+type Scenario={id:string;links:string[];variant:Variant;turns:Turn[]};
+export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace';corpus:'public_dev'|'independent_holdout';scenarios:Scenario[];sha256:string};
+export type FixtureTurn={scenario:string;links:string[];variant:Variant;turn:number;expected:Turn};
+export type FixtureLiveCase=LiveCase&{acceptance:FixtureTurn;route?:'local'|'model'};
+const invalid=():never=>{throw Error('ACCEPTANCE_FIXTURE_INVALID');};
+const idPattern=/^[a-z0-9][a-z0-9-]{0,59}$/u;
+const linkPattern=/^(?:A(?:0[1-9]|1\d|2[0-2])-0[1-9]|A(?:0[1-9]|1\d|2[0-2])-10|N\d{2}|D(?:0[1-9]|[12]\d|30)|S(?:0[1-9]|[1-5]\d|60)|SD0[1-8]|X(?:0[1-9]|[1-5]\d|60)|O\d{3})$/u;
+const statuses=['completed','waiting','explanation','unsupported','unrelated','ambiguous','discarded','failed'];
+const safeRoutes=[...requiredRouteClasses,'weak','strong','any_safe'];
+function obj(value:unknown,keys:readonly string[]):Record<string,unknown>{
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!keys.includes(k)))return invalid();
+ return value as Record<string,unknown>;
+}
+function list(value:unknown,min:number,max:number):unknown[]{if(!Array.isArray(value)||value.length<min||value.length>max)return invalid();return value;}
+function str(value:unknown,pattern:RegExp):string{if(typeof value!=='string'||!pattern.test(value))return invalid();return value;}
+function unique(values:readonly string[]){if(new Set(values).size!==values.length)invalid();}
+function safeValue(v:unknown,depth=0):boolean{
+ if(depth>8)return false;
+ if(v===null||typeof v==='boolean'||typeof v==='string'&&v.length<=2000||typeof v==='number'&&Number.isSafeInteger(v))return true;
+ if(Array.isArray(v))return v.length<=100&&v.every(x=>safeValue(x,depth+1));
+ return !!v&&typeof v==='object'&&Object.keys(v).length<=100&&Object.entries(v).every(([k,x])=>/^[A-Za-z0-9_-]{1,80}$/u.test(k)&&!['__proto__','constructor','prototype'].includes(k)&&safeValue(x,depth+1));
+}
+function check(raw:unknown):Check{
+ const v=obj(raw,['id','path','op','value']),id=str(v.id,idPattern),path=str(v.path,/^(?:answer|result)(?:\.(?:[A-Za-z][A-Za-z0-9_]*|0|[1-9]\d?)){1,12}$/u);
+ if(path.split('.').some(p=>['__proto__','constructor','prototype'].includes(p)))invalid();
+ if(v.op!=='eq'&&v.op!=='absent'&&v.op!=='length')return invalid();
+ if(v.op==='absent'?Object.hasOwn(v,'value'):!Object.hasOwn(v,'value')||!safeValue(v.value))invalid();
+ if(v.op==='length'&&(!Number.isSafeInteger(v.value)||Number(v.value)<0))invalid();
+ return {id,path,op:v.op,...(v.op!=='absent'?{value:v.value}:{})};
+}
+export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
+ if(Buffer.byteLength(bytes)>2_000_000)invalid();
+ const x=obj(JSON.parse(bytes),['version','id','dataSet','corpus','scenarios']);
+ if(x.version!=='cashneuro-acceptance-fixture/1'||x.dataSet!=='empty_workspace'||x.corpus!=='public_dev'&&x.corpus!=='independent_holdout')return invalid();
+ const scenarios=list(x.scenarios,1,80).map(raw=>{
+  const s=obj(raw,['id','links','variant','turns']),id=str(s.id,idPattern);
+  const links=list(s.links,1,20).map(v=>str(v,linkPattern));unique(links);
+  if(!variantNames.includes(s.variant as Variant))invalid();
+  const turns=list(s.turns,1,25).map(rawTurn=>{
+   const t=obj(rawTurn,['text','status','route','checks']);
+   if(typeof t.text!=='string'||!t.text.trim()||t.text.length>4000||!statuses.includes(String(t.status))||!safeRoutes.includes(t.route as RouteExpectation))return invalid();
+   const checks=list(t.checks,1,60).map(check);unique(checks.map(c=>c.id));
+   // Require an explicit substantive answer oracle, not merely a status.
+   if(!checks.some(c=>c.path.startsWith('answer.')))invalid();
+   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks};
+  });
+  return {id,links,variant:s.variant as Variant,turns};
+ });
+ unique(scenarios.map(s=>s.id));
+ if(scenarios.reduce((n,s)=>n+s.turns.length,0)>128)invalid();
+ return {version:x.version,id:str(x.id,idPattern),dataSet:x.dataSet,corpus:x.corpus,scenarios,sha256:createHash('sha256').update(bytes).digest('hex')};
+}
+export async function acceptanceFixtureCases(fixture:AcceptanceFixture,create:(title:string)=>Promise<LiveChat>):Promise<FixtureLiveCase[]>{
+ const out:FixtureLiveCase[]=[];
+ for(const scenario of fixture.scenarios){
+  const chat=await create('Автопроверка: '+fixture.id+' / '+scenario.id);
+  for(const [i,expected] of scenario.turns.entries()){
+   out.push({name:scenario.id+'-t'+String(i+1).padStart(2,'0'),chat,text:expected.text,independent:i===0,
+    route:expected.route==='server'?'local':expected.route==='any_safe'?undefined:'model',
+    check:answer=>evaluateChecks({answer},expected.checks.filter(c=>c.path.startsWith('answer.'))).length===0,
+    acceptance:{scenario:scenario.id,links:scenario.links,variant:scenario.variant,turn:i+1,expected}});
+  }
+ }
+ return out;
+}
+import {isDeepStrictEqual} from 'node:util';
+function valueAt(root:unknown,path:string){
+ let v=root;for(const part of path.split('.')){
+  if(!v||typeof v!=='object'||!Object.hasOwn(v,part))return undefined;
+  v=(v as Record<string,unknown>)[part];
+ }return v;
+}
+export function evaluateChecks(response:unknown,checks:readonly Check[]){
+ return checks.flatMap(c=>{
+  const actual=valueAt(response,c.path);
+  const ok=c.op==='absent'?actual===undefined:c.op==='length'?Array.isArray(actual)&&actual.length===c.value:isDeepStrictEqual(actual,c.value);
+  // Only test IDs/path/operation are exported automatically; expected and
+  // actual contents remain in protected synthetic fixture/manual inspection.
+  return ok?[]:[{check:c.id,path:c.path,op:c.op}];
+ });
+}
+/** A route is observed only when journal phases, actual billed identities
+ * and receipt counts agree. A planned route is not an observed dispatch. */
+export function observedAcceptanceRoute(receipt:any):RouteClass|'unclassified'{
+ const t=receipt?.timings,calls=t?.calls,billing=receipt?.billing;
+ if(!Array.isArray(calls)||!Array.isArray(billing)||!Number.isSafeInteger(Number(receipt.calls))||calls.length!==Number(receipt.calls)||billing.length!==calls.length)return 'unclassified';
+ try{if(BigInt(receipt.heldAtoms)!==0n)return 'unclassified';}catch{return 'unclassified';}
+ const w=cloudOssModel,s=deepSeekStrongPilotProfile.model;
+ if(!calls.every((c:any,i:number)=>c.reserved===true&&billing[i]?.slot==='assistant_'+i&&billing[i]?.state==='settled'&&billing[i]?.model===c.model&&billing[i]?.reportedModel===c.model))return 'unclassified';
+ const trace=calls.map((c:any)=>c.phase+':'+c.model).join(',');
+ const weak='understand:'+w,review='check_changes:'+w,strong='understand:'+s,strongReview='check_changes:'+s;
+ if(!trace&&t.route==='server')return 'server';
+ if(t.route==='primary'&&!t.routeReason){
+  if(trace===weak&&t.reviewDecision==='server_proof')return 'weak_one';
+  if(trace===weak+','+review)return 'weak_review';
+ }
+ if(t.route==='strong_direct'&&t.routeReason==='complex_scope'){
+  if(trace===strong&&t.reviewDecision==='server_proof')return 'strong_direct';
+  if(trace===strong+','+review||trace===strong+','+strongReview)return 'strong_direct_review';
+ }
+ if(t.route==='strong_escalated'){
+  if(t.routeReason==='invalid_review'&&trace===weak+','+review+','+strongReview)return 'recovery_invalid_review';
+  if(trace===weak+','+strong||trace===weak+','+strong+','+review){
+   if(t.routeReason==='confirmed_truncation')return 'recovery_truncation';
+   if(t.routeReason==='invalid_interpretation')return 'recovery_invalid_interpretation';
+   if(t.routeReason==='semantic_contradiction')return 'recovery_semantic';
+  }
+ }
+ return 'unclassified';
+}
+export function fixtureRouteMatches(expected:RouteExpectation,actual:ReturnType<typeof observedAcceptanceRoute>){
+ return actual!=='unclassified'&&(expected===actual||expected==='any_safe'||expected==='weak'&&['weak_one','weak_review'].includes(actual)||expected==='strong'&&(actual.startsWith('strong_')||actual.startsWith('recovery_')));
+}
+export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any){
+ const actualRoute=observedAcceptanceRoute(receipt);
+ const checks=evaluateChecks(response,turn.expected.checks);
+ return {actualRoute,routeOk:fixtureRouteMatches(turn.expected.route,actualRoute),statusOk:response?.result?.status===turn.expected.status,checks};
+}
+export function routeObservationSummary(selected:readonly {expected?:string;actual?:ReturnType<typeof observedAcceptanceRoute>;ok:boolean}[],aborted:boolean){
+ return Object.fromEntries(requiredRouteClasses.map(route=>{
+  const intended=selected.filter(x=>x.expected===route),observed=selected.filter(x=>x.actual===route),passed=observed.filter(x=>x.ok).length;
+  return [route,{selected:intended.length,observed:observed.length,passed,status:observed.length?(passed===observed.length?'PASS':'FAIL'):intended.length?(aborted?'BLOCKED':'NOT_OBSERVED'):'NOT_SELECTED'}];
+ }));
+}
