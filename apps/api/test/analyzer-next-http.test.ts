@@ -3535,7 +3535,8 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
     emitted=true;assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
    }catch(error){if(!emitted)t.diagnostic(marker+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
   }
-  assert.deepEqual(failures,[]);assert.ok(calls>0);
+  assert.deepEqual(failures,[]);
+  if(fixture.scenarios.every(s=>s.turns.every(t=>t.route==='server')))assert.equal(calls,0);else assert.ok(calls>0);
   assert.equal(strongCalls,emptyFixtureName==='empty-calculators-and-routes'?1:0);
   assert.equal(await within(async db=>(await financeView(db,'first')).revision),originalRevision);
  }finally{await target.close();}
@@ -3544,6 +3545,7 @@ test('R11 frozen empty-workspace fixture verifies actual local, weak and strong 
 test('R11 frozen empty-workspace fixture verifies advanced model dialogues and calculations',async t=>runEmptyAcceptanceFixture(t,'empty-advanced-dialogues'));
 test('R11 frozen goal advice fixture verifies affordable plans, deficit, mortgage and investment context',async t=>runEmptyAcceptanceFixture(t,'empty-goal-advice'));
 test('R11 frozen goal history fixture verifies numeric advice, confirmation and unchanged financial data',async t=>runEmptyAcceptanceFixture(t,'goal-history-advice'));
+test('R11 frozen financial variants fixture verifies independent arithmetic and reviewed explanations',async t=>runEmptyAcceptanceFixture(t,'empty-financial-variants'));
 
 
 // Real authenticated HTTP and PostgreSQL, but deliberately no real provider POSTs.

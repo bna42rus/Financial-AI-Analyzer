@@ -571,3 +571,7 @@ Private secret-seed generator builds 120 scenarios across 12 families with exact
 ### R11 — generated candidate regression audit
 
 The first generator CI identified two missing closing parentheses; simplified arithmetic expressions and added multi-seed uniqueness regression. Added a public fixed-seed HTTP regression through existing authenticated harness, separate GENERATED_REGRESSION logs (not included in public frozen denominator). The private output seed remains ungenerated, outside Git, and does not receive independent credit. Real provider calls 0. New CI pending.
+
+### R11 — additional financial oracle variants
+
+Frozen additional independent integer-cent checks of net deposits, early closing, changing savings rates, prepayment vs deposits, rent, real return, secured loans, card grace, income stress, explicit tax scenarios and reviewed local explanations. New fixture goes through authenticated HTTP, exact typed values and no mutation. Zero-rate mortgage examples do not assert market rates or loan approval. New CI pending; paid provider calls 0.

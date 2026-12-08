@@ -1,0 +1,3598 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "empty-financial-variants",
+  "dataSet": "empty_workspace",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "mortgage-baseline",
+      "links": [
+        "A11-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Ипотека: цена 120000 рублей; первоначальный взнос 30000 рублей; ставка 0%; срок 12 месяцев; разовые комиссии 1000 рублей; ежемесячная страховка 500 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "secured_loan"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.priceRubles",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.downPaymentRubles",
+              "op": "eq",
+              "value": "30000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.upfrontFeesRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.monthlyInsuranceRubles",
+              "op": "eq",
+              "value": "500"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "9000000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "800000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "600000"
+            },
+            {
+              "id": "fact-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "fact-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "700000"
+            },
+            {
+              "id": "fact-6",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "12700000"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 12
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "card-grace-baseline",
+      "links": [
+        "A13-01",
+        "A13-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Льготный период кредитки: по выписке 10000 рублей; уже внесено 2500 рублей; оплатить до 2026-12-20; на дату 2026-12-10.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "card_grace"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.statementRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.alreadyPaidRubles",
+              "op": "eq",
+              "value": "2500"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.graceThrough",
+              "op": "eq",
+              "value": "2026-12-20"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.asOf",
+              "op": "eq",
+              "value": "2026-12-10"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "750000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "income-stress-baseline",
+      "links": [
+        "A15-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сценарий снижения дохода: начальная сумма 1000 рублей; ежемесячные доходы 10000 рублей; ежемесячные расходы 8000 рублей; снижение дохода 20%; срок 3 месяцев.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "income_stress"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "8000"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.incomeDropPercent",
+              "op": "eq",
+              "value": "20"
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "800000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tax-explicit-baseline",
+      "links": [
+        "A24-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Налог по заданным правилам: доход 1000 рублей; необлагаемая сумма 100 рублей; ступени до 500 рублей 10% / остальное 20%; округление до копеек.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "tax_by_rules"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.incomeRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.exemptionRubles",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.bands",
+              "op": "eq",
+              "value": [
+                {
+                  "upToRubles": "500",
+                  "ratePercent": "10"
+                },
+                {
+                  "upToRubles": null,
+                  "ratePercent": "20"
+                }
+              ]
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.rounding",
+              "op": "eq",
+              "value": "kopeck"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "13000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "net-deposit-conversational",
+      "links": [
+        "A14-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай Чистый доход по вкладу: сумма 2000 рублей; ставка 12%; срок 2 месяцев; капитализация нет; ежемесячное пополнение 0 рублей; комиссии 4 рублей; налог 6 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_net"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.feesRubles",
+              "op": "eq",
+              "value": "4"
+            },
+            {
+              "id": "input-6",
+              "path": "answer.calculation.input.taxRubles",
+              "op": "eq",
+              "value": "6"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "4000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "400"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "600"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "3000"
+            },
+            {
+              "id": "fact-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "203000"
+            },
+            {
+              "id": "fact-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "150"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "early-deposit-conversational",
+      "links": [
+        "A14-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай Досрочное закрытие вклада: сумма 2000 рублей; ставка 12%; срок 6 месяцев; капитализация нет; прошло 2 месяца; ставка при закрытии 3%; капитализация при закрытии нет; комиссии 2 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_early_close"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.elapsedMonths",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.earlyRatePercent",
+              "op": "eq",
+              "value": "3"
+            },
+            {
+              "id": "input-6",
+              "path": "answer.calculation.input.earlyCapitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-7",
+              "path": "answer.calculation.input.feesRubles",
+              "op": "eq",
+              "value": "2"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "12000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "4000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "200"
+            },
+            {
+              "id": "fact-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "200800"
+            },
+            {
+              "id": "fact-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "3000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rate-account-conversational",
+      "links": [
+        "A14-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай Смена ставки накопительного счёта: остаток 73000 рублей; ставка 10%; новая ставка 20%; до изменения 10 дней; после изменения 20 дней; база 365 дней.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_rate_change"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "73000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.newRatePercent",
+              "op": "eq",
+              "value": "20"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.daysBefore",
+              "op": "eq",
+              "value": 10
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.daysAfter",
+              "op": "eq",
+              "value": 20
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.yearDays",
+              "op": "eq",
+              "value": 365
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-versus-prepay-conversational",
+      "links": [
+        "A14-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай Вклад или досрочное погашение: сумма кредита 2400 рублей; ставка кредита 0%; срок 3 месяцев; доступная сумма 400 рублей; ставка вклада 12%; капитализация нет; комиссии 2 рублей; налог 2 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_or_prepay"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "2400"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.cashRubles",
+              "op": "eq",
+              "value": "400"
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.depositRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-6",
+              "path": "answer.calculation.input.feesRubles",
+              "op": "eq",
+              "value": "2"
+            },
+            {
+              "id": "input-7",
+              "path": "answer.calculation.input.taxRubles",
+              "op": "eq",
+              "value": "2"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "400"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "-400"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rent-budget-conversational",
+      "links": [
+        "A15-04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай Повышение аренды: начальная сумма 2000 рублей; ежемесячные доходы 6000 рублей; ежемесячные расходы 5000 рублей; прежняя аренда 2000 рублей; новая аренда 2400 рублей; срок 2 месяцев.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "rent_increase"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "6000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "5000"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.currentRentRubles",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.newRentRubles",
+              "op": "eq",
+              "value": "2400"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "540000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "-40000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "320000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "real-return-conversational",
+      "links": [
+        "A14-06"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай Реальная доходность: чистая доходность 20%; инфляция 0%.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "real_return"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.netReturnPercent",
+              "op": "eq",
+              "value": "20"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.inflationPercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "real-return",
+              "path": "answer.calculation.realReturnPercent",
+              "op": "eq",
+              "value": "20.00"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mortgage-conversational",
+      "links": [
+        "A11-01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай Ипотека: цена 240000 рублей; первоначальный взнос 60000 рублей; ставка 0%; срок 12 месяцев; разовые комиссии 2000 рублей; ежемесячная страховка 1000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "secured_loan"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.priceRubles",
+              "op": "eq",
+              "value": "240000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.downPaymentRubles",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.upfrontFeesRubles",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.monthlyInsuranceRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "18000000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1600000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "1200000"
+            },
+            {
+              "id": "fact-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "fact-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "1400000"
+            },
+            {
+              "id": "fact-6",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "25400000"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 12
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "card-grace-conversational",
+      "links": [
+        "A13-01",
+        "A13-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай Льготный период кредитки: по выписке 20000 рублей; уже внесено 5000 рублей; оплатить до 2026-12-20; на дату 2026-12-10.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "card_grace"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.statementRubles",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.alreadyPaidRubles",
+              "op": "eq",
+              "value": "5000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.graceThrough",
+              "op": "eq",
+              "value": "2026-12-20"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.asOf",
+              "op": "eq",
+              "value": "2026-12-10"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "income-stress-conversational",
+      "links": [
+        "A15-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай Сценарий снижения дохода: начальная сумма 2000 рублей; ежемесячные доходы 20000 рублей; ежемесячные расходы 16000 рублей; снижение дохода 20%; срок 3 месяцев.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "income_stress"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "16000"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.incomeDropPercent",
+              "op": "eq",
+              "value": "20"
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1600000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tax-explicit-conversational",
+      "links": [
+        "A24-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай Налог по заданным правилам: доход 2000 рублей; необлагаемая сумма 100 рублей; ступени до 500 рублей 10% / остальное 20%; округление до копеек.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "tax_by_rules"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.incomeRubles",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.exemptionRubles",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.bands",
+              "op": "eq",
+              "value": [
+                {
+                  "upToRubles": "500",
+                  "ratePercent": "10"
+                },
+                {
+                  "upToRubles": null,
+                  "ratePercent": "20"
+                }
+              ]
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.rounding",
+              "op": "eq",
+              "value": "kopeck"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "190000"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "33000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "net-deposit-structural",
+      "links": [
+        "A14-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Чистый доход по вкладу: налог 9 рублей; комиссии 6 рублей; ежемесячное пополнение 0 рублей; капитализация нет; срок 2 месяцев; ставка 12%; сумма 3000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_net"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "3000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.feesRubles",
+              "op": "eq",
+              "value": "6"
+            },
+            {
+              "id": "input-6",
+              "path": "answer.calculation.input.taxRubles",
+              "op": "eq",
+              "value": "9"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "6000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "600"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "900"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "4500"
+            },
+            {
+              "id": "fact-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "304500"
+            },
+            {
+              "id": "fact-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "150"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "early-deposit-structural",
+      "links": [
+        "A14-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Досрочное закрытие вклада: комиссии 4 рублей; капитализация при закрытии нет; ставка при закрытии 3%; прошло 2 месяца; капитализация нет; срок 6 месяцев; ставка 12%; сумма 4000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_early_close"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "4000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.elapsedMonths",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.earlyRatePercent",
+              "op": "eq",
+              "value": "3"
+            },
+            {
+              "id": "input-6",
+              "path": "answer.calculation.input.earlyCapitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-7",
+              "path": "answer.calculation.input.feesRubles",
+              "op": "eq",
+              "value": "4"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "24000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "8000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "400"
+            },
+            {
+              "id": "fact-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "401600"
+            },
+            {
+              "id": "fact-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "6000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rate-account-structural",
+      "links": [
+        "A14-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Смена ставки накопительного счёта: база 365 дней; после изменения 20 дней; до изменения 10 дней; новая ставка 20%; ставка 10%; остаток 109500 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_rate_change"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "109500"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.newRatePercent",
+              "op": "eq",
+              "value": "20"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.daysBefore",
+              "op": "eq",
+              "value": 10
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.daysAfter",
+              "op": "eq",
+              "value": 20
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.yearDays",
+              "op": "eq",
+              "value": 365
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-versus-prepay-structural",
+      "links": [
+        "A14-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Вклад или досрочное погашение: налог 3 рублей; комиссии 3 рублей; капитализация нет; ставка вклада 12%; доступная сумма 600 рублей; срок 3 месяцев; ставка кредита 0%; сумма кредита 3600 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_or_prepay"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "3600"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.cashRubles",
+              "op": "eq",
+              "value": "600"
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.depositRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-6",
+              "path": "answer.calculation.input.feesRubles",
+              "op": "eq",
+              "value": "3"
+            },
+            {
+              "id": "input-7",
+              "path": "answer.calculation.input.taxRubles",
+              "op": "eq",
+              "value": "3"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "600"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "-600"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rent-budget-structural",
+      "links": [
+        "A15-04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Повышение аренды: срок 2 месяцев; новая аренда 3600 рублей; прежняя аренда 3000 рублей; ежемесячные расходы 7500 рублей; ежемесячные доходы 9000 рублей; начальная сумма 3000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "rent_increase"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "3000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "9000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "7500"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.currentRentRubles",
+              "op": "eq",
+              "value": "3000"
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.newRentRubles",
+              "op": "eq",
+              "value": "3600"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "810000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "-60000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "600000"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "480000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "real-return-structural",
+      "links": [
+        "A14-06"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Реальная доходность: инфляция 25%; чистая доходность 0%.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "real_return"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.netReturnPercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.inflationPercent",
+              "op": "eq",
+              "value": "25"
+            },
+            {
+              "id": "real-return",
+              "path": "answer.calculation.realReturnPercent",
+              "op": "eq",
+              "value": "-20.00"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mortgage-structural",
+      "links": [
+        "A11-01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Ипотека: ежемесячная страховка 1500 рублей; разовые комиссии 3000 рублей; срок 12 месяцев; ставка 0%; первоначальный взнос 90000 рублей; цена 360000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "secured_loan"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.priceRubles",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.downPaymentRubles",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.upfrontFeesRubles",
+              "op": "eq",
+              "value": "3000"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.monthlyInsuranceRubles",
+              "op": "eq",
+              "value": "1500"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "27000000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "2400000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "1800000"
+            },
+            {
+              "id": "fact-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "300000"
+            },
+            {
+              "id": "fact-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "2100000"
+            },
+            {
+              "id": "fact-6",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "38100000"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 12
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "card-grace-structural",
+      "links": [
+        "A13-01",
+        "A13-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Льготный период кредитки: на дату 2026-12-10; оплатить до 2026-12-20; уже внесено 7500 рублей; по выписке 30000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "card_grace"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.statementRubles",
+              "op": "eq",
+              "value": "30000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.alreadyPaidRubles",
+              "op": "eq",
+              "value": "7500"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.graceThrough",
+              "op": "eq",
+              "value": "2026-12-20"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.asOf",
+              "op": "eq",
+              "value": "2026-12-10"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "2250000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "income-stress-structural",
+      "links": [
+        "A15-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сценарий снижения дохода: срок 3 месяцев; снижение дохода 20%; ежемесячные расходы 24000 рублей; ежемесячные доходы 30000 рублей; начальная сумма 3000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "income_stress"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "3000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "30000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "24000"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.incomeDropPercent",
+              "op": "eq",
+              "value": "20"
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "2400000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "300000"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tax-explicit-structural",
+      "links": [
+        "A24-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Налог по заданным правилам: округление до копеек; ступени до 500 рублей 10% / остальное 20%; необлагаемая сумма 100 рублей; доход 3000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "tax_by_rules"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.incomeRubles",
+              "op": "eq",
+              "value": "3000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.exemptionRubles",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.bands",
+              "op": "eq",
+              "value": [
+                {
+                  "upToRubles": "500",
+                  "ratePercent": "10"
+                },
+                {
+                  "upToRubles": null,
+                  "ratePercent": "20"
+                }
+              ]
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.rounding",
+              "op": "eq",
+              "value": "kopeck"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "300000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "290000"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "53000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "net-deposit-boundary",
+      "links": [
+        "A14-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Чистый доход по вкладу: сумма 1000 рублей; ставка 12%; срок 2 месяцев; капитализация нет; ежемесячное пополнение 0 рублей; комиссии 30 рублей; налог 0 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_net"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.feesRubles",
+              "op": "eq",
+              "value": "30"
+            },
+            {
+              "id": "input-6",
+              "path": "answer.calculation.input.taxRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "3000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "-1000"
+            },
+            {
+              "id": "fact-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "99000"
+            },
+            {
+              "id": "fact-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "-100"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "early-deposit-boundary",
+      "links": [
+        "A14-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Досрочное закрытие вклада: сумма 1000 рублей; ставка 12%; срок 6 месяцев; капитализация нет; прошло 2 месяца; ставка при закрытии 0%; капитализация при закрытии нет; комиссии 1 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_early_close"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.elapsedMonths",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.earlyRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-6",
+              "path": "answer.calculation.input.earlyCapitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-7",
+              "path": "answer.calculation.input.feesRubles",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "6000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "fact-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "99900"
+            },
+            {
+              "id": "fact-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rate-account-boundary",
+      "links": [
+        "A14-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Смена ставки накопительного счёта: остаток 36500 рублей; ставка 20%; новая ставка 10%; до изменения 10 дней; после изменения 20 дней; база 365 дней.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_rate_change"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "36500"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "20"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.newRatePercent",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.daysBefore",
+              "op": "eq",
+              "value": 10
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.daysAfter",
+              "op": "eq",
+              "value": 20
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.yearDays",
+              "op": "eq",
+              "value": 365
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "-20000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-versus-prepay-boundary",
+      "links": [
+        "A14-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Вклад или досрочное погашение: сумма кредита 1200 рублей; ставка кредита 0%; срок 3 месяцев; доступная сумма 200 рублей; ставка вклада 0%; капитализация нет; комиссии 0 рублей; налог 0 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_or_prepay"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "1200"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.cashRubles",
+              "op": "eq",
+              "value": "200"
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.depositRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-6",
+              "path": "answer.calculation.input.feesRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-7",
+              "path": "answer.calculation.input.taxRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rent-budget-boundary",
+      "links": [
+        "A15-04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Повышение аренды: начальная сумма 1000 рублей; ежемесячные доходы 3000 рублей; ежемесячные расходы 2500 рублей; прежняя аренда 1000 рублей; новая аренда 1000 рублей; срок 2 месяцев.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "rent_increase"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "3000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "2500"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.currentRentRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.newRentRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "250000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "real-return-boundary",
+      "links": [
+        "A14-06"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Реальная доходность: чистая доходность 10%; инфляция 10%.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "real_return"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.netReturnPercent",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.inflationPercent",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "real-return",
+              "path": "answer.calculation.realReturnPercent",
+              "op": "eq",
+              "value": "0.00"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mortgage-boundary",
+      "links": [
+        "A11-01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Ипотека: цена 480000 рублей; первоначальный взнос 120000 рублей; ставка 0%; срок 12 месяцев; разовые комиссии 0 рублей; ежемесячная страховка 0 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "secured_loan"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.priceRubles",
+              "op": "eq",
+              "value": "480000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.downPaymentRubles",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.upfrontFeesRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-5",
+              "path": "answer.calculation.input.monthlyInsuranceRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "36000000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-6",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "48000000"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 12
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "card-grace-boundary",
+      "links": [
+        "A13-01",
+        "A13-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Льготный период кредитки: по выписке 40000 рублей; уже внесено 40100 рублей; оплатить до 2026-12-20; на дату 2026-12-22.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "card_grace"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.statementRubles",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.alreadyPaidRubles",
+              "op": "eq",
+              "value": "40100"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.graceThrough",
+              "op": "eq",
+              "value": "2026-12-20"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.asOf",
+              "op": "eq",
+              "value": "2026-12-22"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "2"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "income-stress-boundary",
+      "links": [
+        "A15-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сценарий снижения дохода: начальная сумма 4000 рублей; ежемесячные доходы 40000 рублей; ежемесячные расходы 32000 рублей; снижение дохода 100%; срок 3 месяцев.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "income_stress"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "4000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "32000"
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.incomeDropPercent",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "input-4",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "-3200000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "-9200000"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tax-explicit-boundary",
+      "links": [
+        "A24-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Налог по заданным правилам: доход 4000 рублей; необлагаемая сумма 4000 рублей; ступени до 500 рублей 10% / остальное 20%; округление до копеек.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "tax_by_rules"
+            },
+            {
+              "id": "input-0",
+              "path": "answer.calculation.input.incomeRubles",
+              "op": "eq",
+              "value": "4000"
+            },
+            {
+              "id": "input-1",
+              "path": "answer.calculation.input.exemptionRubles",
+              "op": "eq",
+              "value": "4000"
+            },
+            {
+              "id": "input-2",
+              "path": "answer.calculation.input.bands",
+              "op": "eq",
+              "value": [
+                {
+                  "upToRubles": "500",
+                  "ratePercent": "10"
+                },
+                {
+                  "upToRubles": null,
+                  "ratePercent": "20"
+                }
+              ]
+            },
+            {
+              "id": "input-3",
+              "path": "answer.calculation.input.rounding",
+              "op": "eq",
+              "value": "kopeck"
+            },
+            {
+              "id": "fact-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "fact-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "repayment-not-purchase",
+      "links": [
+        "A13-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему погашение кредитки не считается повторной покупкой?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "повторно покупка в расходах не появляется"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Проценты и комиссии"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "card-terms",
+      "links": [
+        "A13-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие условия кредитки нужно предоставить для точного расчёта процентов?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "правила льготного периода"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "минимальный платёж"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "порядок начисления и округления"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-advertised",
+      "links": [
+        "A14-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему рекламная ставка отличается от моего фактического дохода?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "срока"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "капитализации"
+            },
+            {
+              "id": "fact-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Комиссии и налоги"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "balance-dependency",
+      "links": [
+        "A15-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какая часть моих выводов зависит от неизвестного остатка на счёте?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "остаток на начало плана"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полный список"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "subscription-single",
+      "links": [
+        "A16-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Что можно понять о подписке, если списание было только один раз?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "получателя, дату и сумму"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "несколько однотипных списаний"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-type",
+      "links": [
+        "A18-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Объясни простыми словами разницу между категорией и типом операции",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Тип описывает"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория показывает"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-neutral",
+      "links": [
+        "A21-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему перевод между моими счетами не является доходом?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общая сумма средств от этого не увеличивается"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "две стороны перевода"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "refund-definition",
+      "links": [
+        "A21-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Как учитывать возврат покупки?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "первоначальной покупкой"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "уменьшает расходы"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prepay-interest",
+      "links": [
+        "A21-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему досрочное погашение уменьшает проценты?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "основной долг уменьшается"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "меньший остаток"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cashflow-definition",
+      "links": [
+        "A21-03"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Чем денежный поток отличается от финансового результата?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Денежный поток"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Финансовый результат"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-schedule",
+      "links": [
+        "A10-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему расчёт отличается от графика банка?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "точные даты"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "комиссии и страховку"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "portfolio-risk",
+      "links": [
+        "A23-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие риски есть у предложения с высокой обещанной доходностью?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "риском невыплаты"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "потери части вложений"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "portfolio-uncertainty",
+      "links": [
+        "A23-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему нельзя обещать мне конкретный доход от рынка?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "заданных предположениях"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "снижение"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "liquidity",
+      "links": [
+        "A23-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Как влияет невозможность быстро вывести деньги?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "недоступны к дате цели"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "потерянные проценты"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "loan-contract-rate",
+      "links": [
+        "A24-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему текущая рыночная ставка отличается от ставки моего договора?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ставка договора зависит"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рыночные ставки"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-fees",
+      "links": [
+        "A24-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие комиссии нужно учесть при сравнении банковских предложений?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страховку"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "одинаковому сроку"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tax-required-data",
+      "links": [
+        "A24-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие данные нужны, чтобы оценить налог по моему вкладу?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "fact-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "налоговый период"
+            },
+            {
+              "id": "fact-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "фактически полученных процентов"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
