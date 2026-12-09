@@ -1,4 +1,4 @@
-import {registeredPendingContract,registeredCalculatorContract,registeredGraphContract,scopedSourceGraphContract,compactScopedSourceGraphContract,registeredProposalContract} from './analyzer-next-capability-contract.ts';
+import {registeredPendingContract,registeredCalculatorContract,registeredGraphContract,scopedSourceGraphContract,compactScopedSourceGraphContract,registeredProposalContract,boundedMixedUnderstandingContract} from './analyzer-next-capability-contract.ts';
 import {freshScenarioContract,unlabelledScenarioContract} from './analyzer-next-fresh-scenario-contract.ts';
 import {scalarContinuationContract} from './analyzer-next-scalar-contract.ts';
 import {compositionRevisionContract,expandedRevisionContract} from './analyzer-next-revision-contract.ts';
@@ -95,7 +95,9 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
   if(matches(scoped))return scoped;
   const compact=compactScopedSourceGraphContract(scoped,input);
    if(matches(compact))return compact;
-   return registeredProposalContract(compact,input);
+   const proposal=registeredProposalContract(compact,input);
+   if(matches(proposal))return proposal;
+   return boundedMixedUnderstandingContract(proposal,input);
  };
  if(input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return registered(current);
  const schema=structuredClone(current.schema) as any;

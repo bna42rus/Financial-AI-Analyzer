@@ -1,6 +1,8 @@
 /** Registered pure calculators are exposed from their executable registry.
  * The legacy wire remains immutable. No case-ID or question-template routing.
  * Provider affordances never replace the closed runtime parser or review. */
+import {compactUnderstandingWireSchema} from './assistant-transport.ts';
+import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {localChangeCapabilities} from '../../../packages/analyzer/src/next/change.ts';
 import {registeredScenarioFacts} from '../../../packages/analyzer/src/next/composition-fact-registry.ts';
 import {registeredExtensionCapabilities} from '../../../packages/analyzer/src/calculators.ts';
@@ -282,4 +284,74 @@ export function registeredProposalContract(call:CompletionInput,input:ProviderIn
  const guide=additions.map(([k,c])=>k+': '+c.guide+(c.needsSelection?' Нужен выбранный read.':'')).join('\n');
  return {...call,schema,prompt:call.prompt+'\nДополнительные propose (только явно запрошенный проект, не выполнение):\n'+guide+
  '\nДля выбранных операций только continue/reference с нужным read; при отсутствии или неоднозначности — уточни. Не выдумывай суммы, имена, UUID, подтверждение или права. Не подменяй чтение изменением и не скрывай второе действие в составном запросе.'};
+}
+
+/** Measure the actual strong JSON transport envelope, not raw schema size.
+ * The extra headroom for weak calls accommodates the strong role prompt. */
+export function understandingEnvelopeBytes(call:CompletionInput):number{
+ return Buffer.byteLength(JSON.stringify({model:deepSeekStrongPilotProfile.model,messages:[
+  {role:'system',content:call.prompt+'\nJSON Schema:\n'+JSON.stringify(compactUnderstandingWireSchema(call.schema))},
+  {role:'user',content:JSON.stringify(call.input)},
+ ],stream:false,max_completion_tokens:deepSeekStrongPilotProfile.outputTokens,response_format:{type:'json_object'}}));
+}
+/** Keep all top-level actions and registered proposal kinds. Large mixed
+ * contracts compact scalar calculator alternatives instead of dropping a
+ * user's possible intent. Exact runtime schemas and the compiler are
+ * unchanged. The old logical contract remains available for receipt replay. */
+export function boundedMixedUnderstandingContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending)return call;
+ const limit=deepSeekStrongPilotProfile.maxRequestBytes-(call.protocol==='cashneuro-strong-direct/1'?0:512);
+ if(understandingEnvelopeBytes(call)<=limit)return call;
+ const schema=structuredClone(call.schema) as Schema,actions=financialIntent(schema)?.anyOf;
+ if(!actions?.some(a=>action(a)==='propose'))return call;
+ let prompt=call.prompt;
+ const marker='\nДополнительные propose (только явно запрошенный проект, не выполнение):\n';
+ const at=prompt.indexOf(marker);
+ if(at>=0)prompt=prompt.slice(0,at)+
+  '\nДополнительные propose — только явно запрошенный проект, не запись. split_purchase: одна выбранная покупка, parts в копейках, суммы не угадывать; link_refund: покупка+возврат, null=весь возврат; undo_chat_change / undo_chat_counterparty_merge: только последнее соответствующее обратимое изменение этого чата; revise_rule_merchant: точное совпадение магазина названного правила, остальное сохранить; selected_shop_rule: один магазин выбранных покупок, только будущее; categorize_purchases: только покупки, null без подкатегории. Для выбранных операций continue/reference на read, иначе уточнение. Не подменяй чтение записью; не угадывай имена, права, суммы или согласие; не скрывай другие действия.';
+ let best={...call,schema,prompt};
+ if(understandingEnvelopeBytes(best)<=limit)return best;
+ const params=actions.find(a=>action(a)==='calculate')?.properties?.parameters;
+ if(!params?.anyOf)return understandingEnvelopeBytes(best)<understandingEnvelopeBytes(call)?best:call;
+ const inventory=new Map<string,Set<string>>(),groups=new Map<string,{template:Schema;edits:Map<string,Schema>;count:number}>(),exact:Schema[]=[];
+ for(const raw of params.anyOf){
+  const kinds=raw.properties?.calculator?.enum,items=raw.properties?.edits?.items;
+  if(!kinds?.length||!items?.anyOf?.length||kinds.includes('cashflow_calendar')||
+   items.anyOf.some(e=>!e.properties?.field?.enum?.length)){
+   exact.push(raw);continue;
+  }
+  const template=structuredClone(raw);
+  template.properties!.calculator!.enum=[];
+  template.properties!.edits!.items!.anyOf=[];
+  const key=JSON.stringify(template);
+  let group=groups.get(key);
+  if(!group){group={template,edits:new Map(),count:0};groups.set(key,group);}
+  group.count++;
+  const offered=group.template.properties!.calculator!;
+  offered.enum=[...new Set([...(offered.enum??[]),...kinds])];
+  for(const name of kinds.map(String)){
+   const fields=registeredKinds.has(name)?registeredCalculatorBranches([name])[0]?.properties?.edits?.items?.anyOf:items.anyOf;
+   if(!fields)throw Error('ANALYZER_CAPABILITY_METADATA_MISSING:'+name);
+   const names=inventory.get(name)??new Set<string>();
+   for(const e of fields)for(const field of e.properties?.field?.enum??[])names.add(String(field));
+   inventory.set(name,names);
+  }
+  for(const e of items.anyOf){
+   const field=e.properties!.field!;
+   const editKey=JSON.stringify({...e,properties:{...e.properties,field:{...field,enum:[]}}});
+   const prior=group.edits.get(editKey);
+   if(prior)prior.properties!.field!.enum=[...new Set([...(prior.properties!.field!.enum??[]),...field.enum!])];
+   else group.edits.set(editKey,structuredClone(e));
+  }
+ }
+ if(![...groups.values()].some(g=>g.count>1))return understandingEnvelopeBytes(best)<understandingEnvelopeBytes(call)?best:call;
+ const compact=[...groups.values()].map(({template,edits})=>{
+  template.properties!.edits!.items!.anyOf=[...edits.values()];return template;
+ });
+ // Clone before changing params: the candidate with shorter guidance must
+ // remain available if calculator grouping does not actually reduce bytes.
+ best=structuredClone(best);
+ params.anyOf=[...exact,...compact];
+ const candidate={...call,schema,prompt:prompt+'\nДопустимые поля calculator в объединённой схеме: '+[...inventory].map(([k,fields])=>k+':'+[...fields].join(',')).join('; ')+'. Не смешивай поля разных формул; сервер проверяет точный вид.'};
+ return [call,best,candidate].reduce((a,b)=>understandingEnvelopeBytes(a)<=understandingEnvelopeBytes(b)?a:b);
 }

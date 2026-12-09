@@ -240,7 +240,7 @@ test('composed correction retains one calculator, preserves missing fields and r
 
 import {registeredExtensionCapabilities,baseWireCalculatorCapabilities} from '../../../packages/analyzer/src/calculators.ts';
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
-import {compactRegisteredCalculatorBranch,registeredCalculatorCatalog,registeredCalculatorContract,registeredGraphContract,registeredProposalContract} from '../src/analyzer-next-capability-contract.ts';
+import {compactRegisteredCalculatorBranch,registeredCalculatorCatalog,registeredCalculatorContract,registeredGraphContract,registeredProposalContract,understandingEnvelopeBytes} from '../src/analyzer-next-capability-contract.ts';
 
 test('registration-driven semantic wire offers every current extension without a task-specific phrase and preserves strict runtime validation',async t=>{
  const q='Хочу сравнить возможные денежные решения на заданных условиях, но сначала проверь каких данных не хватает.';
@@ -424,5 +424,25 @@ test('local proposal registration is complete in both real model transports and 
   assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(c)}),c);
   assert.ok(!JSON.stringify(actions(build(input('Сколько потратил за октябрь?')))).includes('split_purchase'));
   assert.ok(!JSON.stringify(actions(build(input('У меня пять тысяч рублей',pending.state)))).includes('split_purchase'));
+ }
+});
+
+test('mixed contextual understanding fits both transports without losing purchase or proposal affordances',async t=>{
+ const i=input('Оставь прежний тип аналитики, отбирай только покупки по категории «Продукты» в ноябре 2026.');
+ i.date='2026-12-09';
+ i.context.purchaseAnalytics={analysis:'above_median',periods:[{from:'2026-10-01',through:'2026-10-31'}],scopeFields:['accounts'],fixedSelection:false};
+ const reply=envelope('explain',{subject:{kind:'purchase_analysis',mode:'continue',analysis:null,periods:['в ноябре 2026'],target:'auto',conditions:[{field:'categories',op:'set',quote:'«Продукты»'}]}});
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(i);
+  t.diagnostic('CONTEXTUAL_MIXED_ESTIMATE '+understandingEnvelopeBytes(c));
+  assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:reply},c.schema));
+  assert.deepEqual(parseIntent(reply),reply);
+  const kinds=actions(c).find(a=>a.properties.action.enum[0]==='propose')?.properties.parameters.anyOf.flatMap((b:any)=>b.properties.kind.enum);
+  assert.ok(kinds&&Object.keys(localChangeCapabilities).every(k=>kinds.includes(k)));
+  assert.deepEqual((c.input as ProviderInput).context,i.context);
+  const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
+  assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536));
+  t.diagnostic('CONTEXTUAL_MIXED_WIRE '+bytes);
+  assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(c)}),c);
  }
 });
