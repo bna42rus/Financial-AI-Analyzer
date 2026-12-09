@@ -1007,9 +1007,11 @@ test('registered semantic calculation facts are executed and bound by exact stab
  assert.ok(supportsCompositionBinding(source,{field:'targetRubles',step:source.key,fact:'down_payment'},e.date));
  for(const field of ['principalRubles','monthlyPaymentRubles','months','targetRubles'])assert.equal(supportsCompositionBinding(source,{field,step:source.key,fact:'payment'},e.date),false);
  const altered=structuredClone(outcome.sections[0]);
+ if(!('metrics' in altered.result))assert.fail('tagged scenario metrics');
  for(const m of altered.result.metrics)delete m.metricId;
  assert.throws(()=>resolveBoundCompositionInput(target,[source],[altered]),/TASK_COMPOSITION_FACT_UNAVAILABLE/u);
  const duplicate=structuredClone(outcome.sections[0]);
+ if(!('metrics' in duplicate.result))assert.fail('tagged scenario metrics');
  const metric=duplicate.result.metrics.find(m=>m.metricId==='down_payment');
  assert.ok(metric);duplicate.result.metrics.push(structuredClone(metric));
  assert.throws(()=>resolveBoundCompositionInput(target,[source],[duplicate]),/TASK_COMPOSITION_FACT_UNAVAILABLE/u);
