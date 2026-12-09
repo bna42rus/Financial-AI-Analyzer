@@ -265,3 +265,21 @@ test('scoped ledger vectors require every filter, preserve strict boundaries and
  assert.deepEqual(intersections.map(s=>s.turns[0].checks.find(c=>c.id==='strict-threshold').value),['100001','160001','200001','300001']);
  for(const s of fixture.scenarios){assert.equal(s.turns[0].route,'server');assert.ok(s.turns[0].checks.some(c=>c.id==='no-write'));}
 });
+
+
+test('financial decision fixture reproduces independently computed schedules, signed returns and contract costs',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildFinancialDecisionAcceptance}=await import('./analyzer-financial-decision-vectors.mjs');
+ const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/empty-financial-decision-variants.json',import.meta.url),'utf8');
+ const f=buildFinancialDecisionAcceptance();assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
+ assert.equal(f.scenarios.length,44);
+ const by=id=>f.scenarios.find(s=>s.id===id);
+ const v=(id,turn,check)=>by(id).turns[turn].checks.find(c=>c.id===check).value;
+ assert.equal(v('insurance-contract-comparison-boundary',0,'v1-metric-4'),'0');
+ assert.equal(v('insurance-contract-comparison-conversational',0,'v2-metric-4'),'1100000');
+ assert.equal(v('investment-growth-and-loss-boundary',0,'v2-metric-5'),'-110000');
+ assert.equal(v('real-return-two-scenarios-baseline',0,'v2-real'),'-1.82');
+ assert.equal(v('interest-free-installment-structural',0,'total'),'1234567');
+ assert.equal(v('tax-rule-change-baseline',0,'metric-3'),'13000');
+ assert.equal(v('tax-rule-change-baseline',3,'metric-3'),'13700');
+});

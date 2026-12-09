@@ -3659,6 +3659,7 @@ test('R11 frozen goal history fixture verifies numeric advice, confirmation and 
 test('R11 frozen financial variants fixture verifies independent arithmetic and reviewed explanations',async t=>runEmptyAcceptanceFixture(t,'empty-financial-variants'));
 test('R11 deep financial fixtures verify complete schedules, loan alternatives, debt strategies and cash planning',async t=>runEmptyAcceptanceFixture(t,'empty-finance-deep-variants'));
 test('R11 deep planning fixtures verify goal minimality, budget safety and inverse loans',async t=>runEmptyAcceptanceFixture(t,'empty-planning-deep-variants'));
+test('R11 independent decision fixtures verify investments, taxes, insurance and explicit debt schedules',async t=>runEmptyAcceptanceFixture(t,'empty-financial-decision-variants'));
 test('R11 saved loan and deposit explanations preserve original financial facts and context',async t=>runEmptyAcceptanceFixture(t,'empty-context-and-explanations'));
 test('R11 multi-turn finance and ledger dialogues preserve scope and enforce no-model instructions',async t=>runLocalLedgerFixture(t,'standard-ledger-dialogues'));
 
