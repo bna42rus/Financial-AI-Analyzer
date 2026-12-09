@@ -86,8 +86,9 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      return f;
     });
     const good=reportAnswers.length===metrics.length&&reportAnswers.every((a,i)=>{
-     const q=a.query,f=q?.filter,all=debitBridge.kind==='without_own'||i===0,net=debitBridge.kind==='expense_bridge'&&i===2;
-     return q?.metric===metrics[i]&&q.grouping==='none'&&q.comparison==='none'&&a.analysis?.statistic==='sum'&&
+     const q=a.query;if(!q||!a.analysis)return false;
+     const f=q.filter,all=debitBridge.kind==='without_own'||i===0,net=debitBridge.kind==='expense_bridge'&&i===2;
+     return q.metric===metrics[i]&&q.grouping==='none'&&q.comparison==='none'&&a.analysis?.statistic==='sum'&&
       f?.inclusion===(all?'any':'included')&&(all?f.includeExcluded===true:!f.includeExcluded)&&
       (net?f.amountFrom===undefined&&f.amountThrough===undefined&&f.amountBasis===undefined:f.amountFrom===undefined&&f.amountThrough==='-1'&&f.amountBasis==='signed_operation')&&
       a.analysis.value!==null&&isDeepStrictEqual(normalized[i],normalized[0]);
