@@ -153,11 +153,48 @@ export function registryReferenceSignal(question:string){
  return /(?:реестр(?:а|е|у|ом)? (?:обязательств|платеж|поступлен|поток)|(?:сохраненн|записанн|зарегистрированн|подтвержденн|добавленн|внесенн)\p{L}* (?:обязательств|платеж|поступлен|поток|график|подписк|расход|доход)|(?:мо(?:и|их|им|ими|его|ему)|наш\p{L}*|ранее добавленн\p{L}*) (?:планов\p{L}* )?(?:обязательств|поток)|обязательств\p{L}* (?:из реестра|которые (?:я|мы) (?:сохранил|записал|добавил)))/u.test(q);
 }
 const scopeError=():never=>{throw new TypeError('TASK_OBLIGATION_SELECTION_UNRESOLVED');};
-export function checkRegistrySelection(selection:RegistrySelection,question:string){
+/** Exact role-bearing evidence supplements semantic review, never guesses
+ * a registry ID. Read and calculate share this guard. A model's short quote
+ * cannot erase a contradictory selection elsewhere in the source clause. */
+function explicitRegistryNames(question:string){
+ const q=foldSource(question),include=new Set<string>(),exclude=new Set<string>();
+ const group=/"[^"]+"(?:\s*(?:[,;]\s*|(?:,?\s+)?и\s+)"[^"]+")*/gu;
+ for(const match of q.matchAll(group)){
+  const before=q.slice(0,match.index).trimEnd();
+  if(!registryReferenceSignal(before))continue;
+  const negative=/(?:^|[^\p{L}])(?:кроме|за исключением|исключая|исключи(?:те)?|не учитыва(?:й|йте|ть)|не включа(?:й|йте|ть)|без)\s*(?:(?:обязательств|платеж|поток|подписк|поступлен)\p{L}*\s*)?[:\s]*$/u.test(before);
+  const positive=/(?:обязательств|платеж|поступлен|поток|график|подписк|расход|доход)\p{L}*\s*(?::\s*)?$/u.test(before)||/(?:^|[^\p{L}])только\s*$/u.test(before);
+  if(!negative&&!positive)continue;
+  const set=negative?exclude:include;
+  for(const name of match[0].matchAll(/"([^"]+)"/gu))set.add(obligationLabelKey(name[1]!));
+ }
+ return {include,exclude};
+}
+function registrySettlementEvidence(question:string){
+ const q=foldSource(question).replace(/"[^"]*"/gu,' ');
+ // Past paid amounts, confirmed factual payments and comparison with
+ // actuals. Future obligations alone do not authorize actual settlement.
+ const fact=String.raw`(?:фактическ\p{L}* (?:платеж|оплат|поступлен|списан|расход|доход)\p{L}*|факт(?:ом|у|а)?(?!\p{L})|(?:уже )?оплаченн\p{L}* (?:сумм|платеж|обязательств)\p{L}*|подтвержденн\p{L}* (?:оплат|платеж|поступлен)\p{L}*|уже (?:оплатил|оплатила|оплачено|уплатил|уплачено|списано|поступило))`;
+ const negative=new RegExp(String.raw`(?:без\s+(?:учета\s+|сверки\s+)?|не\s+(?:учитыва\p{L}*|включа\p{L}*|бер\p{L}*|сверя\p{L}*)\s+)(?:уже\s+)?`+fact,'gu');
+ const without=q.replace(negative,' ');
+ const actual=new RegExp(fact,'u').test(without);
+ const planned=without!==q||/(?:только|исключительно)\s+по\s+плану/u.test(q);
+ return {actual,planned};
+}
+export function checkRegistrySelection(selection:RegistrySelection,question:string,fullQuestion=question){
  if(!registryReferenceSignal(question)||!['all','include','exclude'].includes(selection.scope)||!['planned','actual'].includes(selection.settlementMode)||
   !Array.isArray(selection.names)||selection.names.length>120||selection.names.some(n=>typeof n!=='string'||!n.trim()||!sourceOccurrences(n,question).length)||
   selection.scope==='all'&&selection.names.length!==0||selection.scope!=='all'&&!selection.names.length||new Set(selection.names.map(obligationLabelKey)).size!==selection.names.length)return scopeError();
  if(selection.scope==='exclude'&&!/(?:кроме|исключ|не учитыва|не включа|без )/u.test(foldSource(question)))return scopeError();
+ if(!sourceOccurrences(question,fullQuestion).length)return scopeError();
+ const names=new Set(selection.names.map(obligationLabelKey)),evidence=explicitRegistryNames(fullQuestion);
+ if(evidence.include.size&&evidence.exclude.size)return scopeError();
+ for(const role of ['include','exclude'] as const){
+  const required=evidence[role];
+  if(required.size&&(selection.scope!==role||names.size!==required.size||[...required].some(name=>!names.has(name))))return scopeError();
+ }
+ const mode=registrySettlementEvidence(fullQuestion);
+ if(mode.actual&&mode.planned||selection.settlementMode==='actual'&&(!mode.actual||mode.planned)||selection.settlementMode==='planned'&&mode.actual)return scopeError();
  return selection;
 }
 export function selectRegistry(snapshot:RegistrySnapshot,selection:RegistrySelection,activeOnly=true){

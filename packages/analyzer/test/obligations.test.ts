@@ -54,3 +54,33 @@ test('registry source selector materializes only owned revision-pinned rows, exc
  assert.throws(()=>selectRegistry(snapshot,{scope:'include',names:['Пауза'],settlementMode:'planned'}));
  assert.equal(selectRegistry(snapshot,{scope:'include',names:['Пауза'],settlementMode:'planned'},false).length,1);
 });
+
+test('registry source proof cannot omit named exclusions, change inclusion to exclusion, or silently change plan versus actual mode',()=>{
+ const all={scope:'all',names:[],settlementMode:'planned'} as const;
+ const exclude={scope:'exclude',names:['Связь','Аренда'],settlementMode:'planned'} as const;
+ const include={scope:'include',names:['Связь','Аренда'],settlementMode:'planned'} as const;
+ // Use ordinary mutable wire objects, as in provider JSON.
+ const sel=(s:typeof all|typeof include|typeof exclude)=>({...s,names:[...s.names]});
+ const prefix='По моим обязательствам';
+ const excluded=prefix+' кроме «Связь» и «Аренда»';
+ assert.throws(()=>checkRegistrySelection(sel(all),prefix,excluded),/TASK_OBLIGATION_SELECTION_UNRESOLVED/u);
+ assert.throws(()=>checkRegistrySelection({...sel(exclude),names:['Связь']},prefix+' кроме «Связь»',excluded),/TASK_OBLIGATION_SELECTION_UNRESOLVED/u);
+ assert.throws(()=>checkRegistrySelection(sel(include),excluded),/TASK_OBLIGATION_SELECTION_UNRESOLVED/u);
+ assert.deepEqual(checkRegistrySelection(sel(exclude),excluded),sel(exclude));
+ const included=prefix+' «Связь», «Аренда»';
+ assert.deepEqual(checkRegistrySelection(sel(include),included),sel(include));
+ assert.throws(()=>checkRegistrySelection(sel(all),prefix,included),/TASK_OBLIGATION_SELECTION_UNRESOLVED/u);
+ const actual={scope:'all',names:[],settlementMode:'actual'} as const;
+ const act={...actual,names:[]};
+ for(const text of [prefix+' с учетом фактических платежей',prefix+' с учетом уже оплаченных сумм',prefix+' с фактом']){
+  assert.deepEqual(checkRegistrySelection(act,prefix,text),act);
+  assert.throws(()=>checkRegistrySelection(sel(all),prefix,text),/TASK_OBLIGATION_SELECTION_UNRESOLVED/u);
+ }
+ for(const text of [prefix,prefix+' без учета фактических платежей',prefix+' только по плану']){
+  assert.throws(()=>checkRegistrySelection(act,prefix,text),/TASK_OBLIGATION_SELECTION_UNRESOLVED/u);
+  assert.deepEqual(checkRegistrySelection(sel(all),prefix,text),sel(all));
+ }
+ assert.throws(()=>checkRegistrySelection(act,prefix,prefix+' без учета факта, с учетом фактических платежей'),/TASK_OBLIGATION_SELECTION_UNRESOLVED/u);
+ // Quoted names are data, not commands or evidence of settlement mode.
+ assert.deepEqual(checkRegistrySelection({scope:'include',names:['Фактические платежи'],settlementMode:'planned'},prefix+' «Фактические платежи»'),{scope:'include',names:['Фактические платежи'],settlementMode:'planned'});
+});

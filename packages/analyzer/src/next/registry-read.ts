@@ -9,7 +9,7 @@ export type RegistryReadSubject={kind:'registry';view:'list'|'reconcile';selecti
 export type RegistryReadRequest={view:'list';selection:RegistrySelection}|{view:'reconcile';selection:RegistrySelection;asOf:string;through:string};
 export function resolveRegistryReadSubject(subject:RegistryReadSubject,question:string,date:string):RegistryReadRequest{
  if(!sourceOccurrences(subject.quote,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
- const selection=checkRegistrySelection(subject.selection,subject.quote);
+ const selection=checkRegistrySelection(subject.selection,subject.quote,question);
  if(subject.view==='list'&&subject.periodQuote===null&&selection.settlementMode==='planned')return {view:'list',selection};
  if(subject.view!=='reconcile'||!subject.periodQuote||selection.settlementMode!=='actual'||!sourceOccurrences(subject.periodQuote,question).length)throw new TypeError('TASK_OBLIGATION_SELECTION_UNRESOLVED');
  const period=periodExpression(subject.periodQuote,question,date);

@@ -24,7 +24,7 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  const draft:CalculationDraft={kind:'calculation',calculator:params.calculator,input:structuredClone(previous?.input??{})};
  for(const edit of params.edits){if(edit.op==='clear')delete draft.input[edit.field];else{
   if(!sourceOccurrences(edit.quote,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
-  if(params.calculator==='cashflow_calendar'&&edit.field==='registrySelection')checkRegistrySelection(edit.value as RegistrySelection,edit.quote);
+  if(params.calculator==='cashflow_calendar'&&edit.field==='registrySelection')checkRegistrySelection(edit.value as RegistrySelection,edit.quote,question);
   draft.input[edit.field]=structuredClone(edit.value);
  }}
  // A self-contained change to a saved deposit supplies zero even if the
