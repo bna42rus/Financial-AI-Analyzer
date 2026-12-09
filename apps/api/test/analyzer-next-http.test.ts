@@ -4046,16 +4046,19 @@ test('R11 goal history seal binds the dedicated account, content and current cal
  assert.equal(await inspect(),null);
 });
 
-test('R11 generated financial arithmetic regression exercises unseen numeric combinations through HTTP',async t=>{
- const {buildGeneratedHoldout}=await import('../../../scripts/analyzer-generated-holdout.mjs');
- const suite=buildGeneratedHoldout(Buffer.alloc(32,7));
- for(const f of suite.fixtures.filter(f=>f.dataSet==='empty_workspace'))await runEmptyAcceptanceFixture(t,f.id,JSON.stringify(f));
-});
-test('R11 generated ledger regression verifies selections on new date and bank combinations',async t=>{
- const {buildGeneratedHoldout}=await import('../../../scripts/analyzer-generated-holdout.mjs');
- const suite=buildGeneratedHoldout(Buffer.alloc(32,7));
- for(const f of suite.fixtures.filter(f=>f.dataSet==='standard_ledger'))await runPopulatedAcceptanceFixture(t,JSON.stringify(f));
-});
+// Register one top-level test per batch: beforeEach resets the disposable
+// workspace, chat count, transport counters and synthetic project budget.
+// Do not relax the real 100-chat limit or discard unfinished conversations.
+const {buildGeneratedHoldout:buildGeneratedHttpHoldout}=await import('../../../scripts/analyzer-generated-holdout.mjs');
+const generatedHttpSuite=buildGeneratedHttpHoldout(Buffer.alloc(32,7));
+for(const f of generatedHttpSuite.fixtures){
+ test('R11 generated '+f.dataSet+' HTTP regression '+f.id,async t=>{
+  assert.ok(f.scenarios.length<=40,'generated fixture must fit isolated chat allowance');
+  if(f.dataSet==='empty_workspace')await runEmptyAcceptanceFixture(t,f.id,JSON.stringify(f));
+  else if(f.dataSet==='standard_ledger')await runPopulatedAcceptanceFixture(t,JSON.stringify(f));
+  else assert.fail('generated dataset not provisioned: '+f.dataSet);
+ });
+}
 
 test('R11 credit seal binds mixed loan accounting and two exact operation labels',async()=>{
  const {prepareStandardAcceptance}=await import('../src/analyzer-acceptance-provision.ts');
