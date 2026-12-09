@@ -1555,10 +1555,11 @@ test('R11 scoped mutation variants preserve exact operation labels through confi
  const one=async(id:string)=>(await snapshot()).find(row=>row.id===id)!;
  const others=(rows:Awaited<ReturnType<typeof snapshot>>,id:string)=>rows.filter(row=>row.id!==id);
  const preview=async(turn:Awaited<ReturnType<typeof ask>>,source:string,id:string)=>{
-  const proposal=turn.answer.proposal;assert.equal(proposal.sourceAnswerId,source);assert.deepEqual(proposal.intent.operationIds,[id]);
+  const proposal=turn.answer.proposal;assert.equal(proposal.sourceAnswerId,source);
+  const single=proposal.intent.kind==='operation';assert.deepEqual(single?[proposal.intent.id]:proposal.intent.operationIds,[id]);
   const before=await snapshot(),actionId=randomUUID();
   const tool={name:'finance_action',answerId:turn.id,intent:proposal.intent};
-  const forged=await request('/finance/analyzer-propose',{actionId:randomUUID(),tool:{...tool,intent:{...proposal.intent,operationIds:[id,labels.get(10)!]}}});
+  const forged=await request('/finance/analyzer-propose',{actionId:randomUUID(),tool:{...tool,intent:single?{...proposal.intent,id:labels.get(10)!}:{...proposal.intent,operationIds:[id,labels.get(10)!]}}});
   assert.equal(forged.json().code,'ANALYZER_PROPOSAL_CHANGED',forged.body);
   assert.deepEqual(await snapshot(),before);
   const p=await request('/finance/analyzer-propose',{actionId,tool});
