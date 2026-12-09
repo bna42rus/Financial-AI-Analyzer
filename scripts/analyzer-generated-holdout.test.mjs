@@ -51,3 +51,18 @@ test('additional financial candidates check exact independent cash identities an
   }
  }
 });
+
+test('income shock candidates distinguish a negative monthly flow from the first actually negative balance',()=>{
+ const scenarios=buildGeneratedHoldout(Buffer.alloc(32,13)).fixtures.flatMap(f=>f.scenarios).filter(s=>s.id.startsWith('generated-income-shock-'));
+ let shortage=0,positive=0;
+ for(const s of scenarios){
+  const v=Object.fromEntries(s.turns[0].checks.map(c=>[c.id,c.value]));
+  const first=v.schedule.find(r=>BigInt(r.closingMinor)<0n);
+  assert.equal(v['metric-3'],first?String(first.month):undefined);
+  assert.equal(v['metric-count'],first?4:3);
+  assert.equal(v.schedule.at(-1).closingMinor,v['metric-2']);
+  if(first)shortage++;
+  if(BigInt(v['metric-1'])>0n)positive++;
+ }
+ assert.ok(shortage>0);assert.ok(positive>0);
+});

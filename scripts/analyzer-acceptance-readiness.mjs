@@ -4,7 +4,7 @@ import {loadPublicCasebook,summarizeCasebook} from './analyzer-public-casebook.m
 import {createHash} from 'node:crypto';
 import {readFile,open,realpath} from 'node:fs/promises';
 import {constants} from 'node:fs';
-import {relative,isAbsolute} from 'node:path';
+import {relative,isAbsolute,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {coverageUrl,sourceUrl,validateCoverage,r11AcceptanceManifest,loadPublicAcceptanceFixtures} from './analyzer-v2-coverage.mjs';
 import {parseAcceptanceFixture,liveAcceptanceDatasets} from './analyzer-acceptance-fixture.ts';
@@ -99,11 +99,11 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
   missingLiveDataSets,stagingDatasetProvisioning:'NOT_VERIFIED',publicFixtures:manifest.publicFixtures};
 }
 
-async function privateFixture(path){
+export async function privateFixture(path){
  const fail=()=>{throw Error('ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED');};
  const root=await realpath(fileURLToPath(new URL('../',import.meta.url))),target=await realpath(path);
  const rel=relative(root,target);
- if(!rel||(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('../')))fail();
+ if(!rel||(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+sep)))fail();
  // Open the file once; check and read the same descriptor, never follow
  // a final symlink or block on a FIFO. Parent paths are resolved above.
  const fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);

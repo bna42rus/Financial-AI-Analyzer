@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {acceptanceReadiness} from './analyzer-acceptance-readiness.mjs';
+import {acceptanceReadiness,privateFixture} from './analyzer-acceptance-readiness.mjs';
 const m={version:'cashneuro-analyzer-r11-acceptance/1',paidCalls:0,taskSlots:[{id:'A01-01/baseline',task:'A01-01',variant:'baseline'}],dialogs:[{id:'D01'}],standardQuestions:[{id:'S01'}],standardDialogs:[{id:'SD05'}],openExamples:[{id:'X01'}],publicFixtures:[]};
 const s=(id,links,texts,variant='baseline')=>({id,links,variant,turns:texts.map(text=>({text}))});
 const f=(scenarios,corpus='public_dev',dataSet='standard_ledger')=>({id:'f',sha256:'a'.repeat(64),corpus,dataSet,scenarios});
@@ -58,4 +58,20 @@ test('nested private scenarios cannot both inflate the independent denominator',
  const r=acceptanceReadiness(m,[],[hidden]);
  assert.equal(r.independent.candidateOpenCases,1);
  assert.ok(r.blockers.includes('HOLDOUT_DUPLICATE_OR_PUBLIC_OVERLAP'));
+});
+
+test('private fixtures reject public repository paths, broad permissions, symlinks and oversized files',async()=>{
+ const {mkdtemp,writeFile,chmod,symlink,rm}=await import('node:fs/promises');
+ const {tmpdir}=await import('node:os');const {join}=await import('node:path');
+ const directory=await mkdtemp(join(tmpdir(),'cashneuro-private-test-'));
+ try{
+  const path=join(directory,'private.json');
+  const bytes=JSON.stringify({version:'cashneuro-acceptance-fixture/1',id:'private',corpus:'independent_holdout',dataSet:'empty_workspace',scenarios:[{id:'one',links:['O001'],variant:'open',turns:[{text:'Новый тест',status:'completed',route:'server',checks:[{id:'value',path:'answer.calculation.kind',op:'eq',value:'percentage'}]}]}]});
+  await writeFile(path,bytes,{mode:0o600});assert.equal((await privateFixture(path)).corpus,'independent_holdout');
+  await chmod(path,0o644);await assert.rejects(privateFixture(path),/ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED/);
+  await chmod(path,0o600);const link=join(directory,'alias.json');await symlink(path,link);await assert.rejects(privateFixture(link));
+  await writeFile(path,'x'.repeat(2_000_001));await assert.rejects(privateFixture(path),/ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED/);
+  const {fileURLToPath}=await import('node:url');
+  await assert.rejects(privateFixture(fileURLToPath(new URL('../package.json',import.meta.url))),/ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED/);
+ }finally{await rm(directory,{recursive:true,force:true});}
 });
