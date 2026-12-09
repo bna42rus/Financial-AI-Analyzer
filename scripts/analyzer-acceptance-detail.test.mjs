@@ -53,3 +53,101 @@ test('calendar fixture refuses incorrect anchor, period, amount or selection',()
  assert.ok(evaluateFixtureTurn(turn,result,receipt,[10],undefined,undefined,'2026-12-03').checks.length);
  t.selection=[1];assert.throws(()=>parseAcceptanceFixture(JSON.stringify(raw)),/ACCEPTANCE_FIXTURE_INVALID/);
 });
+
+test('goal acceptance vectors independently verify monthly balances, target patches and skipped contributions',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const fixture=parseAcceptanceFixture(await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json',import.meta.url),'utf8'));
+ const selected=fixture.scenarios.filter(s=>/^goal-(skipped-payments|projected-gap|price-change)-/u.test(s.id));
+ assert.equal(selected.length,12);
+ const variants=['baseline','conversational','structural','boundary'];
+ for(const family of ['skipped-payments','projected-gap','price-change']){
+  assert.deepEqual(selected.filter(s=>s.id.startsWith('goal-'+family+'-')).map(s=>s.variant).sort(),[...variants].sort());
+ }
+ for(const s of selected){
+  let initial,target,months,amounts;
+  for(const [index,t] of s.turns.entries()){
+   const q=t.text;
+   const label=name=>new RegExp(name+' (\\d+) рублей','u').exec(q)?.[1];
+   if(index===0){
+    initial=label('начальная сумма');target=label('цель');months=Number(/срок (\d+) месяца/u.exec(q)?.[1]);
+    assert.ok(initial&&target&&Number.isSafeInteger(months)&&months>0,s.id);
+    assert.ok(q.includes('ставка 0%'),s.id);
+   }else if(s.id.startsWith('goal-price-change-')){
+    assert.match(q,/^Теперь цель \d+ рублей$/u);
+    target=label('цель');assert.ok(target,s.id);
+   }else{
+    assert.match(q,/^Замени список пополнения в конце месяца:/u);
+   }
+   if(index===0||s.id.startsWith('goal-skipped-payments-')){
+    const list=[...q.matchAll(/(\d+):(\d+) рублей/gu)];
+    assert.equal(list.length,months,s.id);
+    const previous=amounts;
+    amounts=new Map(list.map(m=>[Number(m[1]),BigInt(m[2])*100n]));
+    assert.equal(amounts.size,months,s.id);
+    if(index){
+     const changed=[...amounts.keys()].filter(m=>amounts.get(m)!==previous.get(m));
+     assert.deepEqual(changed,[2,3],s.id);
+     assert.equal(amounts.get(2),0n);assert.equal(amounts.get(3),0n);
+    }
+   }
+   let balance=BigInt(initial)*100n;
+   const schedule=Array.from({length:months},(_,i)=>{
+    const month=i+1;assert.ok(amounts.has(month),s.id);
+    const value=amounts.get(month);balance+=value;
+    return {month,amountMinor:String(value),closingMinor:String(balance)};
+   });
+   const shortfall=BigInt(target)*100n-balance;
+   const value={result:{status:'completed'},answer:{calculation:{kind:'savings_schedule',input:{initialRubles:initial,targetRubles:target,annualRatePercent:'0',months},metrics:[{value:String(balance)},{value:'0'},{value:String(balance)},{value:String(shortfall>0n?shortfall:0n)}],rows:schedule}}};
+   const turn={scenario:s.id,links:s.links,variant:s.variant,turn:index+1,expected:t};
+   const result=evaluateFixtureTurn(turn,value,receipt);
+   assert.equal(result.statusOk,true,s.id);assert.equal(result.routeOk,true,s.id);
+   assert.deepEqual(result.checks,[],s.id);
+   const wrong=structuredClone(value);
+   wrong.answer.calculation.rows[1].amountMinor=String(BigInt(schedule[1].amountMinor)+100n);
+   assert.ok(evaluateFixtureTurn(turn,wrong,receipt).checks.some(c=>c.check==='amount-2'),s.id+' wrong monthly contribution');
+   const wrongTarget=structuredClone(value);wrongTarget.answer.calculation.input.targetRubles=String(BigInt(target)+1n);
+   assert.ok(evaluateFixtureTurn(turn,wrongTarget,receipt).checks.some(c=>c.check==='target'),s.id+' changed target');
+   const mutation=structuredClone(value);mutation.answer.proposal={};
+   assert.ok(evaluateFixtureTurn(turn,mutation,receipt).checks.some(c=>c.check==='no-write'),s.id+' write proposal');
+  }
+ }
+});
+
+test('vacation goal vectors independently reconcile available monthly money, ceiling rounding and infeasible deadlines',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {evaluateChecks}=await import('./analyzer-acceptance-fixture.ts');
+ const fixture=parseAcceptanceFixture(await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/empty-goal-advice.json',import.meta.url),'utf8'));
+ const facts={
+  baseline:{target:360000,initial:30000,income:120000,expenses:90000,months:12},
+  conversational:{target:180000,initial:20000,income:90000,expenses:70000,months:9},
+  structural:{target:240000,initial:40000,income:125000,expenses:75000,months:5},
+  boundary:{target:250000,initial:50000,income:100000,expenses:75000,months:8}
+ };
+ const selected=fixture.scenarios.filter(s=>s.id.startsWith('goal-vacation-deadline-'));
+ assert.equal(selected.length,4);
+ for(const s of selected){
+  const {target,initial,income,expenses,months}=facts[s.variant];
+  const q=s.turns[0].text;
+  for(const amount of [target,initial,income,expenses])assert.ok(q.includes(String(amount))||amount%1000===0&&q.includes(String(amount/1000)+' тысяч'),s.id+' literal '+amount);
+  const targetMinor=BigInt(target)*100n,initialMinor=BigInt(initial)*100n,available=BigInt(income-expenses)*100n;
+  const need=targetMinor-initialMinor,ceil=(n,d)=>(n+d-1n)/d;
+  const input={targetRubles:target+'.00',initialRubles:initial+'.00',annualRatePercent:'0'};
+  const first={result:{status:'completed'},answer:{calculation:{kind:'goal_term',input,metrics:[{}, {value:String(available)},{value:String(ceil(need,available))}]}}};
+  assert.equal(s.turns[0].route,'weak_review');assert.equal(s.turns[0].status,'completed');
+  assert.deepEqual(evaluateChecks(first,s.turns[0].checks),[],s.id);
+  if(s.variant==='boundary'){
+   assert.equal(s.turns.length,3);assert.ok(ceil(need,7n)>available);
+   const conflict={result:{status:'waiting',preparation:{code:'TASK_GOAL_BUDGET_CONFLICT'}},answer:{mode:'clarification',text:'доступно не более'}};
+   const bad=evaluateFixtureTurn({scenario:s.id,links:s.links,variant:s.variant,turn:2,expected:s.turns[1]},conflict,receipt);
+   assert.equal(bad.statusOk,true);assert.equal(bad.routeOk,true);assert.deepEqual(bad.checks,[]);
+  }else assert.equal(s.turns.length,2);
+  const required=ceil(need,BigInt(months));assert.ok(required<=available);
+  const expected=s.turns.at(-1),projection={result:{status:'completed'},answer:{calculation:{kind:'savings_goal',input:{...input,months},metrics:[{}, {value:String(required)}],rows:Array.from({length:months},()=>({}))}}};
+  assert.ok(expected.text.includes(String(months)));
+  const turn={scenario:s.id,links:s.links,variant:s.variant,turn:s.turns.length,expected};
+  const result=evaluateFixtureTurn(turn,projection,receipt);
+  assert.equal(result.statusOk,true);assert.equal(result.routeOk,true);assert.deepEqual(result.checks,[],s.id);
+  projection.answer.calculation.metrics[1].value=String(required-1n);
+  assert.ok(evaluateFixtureTurn(turn,projection,receipt).checks.some(c=>c.check==='contribution'),s.id+' underfunded by one kopeck');
+ }
+});
