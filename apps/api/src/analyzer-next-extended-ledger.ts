@@ -68,7 +68,7 @@ export function extendedLedgerAnalytics(request:PurchaseAnalyticsRequest,global:
   return say((request.eventDate?'До события (':'Первый период (')+label(before)+', '+n+' дн.): '+money(a.total)+'. '+(request.eventDate?'После события (':'Второй период (')+label(after)+', '+m+' дн.): '+money(b.total)+'. Разница чистых расходов: '+money(delta)+'. Средние расходы за календарный день: '+money(round(a.total,BigInt(n)))+' → '+money(round(b.total,BigInt(m)))+'.'+(n!==m?' Длительность интервалов различается; суммы напрямую несопоставимы.':' Сравниваются равные интервалы.')+(request.eventDate?' Дата события '+request.eventDate+' включена в период «после».':'')+' Изменение не доказывает влияние события.'+observationNote,[...a.rows,...b.rows].map(r=>r.id));
  }
  if(!('period'in request))return say('Этот аналитический режим требует один период.');
- const period=request.period,prefix=label(period)+'. ';
+ const period=request.period,actualEnd=asOf&&period.through>asOf?asOf:period.through,prefix=label(period)+'. '+(actualEnd<period.through?'Фактические данные проверяются не позднее '+actualEnd+'. ':'');
  if(analysis==='statement_gaps'){
   if(Object.keys(global).some(key=>!accountScopeFields.has(key)))return say(prefix+'Покрытие выписками проверяется по счетам и датам, а не по категориям, операциям или суммам. Снимите несовместимые фильтры.');
   const end=asOf&&period.through>asOf?asOf:period.through;
@@ -116,7 +116,8 @@ export function extendedLedgerAnalytics(request:PurchaseAnalyticsRequest,global:
   else text+=' Покрытие заявленными сверенными интервалами не подтверждено.';
   return say(text+' Учтены операции с известными датами. Нулевой сохранённый доход не доказывает отсутствие дохода. Неполные месяцы не включены в статистику. История не гарантирует будущий доход.',ids);
  }
- const data=read(period,'expenses'),ids=data.rows.map(r=>r.id);
+ if(actualEnd<period.from)return say(prefix+'Период ещё не наступил. Будущие операции не считаю фактом.');
+ const data=read({from:period.from,through:actualEnd},'expenses'),ids=data.rows.map(r=>r.id);
  const purchases=data.rows.filter(r=>r.classification.kind.value==='purchase').map(row=>({row,amount:sum(data.portions(row).map(p=>metricAmount('gross_expenses',p,row)))})).filter(p=>p.amount>0n);
  const sample=(row:OperationRow)=>operationDay(row.date)+' '+sanitizeText(row.classification.merchant.value||'Без названия');
  if(analysis==='native_currency'){
@@ -159,13 +160,13 @@ export function extendedLedgerAnalytics(request:PurchaseAnalyticsRequest,global:
   const allRefundLinks=new Map(dataset.links.filter(l=>l.kind==='refund'&&dataset.activeLinkIds.has(l.id)).map(l=>[l.id,l]));
   const visible=new Set(global.operationIds??dataset.rows.map(r=>r.id));
   for(const row of dataset.rows){
-   const day=operationDay(row.date);
-   if(day>cutoff)continue;
+   const knownDate=temporalInformationKnown(row,{from:'0001-01-01',through:cutoff});
+   if(knownDate&&operationDay(row.date)>cutoff)continue;
    for(const part of row.parts){
     if(BigInt(part.amountMinor)<=0n||part.role!=='expense')continue;
     const matches=[...new Set(part.basis)].flatMap(id=>{const link=allRefundLinks.get(id);return link?.source_id===row.id?[link]:[];});
     if(!matches.some(l=>active.has(l.id)))continue;
-    if(matches.length!==1||!visible.has(row.id)||!temporalInformationKnown(row,{from:'0001-01-01',through:cutoff})){
+    if(matches.length!==1||!visible.has(row.id)||!knownDate){
      for(const link of matches)if(cohort.has(link.target_id))uncertain.add(link.target_id);
      continue;
     }

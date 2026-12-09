@@ -162,13 +162,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   if(event&&eventDraft&&(eventDraft.generation!==env.scope.generation||eventDraft.accessRevision!==env.accessRevision||eventDraft.globalRevision!==env.global.revision)){
    recordRoutingTime();await authorize();session.clearPurchaseContext();additional?.reviewDecision?.('local_grammar');
    const result:TurnResult={status:'ambiguous',code:'TASK_PURCHASE_CONTEXT_CLARIFICATION',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
-   return {result,answer:{registryVersion,mode:'clarification',text:'После уточнения изменилась область финансовых данных. Повторите запрос сравнения с датой события и длительностью; прежняя выборка не расширена.'}};
+   const answer:Answer={registryVersion,mode:'clarification',text:'После уточнения изменилась область финансовых данных. Повторите запрос сравнения с датой события и длительностью; прежняя выборка не расширена.'};return {result,answer};
   }
   if(event?.kind==='waiting'){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    session.rememberEventExpenseDraft({...event.fields,generation:env.scope.generation,accessRevision:env.accessRevision,globalRevision:env.global.revision});
    const result:TurnResult={status:'ambiguous',code:'TASK_PURCHASE_CONTEXT_CLARIFICATION',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
-   return {result,answer:{registryVersion,mode:'clarification',text:event.text}};
+   const answer:Answer={registryVersion,mode:'clarification',text:event.text};return {result,answer};
   }
   const purchaseInitial=purchaseReady?(event?.kind==='ready'?event.request:purchaseAnalyticsRequest(localText,env.date)??localSplitPurchaseSubject(localText,env.date)):null;
   const purchaseFollow=purchaseReady&&!purchaseInitial&&state?.purchaseContext?localPurchaseContinuation(localText,state.purchaseContext,env.date):null;

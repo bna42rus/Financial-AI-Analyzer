@@ -9,9 +9,9 @@ type Resolution={kind:'waiting';fields:Fields;text:string}|{kind:'ready';request
 const shift=(date:string,n:number)=>new Date(Date.parse(date+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
 export function eventExpenseWindow(eventDate:string,days:number,asOf:string):PurchaseAnalyticsRequest|null{
  if(!Number.isSafeInteger(days)||days<1||days>366||!isExactPeriodLiteral(eventDate,asOf))return null;
- const parsed=periodExpression(eventDate,eventDate,asOf);
- if(parsed.from!==eventDate||parsed.through!==eventDate)return null;
  try{
+  const parsed=periodExpression(eventDate,eventDate,asOf);
+  if(parsed.from!==eventDate||parsed.through!==eventDate)return null;
   const before={from:shift(eventDate,-days),through:shift(eventDate,-1)},after={from:eventDate,through:shift(eventDate,days-1)};
   if(after.through>asOf||!isExactPeriodLiteral(before.from,asOf))return null;
   return {kind:'purchase_analysis',analysis:'expense_period_change',before,after,eventDate};
@@ -25,7 +25,7 @@ export function eventExpenseDialogue(question:string,asOf:string,prior?:Fields):
  const clauses=tail?tail.split(/;\s*|,\s*|\s+и\s+(?=по \d|дата |событие )/u):[];
  let seenDate=false,seenDays=false;
  for(const clause of clauses){
-  const count=/^(?:по )?(\d{1,3}) (?:день|дня|дней)(?: (?:с каждой стороны|до и после))?$/u.exec(clause);
+  const count=/^(?:по )?(\d{1,3}) (?:день|дню|дня|дней)(?: (?:с каждой стороны|до и после))?$/u.exec(clause);
   if(count){if(seenDays)return null;seenDays=true;fields.days=Number(count[1]);continue;}
   const date=clause.replace(/^(?:дата(?: события| смены работы)?[: ]+|событие (?:было |произошло )?|это было |от )/u,'');
   if(!/^\d{4}-\d{2}-\d{2}$|^\d{1,2} \p{L}+ \d{4}(?: года)?$/u.test(date))return null;
