@@ -3685,6 +3685,55 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     if(index===6)await db.query("UPDATE finance.transaction SET analytics_override='exclude' WHERE user_id='first' AND id=$1",[row.transactionId]);
    }
   }
+  if(fixture.id==='standard-ledger-isolated-scoped-union'||fixture.id==='standard-ledger-isolated-exact-search'){
+   const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
+   const transport=current.categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
+   const phone=current.categories.find(c=>c.name==='Связь и интернет'&&c.parentId===null)!;
+   const shops=current.categories.find(c=>c.name==='Магазины'&&c.parentId===category.id)!;
+   const delivery=current.categories.find(c=>c.name==='Доставка продуктов'&&c.parentId===category.id);
+   const {previewFinance,commitFinance}=await import('../src/finance.ts');
+   const command=async(intent:unknown)=>{
+    const state=await financeView(db,'first'),actionId=randomUUID();
+    await previewFinance(db,'first',{actionId,generation:state.generation,revision:state.revision,intent});
+    await commitFinance(db,'first',{actionId});
+   };
+   const observation=async(label:number,day:string,accountId:string,kind:'purchase'|'transfer_in'|'transfer_out',rubles:number,merchant:string,categoryId?:string,subcategoryId?:string,partyId?:string)=>{
+    const w=await financeView(db,'first'),date={precision:'day' as const,date:day};
+    const row=await acceptObservation(db,'first',importEpoch(w),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:String(rubles*100),currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-scoped-selection',normalizer:'1',sanitizer:'1'}},kind);
+    transactions.set(label,row.transactionId);
+    if(kind==='purchase')await command({kind:'operation',id:row.transactionId,patch:{role:'expense',categoryId:categoryId??null,subcategoryId:subcategoryId??null}});
+    if(partyId)await db.query("UPDATE finance.transaction SET semantics=jsonb_set(semantics,'{counterparty}',jsonb_build_object('value',$2::uuid,'source','user','confidence',100,'userVerified',true)) WHERE user_id='first' AND id=$1",[row.transactionId,partyId]);
+    await db.query("UPDATE finance.transaction SET review_reasons='[]'::jsonb WHERE user_id='first' AND id=$1",[row.transactionId]);
+    return row.transactionId;
+   };
+   if(fixture.id==='standard-ledger-isolated-scoped-union'){
+    const deliveryId=delivery?.id??randomUUID();
+    if(!delivery)await command({kind:'category',id:deliveryId,create:true,patch:{name:'Доставка продуктов',role:'expense',parentId:category.id,hidden:false}});
+    const employer=randomUUID();await db.query("INSERT INTO finance.counterparty(user_id,id,name,state) VALUES('first',$1,'Работодатель','registered')",[employer]);
+    const a=await observation(21,'2026-03-01',tbank,'purchase',-1200,'ВкусВилл',category.id,shops.id);
+    await command({kind:'components',id:a,parts:[{type:'other',amountMinor:'-100000',role:'expense',categoryId:category.id,subcategoryId:shops.id},{type:'other',amountMinor:'-20000',role:'expense',categoryId:transport.id}]});
+    await observation(22,'2026-03-02',sber,'purchase',-700,'Vkus Vill',category.id,shops.id);
+    await observation(23,'2026-03-03',tbank,'purchase',-400,'ВкусВилл',category.id,deliveryId);
+    const b=await observation(24,'2026-03-04',sber,'purchase',-400,'Учебный смешанный транспорт',transport.id);
+    await command({kind:'components',id:b,parts:[{type:'other',amountMinor:'-30000',role:'expense',categoryId:transport.id},{type:'other',amountMinor:'-10000',role:'expense',categoryId:category.id,subcategoryId:shops.id}]});
+    await observation(25,'2026-03-05',tbank,'purchase',-500,'Учебное такси',transport.id);
+    await observation(26,'2026-03-06',sber,'purchase',-200,'ВкусВилл кафе',category.id,shops.id);
+    await observation(27,'2026-03-07',tbank,'transfer_in',2000,'Учебный перевод от работодателя',undefined,undefined,employer);
+    await observation(28,'2026-03-08',sber,'transfer_out',-1500,'Учебная аренда',undefined,undefined,parties.get('Учебный арендодатель'));
+    await observation(29,'2026-03-09',sber,'transfer_in',500,'Учебный дополнительный перевод',undefined,undefined,employer);
+    await observation(30,'2026-03-10',tbank,'transfer_in',700,'Работодатель',undefined,undefined,parties.get('Учебный получатель'));
+   }else{
+    const disabled=randomUUID();
+    const w=await financeView(db,'first');await acceptAccount(db,'first',importEpoch(w),{id:disabled,bankId:'tbank',type:'bank_account',systemName:'Учебный отключённый счёт'});
+    await observation(21,'2026-08-01',disabled,'purchase',-1100,'Учебная исключённая покупка A',category.id,shops.id);
+    await observation(22,'2026-08-02',disabled,'purchase',-2000,'Учебная исключённая покупка B',category.id,shops.id);
+    const included=await observation(23,'2026-08-03',disabled,'purchase',-500,'Учебная включённая покупка',category.id,shops.id);
+    await db.query("UPDATE finance.account SET analytics_enabled=false WHERE user_id='first' AND id=$1",[disabled]);
+    await db.query("UPDATE finance.transaction SET analytics_override='include' WHERE user_id='first' AND id=$1",[included]);
+    for(const [i,amount] of [2900,3200,100,200,300,400].entries())await observation(24+i,'2026-08-'+String(21+i),i%2?tbank:sber,'purchase',-amount,'Учебная связь '+(i+1),phone.id);
+    await observation(30,'2026-08-27',tbank,'purchase',-3400,'Учебная другая покупка',category.id,shops.id);
+   }
+  }
   if(fixture.id==='standard-ledger-isolated-recurring-audit'){
    const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
    const {previewFinance,commitFinance}=await import('../src/finance.ts');
@@ -3889,7 +3938,8 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    for(const expected of c.acceptance.expected.sectionSelections??[]){const labels=await select(acceptanceValueAt(payload,expected.path));if(labels)sections.set(expected.path,labels);}
    const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
    const calendarAnchor=calendarStarted===acceptanceClockDay()?calendarStarted:undefined;
-   const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},selected,sections,reverse,calendarAnchor);
+   const dependencies=c.acceptance.expected.dependencySelection===undefined?undefined:(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE user_id=$1 AND message_id=$2',['first',b.id])).rows.map(r=>reverse.get(r.transaction_id)??-1);
+   const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},selected,sections,reverse,calendarAnchor,dependencies);
    let isolatedUnchanged:boolean|undefined,proposalObservation:{sourceVerified:true;previewConfirmed:true;referencesMatched:number;labels?:number[];impact?:number[];forgeryRejected?:true}|undefined;
    if(isolated){
     const proof=c.acceptance.expected.proposalOracle,proposal=payload.answer?.proposal;
@@ -4415,6 +4465,8 @@ test('R11 standard-ledger-advanced-history independent coverage and accounting a
 test('R11 overlapping review reasons, uncertainty, duplicates and statement quality',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-review-quality'));
 test('R11 upcoming confirmed obligations and separate historical candidates',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-upcoming-payments'));
 test('R11 recurring price changes, close debits, subscription audit, conditional dates and utility split',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-recurring-audit'));
+test('R11 correlated category-bank union, alias profile and confirmed counterparties',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-scoped-union'));
+test('R11 exact search on excluded accounts, amount ranges and latest communication payments',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-exact-search'));
 test('R11 standard-ledger-isolated-advanced-history independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-advanced-history'));
 test('R11 credit-ledger-accounting-modes independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'credit-ledger-accounting-modes'));
 

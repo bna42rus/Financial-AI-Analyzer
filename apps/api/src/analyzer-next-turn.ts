@@ -36,6 +36,7 @@ import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
 import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/analyzer/src/budget-read.ts';
 import {localLedgerEvidenceIntent} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
+import {localScopedSelectionIntent} from '../../../packages/analyzer/src/next/scoped-selection.ts';
 import {localContextInformation,localResultExplanation,needsDailyDepositTerms,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
@@ -245,7 +246,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const goalLocal:Intent|null=goalEdits?{version:intentVersion,action:'goal',binding:pendingGoal?{mode:'answer',clarification:pendingGoal.handle,option:null}:{mode:'continue',conditions:'pin'},parameters:goalEdits,presentation:{format:'auto',detail:'normal'}}:null;
   const pendingComposition=!!pendingGoal||state?.pending?.draft.kind==='composed_report'&&!explicitNewCompositionTask(localText);
   const clarification=state&&!dependent?(localCalculatorClarification(localText,state)??localComposedLoanClarification(localText,state)??localComposedReadClarification(localText,state)):null;
-  const composed=state&&!fresh&&!scenarioLocal&&!revisionTask&&!pendingComposition&&(!dependent||explicitGraph)&&!clarification?
+  const scopedLocal=state&&!fresh&&!scenarioLocal&&!revisionTask&&!registryTask&&!pendingComposition&&!dependent&&!explicitGraph&&!state.pending&&!state.running&&!state.failure?localScopedSelectionIntent(localText):null;
+  const composed=state&&!scopedLocal&&!fresh&&!scenarioLocal&&!revisionTask&&!pendingComposition&&(!dependent||explicitGraph)&&!clarification?
    proveLocalComposition(state,{...env,question:localText})??(additional?.readReport?proveIndependentReadComposition(state,{...env,question:localText}):null):null;
   if(extended&&extended.length>maxCompositionSections&&!hasRoute){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
@@ -261,9 +263,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // roles; do not let the broad goal detector discard it. Pending tasks,
   // saved model routes and explicit dependency/registry requests keep priority.
   const budgetLocal=state&&!fresh&&!scenarioLocal&&!revisionTask&&!registryTask&&!dependent&&!explicitGraph&&!state.pending&&!state.running&&!state.failure?localNaturalBudgetScenario(localText):null;
-  const directLocal=fresh?scenarioLocal:scenarioLocal??budgetLocal??goalLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localLedgerEvidenceIntent(localText)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
+  const directLocal=fresh?scenarioLocal:scenarioLocal??budgetLocal??goalLocal??scopedLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localLedgerEvidenceIntent(localText)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!fresh&&!revisionTask&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
-  const local=fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:(!pendingGoal&&!goalRequestSignal(localText)||goalLocal||budgetLocal)?directLocal??localProof?.intent:undefined);
+  const local=fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:(!pendingGoal&&!goalRequestSignal(localText)||goalLocal||budgetLocal||scopedLocal)?directLocal??localProof?.intent:undefined);
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();

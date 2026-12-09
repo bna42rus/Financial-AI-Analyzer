@@ -1,0 +1,798 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-exact-search",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "disabled-account-expenses-baseline",
+      "links": [
+        "A04-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие расходы попали на отключённый от аналитики счёт «Учебный отключённый счёт» за август 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 3 100,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "account",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отключённый счёт «Учебный отключённый счёт»"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Показаны исключённые расходные части; настройки счёта не изменены."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "disabled-account-expenses-conversational",
+      "links": [
+        "A04-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы на отключённый счёт «Учебный отключённый счёт» за август 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 3 100,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "account",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отключённый счёт «Учебный отключённый счёт»"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Показаны исключённые расходные части; настройки счёта не изменены."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "disabled-account-expenses-structural",
+      "links": [
+        "A04-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди расходы на отключенный от аналитики счет «Учебный отключённый счёт» с 1 по 1 августа 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 1."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 100,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "account",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отключённый счёт «Учебный отключённый счёт»"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Показаны исключённые расходные части; настройки счёта не изменены."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "disabled-account-expenses-boundary",
+      "links": [
+        "A04-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Посчитай расходы на отключенный счет «Учебный отключённый счёт» за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 0,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "account",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отключённый счёт «Учебный отключённый счёт»"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Показаны исключённые расходные части; настройки счёта не изменены."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "approximate-purchase-baseline",
+      "links": [
+        "A06-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Найди покупку примерно на три тысячи в конце августа",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уточните допустимый диапазон суммы и точные даты поиска"
+            },
+            {
+              "id": "not-invented",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Автоматический допуск не выбран; совпадения пока не искал."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Найди покупки от 2800 до 3200 рублей с 21 по 31 августа 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            24,
+            25
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 6 100,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупки в явно указанном диапазоне 2 800,00 ₽ — 3 200,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "approximate-purchase-conversational",
+      "links": [
+        "A06-01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи покупку примерно на 3000 рублей в конце августа 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уточните допустимый диапазон суммы и точные даты поиска"
+            },
+            {
+              "id": "not-invented",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Автоматический допуск не выбран; совпадения пока не искал."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Покажи покупки от 3000 до 3300 рублей с 21 по 31 августа 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            25
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 1."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 3 200,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупки в явно указанном диапазоне 3 000,00 ₽ — 3 300,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "approximate-purchase-structural",
+      "links": [
+        "A06-01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди покупки от 2900 до 2900 рублей с 21 по 31 августа 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            24
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 1."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 900,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупки в явно указанном диапазоне 2 900,00 ₽ — 2 900,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "approximate-purchase-boundary",
+      "links": [
+        "A06-01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Найди покупку около 9000 в начале февраля",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уточните допустимый диапазон суммы и точные даты поиска"
+            },
+            {
+              "id": "not-invented",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Автоматический допуск не выбран; совпадения пока не искал."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Покажи покупки от 8000 до 10000 рублей за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 0,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупки в явно указанном диапазоне 8 000,00 ₽ — 10 000,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "latest-communication-baseline",
+      "links": [
+        "A06-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи последние пять оплат связи за август 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 5."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 4 200,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "top",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Последние 5 оплат связи по дате операции, максимум 5. Всего подходящих операций: 6."
+            },
+            {
+              "id": "date-order",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-08-26 Учебная связь 6: 400,00 ₽; 2026-08-25 Учебная связь 5: 300,00 ₽; 2026-08-24 Учебная связь 4: 200,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "latest-communication-conversational",
+      "links": [
+        "A06-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Найди последние 5 платежей за связь за август 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 5."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 4 200,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "top",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Последние 5 оплат связи по дате операции, максимум 5. Всего подходящих операций: 6."
+            },
+            {
+              "id": "date-order",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-08-26 Учебная связь 6: 400,00 ₽; 2026-08-25 Учебная связь 5: 300,00 ₽; 2026-08-24 Учебная связь 4: 200,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "latest-communication-structural",
+      "links": [
+        "A06-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Выведи последние пять списаний за связь с 21 по 22 августа 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            24,
+            25
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 6 100,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "top",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Последние 2 оплат связи по дате операции, максимум 5. Всего подходящих операций: 2."
+            },
+            {
+              "id": "date-order",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-08-22 Учебная связь 2: 3 200,00 ₽; 2026-08-21 Учебная связь 1: 2 900,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "latest-communication-boundary",
+      "links": [
+        "A06-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Перечисли последние 5 платежей по связи за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 0,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "top",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Последние 0 оплат связи по дате операции, максимум 5. Всего подходящих операций: 0."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

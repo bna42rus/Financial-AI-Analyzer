@@ -548,3 +548,16 @@ test('recurring audit fixtures freeze five obligations with independent monetary
  assert.equal(value('utility-subscription-baseline','total'),'Всего чистых расходов: 1\u00a0800,00 ₽');
  assert.ok(cases.every(s=>s.turns.every(t=>t.route==='server'&&t.checks.some(c=>c.id==='no-write'))));
 });
+
+
+test('scoped selection fixtures require exact persisted dependency selection and independently fixed gold',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildScopedSelectionFixtures}=await import('./analyzer-scoped-selection-vectors.mjs');
+ const fixtures=buildScopedSelectionFixtures();
+ for(const f of fixtures){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
+ const cases=fixtures.flatMap(f=>f.scenarios);assert.equal(cases.length,32);
+ for(const id of ['A03-02','A03-04','A04-04','A04-05','A04-10','A06-01','A06-02','N15'])assert.deepEqual(cases.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
+ const union=cases.find(s=>s.id==='correlated-union-baseline').turns[0];
+ assert.deepEqual(union.dependencySelection,[21,24]);
+ assert.equal(union.checks.find(c=>c.id==='total').value,'Сумма: 1\u00a0300,00 ₽');
+ assert.ok(cases.every(s=>s.turns.every(t=>t.route==='server'&&Array.isArray(t.dependencySelection)&&t.checks.some(c=>c.id==='no-write'))));
+});

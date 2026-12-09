@@ -5,11 +5,13 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 
 import type {LedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
+import {scopedSelection} from './analyzer-next-scoped-selection.ts';
 
 const names={user:'вручную',personal_rule:'личным правилом',global_rule:'общим правилом',bank:'из сведений банка',
  deterministic_system_rule:'системным правилом',ai:'по подсказке Анализатора'} as const;
 
 export function ledgerEvidence(input:LedgerEvidence,env:Environment,dataset:{catalog:OperationsCatalog;rows:OperationRow[];links?:readonly {id:string;kind:string;source_id:string;target_id:string}[];activeLinkIds?:ReadonlySet<string>}){
+ if(input.kind==='scoped_selection')return scopedSelection(input,env,dataset);
  const {catalog,rows}=dataset;
  const say=(text:string,dependencyIds:string[]=[])=>({text,dependencyIds});
  if(input.kind==='category_children'){

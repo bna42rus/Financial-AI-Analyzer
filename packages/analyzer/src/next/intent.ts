@@ -97,6 +97,7 @@ export const sourceIntentSchema=envelope('source',financialSourceSchema);
 export const bankOfferIntentSchema=envelope('source',bankOfferSchema);
 const readSchema=envelope('read',closed({metric:nullable(en(readCapability.metrics)), grouping:nullable(en(readCapability.groupings)), comparison:nullable(en(readCapability.comparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema}));
 export const ledgerSubjectSchemas=[
+  closed({kind:en(['scoped_selection']),questionQuote:text}),
   closed({kind:en(['category_children']),categoryQuote:text}),
   closed({kind:en(['operation_dates']),dateQuote:text,amountQuote:text}),
   closed({kind:en(['category_origin']),merchantQuote:text,categoryQuote:text,periodQuote:text}),

@@ -1,0 +1,54 @@
+/** Independent fixed label/amount oracle; exact selected dependency IDs are
+ * checked against the real persisted answer, never inferred from its prose. */
+export function buildScopedSelectionFixtures(){
+ const fmt=n=>String(n).replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0')+',00 ₽';
+ const has=(id,value)=>({id,path:'answer.text',op:'contains',value});
+ const exp=(text,labels,...checks)=>({text,status:'explanation',route:'server',dependencySelection:labels,checks:[{id:'mode',path:'answer.mode',op:'eq',value:'deterministic'},...checks,{id:'no-write',path:'answer.proposal',op:'absent'}]});
+ const result=(text,labels,total,...checks)=>exp(text,labels,has('count','Операций: '+labels.length+'.'),has('total','Сумма: '+fmt(total)),has('read-only','Никаких изменений не сделано.'),...checks);
+ const vs=['baseline','conversational','structural','boundary'];
+ const groups=[],search=[];
+ const add=(target,id,link,i,turns)=>target.push({id:id+'-'+vs[i],links:[link],variant:vs[i],turns});
+ const union=(q,labels,total,excluded,...checks)=>result(q,labels,total,has('excluded','Исключённые выбранные части: '+fmt(excluded)),has('once','Каждая выбранная часть учитывается один раз.'),...checks);
+ const food=(q,labels,total,excluded)=>union(q,labels,total,excluded,has('delivery','Для остальных способ получения не подтверждён.'));
+ add(groups,'food-without-delivery','A03-02',0,[food('Покажи продукты без доставки за март 2026',[21,22,24,26],2000,400)]);
+ add(groups,'food-without-delivery','A03-02',1,[food('Сколько потратил на продукты без доставки за март 2026',[21,22,24,26],2000,400)]);
+ add(groups,'food-without-delivery','A03-02',2,[union('Покажи расходы по категории «Продукты», кроме категории «Доставка продуктов» с 1 по 3 марта 2026',[21,22],1700,400)]);
+ add(groups,'food-without-delivery','A03-02',3,[food('Посчитай продукты без доставки за январь 2025',[],0,0)]);
+ add(groups,'correlated-union','N15',0,[union('Продукты Т-Банка и транспорт Сбера, кроме доставок за март 2026',[21,24],1300,400)]);
+ add(groups,'correlated-union','N15',1,[union('Покажи продукты Т-Банка и транспорт Сбера, кроме доставок за март 2026',[21,24],1300,400)]);
+ add(groups,'correlated-union','N15',2,[union('Покажи расходы по категории «Транспорт» по Сберу и категории «Продукты» по Т-Банку, кроме категории «Доставка продуктов» за март 2026',[21,24],1300,400)]);
+ add(groups,'correlated-union','N15',3,[union('Посчитай расходы по категории «Продукты» по Т-Банку и категории «Транспорт» по Сберу, кроме категории «Доставка продуктов» за январь 2025',[],0,0)]);
+ const profile=(q,labels,total)=>result(q,labels,total,has('profile','Подтверждённый профиль «ВкусВилл»'),has('alias','не поиск по подстроке'));
+ add(groups,'merchant-aliases','A03-04',0,[profile('Сколько потратил во ВкусВилле с учётом разных написаний за март 2026',[21,22,23],2300)]);
+ add(groups,'merchant-aliases','A03-04',1,[profile('Покажи расходы в «Vkus Vill» со всеми подтвержденными вариантами названия за март 2026',[21,22,23],2300)]);
+ add(groups,'merchant-aliases','A03-04',2,[profile('Посчитай расходы во «ВкусВилл» по подтвержденным вариантам названия с 1 по 2 марта 2026',[21,22],1900)]);
+ add(groups,'merchant-aliases','A03-04',3,[profile('Покажи расходы во «ВкусВилл» с учетом подтвержденных алиасов за январь 2025',[],0)]);
+ const party=(q,labels,total,dir,label)=>result(q,labels,total,has('party',dir+' переводы, контрагент «'+label+'»'),has('direction','Только сохранённая карточка и направление перевода'));
+ add(groups,'named-outgoing','A04-04',0,[party('Сколько перевёл контрагенту «Учебный арендодатель» за март 2026',[28],1500,'Исходящие','Учебный арендодатель')]);
+ add(groups,'named-outgoing','A04-04',1,[party('Покажи исходящие переводы контрагенту «Учебный арендодатель» за март 2026',[28],1500,'Исходящие','Учебный арендодатель')]);
+ add(groups,'named-outgoing','A04-04',2,[party('Сколько переводил контрагенту «Учебный арендодатель» с 1 по 8 марта 2026',[28],1500,'Исходящие','Учебный арендодатель')]);
+ add(groups,'named-outgoing','A04-04',3,[party('Посчитай исходящие переводы контрагенту «Учебный арендодатель» за январь 2025',[],0,'Исходящие','Учебный арендодатель')]);
+ add(groups,'employer-incoming','A04-05',0,[party('Покажи входящие переводы от работодателя за март 2026',[27,29],2500,'Входящие','Работодатель')]);
+ add(groups,'employer-incoming','A04-05',1,[party('Найди входящие переводы от «Работодатель» за март 2026',[27,29],2500,'Входящие','Работодатель')]);
+ add(groups,'employer-incoming','A04-05',2,[party('Посчитай входящие переводы от контрагента «Работодатель» с 1 по 7 марта 2026',[27],2000,'Входящие','Работодатель')]);
+ add(groups,'employer-incoming','A04-05',3,[party('Сколько входящих переводов от работодателя за январь 2025',[],0,'Входящие','Работодатель')]);
+ const disabled=(q,labels,total)=>result(q,labels,total,has('account','Отключённый счёт «Учебный отключённый счёт»'),has('excluded','Показаны исключённые расходные части; настройки счёта не изменены.'));
+ add(search,'disabled-account-expenses','A04-10',0,[disabled('Какие расходы попали на отключённый от аналитики счёт «Учебный отключённый счёт» за август 2026',[21,22],3100)]);
+ add(search,'disabled-account-expenses','A04-10',1,[disabled('Покажи расходы на отключённый счёт «Учебный отключённый счёт» за август 2026',[21,22],3100)]);
+ add(search,'disabled-account-expenses','A04-10',2,[disabled('Найди расходы на отключенный от аналитики счет «Учебный отключённый счёт» с 1 по 1 августа 2026',[21],1100)]);
+ add(search,'disabled-account-expenses','A04-10',3,[disabled('Посчитай расходы на отключенный счет «Учебный отключённый счёт» за январь 2025',[],0)]);
+ const approximate=q=>exp(q,[],has('range','Уточните допустимый диапазон суммы и точные даты поиска'),has('not-invented','Автоматический допуск не выбран; совпадения пока не искал.'));
+ const range=(q,labels,total,lo,hi)=>result(q,labels,total,has('range','Покупки в явно указанном диапазоне '+fmt(lo)+' — '+fmt(hi)));
+ add(search,'approximate-purchase','A06-01',0,[approximate('Найди покупку примерно на три тысячи в конце августа'),range('Найди покупки от 2800 до 3200 рублей с 21 по 31 августа 2026',[24,25],6100,2800,3200)]);
+ add(search,'approximate-purchase','A06-01',1,[approximate('Покажи покупку примерно на 3000 рублей в конце августа 2026'),range('Покажи покупки от 3000 до 3300 рублей с 21 по 31 августа 2026',[25],3200,3000,3300)]);
+ add(search,'approximate-purchase','A06-01',2,[range('Найди покупки от 2900 до 2900 рублей с 21 по 31 августа 2026',[24],2900,2900,2900)]);
+ add(search,'approximate-purchase','A06-01',3,[approximate('Найди покупку около 9000 в начале февраля'),range('Покажи покупки от 8000 до 10000 рублей за январь 2025',[],0,8000,10000)]);
+ const latest=(q,labels,total,all,...checks)=>result(q,labels,total,has('top','Последние '+labels.length+' оплат связи по дате операции, максимум 5. Всего подходящих операций: '+all+'.'),...checks);
+ const ordering=has('date-order','2026-08-26 Учебная связь 6: '+fmt(400)+'; 2026-08-25 Учебная связь 5: '+fmt(300)+'; 2026-08-24 Учебная связь 4: '+fmt(200));
+ add(search,'latest-communication','A06-02',0,[latest('Покажи последние пять оплат связи за август 2026',[25,26,27,28,29],4200,6,ordering)]);
+ add(search,'latest-communication','A06-02',1,[latest('Найди последние 5 платежей за связь за август 2026',[25,26,27,28,29],4200,6,ordering)]);
+ add(search,'latest-communication','A06-02',2,[latest('Выведи последние пять списаний за связь с 21 по 22 августа 2026',[24,25],6100,2,has('date-order','2026-08-22 Учебная связь 2: '+fmt(3200)+'; 2026-08-21 Учебная связь 1: '+fmt(2900)))]);
+ add(search,'latest-communication','A06-02',3,[latest('Перечисли последние 5 платежей по связи за январь 2025',[],0,0)]);
+ const fixture=(id,scenarios)=>({version:'cashneuro-acceptance-fixture/1',id,dataSet:'standard_ledger',corpus:'public_dev',execution:'isolated_proposal',scenarios});
+ return [fixture('standard-ledger-isolated-scoped-union',groups),fixture('standard-ledger-isolated-exact-search',search)];
+}

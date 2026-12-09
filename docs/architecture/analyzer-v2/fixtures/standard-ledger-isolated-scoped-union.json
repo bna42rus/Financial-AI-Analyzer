@@ -1,0 +1,1234 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-scoped-union",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "food-without-delivery-baseline",
+      "links": [
+        "A03-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи продукты без доставки за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            22,
+            24,
+            26
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 4."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 000,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 400,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "delivery",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Для остальных способ получения не подтверждён."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "food-without-delivery-conversational",
+      "links": [
+        "A03-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сколько потратил на продукты без доставки за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            22,
+            24,
+            26
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 4."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 000,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 400,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "delivery",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Для остальных способ получения не подтверждён."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "food-without-delivery-structural",
+      "links": [
+        "A03-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Продукты», кроме категории «Доставка продуктов» с 1 по 3 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 700,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 400,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "food-without-delivery-boundary",
+      "links": [
+        "A03-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Посчитай продукты без доставки за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 0,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 0,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "delivery",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Для остальных способ получения не подтверждён."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "correlated-union-baseline",
+      "links": [
+        "N15"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Продукты Т-Банка и транспорт Сбера, кроме доставок за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            24
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 300,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 400,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "correlated-union-conversational",
+      "links": [
+        "N15"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи продукты Т-Банка и транспорт Сбера, кроме доставок за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            24
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 300,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 400,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "correlated-union-structural",
+      "links": [
+        "N15"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Транспорт» по Сберу и категории «Продукты» по Т-Банку, кроме категории «Доставка продуктов» за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            24
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 300,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 400,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "correlated-union-boundary",
+      "links": [
+        "N15"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Посчитай расходы по категории «Продукты» по Т-Банку и категории «Транспорт» по Сберу, кроме категории «Доставка продуктов» за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 0,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 0,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merchant-aliases-baseline",
+      "links": [
+        "A03-04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько потратил во ВкусВилле с учётом разных написаний за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            22,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 3."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 300,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "profile",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённый профиль «ВкусВилл»"
+            },
+            {
+              "id": "alias",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не поиск по подстроке"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merchant-aliases-conversational",
+      "links": [
+        "A03-04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы в «Vkus Vill» со всеми подтвержденными вариантами названия за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            22,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 3."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 300,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "profile",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённый профиль «ВкусВилл»"
+            },
+            {
+              "id": "alias",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не поиск по подстроке"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merchant-aliases-structural",
+      "links": [
+        "A03-04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Посчитай расходы во «ВкусВилл» по подтвержденным вариантам названия с 1 по 2 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 900,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "profile",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённый профиль «ВкусВилл»"
+            },
+            {
+              "id": "alias",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не поиск по подстроке"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merchant-aliases-boundary",
+      "links": [
+        "A03-04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы во «ВкусВилл» с учетом подтвержденных алиасов за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 0,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "profile",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённый профиль «ВкусВилл»"
+            },
+            {
+              "id": "alias",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не поиск по подстроке"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "named-outgoing-baseline",
+      "links": [
+        "A04-04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько перевёл контрагенту «Учебный арендодатель» за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            28
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 1."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 500,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "party",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходящие переводы, контрагент «Учебный арендодатель»"
+            },
+            {
+              "id": "direction",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Только сохранённая карточка и направление перевода"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "named-outgoing-conversational",
+      "links": [
+        "A04-04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы контрагенту «Учебный арендодатель» за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            28
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 1."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 500,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "party",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходящие переводы, контрагент «Учебный арендодатель»"
+            },
+            {
+              "id": "direction",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Только сохранённая карточка и направление перевода"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "named-outgoing-structural",
+      "links": [
+        "A04-04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сколько переводил контрагенту «Учебный арендодатель» с 1 по 8 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            28
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 1."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 500,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "party",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходящие переводы, контрагент «Учебный арендодатель»"
+            },
+            {
+              "id": "direction",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Только сохранённая карточка и направление перевода"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "named-outgoing-boundary",
+      "links": [
+        "A04-04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Посчитай исходящие переводы контрагенту «Учебный арендодатель» за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 0,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "party",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходящие переводы, контрагент «Учебный арендодатель»"
+            },
+            {
+              "id": "direction",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Только сохранённая карточка и направление перевода"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "employer-incoming-baseline",
+      "links": [
+        "A04-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи входящие переводы от работодателя за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            27,
+            29
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 500,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "party",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Входящие переводы, контрагент «Работодатель»"
+            },
+            {
+              "id": "direction",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Только сохранённая карточка и направление перевода"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "employer-incoming-conversational",
+      "links": [
+        "A04-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Найди входящие переводы от «Работодатель» за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            27,
+            29
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 500,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "party",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Входящие переводы, контрагент «Работодатель»"
+            },
+            {
+              "id": "direction",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Только сохранённая карточка и направление перевода"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "employer-incoming-structural",
+      "links": [
+        "A04-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Посчитай входящие переводы от контрагента «Работодатель» с 1 по 7 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            27
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 1."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 000,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "party",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Входящие переводы, контрагент «Работодатель»"
+            },
+            {
+              "id": "direction",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Только сохранённая карточка и направление перевода"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "employer-incoming-boundary",
+      "links": [
+        "A04-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сколько входящих переводов от работодателя за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 0,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "party",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Входящие переводы, контрагент «Работодатель»"
+            },
+            {
+              "id": "direction",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Только сохранённая карточка и направление перевода"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

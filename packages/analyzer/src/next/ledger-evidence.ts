@@ -6,13 +6,17 @@ import type {Environment} from './tasks.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import {resolveLexeme} from './lexicon.ts';
+import {resolveScopedSelection} from './scoped-selection.ts';
+import type {ScopedSelection,ScopedSelectionSubject} from './scoped-selection.ts';
 
 export type LedgerSubject=
+ |ScopedSelectionSubject
  |{kind:'category_children';categoryQuote:string}
  |{kind:'operation_dates';dateQuote:string;amountQuote:string}
  |{kind:'category_origin';merchantQuote:string;categoryQuote:string;periodQuote:string}
  |{kind:'refund_origin';purchaseQuote:string;refundQuote:string};
 export type LedgerEvidence=
+ |ScopedSelection
  |{kind:'category_children';categoryId:string}
  |{kind:'operation_dates';date:string;minor:string}
  |{kind:'category_origin';merchant:string;categoryId:string;period:{from?:string;through?:string}}
@@ -42,6 +46,7 @@ export function localLedgerEvidenceIntent(question:string):SimpleIntent|null{
  return {version:intentVersion,action:'explain',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},parameters:{subject}};
 }
 export function resolveLedgerEvidence(subject:LedgerSubject,env:Environment):LedgerEvidence{
+ if(subject.kind==='scoped_selection')return resolveScopedSelection(subject,env);
  if(subject.kind==='refund_origin'){
   const match=refundQuestion(env.question);
   if(!match||match.purchaseQuote!==questionQuote(subject.purchaseQuote,env.question)||match.refundQuote!==questionQuote(subject.refundQuote,env.question))
