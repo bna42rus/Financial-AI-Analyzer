@@ -1,3 +1,4 @@
+import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
 import {calculatorFieldLabel} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {financialMetric} from '../../../packages/analyzer/src/financial-metrics.ts';
 import {compareScenarioResults,compareScenarioObjectives} from '../../../packages/analyzer/src/next/scenario-comparability.ts';
@@ -314,7 +315,9 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if(goalMessage)return unavailable(goalMessage,code,true);
   if(code==='TASK_LOAN_INTEREST_TREATMENT_REQUIRED')return unavailable(interestTreatmentMessage+' Остальные условия сохранены.',code,true);
   const calculator=composition&&'calculator' in composition?composition.calculator:pendingCalculator;
-  const label=missing.map(f=>(calculator?calculatorFieldLabel(calculator,f):undefined)??fields[f]??'условие расчёта').join(', ');
+  const metadata=calculator?decisionMetadata(calculator):undefined;
+  // Preserve domain-specific clarification constraints (notably supported tax years).
+  const label=missing.map(f=>metadata?.fields[f]?.[0]??fields[f]??(calculator?calculatorFieldLabel(calculator,f):undefined)??'условие расчёта').join(', ');
   return unavailable(composition?'Для раздела '+composition.step+' из '+composition.count+' уточните: '+label+'. Остальные условия и связи сохранены. Расчёт начнётся после заполнения недостающих данных.':'Для расчёта уточните: '+label+'.',code,true);
  }
  if(result.status==='explanation'&&result.preparation.status==='explanation'){
