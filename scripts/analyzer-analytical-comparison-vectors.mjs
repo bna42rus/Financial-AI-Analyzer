@@ -61,7 +61,7 @@ export function buildAnalyticalComparisonAcceptance(){
  for(const [i,[date,mi,used,limit]] of budgetCases.entries()){
   const exceeded=used>limit,name='Продукты '+(mi===0?'10':'11')+'.2026';
   add('budget-plan-fact','A08-10',i,[turn('Покажи план и факт по бюджету «'+name+'» на '+date,[
-   eq('view','answer.report.sections.0.budgets.view','actual'),len('budget-count',bp,1),eq('name',bp+'.0.name',name),eq('used',bp+'.0.indicator.usedMinor',String(used)),eq('limit',bp+'.0.indicator.limitMinor',String(limit)),eq('exceeded',bp+'.0.indicator.exceeded',exceeded)
+   eq('view','answer.report.sections.0.label','Бюджеты'),len('budget-count',bp,1),eq('name',bp+'.0.name',name),eq('used',bp+'.0.indicator.usedMinor',String(used)),eq('limit',bp+'.0.indicator.limitMinor',String(limit)),eq('exceeded',bp+'.0.indicator.exceeded',exceeded)
   ])]);
   add('budget-exceeded','A08-03',i,[turn('Покажи превышение по бюджету «'+name+'» на '+date,[
    eq('view','answer.report.sections.0.budgets.view','exceeded'),len('budget-count',bp,exceeded?1:0),...(exceeded?[eq('name',bp+'.0.name',name),eq('over',bp+'.0.indicator.overMinor',String(used-limit))]:[])

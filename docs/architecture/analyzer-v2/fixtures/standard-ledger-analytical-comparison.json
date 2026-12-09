@@ -2870,9 +2870,9 @@
           "checks": [
             {
               "id": "view",
-              "path": "answer.report.sections.0.budgets.view",
+              "path": "answer.report.sections.0.label",
               "op": "eq",
-              "value": "actual"
+              "value": "Бюджеты"
             },
             {
               "id": "budget-count",
@@ -2960,9 +2960,9 @@
           "checks": [
             {
               "id": "view",
-              "path": "answer.report.sections.0.budgets.view",
+              "path": "answer.report.sections.0.label",
               "op": "eq",
-              "value": "actual"
+              "value": "Бюджеты"
             },
             {
               "id": "budget-count",
@@ -3062,9 +3062,9 @@
           "checks": [
             {
               "id": "view",
-              "path": "answer.report.sections.0.budgets.view",
+              "path": "answer.report.sections.0.label",
               "op": "eq",
-              "value": "actual"
+              "value": "Бюджеты"
             },
             {
               "id": "budget-count",
@@ -3164,9 +3164,9 @@
           "checks": [
             {
               "id": "view",
-              "path": "answer.report.sections.0.budgets.view",
+              "path": "answer.report.sections.0.label",
               "op": "eq",
-              "value": "actual"
+              "value": "Бюджеты"
             },
             {
               "id": "budget-count",
