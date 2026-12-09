@@ -331,3 +331,11 @@ test('isolated proposal corpus freezes exact labels, entity references and negat
  assert.deepEqual(s.turns[0].selection,[10,12,13]);assert.equal(s.turns[1].status,'failed');
  assert.equal(ops.scenarios.find(s=>s.id==='split-purchase-boundary').turns[1].checks[0].value,'ASSISTANT_SPLIT_SUM_MISMATCH');
 });
+
+test('linked proposal corpus freezes refund capacity, identity evidence and isolated-only labels',async()=>{
+ const {readFile}=await import('node:fs/promises');const {buildLinkedProposalAcceptance}=await import('./analyzer-linked-proposal-vectors.mjs');
+ const f=buildLinkedProposalAcceptance(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');
+ assert.deepEqual(JSON.parse(bytes),f);assert.equal(parseAcceptanceFixture(bytes).scenarios.length,44);
+ const s=f.scenarios.find(s=>s.id==='link-refund-conversational');assert.deepEqual(s.turns[1].proposalOracle.labels,[23,24]);assert.equal(s.turns[1].checks.find(c=>c.id==='amount').value,'15000');
+ const bad=structuredClone(f);delete bad.execution;assert.throws(()=>parseAcceptanceFixture(JSON.stringify(bad)),/ACCEPTANCE_FIXTURE_INVALID/);
+});

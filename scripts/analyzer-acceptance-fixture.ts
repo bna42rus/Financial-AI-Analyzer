@@ -67,7 +67,7 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
  const x=obj(JSON.parse(bytes),['version','id','dataSet','corpus','execution','scenarios']);
  if(x.version!=='cashneuro-acceptance-fixture/1'||(x.dataSet!=='empty_workspace'&&x.dataSet!=='standard_ledger'&&x.dataSet!=='goal_history'&&x.dataSet!=='credit_ledger')||x.corpus!=='public_dev'&&x.corpus!=='independent_holdout'&&x.corpus!=='generated_holdout')return invalid();
  if(x.execution!==undefined&&(x.execution!=='isolated_proposal'||x.corpus!=='public_dev'||x.dataSet!=='standard_ledger'))invalid();
- const labelCount=x.dataSet==='credit_ledger'?2:x.dataSet==='standard_ledger'?20:0;
+ const labelCount=x.execution==='isolated_proposal'?30:x.dataSet==='credit_ledger'?2:x.dataSet==='standard_ledger'?20:0;
  const scenarios=list(x.scenarios,1,80).map(raw=>{
   const s=obj(raw,['id','links','variant','turns']),id=str(s.id,idPattern);
   const links=list(s.links,1,20).map(v=>str(v,linkPattern));unique(links);
@@ -119,7 +119,7 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
     const labelList=(v:unknown,min:number)=>{const a=list(v,min,labelCount).map(n=>{if(typeof n!=='number'||!Number.isSafeInteger(n)||n<1||n>labelCount)return invalid();return n;});if(new Set(a).size!==a.length)invalid();return a;};
     const references=p.references===undefined?undefined:list(p.references,1,20).map(v=>{
      const r=obj(v,['path','kind','name']),path=str(r.path,/^answer\.proposal\.intent(?:\.(?:[A-Za-z][A-Za-z0-9_]*|0|[1-9]\d?)){1,10}$/u);
-     if(r.kind!=='category'&&r.kind!=='counterparty'&&r.kind!=='rule')return invalid();
+     if(path.split('.').some(p=>['__proto__','constructor','prototype'].includes(p))||r.kind!=='category'&&r.kind!=='counterparty'&&r.kind!=='rule')return invalid();
      const name=str(r.name,/^[^\r\n]{1,160}$/u);
      return {path,kind:r.kind,name} as ProposalReference;
     });

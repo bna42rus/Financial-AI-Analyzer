@@ -1,0 +1,2442 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-linked-proposals",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "link-refund-baseline",
+      "links": [
+        "A17-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-03-01",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "2"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Свяжи этот возврат с выбранной покупкой",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "link"
+            },
+            {
+              "id": "refund-kind",
+              "path": "answer.proposal.intent.link.kind",
+              "op": "eq",
+              "value": "refund"
+            },
+            {
+              "id": "confirmed-link",
+              "path": "answer.proposal.intent.link.status",
+              "op": "eq",
+              "value": "confirmed"
+            },
+            {
+              "id": "amount",
+              "path": "answer.proposal.intent.link.amountMinor",
+              "op": "eq",
+              "value": "25000"
+            },
+            {
+              "id": "source-whole",
+              "path": "answer.proposal.intent.link.sourceComponentId",
+              "op": "eq",
+              "value": null
+            },
+            {
+              "id": "target-whole",
+              "path": "answer.proposal.intent.link.targetComponentId",
+              "op": "eq",
+              "value": null
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              21,
+              22
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-own-transfer-baseline",
+      "links": [
+        "A17-06"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы за 2026-03-05",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            28
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_out"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Этот перевод был себе",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "transfer-kind",
+              "path": "answer.proposal.intent.patch.kind",
+              "op": "eq",
+              "value": "own_transfer"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.patch.role",
+              "op": "eq",
+              "value": "neutral"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              28
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "remember-own-transfer-baseline",
+      "links": [
+        "A19-03"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи переводы с 5 по 6 марта 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            28,
+            29
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Запомни переводы по этим собственным реквизитам в обоих направлениях как правило «Собственные переводы 1»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "transfer-kind",
+              "path": "answer.proposal.intent.patch.assignments.kind",
+              "op": "eq",
+              "value": "own_transfer"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.patch.assignments.role",
+              "op": "eq",
+              "value": "neutral"
+            },
+            {
+              "id": "both-directions",
+              "path": "answer.proposal.intent.patch.conditions.direction",
+              "op": "absent"
+            },
+            {
+              "id": "no-one-account",
+              "path": "answer.proposal.intent.patch.conditions.accountId",
+              "op": "absent"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.conditions.bankCounterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный арендодатель"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "remember-recipient-baseline",
+      "links": [
+        "A20-03"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы за 2026-03-04",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            27
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_out"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Запомни этого получателя как контрагента «Учебная карточка» для будущих переводов",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "direction",
+              "path": "answer.proposal.intent.patch.conditions.direction",
+              "op": "eq",
+              "value": "out"
+            },
+            {
+              "id": "transfer-kind",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "transfer_out"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.conditions.bankCounterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный получатель"
+              },
+              {
+                "path": "answer.proposal.intent.patch.assignments.counterpartyId",
+                "kind": "counterparty",
+                "name": "Учебная карточка"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "counterparty-evidence-baseline",
+      "links": [
+        "A20-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему двум людям присвоен один контрагент «Учебный получатель»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "assigned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "отнесено операций: 1"
+            },
+            {
+              "id": "bank-identities",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "банковских соответствий: 1"
+            },
+            {
+              "id": "not-identity-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сверьте нужные операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "own-account-impact-baseline",
+      "links": [
+        "A20-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Это мой счёт «Учебный счёт Т-Банка»: как это повлияет на переводы",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "candidate-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по банковским соответствиям: 2"
+            },
+            {
+              "id": "neutrality",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "учитывается отдельно от доходов и расходов"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "own-account-review-baseline",
+      "links": [
+        "A20-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие переводы можно пересмотреть по моему счёту «Учебный счёт Т-Банка»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "candidate-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по банковским соответствиям: 2"
+            },
+            {
+              "id": "neutrality",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "учитывается отдельно от доходов и расходов"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explain-rule-match-baseline",
+      "links": [
+        "A19-06"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-10-05",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Почему правило «Учебное правило» не сработало для этой операции",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "condition-evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условия не совпадают (магазин)"
+            },
+            {
+              "id": "manual-priority",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ручные правки"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explain-rule-overlap-baseline",
+      "links": [
+        "A19-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-10-05",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Почему одновременно подходят правила «Учебное правило» и «Второе правило» для этой операции",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "first-evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "«Учебное правило» — условия не совпадают"
+            },
+            {
+              "id": "second-evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "«Второе правило» — условия не совпадают"
+            },
+            {
+              "id": "no-history-edit",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "само по себе не меняет сохранённые операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bind-restaurant-category-baseline",
+      "links": [
+        "A18-06"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Привяжи рестораны к категории «Продукты» после подтверждения",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "set_category_binding"
+            },
+            {
+              "id": "target-key",
+              "path": "answer.proposal.intent.targetKey",
+              "op": "eq",
+              "value": "cafe"
+            },
+            {
+              "id": "no-child",
+              "path": "answer.proposal.intent.subcategoryId",
+              "op": "eq",
+              "value": null
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "undo-merge-without-receipt-baseline",
+      "links": [
+        "A20-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Раздели ошибочно объединённого контрагента",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_COUNTERPARTY_SPLIT_REQUIRED"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_COUNTERPARTY_SPLIT_REQUIRED"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "link-refund-conversational",
+      "links": [
+        "A17-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-03-02",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            23,
+            24
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "2"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Свяжи этот возврат с выбранной покупкой на сумму 150 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "link"
+            },
+            {
+              "id": "refund-kind",
+              "path": "answer.proposal.intent.link.kind",
+              "op": "eq",
+              "value": "refund"
+            },
+            {
+              "id": "confirmed-link",
+              "path": "answer.proposal.intent.link.status",
+              "op": "eq",
+              "value": "confirmed"
+            },
+            {
+              "id": "amount",
+              "path": "answer.proposal.intent.link.amountMinor",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "source-whole",
+              "path": "answer.proposal.intent.link.sourceComponentId",
+              "op": "eq",
+              "value": null
+            },
+            {
+              "id": "target-whole",
+              "path": "answer.proposal.intent.link.targetComponentId",
+              "op": "eq",
+              "value": null
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              23,
+              24
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-own-transfer-conversational",
+      "links": [
+        "A17-06"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи входящие переводы за 2026-03-06",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            29
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_in"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Этот перевод был себе",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "transfer-kind",
+              "path": "answer.proposal.intent.patch.kind",
+              "op": "eq",
+              "value": "own_transfer"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.patch.role",
+              "op": "eq",
+              "value": "neutral"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              29
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "remember-own-transfer-conversational",
+      "links": [
+        "A19-03"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы за 2026-03-05",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            28
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_out"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Запомни эти переводы по этим собственным реквизитам в обоих направлениях как правило «Собственные переводы 2»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "transfer-kind",
+              "path": "answer.proposal.intent.patch.assignments.kind",
+              "op": "eq",
+              "value": "own_transfer"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.patch.assignments.role",
+              "op": "eq",
+              "value": "neutral"
+            },
+            {
+              "id": "both-directions",
+              "path": "answer.proposal.intent.patch.conditions.direction",
+              "op": "absent"
+            },
+            {
+              "id": "no-one-account",
+              "path": "answer.proposal.intent.patch.conditions.accountId",
+              "op": "absent"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.conditions.bankCounterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный арендодатель"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "remember-recipient-conversational",
+      "links": [
+        "A20-03"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы за 2026-03-04",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            27
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_out"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Запомни этого получателя как контрагента «Учебный арендодатель» для будущих переводов",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "direction",
+              "path": "answer.proposal.intent.patch.conditions.direction",
+              "op": "eq",
+              "value": "out"
+            },
+            {
+              "id": "transfer-kind",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "transfer_out"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.conditions.bankCounterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный получатель"
+              },
+              {
+                "path": "answer.proposal.intent.patch.assignments.counterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный арендодатель"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "counterparty-evidence-conversational",
+      "links": [
+        "A20-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Почему двум людям присвоен один контрагент «Учебный арендодатель»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "assigned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "отнесено операций: 2"
+            },
+            {
+              "id": "bank-identities",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "банковских соответствий: 1"
+            },
+            {
+              "id": "not-identity-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сверьте нужные операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "own-account-impact-conversational",
+      "links": [
+        "A20-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Это мой счёт «Учебный счёт Сбера»: как это повлияет на переводы",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "candidate-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по банковским соответствиям: 0"
+            },
+            {
+              "id": "neutrality",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "учитывается отдельно от доходов и расходов"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "own-account-review-conversational",
+      "links": [
+        "A20-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Какие переводы можно пересмотреть по моему счёту «Учебный счёт Сбера»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "candidate-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по банковским соответствиям: 0"
+            },
+            {
+              "id": "neutrality",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "учитывается отдельно от доходов и расходов"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explain-rule-match-conversational",
+      "links": [
+        "A19-06"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-10-02",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            1
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Почему это правило «Второе правило» не сработало для этой операции",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "condition-evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условия совпадают"
+            },
+            {
+              "id": "manual-priority",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ручные правки"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explain-rule-overlap-conversational",
+      "links": [
+        "A19-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-10-02",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            1
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Почему одновременно подходят два правила «Учебное правило» и «Второе правило» для этой операции",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "first-evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "«Учебное правило» — условия совпадают"
+            },
+            {
+              "id": "second-evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "«Второе правило» — условия совпадают"
+            },
+            {
+              "id": "no-history-edit",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "само по себе не меняет сохранённые операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bind-restaurant-category-conversational",
+      "links": [
+        "A18-06"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Привяжи распознаваемые рестораны к моей категории «Транспорт» после подтверждения",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "set_category_binding"
+            },
+            {
+              "id": "target-key",
+              "path": "answer.proposal.intent.targetKey",
+              "op": "eq",
+              "value": "cafe"
+            },
+            {
+              "id": "no-child",
+              "path": "answer.proposal.intent.subcategoryId",
+              "op": "eq",
+              "value": null
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.categoryId",
+                "kind": "category",
+                "name": "Транспорт"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "undo-merge-without-receipt-conversational",
+      "links": [
+        "A20-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Отмени последнее объединение контрагентов в этом чате",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_COUNTERPARTY_SPLIT_REQUIRED"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_COUNTERPARTY_SPLIT_REQUIRED"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "link-refund-structural",
+      "links": [
+        "A17-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-03-03",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            25,
+            26
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "2"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Свяжи этот возврат с выбранной покупкой",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_REFUND_PAIR_REQUIRED"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_REFUND_PAIR_REQUIRED"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mark-own-transfer-structural",
+      "links": [
+        "A17-06"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы за 2026-03-05",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            28
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_out"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Этот перевод был себе: подготовь исправление",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "transfer-kind",
+              "path": "answer.proposal.intent.patch.kind",
+              "op": "eq",
+              "value": "own_transfer"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.patch.role",
+              "op": "eq",
+              "value": "neutral"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              28
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "remember-own-transfer-structural",
+      "links": [
+        "A19-03"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи входящие переводы за 2026-03-06",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            29
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_in"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Запомни переводы по этим собственным реквизитам в обоих направлениях как правило «Собственные переводы 3»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "transfer-kind",
+              "path": "answer.proposal.intent.patch.assignments.kind",
+              "op": "eq",
+              "value": "own_transfer"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.patch.assignments.role",
+              "op": "eq",
+              "value": "neutral"
+            },
+            {
+              "id": "both-directions",
+              "path": "answer.proposal.intent.patch.conditions.direction",
+              "op": "absent"
+            },
+            {
+              "id": "no-one-account",
+              "path": "answer.proposal.intent.patch.conditions.accountId",
+              "op": "absent"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.conditions.bankCounterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный арендодатель"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "remember-recipient-structural",
+      "links": [
+        "A20-03"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы за 2026-03-04",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            27
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_out"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Запомни этого получателя как контрагента «Учебная карточка» для будущих переводов",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "direction",
+              "path": "answer.proposal.intent.patch.conditions.direction",
+              "op": "eq",
+              "value": "out"
+            },
+            {
+              "id": "transfer-kind",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "transfer_out"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.conditions.bankCounterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный получатель"
+              },
+              {
+                "path": "answer.proposal.intent.patch.assignments.counterpartyId",
+                "kind": "counterparty",
+                "name": "Учебная карточка"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "counterparty-evidence-structural",
+      "links": [
+        "A20-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Почему двум людям присвоен один контрагент «Учебная карточка»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "assigned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "отнесено операций: 0"
+            },
+            {
+              "id": "bank-identities",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "банковских соответствий: 0"
+            },
+            {
+              "id": "not-identity-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сверьте нужные операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "own-account-impact-structural",
+      "links": [
+        "A20-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Это мой счёт «Synthetic assistant account»: как это повлияет на переводы",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "candidate-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по банковским соответствиям: 0"
+            },
+            {
+              "id": "neutrality",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "учитывается отдельно от доходов и расходов"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "own-account-review-structural",
+      "links": [
+        "A20-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Какие переводы можно пересмотреть по моему счёту «Synthetic assistant account»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "candidate-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по банковским соответствиям: 0"
+            },
+            {
+              "id": "neutrality",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "учитывается отдельно от доходов и расходов"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explain-rule-match-structural",
+      "links": [
+        "A19-06"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-11-02",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            10
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Почему правило «Учебное правило» не сработало для этой операции",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "condition-evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условия совпадают"
+            },
+            {
+              "id": "manual-priority",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ручные правки"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explain-rule-overlap-structural",
+      "links": [
+        "A19-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-11-02",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            10
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Почему одновременно подходят правила «Учебное правило» и «Второе правило» для этой операции",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "first-evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "«Учебное правило» — условия совпадают"
+            },
+            {
+              "id": "second-evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "«Второе правило» — условия совпадают"
+            },
+            {
+              "id": "no-history-edit",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "само по себе не меняет сохранённые операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bind-restaurant-category-structural",
+      "links": [
+        "A18-06"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Привяжи рестораны к категории «Связь и интернет» после подтверждения",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "set_category_binding"
+            },
+            {
+              "id": "target-key",
+              "path": "answer.proposal.intent.targetKey",
+              "op": "eq",
+              "value": "cafe"
+            },
+            {
+              "id": "no-child",
+              "path": "answer.proposal.intent.subcategoryId",
+              "op": "eq",
+              "value": null
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.categoryId",
+                "kind": "category",
+                "name": "Связь и интернет"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "undo-merge-without-receipt-structural",
+      "links": [
+        "A20-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Раздели ошибочно объединённого контрагента",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_COUNTERPARTY_SPLIT_REQUIRED"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_COUNTERPARTY_SPLIT_REQUIRED"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "link-refund-boundary",
+      "links": [
+        "A17-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-03-04",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            27
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Свяжи этот возврат с выбранной покупкой на сумму 100 рублей",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHANGE_SCOPE_REQUIRED"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "TASK_CHANGE_SCOPE_REQUIRED"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mark-own-transfer-boundary",
+      "links": [
+        "A17-06"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи входящие переводы за 2026-03-06",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            29
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_in"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Этот перевод был себе: подготовь исправление",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "transfer-kind",
+              "path": "answer.proposal.intent.patch.kind",
+              "op": "eq",
+              "value": "own_transfer"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.patch.role",
+              "op": "eq",
+              "value": "neutral"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              29
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "remember-own-transfer-boundary",
+      "links": [
+        "A19-03"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы за 2026-03-07",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            30
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_out"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "80000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Запомни эти переводы по этим собственным реквизитам в обоих направлениях как правило «Собственные переводы 4»",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHANGE_NEEDS_CHOICE"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHANGE_NEEDS_CHOICE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "remember-recipient-boundary",
+      "links": [
+        "A20-03"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы за 2026-03-07",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            30
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_out"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "80000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Запомни этого получателя как контрагента «Учебный получатель» для будущих переводов",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHANGE_NEEDS_CHOICE"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHANGE_NEEDS_CHOICE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "counterparty-evidence-boundary",
+      "links": [
+        "A20-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Почему двум людям присвоен один контрагент «Учебный получатель»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "assigned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "отнесено операций: 1"
+            },
+            {
+              "id": "bank-identities",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "банковских соответствий: 1"
+            },
+            {
+              "id": "not-identity-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сверьте нужные операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "own-account-impact-boundary",
+      "links": [
+        "A20-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Это мой счёт «Учебный счёт Т-Банка»: как это повлияет на переводы",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "candidate-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по банковским соответствиям: 2"
+            },
+            {
+              "id": "neutrality",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "учитывается отдельно от доходов и расходов"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "own-account-review-boundary",
+      "links": [
+        "A20-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Какие переводы можно пересмотреть по моему счёту «Учебный счёт Т-Банка»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "candidate-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по банковским соответствиям: 2"
+            },
+            {
+              "id": "neutrality",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "учитывается отдельно от доходов и расходов"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explain-rule-match-boundary",
+      "links": [
+        "A19-06"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-11-04",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Почему это правило «Второе правило» не сработало для этой операции",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "condition-evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условия не совпадают (магазин)"
+            },
+            {
+              "id": "manual-priority",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ручные правки"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explain-rule-overlap-boundary",
+      "links": [
+        "A19-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-11-04",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Почему одновременно подходят два правила «Учебное правило» и «Второе правило» для этой операции",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "first-evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "«Учебное правило» — условия не совпадают"
+            },
+            {
+              "id": "second-evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "«Второе правило» — условия не совпадают"
+            },
+            {
+              "id": "no-history-edit",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "само по себе не меняет сохранённые операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bind-restaurant-category-boundary",
+      "links": [
+        "A18-06"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Привяжи распознаваемые рестораны к моей категории «Еда вне дома» после подтверждения",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "set_category_binding"
+            },
+            {
+              "id": "target-key",
+              "path": "answer.proposal.intent.targetKey",
+              "op": "eq",
+              "value": "cafe"
+            },
+            {
+              "id": "no-child",
+              "path": "answer.proposal.intent.subcategoryId",
+              "op": "eq",
+              "value": null
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.categoryId",
+                "kind": "category",
+                "name": "Еда вне дома"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "undo-merge-without-receipt-boundary",
+      "links": [
+        "A20-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Отмени последнее объединение контрагентов в этом чате",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_COUNTERPARTY_SPLIT_REQUIRED"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_COUNTERPARTY_SPLIT_REQUIRED"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

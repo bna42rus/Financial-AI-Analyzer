@@ -1633,7 +1633,9 @@ test('R11 stale bulk analyzer proposals cannot commit or expand, fresh confirmat
  });
  const changed=await snapshot();assert.notDeepEqual(changed,before);
  const stale=await request('/finance/commit',{actionId:old.actionId});assert.equal(stale.statusCode,409,stale.body);assert.equal(stale.json().code,'FINANCE_CHANGED');
- const stalePreview=await request('/finance/analyzer-propose',{actionId:randomUUID(),tool:old.tool});assert.equal(stalePreview.statusCode,409,stalePreview.body);assert.equal(stalePreview.json().code,'FINANCE_CHANGED');
+ const reused=await request('/finance/analyzer-propose',{actionId:randomUUID(),tool:old.tool});assert.equal(reused.statusCode,409,reused.body);assert.equal(reused.json().code,'ACTION_REUSED');
+ const stalePreview=await request('/finance/analyzer-propose',{actionId:old.actionId,tool:old.tool});assert.equal(stalePreview.statusCode,409,stalePreview.body);assert.equal(stalePreview.json().code,'FINANCE_CHANGED');
+ const replacement=await request('/finance/analyzer-propose',{actionId:randomUUID(),replacesActionId:old.actionId,tool:old.tool});assert.equal(replacement.statusCode,409,replacement.body);assert.equal(replacement.json().code,'FINANCE_CHANGED');
  assert.deepEqual(await snapshot(),changed);
  const freshRead=await ask(query);assert.equal(freshRead.answer.analysis.value,'150000');
  const freshDraft=await ask('Исключи эти операции из аналитики');assert.equal(freshDraft.answer.proposal.sourceAnswerId,freshRead.id);
@@ -3547,10 +3549,50 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
  const isolated=fixture.execution==='isolated_proposal';
  if(isolated)await within(async db=>{
   for(const label of [8,15])await db.query("UPDATE finance.transaction SET analytics_override='exclude' WHERE user_id='first' AND id=$1",[transactions.get(label)]);
-  for(const name of ['Учебный получатель','Учебный арендодатель','Учебная карточка'])await db.query("INSERT INTO finance.counterparty(user_id,id,name,state) VALUES('first',$1,$2,'registered')",[randomUUID(),name]);
+  const parties=new Map<string,string>();
+  for(const name of ['Учебный получатель','Учебный арендодатель','Учебная карточка']){
+   const id=randomUUID();parties.set(name,id);await db.query("INSERT INTO finance.counterparty(user_id,id,name,state) VALUES('first',$1,$2,'registered')",[id,name]);
+  }
   const category=(await financeView(db,'first')).categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
   for(const [name,merchant,priority] of [['Учебное правило','Магазин A',2],['Второе правило','Магазин A',1],['Правило связи','Связь E',0]] as const)
    await db.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES('first',$1,$2,true,$3,$4,$5)",[randomUUID(),name,priority,JSON.stringify({merchantEquals:merchant,kind:'purchase'}),JSON.stringify({categoryId:category.id})]);
+  // Additional isolated-only rows are outside the standard Oct-Dec ledger.
+  // Stable labels 21..30: three refund pairs, two verified recipients and
+  // a same-spelled recipient without bank identity. No external data.
+  if(fixture.id==='standard-ledger-isolated-linked-proposals'){
+   const seed=[
+    ['2026-03-01','purchase','-100000','Учебный возврат A'],['2026-03-01','refund','25000','Учебный возврат A'],
+    ['2026-03-02','purchase','-200000','Учебный возврат B'],['2026-03-02','refund','40000','Учебный возврат B'],
+    ['2026-03-03','purchase','-50000','Учебный возврат C'],['2026-03-03','refund','60000','Учебный возврат C'],
+    ['2026-03-04','transfer_out','-150000','Учебный получатель'],
+    ['2026-03-05','transfer_out','-70000','Учебный собственный перевод'],
+    ['2026-03-06','transfer_in','70000','Учебный собственный перевод'],
+    ['2026-03-07','transfer_out','-80000','Учебный получатель']
+   ] as const;
+   for(const [index,[day,kind,amountMinor,merchant]] of seed.entries()){
+    const current=await financeView(db,'first'),date={precision:'day' as const,date:day};
+    const created=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{accountId:account,operationDate:date,postedDate:date,amountMinor,currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-proposal-1',normalizer:'1',sanitizer:'1',...([6,7,8].includes(index)?{counterpartyEvidence:'counterparty-identity/1'}:{})}},kind);
+    transactions.set(index+21,created.transactionId);
+    if(kind==='purchase'){
+     const state=await financeView(db,'first');
+     await editFinance(db,'first',{actionId:randomUUID(),generation:state.generation,revision:state.revision,intent:{kind:'operation',id:created.transactionId,patch:{role:'expense',categoryId:category.id,subcategoryId:null}}});
+    }
+   }
+   const aliases=new Map<string,string>();
+   for(const [name,hash] of [['Учебный получатель','b'.repeat(64)],['Учебный арендодатель','c'.repeat(64)]] as const){
+    const alias=randomUUID();aliases.set(name,alias);
+    await db.query("INSERT INTO finance.counterparty_alias(user_id,id,counterparty_id,alias_type,alias_hmac) VALUES('first',$1,$2,'bank_account',$3)",[alias,parties.get(name),hash]);
+   }
+   const peer=(await db.query("SELECT id FROM finance.account WHERE user_id='first' AND display_name='Учебный счёт Т-Банка'")).rows[0].id;
+   const peerEvidence='a'.repeat(64);
+   await db.query("INSERT INTO finance.account_alias(user_id,id,account_id,alias_type,alias_hmac) VALUES('first',$1,$2,'bank_account',$3)",[randomUUID(),peer,peerEvidence]);
+   for(const [label,name] of [[27,'Учебный получатель'],[28,'Учебный арендодатель'],[29,'Учебный арендодатель']] as const){
+    const tx=transactions.get(label)!,observation=(await db.query("SELECT source_observation_id FROM finance.transaction WHERE user_id='first' AND id=$1",[tx])).rows[0].source_observation_id;
+    await db.query("INSERT INTO finance.observation_counterparty(user_id,observation_id,counterparty_id,alias_id) VALUES('first',$1,$2,$3)",[observation,parties.get(name),aliases.get(name)]);
+    await db.query("UPDATE finance.transaction SET semantics=jsonb_set(semantics,'{counterparty}',jsonb_build_object('value',$2::uuid,'source','user','confidence',100,'userVerified',true)) WHERE user_id='first' AND id=$1",[tx,parties.get(name)]);
+    if(label===28||label===29)await db.query("INSERT INTO finance.observation_peer_account VALUES('first',$1,'tbank','bank_account',$2)",[observation,peerEvidence]);
+   }
+  }
   await db.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
  });
  const snapshot=async()=>Object.fromEntries(await Promise.all(['transaction','category','counterparty','rule','account','budget','component','link'].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY id")).rows])));
@@ -3596,7 +3638,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
       assert.notEqual(expectedSource,undefined,'Missing source read');assert.equal(proposal.sourceAnswerId,expectedSource);
       const action=proposal.intent;let observedLabels:number[]|undefined,observedImpact:number[]|undefined,forgeryRejected:true|undefined;
       if(proof.labels!==undefined){
-       const actual=Array.isArray(action.operationIds)?action.operationIds:[action.id];
+       const actual=Array.isArray(action.operationIds)?action.operationIds:action.kind==='link'?[action.link.sourceId,action.link.targetId]:[action.id];
        observedLabels=actual.map((id:string)=>reverse.get(id)??-1).sort((a:number,b:number)=>a-b);
        assert.deepEqual(observedLabels,[...proof.labels].sort((a,b)=>a-b),'Exact proposed operations');
       }
@@ -3610,7 +3652,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
       assert.deepEqual(await snapshot(),original,'Proposal must not write finance data');
       const tool={name:'finance_action',answerId:b.id,intent:action};
       if(proof.labels?.length){
-       const altered=Array.isArray(action.operationIds)?{...action,operationIds:[...action.operationIds,randomUUID()]}:{...action,id:randomUUID()};
+       const altered=Array.isArray(action.operationIds)?{...action,operationIds:[...action.operationIds,randomUUID()]}:action.kind==='link'?{...action,link:{...action.link,sourceId:randomUUID()}}:{...action,id:randomUUID()};
        const forged=await request('/finance/analyzer-propose',{actionId:randomUUID(),tool:{...tool,intent:altered}});
        assert.equal(forged.json().code,'ANALYZER_PROPOSAL_CHANGED',forged.body);forgeryRejected=true;
        assert.deepEqual(await snapshot(),original,'Forged proposal must not write finance data');
@@ -3647,6 +3689,7 @@ test('R11 scoped ledger conditions preserve date, bank, category, strict amount 
 test('R11 analytical comparisons verify exact account and category scopes, mean purchases, budget facts and matched dates',async t=>runLocalLedgerFixture(t,'standard-ledger-analytical-comparison'));
 test('R11 isolated operation proposals verify fixed selections, exact preview and unchanged finance tables',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-operation-proposals'));
 test('R11 isolated entity proposals verify category, counterparty and rule references and no historical writes',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-entity-proposals'));
+test('R11 isolated linked proposals verify refund capacity, bank identities, rule diagnostics and no unintended writes',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-linked-proposals'));
 
 test('R11 scoped exception searches find actual excluded expenses, missing subcategories and unlinked refund candidates',async()=>{
  const labels=await within(db=>seedAnalyzerStandardLedger(db,'first',['2026-11-12','T','refund',125,'Учебный возврат без связи']));
