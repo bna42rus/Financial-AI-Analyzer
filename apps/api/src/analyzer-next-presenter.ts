@@ -354,6 +354,8 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code.startsWith('FINANCIAL_SOURCE_'))return unavailable('Сейчас не удалось получить подтверждение из официального источника.',code);
  if(code==='TASK_DEPOSIT_COMPARISON_BASIS_MISMATCH')return unavailable('Для сопоставимого сравнения выберите вклады с одинаковой начальной суммой, сроком и пополнениями.',code,true);
  if(code==='TASK_CHANGE_SCOPE_REQUIRED'||code==='ASSISTANT_CHANGE_SCOPE_REQUIRED')return unavailable('Уточните выборку: сначала выведите нужные операции по актуальным данным.','TASK_CHANGE_SCOPE_REQUIRED',true);
+ if(code==='ASSISTANT_RULE_NO_MATCH')return unavailable('В выбранном наборе нет операций, соответствующих условиям этого правила. История не изменена.',code,true);
+ if(code==='ASSISTANT_RULE_UNAVAILABLE')return unavailable('Правило выключено или требует настройки. Проверьте его условия и состояние.',code,true);
  if(code==='ASSISTANT_CHANGE_NEEDS_CHOICE')return unavailable('Уточните название или условия изменения.','ASSISTANT_CHANGE_NEEDS_CHOICE',true);
  if(code==='TASK_ENTITY_AMBIGUOUS')return unavailable('Подходит несколько записей. Уточните полное название, а для подкатегории — путь через родительскую категорию.',code,true);
  if(code==='TASK_ENTITY_MISSING')return unavailable('Не удалось найти запись с таким названием. Укажите точное название из сохранённых данных.',code,true);

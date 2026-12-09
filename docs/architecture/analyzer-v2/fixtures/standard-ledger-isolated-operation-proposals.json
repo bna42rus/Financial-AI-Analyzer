@@ -750,11 +750,14 @@
       "variant": "baseline",
       "turns": [
         {
-          "text": "Покажи расходы по категории «Такси» за октябрь 2026",
+          "text": "Покажи расходы за октябрь 2026",
           "status": "completed",
           "route": "server",
           "selection": [
-            2
+            1,
+            2,
+            3,
+            4
           ],
           "checks": [
             {
@@ -767,7 +770,7 @@
               "id": "value",
               "path": "answer.analysis.value",
               "op": "eq",
-              "value": "60000"
+              "value": "560000"
             },
             {
               "id": "no-write",
@@ -786,12 +789,18 @@
               "path": "answer.proposal.intent.kind",
               "op": "eq",
               "value": "apply_rules"
+            },
+            {
+              "id": "matched-count",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "соответствуют 1"
             }
           ],
           "proposalOracle": {
             "source": "previous_read",
             "labels": [
-              2
+              1
             ],
             "references": [
               {
@@ -1548,11 +1557,16 @@
       "variant": "conversational",
       "turns": [
         {
-          "text": "Покажи расходы по категории «Такси» за ноябрь 2026",
+          "text": "Покажи расходы за ноябрь 2026",
           "status": "completed",
           "route": "server",
           "selection": [
-            11
+            10,
+            11,
+            12,
+            13,
+            16,
+            17
           ],
           "checks": [
             {
@@ -1565,7 +1579,7 @@
               "id": "value",
               "path": "answer.analysis.value",
               "op": "eq",
-              "value": "90000"
+              "value": "690000"
             },
             {
               "id": "no-write",
@@ -1584,12 +1598,18 @@
               "path": "answer.proposal.intent.kind",
               "op": "eq",
               "value": "apply_rules"
+            },
+            {
+              "id": "matched-count",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "соответствуют 1"
             }
           ],
           "proposalOracle": {
             "source": "previous_read",
             "labels": [
-              11
+              10
             ],
             "references": [
               {
@@ -2368,12 +2388,12 @@
       "variant": "structural",
       "turns": [
         {
-          "text": "Покажи расходы по категории «Еда вне дома» с 1 октября по 30 ноября 2026",
+          "text": "Сколько расходов исключено из аналитики?",
           "status": "completed",
           "route": "server",
           "selection": [
-            4,
-            16
+            8,
+            15
           ],
           "checks": [
             {
@@ -2386,7 +2406,7 @@
               "id": "value",
               "path": "answer.analysis.value",
               "op": "eq",
-              "value": "220000"
+              "value": "100000"
             },
             {
               "id": "no-write",
@@ -2405,13 +2425,19 @@
               "path": "answer.proposal.intent.kind",
               "op": "eq",
               "value": "apply_rules"
+            },
+            {
+              "id": "matched-count",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "соответствуют 2"
             }
           ],
           "proposalOracle": {
             "source": "previous_read",
             "labels": [
-              4,
-              16
+              8,
+              15
             ],
             "references": [
               {
@@ -3167,30 +3193,27 @@
         },
         {
           "text": "Примени правило «Учебное правило» к этим операциям",
-          "status": "completed",
+          "status": "failed",
           "route": "server",
           "checks": [
             {
-              "id": "kind",
-              "path": "answer.proposal.intent.kind",
+              "id": "code",
+              "path": "result.code",
               "op": "eq",
-              "value": "apply_rules"
+              "value": "ASSISTANT_RULE_NO_MATCH"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_RULE_NO_MATCH"
             }
-          ],
-          "proposalOracle": {
-            "source": "previous_read",
-            "labels": [
-              2,
-              11
-            ],
-            "references": [
-              {
-                "path": "answer.proposal.intent.ruleId",
-                "kind": "rule",
-                "name": "Учебное правило"
-              }
-            ]
-          }
+          ]
         }
       ]
     }

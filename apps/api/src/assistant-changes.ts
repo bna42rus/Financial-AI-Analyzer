@@ -102,6 +102,19 @@ export async function prepareAssistantChange(db:PoolClient,userId:string,request
     AND a.intent->'canonical'->>'kind' NOT IN ('undo','restore_history') ORDER BY a.committed_revision DESC LIMIT 1`,[userId,chatId,state.generation])).rows[0];
   if(!action?.reversible||action.undone||mergeOnly&&action.kind!=='merge_counterparties')throw new ChangeError(unavailable);
   proposal={version:'cashneuro-change-proposal/1',intent:{kind:'undo',id:requestId,value:action.id},sourceAnswerId:null,title:mergeOnly?'Отменить объединение контрагентов':'Отменить последнее изменение в этом чате',description:['Прежде чем отменить изменение, проверьте предпросмотр.']};
+ }else if(change.kind==='apply_rule'){
+  if(!operationIds?.length||operationIds.length>1000)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+  const named=catalog.rules.filter(rule=>foldSource(rule.name)===foldSource(change.name));
+  if(named.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const {graph,rules}=await loadFinance(db,userId),rule=rules.find(r=>r.id===named[0]!.id);
+  if(!rule?.enabled||rule.dependencyStatus!=='ready')throw new ChangeError('ASSISTANT_RULE_UNAVAILABLE');
+  const accounts=new Map(graph.accounts.map(account=>[account.id,account])),selected=new Set(operationIds);
+  const scope=graph.operations.filter(op=>selected.has(op.id));
+  if(scope.length!==selected.size)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+  const matching=scope.filter(op=>{const account=accounts.get(effective(op).accountId);return !!account&&ruleMatches(op,account,rule);}).map(op=>op.id);
+  if(!matching.length)throw new ChangeError('ASSISTANT_RULE_NO_MATCH');
+  proposal=compileAssistantChange(change,catalog,{newId:requestId,sourceAnswerId,operationIds:matching,parseRubles:calculatorRublesMinor});
+  proposal.description.push('Из выбранных '+operationIds.length+' операций условиям правила соответствуют '+matching.length+'. Ручные решения и приоритеты правил сохраняются; фактические изменения определит предпросмотр.');
  }else if(change.kind==='revise_rule_merchant'){
   const named=catalog.rules.filter(rule=>foldSource(rule.name)===foldSource(change.name));
   if(named.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');

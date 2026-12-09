@@ -48,7 +48,15 @@ export function buildProposalAcceptance(){
   const target=['Учебный получатель','Учебный арендодатель','Учебная карточка','Учебный получатель'][i];
   add(ops,'transfer-counterparty','A20-02',i,[assignment,prop((i%2?'Привяжи эти переводы':'Привяжи выбранные переводы')+' к контрагенту «'+target+'»','operation',[],{source:'previous_read',labels:[20],references:[party('patch.counterpartyId',target)]})]);
   const testName=['Учебное правило','Второе правило','Правило связи','Учебное правило'][i];
-  add(ops,'apply-rule-preview','A19-05',i,[initial(s),prop((i%2?'Примени правило «'+testName+'» к этим операциям':'Покажи, на какие из этих операций сработает правило «'+testName+'»'),'apply_rules',[],{source:'previous_read',labels:s.labels,references:[rule('ruleId',testName)]})]);
+  const ruleScope=[
+   {query:'Покажи расходы за октябрь 2026',total:560000,labels:[1,2,3,4],matching:[1]},
+   {query:'Покажи расходы за ноябрь 2026',total:690000,labels:[10,11,12,13,16,17],matching:[10]},
+   {query:'Сколько расходов исключено из аналитики?',total:100000,labels:[8,15],matching:[8,15]},
+   {...s,matching:[]}
+  ][i];
+  const applyText=i%2?'Примени правило «'+testName+'» к этим операциям':'Покажи, на какие из этих операций сработает правило «'+testName+'»';
+  add(ops,'apply-rule-preview','A19-05',i,[initial(ruleScope),ruleScope.matching.length?
+   prop(applyText,'apply_rules',[contains('matched-count','answer.proposal.description.1','соответствуют '+ruleScope.matching.length)],{source:'previous_read',labels:ruleScope.matching,references:[rule('ruleId',testName)]}):no(applyText,'ASSISTANT_RULE_NO_MATCH')]);
   const categoryName=['Учебные расходы','Учебные доходы','Учебная категория 3','Покупки 0,01'][i],role=i===1?'income':'expense';
   add(entities,'create-category','A18-01',i,[prop('Создай '+(role==='income'?'доходную':'расходную')+' категорию «'+categoryName+'»','category',[eq('create',p+'.create',true),patch('name','name',categoryName),patch('role','role',role),patch('no-parent','parentId',null),patch('visible','hidden',false)],{source:'none',impact:[]})]);
   const parent=['Продукты','Транспорт','Еда вне дома','Зарплата'][i],child=['Сухие продукты','Поездки','Кофе с собой','Учебная премия'][i];
