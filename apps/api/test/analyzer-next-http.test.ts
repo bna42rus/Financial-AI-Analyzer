@@ -4327,3 +4327,14 @@ test('R11 credit-ledger-accounting-modes independent coverage and accounting acc
 
 
 test('R11 explicit budget scenario arithmetic independent acceptance',async t=>runEmptyAcceptanceFixture(t,'empty-budget-scenario-adapters'));
+
+
+test('R11 goal budget binds two actual historical monthly facts without treating cashflow as balance',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b={...await body(),text:'Расходы за октябрь 2026. Доходы за октябрь 2026. Цель и бюджет: цель 120000 рублей, начальная сумма 0 рублей, ставка 0%, срок 12 месяцев, ежемесячные доходы из раздела 2 (среднемесячные доходы), ежемесячные расходы из раздела 1 (среднемесячные расходы), дополнительные обязательства в месяц 1000 рублей.'};
+ const r=await run(b);assert.equal(r.json().result.status,'completed',r.body);
+ const [expenses,income,goal]=r.json().result.outcome.sections;
+ assert.equal(expenses.kind,'read');assert.equal(income.kind,'read');assert.equal(goal.kind,'bound_calculation');
+ const free=BigInt(income.result.totals.income)-BigInt(expenses.result.totals.expenses)-100000n;
+ assert.equal(goal.result.kind,'goal_budget_gap');assert.equal(goal.result.metrics[1].value,'1000000');assert.equal(goal.result.metrics[3].value,String(free));assert.equal(goal.result.metrics[5].value,String(free-1000000n));assert.equal(calls,0);
+});

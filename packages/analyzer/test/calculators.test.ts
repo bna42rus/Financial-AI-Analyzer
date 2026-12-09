@@ -195,3 +195,15 @@ test('bond cash flows and cashflow calendar preserve totals, reserve stress and 
  const partial=calculateFinancial({...input,planCoverage:'partial'});if(!('metrics'in partial))assert.fail('calendar');
  assert.equal(partial.calendar?.conditionalFreeMinor,null);
 });
+
+
+test('new budget calculators reject inconsistent evidence and preserve zero scenarios',()=>{
+ const goal={kind:'bonus_goal',targetRubles:'10000',initialRubles:'0',annualRatePercent:'0',months:2};
+ assert.throws(()=>calculateFinancial({...goal,additions:[{month:1,amountRubles:'100'},{month:1,amountRubles:'200'}]}));
+ assert.throws(()=>calculateFinancial({...goal,additions:[{month:3,amountRubles:'100'}]}));
+ const loan={kind:'loan_budget',principalRubles:'12000',annualRatePercent:'0',months:12,monthlyIncomeRubles:'20000',monthlyInsuranceRubles:'0',upfrontFeesRubles:'0',payment:'annuity'};
+ assert.throws(()=>calculateFinancial({...loan,monthlyExpensesRubles:'10000'}));
+ assert.throws(()=>calculateFinancial({...loan,monthlyCashExpensesRubles:'10000',monthlyExpensesRubles:'10000'}));
+ assert.throws(()=>calculateFinancial({kind:'savings_alternatives',baseRubles:'10000',percentA:'5',percentB:'5',percentC:'10'}));
+ assert.throws(()=>calculateFinancial({kind:'savings_alternatives',baseRubles:'10000',percentA:'5',percentB:'10',percentC:'101'}));
+});
