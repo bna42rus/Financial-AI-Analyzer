@@ -3794,7 +3794,7 @@
             "parent": "p1",
             "id": "a",
             "cat": "food",
-            "amount": 10000
+            "amount": 15000
           },
           {
             "parent": "p1",
@@ -3827,7 +3827,7 @@
           "p1",
           "p2"
         ],
-        "total": 35000
+        "total": 40000
       },
       "mustNotWrite": true,
       "status": "CANDIDATE_NOT_WIRED"
