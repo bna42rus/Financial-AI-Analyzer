@@ -115,6 +115,42 @@ function expensesAndRefunds(phrase:string,date:string){
  ]);
 }
 
+/** Intersection only: each named condition must be explicit, unique and
+ * independently compilable. Unrecognized clauses, aliases, alternative banks,
+ * disjunctions and ambiguous category names stay on the reviewed path. */
+function qualifiedExpenseRead(phrase:string,env:Environment):ReadIntent|null{
+ const prefix=/^(?:покажи|посчитай|найди) (?:расходы|траты) /u.source;
+ const category=/(?:по категории|в категории|на) ("[^"]{1,160}"|[\p{L}\p{N} -]{1,160}?)/u.source;
+ const bank=/по ([\p{L} -]+?)/u.source;
+ const period=/(за .+?|с .+?|в .+?)/u.source;
+ const amount=/((?:строго )?(?:дороже|больше) [\d \u00a0\u202f]+(?:[.,]\d{1,2})? ?(?:рублей|рубля|рубль|₽))/u.source;
+ const forms=[
+  {order:[category,bank,period,amount],fields:['category','bank','period','amount']},
+  {order:[bank,category,amount,period],fields:['bank','category','amount','period']},
+  {order:[period,category,bank,amount],fields:['period','category','bank','amount']},
+  {order:[category,bank,amount,period],fields:['category','bank','amount','period']},
+ ] as const;
+ for(const form of forms){
+  const match=new RegExp(prefix+form.order.join(' ')+'$','u').exec(phrase);
+  if(!match)continue;
+  const values=Object.fromEntries(form.fields.map((field,i)=>[field,match[i+1]!]));
+  if(!values.period||!values.category||!values.bank||!values.amount||!isExactPeriodLiteral(values.period,env.date)||
+     !literalReadFilter('bank',values.bank)?.bankId)continue;
+  try{
+   const categories=env.catalog.categories;
+   const index=sourceNameIndex('categories',values.category,env.question,categories.map(c=>c.name));
+   const selected=categories[index];
+   if(!selected||('hidden' in selected&&selected.hidden===true)||!['expense','both'].includes(selected.role))continue;
+  }catch(error){if(error instanceof TypeError)continue;throw error;}
+  if(Object.values(env.catalog).some(items=>items.some(item=>foldSource(item.name)===values.bank)))continue;
+  return baseRead('expenses',[
+   setPeriod(values.period),{field:'categories',op:'set',expression:values.category},
+   {field:'bank',op:'set',expression:values.bank},{field:'amount',op:'set',expression:values.amount},
+  ]);
+ }
+ return null;
+}
+
 function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Intent,{action:'report'}>|null{
  // Physical credits/debits are the signed halves of turnover, not
  // income/expenses. The source must state the physical movement explicitly.
@@ -165,19 +201,22 @@ function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Int
   const reads=extremes.map(statistic=>baseRead('gross_expenses',conditions,{statistic,topN:1,...(statistic==='min'?{direction:'asc' as const}:{})},'operation'));
   return reads.length===1?reads[0]!:report(reads);
  }
- if(/^сколько расходов исключено из аналитики$/u.test(phrase))
-  return baseRead('expenses',[{field:'inclusion',op:'set',expression:'исключено из аналитики'}]);
+ const excluded=/^(?:сколько расходов (исключено из аналитики)|(?:покажи|посчитай|найди) расходы,? (исключенные из аналитики))(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ if(excluded&&(!excluded[3]||isExactPeriodLiteral(excluded[3],date)))
+  return baseRead('expenses',[{field:'inclusion',op:'set',expression:excluded[1]??excluded[2]!},...(excluded[3]?[setPeriod(excluded[3])]:[])]);
  if(/^сколько осталось от доходов после расходов$/u.test(phrase))return baseRead('difference');
  if(/^сколько (?:я )?переводил[а]? себе между своими счетами$/u.test(phrase))return baseRead('own_transfers');
  if(/^покажи десять магазинов с самыми большими расходами$/u.test(phrase))return baseRead('expenses',[],{topN:10},'merchant');
- if(/^какие возвраты еще не связаны с покупками$/u.test(phrase))
-  return baseRead('refunds',[{field:'linked',op:'set',expression:'еще не связаны с покупками'}],{},'operation');
+ const unlinked=/^(?:какие|покажи|найди) возвраты,? (еще не связаны с покупками|не привязанные к покупкам|без связи)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ if(unlinked&&(!unlinked[2]||isExactPeriodLiteral(unlinked[2],date)))
+  return baseRead('refunds',[{field:'linked',op:'set',expression:unlinked[1]!},...(unlinked[2]?[setPeriod(unlinked[2])]:[])],{},'operation');
  const operationList=/^покажи операции (за .+)$/u.exec(phrase);
  if(operationList&&isExactPeriodLiteral(operationList[1]!,date))return baseRead('operation_count',[setPeriod(operationList[1]!)],{},'operation');
  const duplicates=/^(?:найди|покажи) (возможные дубли|подозрительные дубли|возможные дубликаты)$/u.exec(phrase);
  if(duplicates)return baseRead('operation_count',[{field:'possibleDuplicate',op:'set',expression:duplicates[1]!}],{},'operation');
- if(/^(?:найди|покажи) расходы, у которых есть категория, но нет подкатегории$/u.test(phrase))
-  return baseRead('expenses',[{field:'categories',op:'set',expression:'есть категория, но нет подкатегории'}],{},'operation');
+ const missingChild=/^(?:найди|покажи|какие) расходы,? (?:у которых )?(есть категория, но нет подкатегории)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ if(missingChild&&(!missingChild[2]||isExactPeriodLiteral(missingChild[2],date)))
+  return baseRead('expenses',[{field:'categories',op:'set',expression:missingChild[1]!},...(missingChild[2]?[setPeriod(missingChild[2])]:[])],{},'operation');
  const clock=/^(?:найди|покажи) (платежи|списания) (?:после \d{1,2}(?::\d{2}| часов)|с \d{1,2}:\d{2})(?: (за .+))?$/u.exec(phrase);
  const from=clock&&clockFromQuestion(phrase);
  if(from&&(!clock[2]||isExactPeriodLiteral(clock[2],date)))
@@ -319,7 +358,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  if(purchasesByAmount&&isExactPeriodLiteral(purchasesByAmount[2]!,env.date))
   return baseRead('expenses',[setPeriod(purchasesByAmount[2]!),{field:'kind',op:'set',expression:purchasesByAmount[1]!},
    {field:'amount',op:'set',expression:purchasesByAmount[3]!}],{},'operation');
- const extra=additionalLocalReport(phrase,env.date)??quotedRead(phrase,env);
+ const extra=qualifiedExpenseRead(phrase,env)??additionalLocalReport(phrase,env.date)??quotedRead(phrase,env);
  if(extra)return extra;
  const excludeBank=/^(?:посчитай|покажи)(?: расходы)? по всем банкам,? (кроме [\p{L} -]+?)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  if(excludeBank&&literalReadFilter('bank',excludeBank[1]!)&&(!excludeBank[2]||isExactPeriodLiteral(excludeBank[2],env.date)))

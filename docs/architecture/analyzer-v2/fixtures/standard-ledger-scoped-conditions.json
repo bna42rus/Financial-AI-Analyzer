@@ -1,0 +1,1039 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-scoped-conditions",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "bank-category-strict-amount-baseline",
+      "links": [
+        "A04-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Продукты» по Т-Банку за октябрь 2026 строго дороже 1000 рублей",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            1
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "240000"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "tbank"
+            },
+            {
+              "id": "category-count",
+              "path": "answer.query.filter.categoryIds",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "strict-threshold",
+              "path": "answer.query.filter.amountFrom",
+              "op": "eq",
+              "value": "100001"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "excluded-expense-period-baseline",
+      "links": [
+        "A01-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько расходов исключено из аналитики за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "excluded"
+            },
+            {
+              "id": "include-excluded",
+              "path": "answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unlinked-refund-period-baseline",
+      "links": [
+        "A06-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие возвраты ещё не связаны с покупками за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "refunds"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "not-linked",
+              "path": "answer.query.filter.linked",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-without-child-period-baseline",
+      "links": [
+        "A03-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Найди расходы, у которых есть категория, но нет подкатегории за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-subcategory",
+              "path": "answer.query.filter.noSubcategory",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "has-category",
+              "path": "answer.query.filter.uncategorized",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-category-strict-amount-conversational",
+      "links": [
+        "A04-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай траты по Сберу на продукты дороже 1600 рублей за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            12
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "sber"
+            },
+            {
+              "id": "category-count",
+              "path": "answer.query.filter.categoryIds",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "strict-threshold",
+              "path": "answer.query.filter.amountFrom",
+              "op": "eq",
+              "value": "160001"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "excluded-expense-period-conversational",
+      "links": [
+        "A01-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы, исключенные из аналитики за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "excluded"
+            },
+            {
+              "id": "include-excluded",
+              "path": "answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unlinked-refund-period-conversational",
+      "links": [
+        "A06-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи возвраты, не привязанные к покупкам за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "refunds"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "not-linked",
+              "path": "answer.query.filter.linked",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-without-child-period-conversational",
+      "links": [
+        "A03-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы, у которых есть категория, но нет подкатегории за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-subcategory",
+              "path": "answer.query.filter.noSubcategory",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "has-category",
+              "path": "answer.query.filter.uncategorized",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-category-strict-amount-structural",
+      "links": [
+        "A04-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы с 1 октября по 30 ноября 2026 в категории «Продукты» по Т-Банку больше 2000 рублей",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            1,
+            10
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "540000"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "tbank"
+            },
+            {
+              "id": "category-count",
+              "path": "answer.query.filter.categoryIds",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "strict-threshold",
+              "path": "answer.query.filter.amountFrom",
+              "op": "eq",
+              "value": "200001"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "excluded-expense-period-structural",
+      "links": [
+        "A01-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Посчитай расходы исключенные из аналитики с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "excluded"
+            },
+            {
+              "id": "include-excluded",
+              "path": "answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unlinked-refund-period-structural",
+      "links": [
+        "A06-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди возвраты без связи с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "refunds"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "not-linked",
+              "path": "answer.query.filter.linked",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-without-child-period-structural",
+      "links": [
+        "A03-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Какие расходы, у которых есть категория, но нет подкатегории с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-subcategory",
+              "path": "answer.query.filter.noSubcategory",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "has-category",
+              "path": "answer.query.filter.uncategorized",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-category-strict-amount-boundary",
+      "links": [
+        "A04-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Посчитай расходы по категории «Продукты» по Т-Банку строго больше 3000 рублей за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "bank",
+              "path": "answer.query.filter.bankId",
+              "op": "eq",
+              "value": "tbank"
+            },
+            {
+              "id": "category-count",
+              "path": "answer.query.filter.categoryIds",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "strict-threshold",
+              "path": "answer.query.filter.amountFrom",
+              "op": "eq",
+              "value": "300001"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "excluded-expense-period-boundary",
+      "links": [
+        "A01-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Найди расходы, исключенные из аналитики за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "excluded"
+            },
+            {
+              "id": "include-excluded",
+              "path": "answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unlinked-refund-period-boundary",
+      "links": [
+        "A06-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Какие возвраты ещё не связаны с покупками за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "refunds"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "not-linked",
+              "path": "answer.query.filter.linked",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-without-child-period-boundary",
+      "links": [
+        "A03-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы, есть категория, но нет подкатегории за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-subcategory",
+              "path": "answer.query.filter.noSubcategory",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "has-category",
+              "path": "answer.query.filter.uncategorized",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

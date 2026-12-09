@@ -251,3 +251,17 @@ test('dialogue vectors reproduce independently checked schedules, baseline amoun
  assert.deepEqual(calendarExpected({period:'previous_year',metric:'expenses'},'2027-01-01'),{from:'2026-01-01',through:'2026-12-31',value:'1460000',labels:[1,2,3,4,8,10,11,12,13,15,16,17,18,19]});
  assert.equal(calendarExpected({period:'previous_year',metric:'income'},'2026-12-09').value,'0');
 });
+
+
+test('scoped ledger vectors require every filter, preserve strict boundaries and match frozen exact labels',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildScopedLedgerAcceptance}=await import('./analyzer-scoped-ledger-vectors.mjs');
+ const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/standard-ledger-scoped-conditions.json',import.meta.url),'utf8');
+ const fixture=buildScopedLedgerAcceptance();assert.deepEqual(JSON.parse(bytes),fixture);parseAcceptanceFixture(bytes);
+ assert.equal(fixture.scenarios.length,16);
+ const intersections=fixture.scenarios.filter(s=>s.links.includes('A04-08'));
+ assert.deepEqual(intersections.map(s=>s.turns[0].selection),[[1],[12],[1,10],[]]);
+ assert.deepEqual(intersections.map(s=>s.turns[0].checks.find(c=>c.id==='value').value),['240000','200000','540000','0']);
+ assert.deepEqual(intersections.map(s=>s.turns[0].checks.find(c=>c.id==='strict-threshold').value),['100001','160001','200001','300001']);
+ for(const s of fixture.scenarios){assert.equal(s.turns[0].route,'server');assert.ok(s.turns[0].checks.some(c=>c.id==='no-write'));}
+});
