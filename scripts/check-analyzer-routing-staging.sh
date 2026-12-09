@@ -53,6 +53,8 @@ for i in "${!selector[@]}"; do
       selector[$i]="--acceptance-fixture=$work/docs/architecture/analyzer-v2/fixtures/empty-advanced-dialogues.json" ;;
     --acceptance-fixture=builtin:standard-ledger-model-routes)
       selector[$i]="--acceptance-fixture=$work/docs/architecture/analyzer-v2/fixtures/standard-ledger-model-routes.json" ;;
+    --acceptance-fixture=builtin:empty-finance-deep-variants)
+      selector[$i]="--acceptance-fixture=$work/docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json" ;;
     --acceptance-fixture=builtin:*) echo ACCEPTANCE_FIXTURE_UNKNOWN >&2; exit 2 ;;
   esac
 done
