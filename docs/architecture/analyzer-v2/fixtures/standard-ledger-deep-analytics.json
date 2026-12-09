@@ -849,148 +849,22 @@
               "value": "recurring"
             },
             {
-              "id": "metric",
-              "path": "answer.query.metric",
+              "id": "group",
+              "path": "answer.query.grouping",
               "op": "eq",
-              "value": "gross_expenses"
-            },
-            {
-              "id": "repeat-count",
-              "path": "answer.analysis.recurring",
-              "op": "length",
-              "value": 5
-            },
-            {
-              "id": "no-unproven-estimate",
-              "path": "answer.analysis.recurringEstimate",
-              "op": "absent"
-            },
-            {
-              "id": "merchant-0",
-              "path": "answer.analysis.recurring.0.merchant",
-              "op": "eq",
-              "value": "Магазин A"
-            },
-            {
-              "id": "count-0",
-              "path": "answer.analysis.recurring.0.count",
-              "op": "eq",
-              "value": 3
-            },
-            {
-              "id": "sum-0",
-              "path": "answer.analysis.recurring.0.totalMinor",
-              "op": "eq",
-              "value": "620000"
-            },
-            {
-              "id": "not-proven-0",
-              "path": "answer.analysis.recurring.0.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-1",
-              "path": "answer.analysis.recurring.1.merchant",
-              "op": "eq",
-              "value": "Магазин B"
-            },
-            {
-              "id": "count-1",
-              "path": "answer.analysis.recurring.1.count",
-              "op": "eq",
-              "value": 2
-            },
-            {
-              "id": "sum-1",
-              "path": "answer.analysis.recurring.1.totalMinor",
-              "op": "eq",
-              "value": "360000"
-            },
-            {
-              "id": "not-proven-1",
-              "path": "answer.analysis.recurring.1.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-2",
-              "path": "answer.analysis.recurring.2.merchant",
-              "op": "eq",
-              "value": "Кафе D"
-            },
-            {
-              "id": "count-2",
-              "path": "answer.analysis.recurring.2.count",
-              "op": "eq",
-              "value": 2
-            },
-            {
-              "id": "sum-2",
-              "path": "answer.analysis.recurring.2.totalMinor",
-              "op": "eq",
-              "value": "220000"
-            },
-            {
-              "id": "not-proven-2",
-              "path": "answer.analysis.recurring.2.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-3",
-              "path": "answer.analysis.recurring.3.merchant",
-              "op": "eq",
-              "value": "Такси C"
-            },
-            {
-              "id": "count-3",
-              "path": "answer.analysis.recurring.3.count",
-              "op": "eq",
-              "value": 3
-            },
-            {
-              "id": "sum-3",
-              "path": "answer.analysis.recurring.3.totalMinor",
-              "op": "eq",
-              "value": "180000"
-            },
-            {
-              "id": "not-proven-3",
-              "path": "answer.analysis.recurring.3.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-4",
-              "path": "answer.analysis.recurring.4.merchant",
-              "op": "eq",
-              "value": "Связь E"
-            },
-            {
-              "id": "count-4",
-              "path": "answer.analysis.recurring.4.count",
-              "op": "eq",
-              "value": 2
-            },
-            {
-              "id": "sum-4",
-              "path": "answer.analysis.recurring.4.totalMinor",
-              "op": "eq",
-              "value": "100000"
-            },
-            {
-              "id": "not-proven-4",
-              "path": "answer.analysis.recurring.4.regular",
-              "op": "eq",
-              "value": false
+              "value": "none"
             },
             {
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
             }
-          ]
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "gross_expenses",
+            "analysis": "recurring"
+          }
         }
       ]
     },
@@ -998,7 +872,8 @@
       "id": "savings-actual-base-baseline",
       "links": [
         "A07-01",
-        "A07-05"
+        "A07-05",
+        "A07-06"
       ],
       "variant": "baseline",
       "turns": [
@@ -1014,53 +889,22 @@
               "value": "savings"
             },
             {
-              "id": "metric",
-              "path": "answer.query.metric",
+              "id": "group",
+              "path": "answer.query.grouping",
               "op": "eq",
-              "value": "expenses"
-            },
-            {
-              "id": "total",
-              "path": "answer.analysis.value",
-              "op": "eq",
-              "value": "1460000"
-            },
-            {
-              "id": "savings-count",
-              "path": "answer.analysis.savings",
-              "op": "length",
-              "value": 1
-            },
-            {
-              "id": "candidate",
-              "path": "answer.analysis.savings.0.label",
-              "op": "eq",
-              "value": "Еда вне дома"
-            },
-            {
-              "id": "base",
-              "path": "answer.analysis.savings.0.baseMinor",
-              "op": "eq",
-              "value": "220000"
-            },
-            {
-              "id": "soft",
-              "path": "answer.analysis.savings.0.savingMinor",
-              "op": "eq",
-              "value": "22000"
-            },
-            {
-              "id": "strict",
-              "path": "answer.analysis.savings.0.strictSavingMinor",
-              "op": "eq",
-              "value": "44000"
+              "value": "category"
             },
             {
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
             }
-          ]
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "expenses",
+            "analysis": "savings"
+          }
         },
         {
           "text": "«Еда вне дома» не трогай: где ещё можно сэкономить?",
@@ -1074,23 +918,22 @@
               "value": "savings"
             },
             {
-              "id": "no-protected-category",
-              "path": "answer.analysis.savings",
+              "id": "excluded-category",
+              "path": "answer.query.filter.excludedCategoryIds",
               "op": "length",
-              "value": 0
-            },
-            {
-              "id": "filtered-total",
-              "path": "answer.analysis.value",
-              "op": "eq",
-              "value": "1240000"
+              "value": 1
             },
             {
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
             }
-          ]
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "expenses",
+            "analysis": "savings_without_cafe"
+          }
         }
       ]
     },
@@ -1942,148 +1785,22 @@
               "value": "recurring"
             },
             {
-              "id": "metric",
-              "path": "answer.query.metric",
+              "id": "group",
+              "path": "answer.query.grouping",
               "op": "eq",
-              "value": "gross_expenses"
-            },
-            {
-              "id": "repeat-count",
-              "path": "answer.analysis.recurring",
-              "op": "length",
-              "value": 5
-            },
-            {
-              "id": "no-unproven-estimate",
-              "path": "answer.analysis.recurringEstimate",
-              "op": "absent"
-            },
-            {
-              "id": "merchant-0",
-              "path": "answer.analysis.recurring.0.merchant",
-              "op": "eq",
-              "value": "Магазин A"
-            },
-            {
-              "id": "count-0",
-              "path": "answer.analysis.recurring.0.count",
-              "op": "eq",
-              "value": 3
-            },
-            {
-              "id": "sum-0",
-              "path": "answer.analysis.recurring.0.totalMinor",
-              "op": "eq",
-              "value": "620000"
-            },
-            {
-              "id": "not-proven-0",
-              "path": "answer.analysis.recurring.0.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-1",
-              "path": "answer.analysis.recurring.1.merchant",
-              "op": "eq",
-              "value": "Магазин B"
-            },
-            {
-              "id": "count-1",
-              "path": "answer.analysis.recurring.1.count",
-              "op": "eq",
-              "value": 2
-            },
-            {
-              "id": "sum-1",
-              "path": "answer.analysis.recurring.1.totalMinor",
-              "op": "eq",
-              "value": "360000"
-            },
-            {
-              "id": "not-proven-1",
-              "path": "answer.analysis.recurring.1.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-2",
-              "path": "answer.analysis.recurring.2.merchant",
-              "op": "eq",
-              "value": "Кафе D"
-            },
-            {
-              "id": "count-2",
-              "path": "answer.analysis.recurring.2.count",
-              "op": "eq",
-              "value": 2
-            },
-            {
-              "id": "sum-2",
-              "path": "answer.analysis.recurring.2.totalMinor",
-              "op": "eq",
-              "value": "220000"
-            },
-            {
-              "id": "not-proven-2",
-              "path": "answer.analysis.recurring.2.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-3",
-              "path": "answer.analysis.recurring.3.merchant",
-              "op": "eq",
-              "value": "Такси C"
-            },
-            {
-              "id": "count-3",
-              "path": "answer.analysis.recurring.3.count",
-              "op": "eq",
-              "value": 3
-            },
-            {
-              "id": "sum-3",
-              "path": "answer.analysis.recurring.3.totalMinor",
-              "op": "eq",
-              "value": "180000"
-            },
-            {
-              "id": "not-proven-3",
-              "path": "answer.analysis.recurring.3.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-4",
-              "path": "answer.analysis.recurring.4.merchant",
-              "op": "eq",
-              "value": "Связь E"
-            },
-            {
-              "id": "count-4",
-              "path": "answer.analysis.recurring.4.count",
-              "op": "eq",
-              "value": 2
-            },
-            {
-              "id": "sum-4",
-              "path": "answer.analysis.recurring.4.totalMinor",
-              "op": "eq",
-              "value": "100000"
-            },
-            {
-              "id": "not-proven-4",
-              "path": "answer.analysis.recurring.4.regular",
-              "op": "eq",
-              "value": false
+              "value": "none"
             },
             {
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
             }
-          ]
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "gross_expenses",
+            "analysis": "recurring"
+          }
         }
       ]
     },
@@ -2091,7 +1808,8 @@
       "id": "savings-actual-base-conversational",
       "links": [
         "A07-01",
-        "A07-05"
+        "A07-05",
+        "A07-06"
       ],
       "variant": "conversational",
       "turns": [
@@ -2107,53 +1825,22 @@
               "value": "savings"
             },
             {
-              "id": "metric",
-              "path": "answer.query.metric",
+              "id": "group",
+              "path": "answer.query.grouping",
               "op": "eq",
-              "value": "expenses"
-            },
-            {
-              "id": "total",
-              "path": "answer.analysis.value",
-              "op": "eq",
-              "value": "1460000"
-            },
-            {
-              "id": "savings-count",
-              "path": "answer.analysis.savings",
-              "op": "length",
-              "value": 1
-            },
-            {
-              "id": "candidate",
-              "path": "answer.analysis.savings.0.label",
-              "op": "eq",
-              "value": "Еда вне дома"
-            },
-            {
-              "id": "base",
-              "path": "answer.analysis.savings.0.baseMinor",
-              "op": "eq",
-              "value": "220000"
-            },
-            {
-              "id": "soft",
-              "path": "answer.analysis.savings.0.savingMinor",
-              "op": "eq",
-              "value": "22000"
-            },
-            {
-              "id": "strict",
-              "path": "answer.analysis.savings.0.strictSavingMinor",
-              "op": "eq",
-              "value": "44000"
+              "value": "category"
             },
             {
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
             }
-          ]
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "expenses",
+            "analysis": "savings"
+          }
         },
         {
           "text": "«Еда вне дома» не трогай: где ещё можно сэкономить?",
@@ -2167,23 +1854,22 @@
               "value": "savings"
             },
             {
-              "id": "no-protected-category",
-              "path": "answer.analysis.savings",
+              "id": "excluded-category",
+              "path": "answer.query.filter.excludedCategoryIds",
               "op": "length",
-              "value": 0
-            },
-            {
-              "id": "filtered-total",
-              "path": "answer.analysis.value",
-              "op": "eq",
-              "value": "1240000"
+              "value": 1
             },
             {
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
             }
-          ]
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "expenses",
+            "analysis": "savings_without_cafe"
+          }
         }
       ]
     },
@@ -2986,148 +2672,22 @@
               "value": "recurring"
             },
             {
-              "id": "metric",
-              "path": "answer.query.metric",
+              "id": "group",
+              "path": "answer.query.grouping",
               "op": "eq",
-              "value": "gross_expenses"
-            },
-            {
-              "id": "repeat-count",
-              "path": "answer.analysis.recurring",
-              "op": "length",
-              "value": 5
-            },
-            {
-              "id": "no-unproven-estimate",
-              "path": "answer.analysis.recurringEstimate",
-              "op": "absent"
-            },
-            {
-              "id": "merchant-0",
-              "path": "answer.analysis.recurring.0.merchant",
-              "op": "eq",
-              "value": "Магазин A"
-            },
-            {
-              "id": "count-0",
-              "path": "answer.analysis.recurring.0.count",
-              "op": "eq",
-              "value": 3
-            },
-            {
-              "id": "sum-0",
-              "path": "answer.analysis.recurring.0.totalMinor",
-              "op": "eq",
-              "value": "620000"
-            },
-            {
-              "id": "not-proven-0",
-              "path": "answer.analysis.recurring.0.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-1",
-              "path": "answer.analysis.recurring.1.merchant",
-              "op": "eq",
-              "value": "Магазин B"
-            },
-            {
-              "id": "count-1",
-              "path": "answer.analysis.recurring.1.count",
-              "op": "eq",
-              "value": 2
-            },
-            {
-              "id": "sum-1",
-              "path": "answer.analysis.recurring.1.totalMinor",
-              "op": "eq",
-              "value": "360000"
-            },
-            {
-              "id": "not-proven-1",
-              "path": "answer.analysis.recurring.1.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-2",
-              "path": "answer.analysis.recurring.2.merchant",
-              "op": "eq",
-              "value": "Кафе D"
-            },
-            {
-              "id": "count-2",
-              "path": "answer.analysis.recurring.2.count",
-              "op": "eq",
-              "value": 2
-            },
-            {
-              "id": "sum-2",
-              "path": "answer.analysis.recurring.2.totalMinor",
-              "op": "eq",
-              "value": "220000"
-            },
-            {
-              "id": "not-proven-2",
-              "path": "answer.analysis.recurring.2.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-3",
-              "path": "answer.analysis.recurring.3.merchant",
-              "op": "eq",
-              "value": "Такси C"
-            },
-            {
-              "id": "count-3",
-              "path": "answer.analysis.recurring.3.count",
-              "op": "eq",
-              "value": 3
-            },
-            {
-              "id": "sum-3",
-              "path": "answer.analysis.recurring.3.totalMinor",
-              "op": "eq",
-              "value": "180000"
-            },
-            {
-              "id": "not-proven-3",
-              "path": "answer.analysis.recurring.3.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-4",
-              "path": "answer.analysis.recurring.4.merchant",
-              "op": "eq",
-              "value": "Связь E"
-            },
-            {
-              "id": "count-4",
-              "path": "answer.analysis.recurring.4.count",
-              "op": "eq",
-              "value": 2
-            },
-            {
-              "id": "sum-4",
-              "path": "answer.analysis.recurring.4.totalMinor",
-              "op": "eq",
-              "value": "100000"
-            },
-            {
-              "id": "not-proven-4",
-              "path": "answer.analysis.recurring.4.regular",
-              "op": "eq",
-              "value": false
+              "value": "none"
             },
             {
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
             }
-          ]
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "gross_expenses",
+            "analysis": "recurring"
+          }
         }
       ]
     },
@@ -3135,7 +2695,8 @@
       "id": "savings-actual-base-structural",
       "links": [
         "A07-01",
-        "A07-05"
+        "A07-05",
+        "A07-06"
       ],
       "variant": "structural",
       "turns": [
@@ -3151,53 +2712,22 @@
               "value": "savings"
             },
             {
-              "id": "metric",
-              "path": "answer.query.metric",
+              "id": "group",
+              "path": "answer.query.grouping",
               "op": "eq",
-              "value": "expenses"
-            },
-            {
-              "id": "total",
-              "path": "answer.analysis.value",
-              "op": "eq",
-              "value": "1460000"
-            },
-            {
-              "id": "savings-count",
-              "path": "answer.analysis.savings",
-              "op": "length",
-              "value": 1
-            },
-            {
-              "id": "candidate",
-              "path": "answer.analysis.savings.0.label",
-              "op": "eq",
-              "value": "Еда вне дома"
-            },
-            {
-              "id": "base",
-              "path": "answer.analysis.savings.0.baseMinor",
-              "op": "eq",
-              "value": "220000"
-            },
-            {
-              "id": "soft",
-              "path": "answer.analysis.savings.0.savingMinor",
-              "op": "eq",
-              "value": "22000"
-            },
-            {
-              "id": "strict",
-              "path": "answer.analysis.savings.0.strictSavingMinor",
-              "op": "eq",
-              "value": "44000"
+              "value": "category"
             },
             {
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
             }
-          ]
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "expenses",
+            "analysis": "savings"
+          }
         },
         {
           "text": "«Еда вне дома» не трогай: где ещё можно сэкономить?",
@@ -3211,23 +2741,22 @@
               "value": "savings"
             },
             {
-              "id": "no-protected-category",
-              "path": "answer.analysis.savings",
+              "id": "excluded-category",
+              "path": "answer.query.filter.excludedCategoryIds",
               "op": "length",
-              "value": 0
-            },
-            {
-              "id": "filtered-total",
-              "path": "answer.analysis.value",
-              "op": "eq",
-              "value": "1240000"
+              "value": 1
             },
             {
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
             }
-          ]
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "expenses",
+            "analysis": "savings_without_cafe"
+          }
         }
       ]
     },
@@ -4012,148 +3541,22 @@
               "value": "recurring"
             },
             {
-              "id": "metric",
-              "path": "answer.query.metric",
+              "id": "group",
+              "path": "answer.query.grouping",
               "op": "eq",
-              "value": "gross_expenses"
-            },
-            {
-              "id": "repeat-count",
-              "path": "answer.analysis.recurring",
-              "op": "length",
-              "value": 5
-            },
-            {
-              "id": "no-unproven-estimate",
-              "path": "answer.analysis.recurringEstimate",
-              "op": "absent"
-            },
-            {
-              "id": "merchant-0",
-              "path": "answer.analysis.recurring.0.merchant",
-              "op": "eq",
-              "value": "Магазин A"
-            },
-            {
-              "id": "count-0",
-              "path": "answer.analysis.recurring.0.count",
-              "op": "eq",
-              "value": 3
-            },
-            {
-              "id": "sum-0",
-              "path": "answer.analysis.recurring.0.totalMinor",
-              "op": "eq",
-              "value": "620000"
-            },
-            {
-              "id": "not-proven-0",
-              "path": "answer.analysis.recurring.0.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-1",
-              "path": "answer.analysis.recurring.1.merchant",
-              "op": "eq",
-              "value": "Магазин B"
-            },
-            {
-              "id": "count-1",
-              "path": "answer.analysis.recurring.1.count",
-              "op": "eq",
-              "value": 2
-            },
-            {
-              "id": "sum-1",
-              "path": "answer.analysis.recurring.1.totalMinor",
-              "op": "eq",
-              "value": "360000"
-            },
-            {
-              "id": "not-proven-1",
-              "path": "answer.analysis.recurring.1.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-2",
-              "path": "answer.analysis.recurring.2.merchant",
-              "op": "eq",
-              "value": "Кафе D"
-            },
-            {
-              "id": "count-2",
-              "path": "answer.analysis.recurring.2.count",
-              "op": "eq",
-              "value": 2
-            },
-            {
-              "id": "sum-2",
-              "path": "answer.analysis.recurring.2.totalMinor",
-              "op": "eq",
-              "value": "220000"
-            },
-            {
-              "id": "not-proven-2",
-              "path": "answer.analysis.recurring.2.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-3",
-              "path": "answer.analysis.recurring.3.merchant",
-              "op": "eq",
-              "value": "Такси C"
-            },
-            {
-              "id": "count-3",
-              "path": "answer.analysis.recurring.3.count",
-              "op": "eq",
-              "value": 3
-            },
-            {
-              "id": "sum-3",
-              "path": "answer.analysis.recurring.3.totalMinor",
-              "op": "eq",
-              "value": "180000"
-            },
-            {
-              "id": "not-proven-3",
-              "path": "answer.analysis.recurring.3.regular",
-              "op": "eq",
-              "value": false
-            },
-            {
-              "id": "merchant-4",
-              "path": "answer.analysis.recurring.4.merchant",
-              "op": "eq",
-              "value": "Связь E"
-            },
-            {
-              "id": "count-4",
-              "path": "answer.analysis.recurring.4.count",
-              "op": "eq",
-              "value": 2
-            },
-            {
-              "id": "sum-4",
-              "path": "answer.analysis.recurring.4.totalMinor",
-              "op": "eq",
-              "value": "100000"
-            },
-            {
-              "id": "not-proven-4",
-              "path": "answer.analysis.recurring.4.regular",
-              "op": "eq",
-              "value": false
+              "value": "none"
             },
             {
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
             }
-          ]
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "gross_expenses",
+            "analysis": "recurring"
+          }
         }
       ]
     },
@@ -4161,7 +3564,8 @@
       "id": "savings-actual-base-boundary",
       "links": [
         "A07-01",
-        "A07-05"
+        "A07-05",
+        "A07-06"
       ],
       "variant": "boundary",
       "turns": [
@@ -4177,53 +3581,22 @@
               "value": "savings"
             },
             {
-              "id": "metric",
-              "path": "answer.query.metric",
+              "id": "group",
+              "path": "answer.query.grouping",
               "op": "eq",
-              "value": "expenses"
-            },
-            {
-              "id": "total",
-              "path": "answer.analysis.value",
-              "op": "eq",
-              "value": "1460000"
-            },
-            {
-              "id": "savings-count",
-              "path": "answer.analysis.savings",
-              "op": "length",
-              "value": 1
-            },
-            {
-              "id": "candidate",
-              "path": "answer.analysis.savings.0.label",
-              "op": "eq",
-              "value": "Еда вне дома"
-            },
-            {
-              "id": "base",
-              "path": "answer.analysis.savings.0.baseMinor",
-              "op": "eq",
-              "value": "220000"
-            },
-            {
-              "id": "soft",
-              "path": "answer.analysis.savings.0.savingMinor",
-              "op": "eq",
-              "value": "22000"
-            },
-            {
-              "id": "strict",
-              "path": "answer.analysis.savings.0.strictSavingMinor",
-              "op": "eq",
-              "value": "44000"
+              "value": "category"
             },
             {
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
             }
-          ]
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "expenses",
+            "analysis": "savings"
+          }
         },
         {
           "text": "«Еда вне дома» не трогай: где ещё можно сэкономить?",
@@ -4237,23 +3610,22 @@
               "value": "savings"
             },
             {
-              "id": "no-protected-category",
-              "path": "answer.analysis.savings",
+              "id": "excluded-category",
+              "path": "answer.query.filter.excludedCategoryIds",
               "op": "length",
-              "value": 0
-            },
-            {
-              "id": "filtered-total",
-              "path": "answer.analysis.value",
-              "op": "eq",
-              "value": "1240000"
+              "value": 1
             },
             {
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
             }
-          ]
+          ],
+          "calendarOracle": {
+            "period": "last_three_complete_months",
+            "metric": "expenses",
+            "analysis": "savings_without_cafe"
+          }
         }
       ]
     },
@@ -4304,6 +3676,69 @@
               "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
               "op": "eq",
               "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-weekly-baseline",
+      "links": [
+        "A08-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи недельный ориентир по бюджету «Продукты 10.2026» на 2026-10-08",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-name",
+              "path": "answer.report.sections.0.budgets.items.0.name",
+              "op": "eq",
+              "value": "Продукты 10.2026"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.0.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "weekly",
+              "path": "answer.report.sections.0.budgets.items.0.weeklyMinor",
+              "op": "eq",
+              "value": "30434"
             },
             {
               "id": "no-write",
@@ -4447,6 +3882,63 @@
               "id": "used",
               "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
               "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "-10000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-weekly-conversational",
+      "links": [
+        "A08-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи недельный ориентир по бюджету «Продукты 11.2026» на 2026-11-06",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-name",
+              "path": "answer.report.sections.0.budgets.items.0.name",
+              "op": "eq",
+              "value": "Продукты 11.2026"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.0.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "450000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
               "value": "500000"
             },
             {
@@ -4454,6 +3946,12 @@
               "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
               "op": "eq",
               "value": "-50000"
+            },
+            {
+              "id": "weekly",
+              "path": "answer.report.sections.0.budgets.items.0.weeklyMinor",
+              "op": "eq",
+              "value": "0"
             },
             {
               "id": "no-write",
@@ -4615,6 +4113,69 @@
       ]
     },
     {
+      "id": "budget-weekly-structural",
+      "links": [
+        "A08-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи недельный ориентир по бюджету «Продукты 11.2026» на 2026-11-15",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-name",
+              "path": "answer.report.sections.0.budgets.items.0.name",
+              "op": "eq",
+              "value": "Продукты 11.2026"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.0.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "450000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "-10000"
+            },
+            {
+              "id": "weekly",
+              "path": "answer.report.sections.0.budgets.items.0.weeklyMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "budget-forecast-structural",
       "links": [
         "A08-07"
@@ -4754,6 +4315,68 @@
               "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
               "op": "eq",
               "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-weekly-boundary",
+      "links": [
+        "A08-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи недельный ориентир по бюджету «Продукты 10.2026» на 2026-10-31",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-name",
+              "path": "answer.report.sections.0.budgets.items.0.name",
+              "op": "eq",
+              "value": "Продукты 10.2026"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.0.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "no-future-days",
+              "path": "answer.report.sections.0.budgets.items.0.weeklyMinor",
+              "op": "absent"
             },
             {
               "id": "no-write",

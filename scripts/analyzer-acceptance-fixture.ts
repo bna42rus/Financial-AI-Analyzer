@@ -5,7 +5,7 @@
 import {createHash} from 'node:crypto';
 import {cloudOssModel,deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
 import type {LiveCase,LiveChat} from './analyzer-live-cases.ts';
-import {acceptanceCalendarKinds,calendarExpected,validOracleDay} from './analyzer-calendar-oracle.ts';
+import {validCalendarOracle,calendarExpected,validOracleDay,calendarAnalysisChecks} from './analyzer-calendar-oracle.ts';
 import type {CalendarOracle} from './analyzer-calendar-oracle.ts';
 const variantNames=['baseline','conversational','structural','boundary','open'] as const;
 type Variant=typeof variantNames[number];
@@ -97,9 +97,9 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
    }
    let calendarOracle:CalendarOracle|undefined;
    if(t.calendarOracle!==undefined){
-    const c=obj(t.calendarOracle,['period','metric']);
+    const c=obj(t.calendarOracle,['period','metric','analysis']);
     if(x.dataSet!=='standard_ledger'||t.status!=='completed'||t.selection!==undefined||t.sectionSelections!==undefined||t.rowSelections!==undefined||
-      !acceptanceCalendarKinds.includes(c.period as CalendarOracle['period'])||c.metric!=='expenses'&&c.metric!=='income')invalid();
+      !validCalendarOracle(c))invalid();
     calendarOracle=c as CalendarOracle;
    }
    if(t.status==='completed'&&!checks.some(c=>c.path.startsWith('answer.')&&c.op!=='absent'&&c.path!=='answer.mode'))invalid();
@@ -203,6 +203,7 @@ export function evaluateFixtureTurn(turn:FixtureTurn,response:any,receipt:any,se
     {id:'calendar-through',path:'answer.query.filter.through',op:'eq',value:gold.through},
     {id:'calendar-total',path:'answer.analysis.value',op:'eq',value:gold.value}
    ]));
+   checks.push(...evaluateChecks(response,calendarAnalysisChecks(spec,gold)));
    if(!selection||!isDeepStrictEqual([...selection].sort((a,b)=>a-b),[...gold.labels].sort((a,b)=>a-b)))checks.push({check:'calendar-selection',path:'answer.query',op:'eq'});
   }
  }

@@ -186,3 +186,14 @@ test('inflected physical movement and bank exclusion admit only a complete prove
   'Посчитай расходы по всем банкам кроме Т-Банка с 1 по 30 ноября 2026 и кроме Сбера',
  ])assert.equal(localReportIntent(env(question),state),null,question);
 });
+
+test('category exclusions preserve normalized whole source evidence, never invent a filter',()=>{
+ const make=(expression:string)=>({...raw(),parameters:{...raw().parameters,conditions:[{field:'categories',op:'set',expression}]}});
+ for(const [text,expression] of [['Расходы без Такси','без такси'],['Расходы БЕЗ «ТАКСИ»','без "такси"'],['Расходы, «Такси» не трогай','"такси" не трогай']] as const){
+  const p=prepareTask(emptyState(scope),env(text),make(expression));
+  if(p.status!=='ready'||p.task.kind!=='read')assert.fail(text);
+  assert.deepEqual(p.task.node.query.filter.excludedCategoryIds,[catalog.categories[1]!.id]);
+ }
+ for(const [text,expression] of [['Расходы на Такси','без такси'],['Расходы без Продуктов','без такси'],['Расходы без ТаксиПлюс','без такси']] as const)
+  assert.throws(()=>prepareTask(emptyState(scope),env(text),make(expression)),/TASK_EVIDENCE_MISSING/);
+});

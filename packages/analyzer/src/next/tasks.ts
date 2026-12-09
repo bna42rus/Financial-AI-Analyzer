@@ -504,7 +504,7 @@ function expressionEdit(field:Condition,expression:string,env:Environment,base:Q
  else if(['accounts','categories','counterparties'].includes(field)){
   const group=field as 'accounts'|'categories'|'counterparties';let index:number;
   const exclusion=group==='categories'?/^(?:без|кроме|исключая)\s+(.+)$|^(.+?)\s+не трогай$/iu.exec(expression.trim()):null;
-  if(exclusion)questionQuote(expression,env.question);
+  if(exclusion&&!sourceOccurrences(expression,env.question).length)fail('TASK_EVIDENCE_MISSING');
   const name=exclusion?(exclusion[1]??exclusion[2])!:expression;
   const names=group==='categories'&&name.includes('/')?env.catalog.categories.map(item=>{
    const parent=env.catalog.categories.find(category=>category.id===item.parentId);

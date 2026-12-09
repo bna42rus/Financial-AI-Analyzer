@@ -206,9 +206,37 @@ test('deep ledger fixtures are deterministic and preserve exact selected operati
  const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/standard-ledger-deep-analytics.json',import.meta.url),'utf8');
  assert.deepEqual(JSON.parse(bytes),buildLedgerAcceptance());
  const fixture=parseAcceptanceFixture(bytes);
- assert.equal(fixture.scenarios.length,55);
- assert.equal(fixture.scenarios.flatMap(s=>s.turns).length,83);
+ assert.equal(fixture.scenarios.length,59);
+ assert.equal(fixture.scenarios.flatMap(s=>s.turns).length,87);
  for(const scenario of fixture.scenarios)for(const turn of scenario.turns){
   if(turn.selection)assert.equal(new Set(turn.selection).size,turn.selection.length,scenario.id);
  }
+});
+
+test('relative savings and recurring oracles change at month boundaries without accepting fabricated evidence',async()=>{
+ const {calendarExpected,calendarAnalysisChecks,validCalendarOracle}=await import('./analyzer-calendar-oracle.ts');
+ const {evaluateChecks}=await import('./analyzer-acceptance-fixture.ts');
+ const base={period:'last_three_complete_months',metric:'expenses',analysis:'savings'};
+ const recurring={...base,metric:'gross_expenses',analysis:'recurring'};
+ const protectedSpec={...base,analysis:'savings_without_cafe'};
+ assert.equal(validCalendarOracle({...base,metric:'income'}),false);
+ assert.equal(validCalendarOracle({...recurring,period:'today'}),false);
+ assert.deepEqual(calendarExpected(base,'2026-12-09'),{from:'2026-09-01',through:'2026-11-30',value:'1350000',labels:[1,2,3,4,8,10,11,12,13,15,16,17]});
+ assert.equal(calendarExpected(base,'2027-01-01').value,'1460000');
+ assert.equal(calendarExpected(protectedSpec,'2026-12-09').value,'1130000');
+ assert.equal(calendarExpected(recurring,'2026-12-09').value,'1390000');
+ const gold=calendarExpected(recurring,'2026-12-09'),checks=calendarAnalysisChecks(recurring,gold);
+ const expected={answer:{analysis:{recurring:[
+  {merchant:'Магазин A',count:2,totalMinor:'540000',regular:false},
+  {merchant:'Магазин B',count:2,totalMinor:'360000',regular:false},
+  {merchant:'Кафе D',count:2,totalMinor:'220000',regular:false},
+  {merchant:'Такси C',count:2,totalMinor:'150000',regular:false},
+  {merchant:'Связь E',count:2,totalMinor:'100000',regular:false}
+ ]}}};
+ assert.deepEqual(evaluateChecks(expected,checks),[]);
+ expected.answer.analysis.recurring[0].count=3;
+ assert.ok(evaluateChecks(expected,checks).some(c=>c.check==='calendar-count-0'));
+ assert.equal(calendarAnalysisChecks(recurring,calendarExpected(recurring,'2027-01-01')).find(c=>c.id==='calendar-regular-0').value,true);
+ assert.deepEqual(calendarExpected(base,'2025-01-01').labels,[]);
+ assert.equal(calendarAnalysisChecks(base,calendarExpected(base,'2025-01-01'))[0].value,0);
 });
