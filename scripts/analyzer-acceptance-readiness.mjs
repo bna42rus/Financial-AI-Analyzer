@@ -2,13 +2,48 @@
  * distinct from offline execution, live quality and release approval. */
 import {loadPublicCasebook,summarizeCasebook} from './analyzer-public-casebook.mjs';
 import {createHash} from 'node:crypto';
-import {readFile,lstat} from 'node:fs/promises';
+import {readFile,open,realpath} from 'node:fs/promises';
+import {constants} from 'node:fs';
+import {relative,isAbsolute} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {coverageUrl,sourceUrl,validateCoverage,r11AcceptanceManifest,loadPublicAcceptanceFixtures} from './analyzer-v2-coverage.mjs';
 import {parseAcceptanceFixture,liveAcceptanceDatasets} from './analyzer-acceptance-fixture.ts';
 
 const digest=text=>createHash('sha256').update(text).digest('hex');
-const fingerprint=scenario=>digest(JSON.stringify(scenario.turns.map(t=>t.text.normalize('NFKC').toLowerCase().replaceAll('ё','е').replace(/\s+/gu,' ').trim().replace(/[.!?]+$/u,''))));
+const normalizedTurns=scenario=>scenario.turns.map(t=>t.text.normalize('NFKC').toLowerCase().replaceAll('ё','е').replace(/\s+/gu,' ').trim().replace(/[.!?]+$/u,''));
+const fingerprint=scenario=>digest(JSON.stringify(normalizedTurns(scenario)));
+// A known complete transcript embedded at either end of a new transcript
+// is not fresh end-to-end evidence. Shared short follow-ups alone do not
+// disqualify an otherwise different conversation.
+function knownPrefixIndex(scenarios){
+ const exact=new Set(),prefixes=new Set();
+ for(const scenario of scenarios){
+  const turns=normalizedTurns(scenario);
+  exact.add(digest(JSON.stringify(turns)));
+  for(let n=1;n<turns.length;n++)prefixes.add(digest(JSON.stringify(turns.slice(0,n))));
+ }
+ return scenario=>{
+  const turns=normalizedTurns(scenario),hash=digest(JSON.stringify(turns));
+  if(exact.has(hash)||prefixes.has(hash))return true;
+  for(let n=1;n<turns.length;n++)if(exact.has(digest(JSON.stringify(turns.slice(0,n)))))return true;
+  return false;
+ };
+}
+// Maximum one-to-one assignment, not min(unique IDs, scenarios). A single
+// scenario with many IDs cannot compensate for several sharing only one ID.
+export function distinctOpenAssignments(records){
+ const owner=new Map();
+ function assign(i,seen){
+  for(const id of records[i].scenario.links.filter(id=>/^O\d{3}$/u.test(id))){
+   if(seen.has(id))continue;
+   seen.add(id);
+   if(!owner.has(id)||assign(owner.get(id),seen)){owner.set(id,i);return true;}
+  }
+  return false;
+ }
+ for(let i=0;i<records.length;i++)assign(i,new Set());
+ return owner.size;
+}
 const standardLengths={SD01:3,SD02:4,SD03:3,SD04:3,SD05:3,SD06:3,SD07:3,SD08:3};
 const fullVariants=new Set(['baseline','conversational','structural','boundary','open']);
 const unique=(values)=>[...new Set(values)];
@@ -19,18 +54,18 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
  const refs=publicFixtures.flatMap(f=>f.scenarios.map(s=>({scenario:s,fixture:f.id,sha:f.sha256,fingerprint:fingerprint(s)})));
  const hidden=holdout.filter(f=>f.corpus==='independent_holdout').flatMap(f=>f.scenarios.map(s=>({scenario:s,fixture:f.id,sha:f.sha256,fingerprint:fingerprint(s)})));
  const generated=holdout.filter(f=>f.corpus==='generated_holdout').flatMap(f=>f.scenarios.map(s=>({scenario:s,fixture:f.id,sha:f.sha256,fingerprint:fingerprint(s)})));
- const publicHashes=new Set(refs.map(r=>r.fingerprint));
+ const publicScenarios=refs.map(r=>r.scenario);
  // The authored casebook is also public, including unimplemented oracles.
  if(casebook){
-  for(const c of casebook.taskCases)publicHashes.add(fingerprint({turns:[{text:c.utterance}]}));
-  for(const d of casebook.dialogues)publicHashes.add(fingerprint({turns:d.turns.map(text=>({text}))}));
+  for(const c of casebook.taskCases)publicScenarios.push({turns:[{text:c.utterance}]});
+  for(const d of casebook.dialogues)publicScenarios.push({turns:d.turns.map(text=>({text}))});
  }
  // Exact repeated utterance sequences do not establish an unseen corpus.
  const hiddenCounts=new Map();for(const r of hidden)hiddenCounts.set(r.fingerprint,(hiddenCounts.get(r.fingerprint)??0)+1);
- const generatedHashes=new Set(generated.map(r=>r.fingerprint));
- const independentCandidates=hidden.filter(r=>!publicHashes.has(r.fingerprint)&&!generatedHashes.has(r.fingerprint)&&hiddenCounts.get(r.fingerprint)===1);
+ const overlapsPublic=knownPrefixIndex(publicScenarios),overlapsGenerated=knownPrefixIndex(generated.map(r=>r.scenario));
+ const independentCandidates=hidden.filter(r=>!overlapsPublic(r.scenario)&&!overlapsGenerated(r.scenario)&&hiddenCounts.get(r.fingerprint)===1);
  const generatedCounts=new Map();for(const r of generated)generatedCounts.set(r.fingerprint,(generatedCounts.get(r.fingerprint)??0)+1);
- const generatedUnique=generated.filter(r=>!publicHashes.has(r.fingerprint)&&generatedCounts.get(r.fingerprint)===1);
+ const generatedUnique=generated.filter(r=>!overlapsPublic(r.scenario)&&generatedCounts.get(r.fingerprint)===1);
  const links=(id,records=refs)=>records.filter(r=>r.scenario.links.includes(id));
  const variants=id=>unique(links(id).map(r=>r.scenario.variant));
  const missingTaskSlots=manifest.taskSlots.filter(s=>!variants(s.task).includes(s.variant)).map(s=>s.id);
@@ -40,8 +75,7 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
  const standardDialogueMissing=manifest.standardDialogs.filter(d=>!fullDialogues(d.id,standardLengths[d.id]??4).length).map(d=>d.id);
  const openMissing=manifest.openExamples.filter(x=>!links(x.id).length).map(x=>x.id);
  const openCandidates=independentCandidates.filter(r=>r.scenario.variant==='open'&&r.scenario.links.some(id=>/^O\d{3}$/u.test(id)));
- const openIDs=unique(openCandidates.flatMap(r=>r.scenario.links.filter(id=>/^O\d{3}$/u.test(id))));
- const independentOpenCount=Math.min(openCandidates.length,openIDs.length);
+ const independentOpenCount=distinctOpenAssignments(openCandidates);
  const datasets=unique([...publicFixtures,...holdout].map(f=>f.dataSet));
  const missingLiveDataSets=datasets.filter(d=>!liveAcceptanceDatasets.includes(d));
  const blockers=[];
@@ -63,9 +97,27 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
 }
 
 async function privateFixture(path){
- const info=await lstat(path);
- if(!info.isFile()||info.size>2_000_000||(info.mode&0o077)!==0||info.uid!==process.getuid?.())throw Error('ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED');
- return parseAcceptanceFixture(await readFile(path,'utf8'));
+ const fail=()=>{throw Error('ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED');};
+ const root=await realpath(fileURLToPath(new URL('../',import.meta.url))),target=await realpath(path);
+ const rel=relative(root,target);
+ if(!rel||(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('../')))fail();
+ // Open the file once; check and read the same descriptor, never follow
+ // a final symlink or block on a FIFO. Parent paths are resolved above.
+ const fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+ try{
+  const info=await fd.stat();
+  if(!info.isFile()||info.size>2_000_000||(info.mode&0o077)!==0||info.uid!==process.getuid?.())fail();
+  const bytes=Buffer.alloc(2_000_001);
+  let length=0;
+  while(length<bytes.length){
+   const {bytesRead}=await fd.read(bytes,length,bytes.length-length,null);
+   if(!bytesRead)break;
+   length+=bytesRead;
+  }
+  const after=await fd.stat();
+  if(length>2_000_000||length!==info.size||after.size!==info.size||after.mtimeMs!==info.mtimeMs||(after.mode&0o077)!==0)fail();
+  return parseAcceptanceFixture(bytes.subarray(0,length).toString('utf8'));
+ }finally{await fd.close();}
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  const [mode,...args]=process.argv.slice(2);

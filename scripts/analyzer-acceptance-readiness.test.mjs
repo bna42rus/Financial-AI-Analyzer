@@ -33,3 +33,22 @@ test('generated secret-seed cases never count as independently authored, includi
  const hidden=f([s('copy',['O001'],['Секретный вариант'],'open')],'independent_holdout');
  const r=acceptanceReadiness(m,[],[gen,hidden]);assert.equal(r.generated.uniqueUnseenCandidates,1);assert.equal(r.independent.candidateOpenCases,0);assert.equal(r.generated.countsTowardIndependentFloor,false);
 });
+
+test('a known opening or complete dialogue with an appended turn is not fresh end-to-end evidence',()=>{
+ const pub=f([s('read',['S01'],['Покажи расходы']),s('dialog',['D01'],['Вклад','С капитализацией','На год','Сколько получу'])]);
+ const hidden=f([s('extension',['O001'],['Покажи расходы?','А за ноябрь'],'open'),s('longer',['O002'],['Вклад','С капитализацией','На год','Сколько получу','Теперь без'],'open'),s('shorter',['O003'],['Вклад','С капитализацией'],'open'),s('fresh',['O004'],['Сколько стоит кредит','На год'],'open')],'independent_holdout');
+ const r=acceptanceReadiness(m,[pub],[hidden]);
+ assert.equal(r.independent.candidateOpenCases,1);
+ assert.ok(r.blockers.includes('HOLDOUT_DUPLICATE_OR_PUBLIC_OVERLAP'));
+});
+test('open floor counts maximum one-to-one assignments, including augmenting paths',()=>{
+ const hidden=f([s('one',['O001','O002','O003'],['Первый'],'open'),s('two',['O001'],['Второй'],'open'),s('three',['O001'],['Третий'],'open')],'independent_holdout');
+ assert.equal(acceptanceReadiness(m,[],[hidden]).independent.candidateOpenCases,2);
+ const alternate=f([s('one',['O001','O002'],['Первый'],'open'),s('two',['O001'],['Второй'],'open'),s('three',['O002','O003'],['Третий'],'open')],'independent_holdout');
+ assert.equal(acceptanceReadiness(m,[],[alternate]).independent.candidateOpenCases,3);
+});
+test('a private generated transcript with an extra turn is not independently authored',()=>{
+ const gen=f([s('generated',['O001'],['Накопить миллион','За год'],'open')],'generated_holdout');
+ const hidden=f([s('extension',['O002'],['Накопить миллион','За год','А без вклада'],'open')],'independent_holdout');
+ assert.equal(acceptanceReadiness(m,[],[gen,hidden]).independent.candidateOpenCases,0);
+});
