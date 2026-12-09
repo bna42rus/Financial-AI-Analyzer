@@ -1830,6 +1830,1554 @@
           ]
         }
       ]
+    },
+    {
+      "id": "goal-skipped-payments-baseline",
+      "links": [
+        "A09-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "График накоплений: начальная сумма 10000 рублей; срок 4 месяца; цель 50000 рублей; ставка 0%; пополнения в конце месяца 1:10000 рублей / 2:10000 рублей / 3:10000 рублей / 4:10000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "50000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "График накоплений: начальная сумма 10000 рублей; срок 4 месяца; цель 50000 рублей; ставка 0%; пополнения в конце месяца 1:10000 рублей / 2:0 рублей / 3:0 рублей / 4:10000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "50000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-projected-gap-baseline",
+      "links": [
+        "A09-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "График накоплений: начальная сумма 10000 рублей; срок 4 месяца; цель 60000 рублей; ставка 0%; пополнения в конце месяца 1:10000 рублей / 2:10000 рублей / 3:10000 рублей / 4:10000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-price-change-baseline",
+      "links": [
+        "A09-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "График накоплений: начальная сумма 10000 рублей; срок 4 месяца; цель 50000 рублей; ставка 0%; пополнения в конце месяца 1:10000 рублей / 2:10000 рублей / 3:10000 рублей / 4:10000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "50000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь цель 60000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-skipped-payments-conversational",
+      "links": [
+        "A09-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "График накоплений: начальная сумма 25000 рублей; срок 4 месяца; цель 85000 рублей; ставка 0%; пополнения в конце месяца 1:15000 рублей / 2:15000 рублей / 3:15000 рублей / 4:15000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "25000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "85000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "8500000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "8500000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "График накоплений: начальная сумма 25000 рублей; срок 4 месяца; цель 85000 рублей; ставка 0%; пополнения в конце месяца 1:15000 рублей / 2:0 рублей / 3:0 рублей / 4:15000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "25000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "85000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "5500000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "5500000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-projected-gap-conversational",
+      "links": [
+        "A09-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "График накоплений: начальная сумма 25000 рублей; срок 4 месяца; цель 100000 рублей; ставка 0%; пополнения в конце месяца 1:15000 рублей / 2:15000 рублей / 3:15000 рублей / 4:15000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "25000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "8500000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "8500000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-price-change-conversational",
+      "links": [
+        "A09-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "График накоплений: начальная сумма 25000 рублей; срок 4 месяца; цель 85000 рублей; ставка 0%; пополнения в конце месяца 1:15000 рублей / 2:15000 рублей / 3:15000 рублей / 4:15000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "25000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "85000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "8500000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "8500000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь цель 70000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "25000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "8500000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "8500000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-skipped-payments-structural",
+      "links": [
+        "A09-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "График накоплений: пополнения в конце месяца 1:10000 рублей / 2:20000 рублей / 3:10000 рублей / 4:20000 рублей; ставка 0%; цель 75000 рублей; срок 4 месяца; начальная сумма 15000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "75000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "7500000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "7500000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "График накоплений: пополнения в конце месяца 1:10000 рублей / 2:0 рублей / 3:0 рублей / 4:20000 рублей; ставка 0%; цель 75000 рублей; срок 4 месяца; начальная сумма 15000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "75000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "4500000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "4500000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-projected-gap-structural",
+      "links": [
+        "A09-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "График накоплений: пополнения в конце месяца 1:10000 рублей / 2:20000 рублей / 3:10000 рублей / 4:20000 рублей; ставка 0%; цель 85000 рублей; срок 4 месяца; начальная сумма 15000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "85000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "7500000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "7500000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-price-change-structural",
+      "links": [
+        "A09-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "График накоплений: пополнения в конце месяца 1:10000 рублей / 2:20000 рублей / 3:10000 рублей / 4:20000 рублей; ставка 0%; цель 75000 рублей; срок 4 месяца; начальная сумма 15000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "75000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "7500000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "7500000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь цель 90000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "7500000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "7500000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-skipped-payments-boundary",
+      "links": [
+        "A09-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "График накоплений: начальная сумма 40000 рублей; срок 4 месяца; цель 80000 рублей; ставка 0%; пополнения в конце месяца 1:10000 рублей / 2:10000 рублей / 3:10000 рублей / 4:10000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "80000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "8000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "8000000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "График накоплений: начальная сумма 40000 рублей; срок 4 месяца; цель 80000 рублей; ставка 0%; пополнения в конце месяца 1:10000 рублей / 2:0 рублей / 3:0 рублей / 4:10000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "80000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-projected-gap-boundary",
+      "links": [
+        "A09-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "График накоплений: начальная сумма 40000 рублей; срок 4 месяца; цель 60000 рублей; ставка 0%; пополнения в конце месяца 1:10000 рублей / 2:10000 рублей / 3:10000 рублей / 4:10000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "8000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "8000000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goal-price-change-boundary",
+      "links": [
+        "A09-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "График накоплений: начальная сумма 40000 рублей; срок 4 месяца; цель 80000 рублей; ставка 0%; пополнения в конце месяца 1:10000 рублей / 2:10000 рублей / 3:10000 рублей / 4:10000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "80000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "8000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "8000000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь цель 40000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_schedule"
+            },
+            {
+              "id": "initial",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "target",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "capital",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "8000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "final",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "8000000"
+            },
+            {
+              "id": "gap",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "schedule-length",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
