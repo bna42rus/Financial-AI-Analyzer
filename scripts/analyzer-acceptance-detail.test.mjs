@@ -199,3 +199,16 @@ test('deep planning fixtures reproduce inverse bounds and detect a one-kopeck or
   }
  }
 });
+
+test('deep ledger fixtures are deterministic and preserve exact selected operation labels',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildLedgerAcceptance}=await import('./analyzer-ledger-deep-vectors.mjs');
+ const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/standard-ledger-deep-analytics.json',import.meta.url),'utf8');
+ assert.deepEqual(JSON.parse(bytes),buildLedgerAcceptance());
+ const fixture=parseAcceptanceFixture(bytes);
+ assert.equal(fixture.scenarios.length,55);
+ assert.equal(fixture.scenarios.flatMap(s=>s.turns).length,83);
+ for(const scenario of fixture.scenarios)for(const turn of scenario.turns){
+  if(turn.selection)assert.equal(new Set(turn.selection).size,turn.selection.length,scenario.id);
+ }
+});

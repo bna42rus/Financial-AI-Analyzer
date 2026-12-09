@@ -1,0 +1,5382 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-deep-analytics",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "three-month-income-baseline",
+      "links": [
+        "A01-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи доходы с 1 октября по 31 декабря 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "income"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "9230000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            5,
+            9,
+            14
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merchant-and-drilldown-baseline",
+      "links": [
+        "A06-03",
+        "A22-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        },
+        {
+          "text": "А теперь по магазинам?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "merchant"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "point-values",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "240000",
+                  "60000",
+                  "160000",
+                  "100000",
+                  "50000"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        },
+        {
+          "text": "Покажи операции, из которых получился итог",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exclude-taxi-context-baseline",
+      "links": [
+        "A22-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        },
+        {
+          "text": "То же самое, но без Такси",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "550000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "start-new-question-baseline",
+      "links": [
+        "A22-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        },
+        {
+          "text": "Начнём новый вопрос: мои доходы за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "income"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "4700000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            14
+          ]
+        }
+      ]
+    },
+    {
+      "id": "weekly-chart-baseline",
+      "links": [
+        "A05-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи линейный график расходов по неделям за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "time"
+            },
+            {
+              "id": "granularity",
+              "path": "answer.query.options.granularity",
+              "op": "eq",
+              "value": "week"
+            },
+            {
+              "id": "chart",
+              "path": "answer.result.chart",
+              "op": "eq",
+              "value": "line"
+            },
+            {
+              "id": "format",
+              "path": "answer.presentation.format",
+              "op": "eq",
+              "value": "chart"
+            },
+            {
+              "id": "weeks",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "240000",
+                  "320000",
+                  "0",
+                  "50000",
+                  "0"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clock-unknown-baseline",
+      "links": [
+        "A02-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Найди платежи после 22 часов за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "time-from",
+              "path": "answer.query.filter.timeFrom",
+              "op": "eq",
+              "value": "22:01"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "unknown-time",
+              "path": "answer.analysis.missingTemporalCount",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "category-growth-comparison-baseline",
+      "links": [
+        "A05-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы за октябрь 2026 по категориям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "point-values",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "400000",
+                  "60000",
+                  "100000",
+                  "50000"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        },
+        {
+          "text": "Покажи расходы за ноябрь 2026 по категориям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "point-values",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "460000",
+                  "90000",
+                  "50000",
+                  "120000",
+                  "20000"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "text": "Сравни два последних месяца из нашего разговора. По каким категориям рост?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "comparison",
+              "path": "answer.query.comparison",
+              "op": "eq",
+              "value": "custom"
+            },
+            {
+              "id": "base-from",
+              "path": "answer.result.comparisonFilter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "base-through",
+              "path": "answer.result.comparisonFilter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "prior",
+              "path": "answer.result.previousTotals.expenses",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "difference",
+              "path": "answer.analysis.comparison.difference",
+              "op": "eq",
+              "value": "130000"
+            },
+            {
+              "id": "growth",
+              "path": "answer.analysis.comparison.largestIncrease.difference",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "growth-label",
+              "path": "answer.analysis.comparison.largestIncrease.label",
+              "op": "eq",
+              "value": "Продукты"
+            },
+            {
+              "id": "no-decline",
+              "path": "answer.analysis.comparison.largestDecrease",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-evidence-baseline",
+      "links": [
+        "A16-01",
+        "A16-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие подписки можно найти в моей истории?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "recurring"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "repeat-count",
+              "path": "answer.analysis.recurring",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "no-unproven-estimate",
+              "path": "answer.analysis.recurringEstimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-0",
+              "path": "answer.analysis.recurring.0.merchant",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "count-0",
+              "path": "answer.analysis.recurring.0.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.analysis.recurring.0.totalMinor",
+              "op": "eq",
+              "value": "620000"
+            },
+            {
+              "id": "not-proven-0",
+              "path": "answer.analysis.recurring.0.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-1",
+              "path": "answer.analysis.recurring.1.merchant",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "count-1",
+              "path": "answer.analysis.recurring.1.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.analysis.recurring.1.totalMinor",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "not-proven-1",
+              "path": "answer.analysis.recurring.1.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-2",
+              "path": "answer.analysis.recurring.2.merchant",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "count-2",
+              "path": "answer.analysis.recurring.2.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-2",
+              "path": "answer.analysis.recurring.2.totalMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "not-proven-2",
+              "path": "answer.analysis.recurring.2.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-3",
+              "path": "answer.analysis.recurring.3.merchant",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "count-3",
+              "path": "answer.analysis.recurring.3.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "sum-3",
+              "path": "answer.analysis.recurring.3.totalMinor",
+              "op": "eq",
+              "value": "180000"
+            },
+            {
+              "id": "not-proven-3",
+              "path": "answer.analysis.recurring.3.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-4",
+              "path": "answer.analysis.recurring.4.merchant",
+              "op": "eq",
+              "value": "Связь E"
+            },
+            {
+              "id": "count-4",
+              "path": "answer.analysis.recurring.4.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-4",
+              "path": "answer.analysis.recurring.4.totalMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "not-proven-4",
+              "path": "answer.analysis.recurring.4.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-actual-base-baseline",
+      "links": [
+        "A07-01",
+        "A07-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Как мне снизить расходы?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1460000"
+            },
+            {
+              "id": "savings-count",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "candidate",
+              "path": "answer.analysis.savings.0.label",
+              "op": "eq",
+              "value": "Еда вне дома"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "soft",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "22000"
+            },
+            {
+              "id": "strict",
+              "path": "answer.analysis.savings.0.strictSavingMinor",
+              "op": "eq",
+              "value": "44000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "«Еда вне дома» не трогай: где ещё можно сэкономить?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "no-protected-category",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "filtered-total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1240000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "three-month-income-conversational",
+      "links": [
+        "A01-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи доходы с 1 сентября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "income"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-09-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "9230000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            5,
+            9,
+            14
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merchant-and-drilldown-conversational",
+      "links": [
+        "A06-03",
+        "A22-01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "text": "Разбей ту же сумму по магазинам",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "merchant"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 6
+            },
+            {
+              "id": "point-values",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "260000",
+                  "90000",
+                  "200000",
+                  "50000",
+                  "120000",
+                  "20000"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "text": "Покажи операции, из которых получился итог",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exclude-taxi-context-conversational",
+      "links": [
+        "A22-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "text": "То же самое, но без Такси",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "650000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "id": "start-new-question-conversational",
+      "links": [
+        "A22-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "text": "Начнём новый вопрос: мои доходы за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "income"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "weekly-chart-conversational",
+      "links": [
+        "A05-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы по неделям за ноябрь 2026 линейным графиком",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "time"
+            },
+            {
+              "id": "granularity",
+              "path": "answer.query.options.granularity",
+              "op": "eq",
+              "value": "week"
+            },
+            {
+              "id": "chart",
+              "path": "answer.result.chart",
+              "op": "eq",
+              "value": "line"
+            },
+            {
+              "id": "format",
+              "path": "answer.presentation.format",
+              "op": "eq",
+              "value": "chart"
+            },
+            {
+              "id": "weeks",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "0",
+                  "590000",
+                  "-40000",
+                  "50000",
+                  "140000",
+                  "0"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clock-unknown-conversational",
+      "links": [
+        "A02-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи списания с 22:01 за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "time-from",
+              "path": "answer.query.filter.timeFrom",
+              "op": "eq",
+              "value": "22:01"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "unknown-time",
+              "path": "answer.analysis.missingTemporalCount",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "category-growth-comparison-conversational",
+      "links": [
+        "A05-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы за ноябрь 2026 по категориям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "point-values",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "460000",
+                  "90000",
+                  "50000",
+                  "120000",
+                  "20000"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "text": "Покажи расходы за декабрь 2026 по категориям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "point-values",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "80000",
+                  "30000"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        },
+        {
+          "text": "Сравни два последних месяца из нашего разговора. По каким категориям рост?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "comparison",
+              "path": "answer.query.comparison",
+              "op": "eq",
+              "value": "custom"
+            },
+            {
+              "id": "base-from",
+              "path": "answer.result.comparisonFilter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "base-through",
+              "path": "answer.result.comparisonFilter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "prior",
+              "path": "answer.result.previousTotals.expenses",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "difference",
+              "path": "answer.analysis.comparison.difference",
+              "op": "eq",
+              "value": "-630000"
+            },
+            {
+              "id": "no-growth",
+              "path": "answer.analysis.comparison.largestIncrease",
+              "op": "absent"
+            },
+            {
+              "id": "decline",
+              "path": "answer.analysis.comparison.largestDecrease.difference",
+              "op": "eq",
+              "value": "-380000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-evidence-conversational",
+      "links": [
+        "A16-01",
+        "A16-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сколько стоят регулярные платежи в месяц и в год?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "recurring"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "repeat-count",
+              "path": "answer.analysis.recurring",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "no-unproven-estimate",
+              "path": "answer.analysis.recurringEstimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-0",
+              "path": "answer.analysis.recurring.0.merchant",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "count-0",
+              "path": "answer.analysis.recurring.0.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.analysis.recurring.0.totalMinor",
+              "op": "eq",
+              "value": "620000"
+            },
+            {
+              "id": "not-proven-0",
+              "path": "answer.analysis.recurring.0.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-1",
+              "path": "answer.analysis.recurring.1.merchant",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "count-1",
+              "path": "answer.analysis.recurring.1.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.analysis.recurring.1.totalMinor",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "not-proven-1",
+              "path": "answer.analysis.recurring.1.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-2",
+              "path": "answer.analysis.recurring.2.merchant",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "count-2",
+              "path": "answer.analysis.recurring.2.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-2",
+              "path": "answer.analysis.recurring.2.totalMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "not-proven-2",
+              "path": "answer.analysis.recurring.2.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-3",
+              "path": "answer.analysis.recurring.3.merchant",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "count-3",
+              "path": "answer.analysis.recurring.3.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "sum-3",
+              "path": "answer.analysis.recurring.3.totalMinor",
+              "op": "eq",
+              "value": "180000"
+            },
+            {
+              "id": "not-proven-3",
+              "path": "answer.analysis.recurring.3.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-4",
+              "path": "answer.analysis.recurring.4.merchant",
+              "op": "eq",
+              "value": "Связь E"
+            },
+            {
+              "id": "count-4",
+              "path": "answer.analysis.recurring.4.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-4",
+              "path": "answer.analysis.recurring.4.totalMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "not-proven-4",
+              "path": "answer.analysis.recurring.4.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-actual-base-conversational",
+      "links": [
+        "A07-01",
+        "A07-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Где можно сэкономить?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1460000"
+            },
+            {
+              "id": "savings-count",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "candidate",
+              "path": "answer.analysis.savings.0.label",
+              "op": "eq",
+              "value": "Еда вне дома"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "soft",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "22000"
+            },
+            {
+              "id": "strict",
+              "path": "answer.analysis.savings.0.strictSavingMinor",
+              "op": "eq",
+              "value": "44000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "«Еда вне дома» не трогай: где ещё можно сэкономить?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "no-protected-category",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "filtered-total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1240000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "three-month-income-structural",
+      "links": [
+        "A01-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи доходы с 1 августа по 31 октября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "income"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-08-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "4530000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            5,
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merchant-and-drilldown-structural",
+      "links": [
+        "A06-03",
+        "A22-01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        },
+        {
+          "text": "Покажи по магазинам",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "merchant"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "point-values",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "80000",
+                  "30000"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        },
+        {
+          "text": "Покажи операции, из которых получился итог",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exclude-taxi-context-structural",
+      "links": [
+        "A22-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        },
+        {
+          "text": "То же самое, но без Такси",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "80000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18
+          ]
+        }
+      ]
+    },
+    {
+      "id": "start-new-question-structural",
+      "links": [
+        "A22-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        },
+        {
+          "text": "Начнём новый вопрос: мои доходы за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "income"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "weekly-chart-structural",
+      "links": [
+        "A05-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи линейный график расходов по неделям за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "time"
+            },
+            {
+              "id": "granularity",
+              "path": "answer.query.options.granularity",
+              "op": "eq",
+              "value": "week"
+            },
+            {
+              "id": "chart",
+              "path": "answer.result.chart",
+              "op": "eq",
+              "value": "line"
+            },
+            {
+              "id": "format",
+              "path": "answer.presentation.format",
+              "op": "eq",
+              "value": "chart"
+            },
+            {
+              "id": "weeks",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "110000",
+                  "0",
+                  "0",
+                  "0",
+                  "0"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clock-unknown-structural",
+      "links": [
+        "A02-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди списания после 21:30 за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "time-from",
+              "path": "answer.query.filter.timeFrom",
+              "op": "eq",
+              "value": "21:31"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "unknown-time",
+              "path": "answer.analysis.missingTemporalCount",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "category-growth-comparison-structural",
+      "links": [
+        "A05-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы за декабрь 2026 по категориям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "point-values",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "80000",
+                  "30000"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        },
+        {
+          "text": "Покажи расходы за январь 2025 по категориям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "point-values",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": []
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        },
+        {
+          "text": "Сравни два последних месяца из нашего разговора. По каким категориям рост?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "comparison",
+              "path": "answer.query.comparison",
+              "op": "eq",
+              "value": "custom"
+            },
+            {
+              "id": "base-from",
+              "path": "answer.result.comparisonFilter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "base-through",
+              "path": "answer.result.comparisonFilter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "prior",
+              "path": "answer.result.previousTotals.expenses",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "difference",
+              "path": "answer.analysis.comparison.difference",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "growth",
+              "path": "answer.analysis.comparison.largestIncrease.difference",
+              "op": "eq",
+              "value": "80000"
+            },
+            {
+              "id": "growth-label",
+              "path": "answer.analysis.comparison.largestIncrease.label",
+              "op": "eq",
+              "value": "Продукты"
+            },
+            {
+              "id": "no-decline",
+              "path": "answer.analysis.comparison.largestDecrease",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-evidence-structural",
+      "links": [
+        "A16-01",
+        "A16-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи повторные платежи",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "recurring"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "repeat-count",
+              "path": "answer.analysis.recurring",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "no-unproven-estimate",
+              "path": "answer.analysis.recurringEstimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-0",
+              "path": "answer.analysis.recurring.0.merchant",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "count-0",
+              "path": "answer.analysis.recurring.0.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.analysis.recurring.0.totalMinor",
+              "op": "eq",
+              "value": "620000"
+            },
+            {
+              "id": "not-proven-0",
+              "path": "answer.analysis.recurring.0.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-1",
+              "path": "answer.analysis.recurring.1.merchant",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "count-1",
+              "path": "answer.analysis.recurring.1.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.analysis.recurring.1.totalMinor",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "not-proven-1",
+              "path": "answer.analysis.recurring.1.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-2",
+              "path": "answer.analysis.recurring.2.merchant",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "count-2",
+              "path": "answer.analysis.recurring.2.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-2",
+              "path": "answer.analysis.recurring.2.totalMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "not-proven-2",
+              "path": "answer.analysis.recurring.2.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-3",
+              "path": "answer.analysis.recurring.3.merchant",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "count-3",
+              "path": "answer.analysis.recurring.3.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "sum-3",
+              "path": "answer.analysis.recurring.3.totalMinor",
+              "op": "eq",
+              "value": "180000"
+            },
+            {
+              "id": "not-proven-3",
+              "path": "answer.analysis.recurring.3.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-4",
+              "path": "answer.analysis.recurring.4.merchant",
+              "op": "eq",
+              "value": "Связь E"
+            },
+            {
+              "id": "count-4",
+              "path": "answer.analysis.recurring.4.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-4",
+              "path": "answer.analysis.recurring.4.totalMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "not-proven-4",
+              "path": "answer.analysis.recurring.4.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-actual-base-structural",
+      "links": [
+        "A07-01",
+        "A07-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Составь мягкий и строгий варианты сокращения расходов",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1460000"
+            },
+            {
+              "id": "savings-count",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "candidate",
+              "path": "answer.analysis.savings.0.label",
+              "op": "eq",
+              "value": "Еда вне дома"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "soft",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "22000"
+            },
+            {
+              "id": "strict",
+              "path": "answer.analysis.savings.0.strictSavingMinor",
+              "op": "eq",
+              "value": "44000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "«Еда вне дома» не трогай: где ещё можно сэкономить?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "no-protected-category",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "filtered-total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1240000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "three-month-income-boundary",
+      "links": [
+        "A01-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи доходы с 1 января по 31 марта 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "income"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-03-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "merchant-and-drilldown-boundary",
+      "links": [
+        "A06-03",
+        "A22-01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        },
+        {
+          "text": "А по магазинам?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "merchant"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "point-values",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": []
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        },
+        {
+          "text": "Покажи операции, из которых получился итог",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "exclude-taxi-context-boundary",
+      "links": [
+        "A22-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        },
+        {
+          "text": "То же самое, но без Такси",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "start-new-question-boundary",
+      "links": [
+        "A22-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        },
+        {
+          "text": "Начнём новый вопрос: мои доходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "income"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "4530000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            5,
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "id": "weekly-chart-boundary",
+      "links": [
+        "A05-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы по неделям за январь 2025 линейным графиком",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "time"
+            },
+            {
+              "id": "granularity",
+              "path": "answer.query.options.granularity",
+              "op": "eq",
+              "value": "week"
+            },
+            {
+              "id": "chart",
+              "path": "answer.result.chart",
+              "op": "eq",
+              "value": "line"
+            },
+            {
+              "id": "format",
+              "path": "answer.presentation.format",
+              "op": "eq",
+              "value": "chart"
+            },
+            {
+              "id": "weeks",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "0",
+                  "0",
+                  "0",
+                  "0",
+                  "0"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "clock-unknown-boundary",
+      "links": [
+        "A02-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи платежи после 23 часов за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "time-from",
+              "path": "answer.query.filter.timeFrom",
+              "op": "eq",
+              "value": "23:01"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "unknown-time",
+              "path": "answer.analysis.missingTemporalCount",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "category-growth-comparison-boundary",
+      "links": [
+        "A05-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы за январь 2025 по категориям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "point-values",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": []
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        },
+        {
+          "text": "Покажи расходы за октябрь 2026 по категориям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "point-values",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "400000",
+                  "60000",
+                  "100000",
+                  "50000"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        },
+        {
+          "text": "Сравни два последних месяца из нашего разговора. По каким категориям рост?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "comparison",
+              "path": "answer.query.comparison",
+              "op": "eq",
+              "value": "custom"
+            },
+            {
+              "id": "base-from",
+              "path": "answer.result.comparisonFilter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "base-through",
+              "path": "answer.result.comparisonFilter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "prior",
+              "path": "answer.result.previousTotals.expenses",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "difference",
+              "path": "answer.analysis.comparison.difference",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "growth",
+              "path": "answer.analysis.comparison.largestIncrease.difference",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "growth-label",
+              "path": "answer.analysis.comparison.largestIncrease.label",
+              "op": "eq",
+              "value": "Продукты"
+            },
+            {
+              "id": "no-decline",
+              "path": "answer.analysis.comparison.largestDecrease",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-evidence-boundary",
+      "links": [
+        "A16-01",
+        "A16-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи регулярные платежи",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "recurring"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "repeat-count",
+              "path": "answer.analysis.recurring",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "no-unproven-estimate",
+              "path": "answer.analysis.recurringEstimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-0",
+              "path": "answer.analysis.recurring.0.merchant",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "count-0",
+              "path": "answer.analysis.recurring.0.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.analysis.recurring.0.totalMinor",
+              "op": "eq",
+              "value": "620000"
+            },
+            {
+              "id": "not-proven-0",
+              "path": "answer.analysis.recurring.0.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-1",
+              "path": "answer.analysis.recurring.1.merchant",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "count-1",
+              "path": "answer.analysis.recurring.1.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.analysis.recurring.1.totalMinor",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "not-proven-1",
+              "path": "answer.analysis.recurring.1.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-2",
+              "path": "answer.analysis.recurring.2.merchant",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "count-2",
+              "path": "answer.analysis.recurring.2.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-2",
+              "path": "answer.analysis.recurring.2.totalMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "not-proven-2",
+              "path": "answer.analysis.recurring.2.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-3",
+              "path": "answer.analysis.recurring.3.merchant",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "count-3",
+              "path": "answer.analysis.recurring.3.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "sum-3",
+              "path": "answer.analysis.recurring.3.totalMinor",
+              "op": "eq",
+              "value": "180000"
+            },
+            {
+              "id": "not-proven-3",
+              "path": "answer.analysis.recurring.3.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "merchant-4",
+              "path": "answer.analysis.recurring.4.merchant",
+              "op": "eq",
+              "value": "Связь E"
+            },
+            {
+              "id": "count-4",
+              "path": "answer.analysis.recurring.4.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-4",
+              "path": "answer.analysis.recurring.4.totalMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "not-proven-4",
+              "path": "answer.analysis.recurring.4.regular",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-actual-base-boundary",
+      "links": [
+        "A07-01",
+        "A07-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Как сократить расходы?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1460000"
+            },
+            {
+              "id": "savings-count",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "candidate",
+              "path": "answer.analysis.savings.0.label",
+              "op": "eq",
+              "value": "Еда вне дома"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "soft",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "22000"
+            },
+            {
+              "id": "strict",
+              "path": "answer.analysis.savings.0.strictSavingMinor",
+              "op": "eq",
+              "value": "44000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "«Еда вне дома» не трогай: где ещё можно сэкономить?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "no-protected-category",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "filtered-total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1240000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-actual-baseline",
+      "links": [
+        "A08-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько осталось по бюджету «Продукты 10.2026» на 2026-10-08?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-name",
+              "path": "answer.report.sections.0.budgets.items.0.name",
+              "op": "eq",
+              "value": "Продукты 10.2026"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.0.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-forecast-baseline",
+      "links": [
+        "A08-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи прогноз по бюджету «Продукты 10.2026» на 2026-10-08",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-name",
+              "path": "answer.report.sections.0.budgets.items.0.name",
+              "op": "eq",
+              "value": "Продукты 10.2026"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.0.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "observed",
+              "path": "answer.report.sections.0.budgets.items.0.projection.observedMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "elapsed",
+              "path": "answer.report.sections.0.budgets.items.0.projection.elapsedDays",
+              "op": "eq",
+              "value": 8
+            },
+            {
+              "id": "period-days",
+              "path": "answer.report.sections.0.budgets.items.0.projection.periodDays",
+              "op": "eq",
+              "value": 31
+            },
+            {
+              "id": "projected",
+              "path": "answer.report.sections.0.budgets.items.0.projection.projectedMinor",
+              "op": "eq",
+              "value": "1550000"
+            },
+            {
+              "id": "over",
+              "path": "answer.report.sections.0.budgets.items.0.projection.overMinor",
+              "op": "eq",
+              "value": "1050000"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.report.sections.0.budgets.items.0.scenarioQuality.status",
+              "op": "eq",
+              "value": "unverified"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-actual-conversational",
+      "links": [
+        "A08-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сколько осталось по бюджету «Продукты 11.2026» на 2026-11-06?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-name",
+              "path": "answer.report.sections.0.budgets.items.0.name",
+              "op": "eq",
+              "value": "Продукты 11.2026"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.0.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "450000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "-50000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-forecast-conversational",
+      "links": [
+        "A08-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи прогноз по бюджету «Продукты 11.2026» на 2026-11-06",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-name",
+              "path": "answer.report.sections.0.budgets.items.0.name",
+              "op": "eq",
+              "value": "Продукты 11.2026"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.0.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "450000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "-50000"
+            },
+            {
+              "id": "observed",
+              "path": "answer.report.sections.0.budgets.items.0.projection.observedMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "elapsed",
+              "path": "answer.report.sections.0.budgets.items.0.projection.elapsedDays",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "period-days",
+              "path": "answer.report.sections.0.budgets.items.0.projection.periodDays",
+              "op": "eq",
+              "value": 30
+            },
+            {
+              "id": "projected",
+              "path": "answer.report.sections.0.budgets.items.0.projection.projectedMinor",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "over",
+              "path": "answer.report.sections.0.budgets.items.0.projection.overMinor",
+              "op": "eq",
+              "value": "2050000"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.report.sections.0.budgets.items.0.scenarioQuality.status",
+              "op": "eq",
+              "value": "unverified"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-actual-structural",
+      "links": [
+        "A08-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сколько осталось по бюджету «Продукты 11.2026» на 2026-11-15?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-name",
+              "path": "answer.report.sections.0.budgets.items.0.name",
+              "op": "eq",
+              "value": "Продукты 11.2026"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.0.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "450000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "-10000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-forecast-structural",
+      "links": [
+        "A08-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи прогноз по бюджету «Продукты 11.2026» на 2026-11-15",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-name",
+              "path": "answer.report.sections.0.budgets.items.0.name",
+              "op": "eq",
+              "value": "Продукты 11.2026"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.0.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "450000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "-10000"
+            },
+            {
+              "id": "observed",
+              "path": "answer.report.sections.0.budgets.items.0.projection.observedMinor",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "elapsed",
+              "path": "answer.report.sections.0.budgets.items.0.projection.elapsedDays",
+              "op": "eq",
+              "value": 15
+            },
+            {
+              "id": "period-days",
+              "path": "answer.report.sections.0.budgets.items.0.projection.periodDays",
+              "op": "eq",
+              "value": 30
+            },
+            {
+              "id": "projected",
+              "path": "answer.report.sections.0.budgets.items.0.projection.projectedMinor",
+              "op": "eq",
+              "value": "920000"
+            },
+            {
+              "id": "over",
+              "path": "answer.report.sections.0.budgets.items.0.projection.overMinor",
+              "op": "eq",
+              "value": "470000"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.report.sections.0.budgets.items.0.scenarioQuality.status",
+              "op": "eq",
+              "value": "unverified"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-actual-boundary",
+      "links": [
+        "A08-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сколько осталось по бюджету «Продукты 10.2026» на 2026-10-31?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-name",
+              "path": "answer.report.sections.0.budgets.items.0.name",
+              "op": "eq",
+              "value": "Продукты 10.2026"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.0.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-forecast-boundary",
+      "links": [
+        "A08-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи прогноз по бюджету «Продукты 10.2026» на 2026-10-31",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "single-budget",
+              "path": "answer.report.sections.0.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-name",
+              "path": "answer.report.sections.0.budgets.items.0.name",
+              "op": "eq",
+              "value": "Продукты 10.2026"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.0.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "limit",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "used",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.report.sections.0.budgets.items.0.indicator.remainingMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "observed",
+              "path": "answer.report.sections.0.budgets.items.0.projection.observedMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "elapsed",
+              "path": "answer.report.sections.0.budgets.items.0.projection.elapsedDays",
+              "op": "eq",
+              "value": 31
+            },
+            {
+              "id": "period-days",
+              "path": "answer.report.sections.0.budgets.items.0.projection.periodDays",
+              "op": "eq",
+              "value": 31
+            },
+            {
+              "id": "projected",
+              "path": "answer.report.sections.0.budgets.items.0.projection.projectedMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "over",
+              "path": "answer.report.sections.0.budgets.items.0.projection.overMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.report.sections.0.budgets.items.0.scenarioQuality.status",
+              "op": "eq",
+              "value": "unverified"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "own-transfer-explanation-baseline",
+      "links": [
+        "A20-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему нельзя признать перевод своим только по одинаковому имени",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Одинаковые имена"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждённая привязка"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "статус перевода остаётся прежним"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-type-explanation-baseline",
+      "links": [
+        "A18-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Объясни простыми словами разницу между категорией и типом операции",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Тип описывает"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория показывает"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "учитываться по-разному"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-rebuild-explanation-baseline",
+      "links": [
+        "A18-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Как распределить покупки, если я удалил все стандартные категории",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Создайте свои расходные категории"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "отдельно разобрать"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "с подтверждением"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rule-explanation-baseline",
+      "links": [
+        "A21-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Объясни, как работает личное правило в CashNeuro",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условия операции"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ручные правки"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "предпросмотр"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "balance-evidence-baseline",
+      "links": [
+        "N37"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько реально денег на всех моих счетах?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждённый остаток"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полная история"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница доходов и расходов не является остатком"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "refund-explanation-baseline",
+      "links": [
+        "A21-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Как учитывать возврат покупки?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "первоначальной покупкой"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "валовых расходов"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "фактически возвращённую сумму"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-explanation-baseline",
+      "links": [
+        "A21-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему перевод между моими счетами не является доходом?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "уже имеющиеся деньги"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не увеличивается"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "комиссию"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prepayment-explanation-baseline",
+      "links": [
+        "A21-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему досрочное погашение уменьшает проценты?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "основной долг уменьшается"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "меньший остаток"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условий договора"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cashflow-explanation-baseline",
+      "links": [
+        "A21-03"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Чем денежный поток отличается от финансового результата?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "приходят и уходят"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "доходы за вычетом расходов"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не становится доходом"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "excluded-empty-boundary",
+      "links": [
+        "A01-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сколько расходов исключено из аналитики?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "excluded"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "unlinked-refunds-empty-boundary",
+      "links": [
+        "A06-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Какие возвраты ещё не связаны с покупками?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "refunds"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    }
+  ]
+}
