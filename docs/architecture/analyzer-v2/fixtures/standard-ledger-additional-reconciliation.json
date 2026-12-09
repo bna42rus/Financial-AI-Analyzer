@@ -1654,6 +1654,419 @@
           ]
         }
       ]
+    },
+    {
+      "id": "n25-unresolved-transfer-baseline",
+      "links": [
+        "N25"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько из переводов я еще не разобрал за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "read-metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "unresolved"
+            },
+            {
+              "id": "read-from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "read-through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "read-transfer",
+              "path": "answer.query.filter.transfer",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "read-group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "read-total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "read-count",
+              "path": "answer.analysis.count",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            20
+          ],
+          "rowSelections": [
+            {
+              "path": "answer.result.points",
+              "labels": [
+                20
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n25-unresolved-transfer-conversational",
+      "links": [
+        "N25"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи неразобранные переводы с 1 по 3 декабря 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "read-metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "unresolved"
+            },
+            {
+              "id": "read-from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "read-through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-03"
+            },
+            {
+              "id": "read-transfer",
+              "path": "answer.query.filter.transfer",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "read-group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "read-total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "read-count",
+              "path": "answer.analysis.count",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            20
+          ],
+          "rowSelections": [
+            {
+              "path": "answer.result.points",
+              "labels": [
+                20
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n25-unresolved-transfer-boundary",
+      "links": [
+        "N25"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Посчитай переводы с неопределенным финансовым смыслом за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "read-metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "unresolved"
+            },
+            {
+              "id": "read-from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "read-through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "read-transfer",
+              "path": "answer.query.filter.transfer",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "read-group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "read-total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "read-count",
+              "path": "answer.analysis.count",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [],
+          "rowSelections": [
+            {
+              "path": "answer.result.points",
+              "labels": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n25-unresolved-transfer-structural",
+      "links": [
+        "N25"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи неразобранные переводы: всего, поступления и списания отдельно с 1 по 3 декабря 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "unresolved"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-03"
+            },
+            {
+              "id": "s0-transfer",
+              "path": "answer.report.sections.0.answer.query.filter.transfer",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s0-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s0-total",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "s0-count",
+              "path": "answer.report.sections.0.answer.analysis.count",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "unresolved"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-03"
+            },
+            {
+              "id": "s1-transfer",
+              "path": "answer.report.sections.1.answer.query.filter.transfer",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s1-group",
+              "path": "answer.report.sections.1.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s1-total",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s1-count",
+              "path": "answer.report.sections.1.answer.analysis.count",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "sign-1",
+              "path": "answer.report.sections.1.answer.query.filter.amountFrom",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "basis-1",
+              "path": "answer.report.sections.1.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s2-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "unresolved"
+            },
+            {
+              "id": "s2-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "s2-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-03"
+            },
+            {
+              "id": "s2-transfer",
+              "path": "answer.report.sections.2.answer.query.filter.transfer",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s2-group",
+              "path": "answer.report.sections.2.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s2-total",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "s2-count",
+              "path": "answer.report.sections.2.answer.analysis.count",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "sign-2",
+              "path": "answer.report.sections.2.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "basis-2",
+              "path": "answer.report.sections.2.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                20
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": [
+                20
+              ]
+            }
+          ]
+        }
+      ]
     }
   ]
 }

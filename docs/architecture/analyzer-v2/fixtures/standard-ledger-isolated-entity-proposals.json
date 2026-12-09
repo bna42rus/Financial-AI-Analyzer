@@ -402,7 +402,8 @@
     {
       "id": "future-rule-baseline",
       "links": [
-        "A19-04"
+        "A19-04",
+        "N13"
       ],
       "variant": "baseline",
       "turns": [
@@ -1035,7 +1036,8 @@
     {
       "id": "future-rule-conversational",
       "links": [
-        "A19-04"
+        "A19-04",
+        "N13"
       ],
       "variant": "conversational",
       "turns": [
@@ -1668,7 +1670,8 @@
     {
       "id": "future-rule-structural",
       "links": [
-        "A19-04"
+        "A19-04",
+        "N13"
       ],
       "variant": "structural",
       "turns": [
@@ -2301,7 +2304,8 @@
     {
       "id": "future-rule-boundary",
       "links": [
-        "A19-04"
+        "A19-04",
+        "N13"
       ],
       "variant": "boundary",
       "turns": [

@@ -368,3 +368,35 @@ test('N18 and N65 local grammar preserves all metrics, weekday order and rejects
  assert.equal(prepareTask(state,env(q),intent).status,'ready');
  for(const suffix of [' и измени категорию',' кроме такси',' по чужому счёту'])assert.equal(localReportIntent(env(q+suffix),state),null,q+suffix);
 });
+
+test('unresolved transfer query retains an exact transfer predicate and directional signed bounds',()=>{
+ const state=emptyState(scope),q='Сколько из переводов я еще не разобрал за декабрь 2026';
+ const e={...env(q),date:'2026-12-09'},intent=localReportIntent(e,state);
+ assert.equal(intent?.action,'read');if(intent?.action!=='read')throw Error('read');
+ const p=prepareTask(state,e,intent);assert.equal(p.status,'ready');
+ if(p.status!=='ready'||p.task.kind!=='read')throw Error('read');
+ assert.equal(p.task.node.query.metric,'unresolved');assert.equal(p.task.node.query.filter.transfer,true);
+ assert.equal(p.task.node.query.grouping,'operation');
+ const direction='Покажи неразобранные переводы: всего, поступления и списания за ноябрь 2026';
+ const d=localReportIntent(env(direction),state);assert.equal(d?.action,'report');
+ if(d?.action!=='report')throw Error('report');
+ assert.equal(d.parameters.steps.length,3);assert.equal(prepareTask(state,env(direction),d).status,'ready');
+ for(const bad of ['Покажи неразобранные переводы за октябрь 2026 и исправь их','Покажи неразобранные переводы: всего, поступления и поступления за ноябрь 2026'])assert.equal(localReportIntent(env(bad),state),null,bad);
+});
+test('expense reconciliation distinguishes confirmed reimbursements from refunds and preserves exact terminal contributions',()=>{
+ const ledger=structuredClone(rows.slice(2)),make=(n:number,amount:string,reimbursement:boolean)=>{
+  const o=structuredClone(rows[2]!);o.id=id(n);o.amountMinor=amount;
+  o.classification.kind.value=reimbursement?'transfer_in':'refund';
+  const p=o.parts[0]!;p.id=id(n+100);p.amountMinor=amount;
+  if(reimbursement){p.basis=[id(n+200)];p.allocationId=id(n+200);o.allocationKinds={[id(n+200)]:'expense_reimbursement'};}
+  return o;
+ };
+ ledger.push(make(985,'4000',false),make(986,'1500',true));
+ const read=(metric:Query['metric'])=>{
+  const filter={from:'2025-10-01',through:'2025-10-31'},query:Query={name:'query_finances',metric,grouping:'none',comparison:'none',filter,options:{}};
+  const widget=parseWidget({id:id(987),name:'Тест',metrics:[metric],grouping:'none',filter,period:'fixed',comparison:{kind:'none'},chart:'table'});
+  return decorateAnalysis(query,ledger,catalog,calculateWidget(widget,ledger,catalog,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true)).value;
+ };
+ assert.equal(read('gross_expenses'),'16800');assert.equal(read('refunds'),'4000');assert.equal(read('reimbursements'),'1500');
+ assert.equal(read('expense_reductions'),'5500');assert.equal(read('expenses'),'11300');
+});

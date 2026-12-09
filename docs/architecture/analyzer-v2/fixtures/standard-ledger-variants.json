@@ -1566,7 +1566,8 @@
     {
       "id": "october-median-purchase",
       "links": [
-        "S13"
+        "S13",
+        "A01-06"
       ],
       "variant": "baseline",
       "turns": [
@@ -4430,7 +4431,6 @@
       "id": "gross-refunds-nov",
       "links": [
         "A01-04",
-        "N18",
         "S32",
         "S33"
       ],

@@ -4117,3 +4117,29 @@ test('standard S-A HTTP budget period continuation refuses ambiguous replacement
  await pg.owner.query("INSERT INTO finance.budget(user_id,id,name,definition,limits) SELECT user_id,$1,'Другой бюджет',definition,limits FROM finance.budget WHERE user_id='first' AND name='Продукты 11.2026'",[randomUUID()]);
  const next=await ask('А за ноябрь?');assert.equal(next.statusCode,200,next.body);assert.notEqual(next.json().result.status,'completed',next.body);assert.equal(calls,0);
 });
+
+test('R11 N13 actual future-only rule confirmations preserve historical operations, reject forgery and replay safely',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const snapshot=async()=>(await pg.owner.query("SELECT id,semantics,analytics_override,comment,review_reasons FROM finance.transaction WHERE user_id='first' ORDER BY id")).rows;
+ const original=await snapshot(),category=(await within(db=>financeView(db,'first'))).categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
+ assert.ok(category);
+ for(const [i,merchant] of ['Магазин A','Магазин B','Кафе D','Такси C'].entries()){
+  const b={...await body(),text:'Создай правило «Только будущие '+(i+1)+'»: все будущие покупки в магазине «'+merchant+'» относить к категории «Продукты»'};
+  const r=await run(b);assert.equal(r.statusCode,200,r.body);const v=r.json();assert.equal(v.result.status,'completed',r.body);
+  const proposal=v.answer.proposal;assert.equal(proposal.intent.kind,'rule');assert.equal(proposal.intent.patch.conditions.merchantEquals,merchant);
+  assert.equal(proposal.intent.patch.assignments.categoryId,category.id);
+  const readRule=async()=>(await pg.owner.query("SELECT conditions,assignments FROM finance.rule WHERE user_id='first' AND id=$1",[b.id])).rows[0];
+  assert.equal(await readRule(),undefined);assert.deepEqual(await snapshot(),original);
+  const tool={name:'finance_action',answerId:b.id,intent:proposal.intent};
+  const forged=await request('/finance/analyzer-propose',{actionId:randomUUID(),tool:{...tool,intent:{...proposal.intent,patch:{...proposal.intent.patch,conditions:{...proposal.intent.patch.conditions,merchantEquals:'Другой магазин'}}}}});
+  assert.equal(forged.json().code,'ANALYZER_PROPOSAL_CHANGED',forged.body);
+  const actionId=randomUUID(),preview=await request('/finance/analyzer-propose',{actionId,tool});
+  assert.equal(preview.statusCode,200,preview.body);assert.equal(preview.json().requiresConfirmation,true);assert.deepEqual(preview.json().impact.affectedOperationIds,[]);
+  assert.equal(await readRule(),undefined);assert.deepEqual(await snapshot(),original);
+  const committed=await request('/finance/commit',{actionId});assert.equal(committed.statusCode,200,committed.body);
+  assert.deepEqual((await request('/finance/commit',{actionId})).json(),committed.json());
+  const saved=await readRule();assert.equal(saved.conditions.merchantEquals,merchant);assert.equal(saved.assignments.categoryId,category.id);
+  assert.deepEqual(await snapshot(),original);
+ }
+ assert.equal(calls,0);
+});

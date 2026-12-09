@@ -257,6 +257,18 @@ export function analyticalReadSpec(question:string,date:string):{mode:'calendar_
 }
 
 function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Intent,{action:'report'}>|null{
+ // An unresolved transfer query measures only unresolved terminal
+ // contributions, not the whole transfer or its already confirmed own part.
+ const unresolvedTransfer=/^(?:(?:покажи|найди|посчитай) (?:еще )?неразобранные (переводы)|(?:покажи|посчитай) (переводы) с неопределенным финансовым смыслом|сколько из (переводов) (?:я )?(?:еще )?не разобрал[а]?)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ if(unresolvedTransfer&&(!unresolvedTransfer[4]||isExactPeriodLiteral(unresolvedTransfer[4],date))){
+  const conditions:Parameters['conditions']=[{field:'transfer',op:'set',expression:unresolvedTransfer[1]??unresolvedTransfer[2]??unresolvedTransfer[3]!},...(unresolvedTransfer[4]?[setPeriod(unresolvedTransfer[4])]:[])];
+  return baseRead('unresolved',conditions,{},'operation');
+ }
+ const unresolvedDirections=/^(?:покажи|посчитай|рассчитай) неразобранные (переводы): всего, (поступления|списания) и (поступления|списания)(?: отдельно)? (за .+|с .+|в .+)$/u.exec(phrase);
+ if(unresolvedDirections&&unresolvedDirections[2]!==unresolvedDirections[3]&&isExactPeriodLiteral(unresolvedDirections[4]!,date)){
+  const conditions:Parameters['conditions']=[{field:'transfer',op:'set',expression:unresolvedDirections[1]!},setPeriod(unresolvedDirections[4]!)];
+  return report([baseRead('unresolved',conditions),...[unresolvedDirections[2]!,unresolvedDirections[3]!].map(expression=>baseRead('unresolved',[...conditions,{field:'amount',op:'set',expression}]))]);
+ }
  // A transfer list retains both directions and their exact operation IDs,
  // including a zero net balance. Explicit "сальдо переводов" stays aggregate.
  const transfers=/^(?:покажи|найди|выведи) (?:мои )?переводы(?: списком)? (за .+|с .+|в .+)$/u.exec(phrase);
