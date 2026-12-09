@@ -361,7 +361,16 @@ test('single-sentence dependent registry graph fits both actual model transports
  for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
   const c=build(i),offered=actions(c).map(a=>a.properties.action.enum[0]);
   assert.ok(offered.includes('report')&&offered.every(a=>a==='report'||a==='clarify'));
-  assert.doesNotThrow(()=>assertClosedSchema(value,c.schema));
+  // Match parseIntent's bounded frame/child validation; a nested calendar
+  // intentionally cannot consume the entire legacy schema depth budget.
+  const frame=structuredClone(c.schema) as any;
+  const report=frame.anyOf.find((e:any)=>e.properties?.relevance?.enum?.includes('financial')).properties.intent.anyOf.find((a:any)=>a.properties.action.enum[0]==='report');
+  const step=report.properties.parameters.properties.steps.items.properties;
+  const child=step.intent;step.intent={type:'null'};
+  const shallow=structuredClone(value) as any;
+  for(const s of shallow.intent.parameters.steps)s.intent=null;
+  assert.doesNotThrow(()=>assertClosedSchema(shallow,frame));
+  for(const s of value.intent.parameters.steps)assert.doesNotThrow(()=>assertClosedSchema(s.intent,child),s.key);
   assert.doesNotThrow(()=>parseIntent(value.intent));
   assert.throws(()=>assertClosedSchema({relevance:'financial',intent:loan},c.schema));
   assert.deepEqual(build(i,{phase:'understand',state:'received',fingerprint:nextCallFingerprint(c)}),c);
