@@ -88,3 +88,22 @@ test('one snapshot amortizes repeated selections without recomputing page aggreg
  for(let i=0;i<8;i++)select({operationIds:[rows[i]!.id]});
  assert.notEqual(select({}),first);
 });
+
+test('metric selection contains only financially contributing parts while explicit excluded and count queries remain accessible',()=>{
+ const included=row(),excluded=row(),mixed=row();
+ excluded.parts[0]!.included=false;excluded.excludedMinor='12345';
+ mixed.amountMinor='-20000';mixed.decompositionActive=true;mixed.parts=[
+  {...mixed.parts[0]!,amountMinor:'-12000'},
+  {...mixed.parts[0]!,id:'excluded-part',amountMinor:'-8000',included:false}
+ ];
+ const rows=[included,excluded,mixed],ids=(f:OperationsFilter)=>query(rows,f).operations.map(o=>o.id).sort();
+ assert.deepEqual(ids({}),rows.map(o=>o.id).sort());
+ assert.deepEqual(ids({metric:'expenses'}),[included.id,mixed.id].sort());
+ assert.equal(query(rows,{metric:'expenses'}).metricMinor,'24345');
+ assert.deepEqual(ids({metric:'expenses',inclusion:'excluded',includeExcluded:true}),[excluded.id,mixed.id].sort());
+ assert.equal(query(rows,{metric:'expenses',inclusion:'excluded',includeExcluded:true}).metricMinor,'20345');
+ assert.deepEqual(ids({metric:'expenses',includeExcluded:true}),rows.map(o=>o.id).sort());
+ assert.deepEqual(ids({metric:'operation_count'}),rows.map(o=>o.id).sort());
+ assert.deepEqual(ids({metric:'attention'}),rows.map(o=>o.id).sort());
+ assert.deepEqual(createOperationSelector(rows,catalog)({metric:'expenses'}).map(o=>o.id).sort(),[included.id,mixed.id].sort());
+});

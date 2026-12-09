@@ -1625,7 +1625,7 @@ test('R11 stale bulk analyzer proposals cannot commit or expand, fresh confirmat
  };
  const initial=await ask(query);assert.equal(initial.answer.analysis.value,'150000');
  const draft=await ask('Исключи из аналитики только операции этого ответа');
- assert.equal(draft.answer.proposal.sourceAnswerId,initial.id);assert.deepEqual(draft.answer.proposal.intent.operationIds.sort(),selected);
+ assert.equal(draft.answer.proposal.sourceAnswerId,initial.id);assert.deepEqual([...draft.answer.proposal.intent.operationIds].sort(),selected);
  const before=await snapshot(),old=await stage(draft);assert.deepEqual(await snapshot(),before);
  await within(async db=>{
   const state=await financeView(db,'first');
