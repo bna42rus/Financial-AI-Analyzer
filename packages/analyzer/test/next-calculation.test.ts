@@ -195,3 +195,26 @@ test('goal evidence does not borrow a previous sentence amount for the following
  assert.equal(mergeGoal({purpose:null,edits:[]},unknown).values.targetRubles,undefined);
  assert.throws(()=>mergeGoal({purpose:null,edits:[]},'Хочу накопить на отпуск, цель 180000 рублей, зарплата 90000 рублей, доход 100000 рублей, на жизнь 70000 рублей, уже накоплено 20000 рублей.'),/TASK_GOAL_FIELD_CONFLICT/);
 });
+
+test('labelled list corrections share a closed proof and preserve the original question',async()=>{
+ const {resolveContextEdits,matchesContextEdits}=await import('../src/next/local-calculators.ts');
+ const known={kind:'loan',principalRubles:'120000',annualRatePercent:'12',months:24,payment:'annuity',prepayments:[],rateChanges:[]};
+ const fields=Object.keys(known).filter(k=>k!=='kind');
+ for(const [question,field,value] of [
+  ['Теперь изменения ставки 13:18%','rateChanges',[{month:13,annualRatePercent:'18'}]],
+  ['Теперь досрочные взносы 6:20000 рублей уменьшить срок','prepayments',[{month:6,amountRubles:'20000',strategy:'reduce_term'}]],
+  ['А теперь изменения ставки: 2:8% / 24:0%','rateChanges',[{month:2,annualRatePercent:'8'},{month:24,annualRatePercent:'0'}]],
+ ] as const){
+  const proof=resolveContextEdits('loan',question,fields,[],known);
+  assert.equal(proof.kind,'resolved',question);
+  if(proof.kind!=='resolved')assert.fail(question);
+  assert.deepEqual(proof.edits,[{field,op:'set',value,quote:question}]);
+  assert.equal(matchesContextEdits(proof.edits,proof.edits as any),true);
+  assert.equal(matchesContextEdits(proof.edits,[]),false);
+ }
+ for(const question of ['Теперь изменения ставки 25:18%','Теперь изменения ставки 2:18% / 2:7%','Теперь досрочные взносы 6:20000 рублей','Теперь досрочные взносы 6:20000 рублей уменьшить срок и измени ставку']){
+  assert.equal(resolveContextEdits('loan',question,fields,[],known).kind,'conflict',question);
+ }
+ assert.equal(resolveContextEdits('loan','Теперь изменения ставки 13:18%',fields.filter(f=>f!=='rateChanges'),[],known).kind,'conflict');
+ assert.deepEqual(known.prepayments,[]);assert.deepEqual(known.rateChanges,[]);
+});
