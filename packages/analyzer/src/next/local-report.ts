@@ -196,21 +196,41 @@ function scopedComparison(phrase:string,env:Environment):ReadIntent|Extract<Inte
 
 /** Closed, source-proven analytical views. The extra mode is server-owned;
  * the model-facing read schema stays unchanged. */
-export function analyticalReadSpec(question:string,date:string):{mode:'calendar_daily_mean'|'category_declines'|'expense_month_ranking';parameters:Parameters;combined?:true;defaultPeriod?:'previous_month'|'last_twelve_complete'}|null{
+export function dailyMeanSourceSignal(question:string){
+ const q=foldSource(question);
+ return !/(?:не|вместо) (?:средн\p{L}*|в среднем|за день)/u.test(q)&&
+  /(?:расход|трат|трачу|потрат)/u.test(q)&&
+  /(?:средн\p{L}* (?:расход\p{L}*|трат\p{L}*) (?:за|на|в) (?:календарн\p{L}* )?день|в среднем (?:за|на|в) (?:календарн\p{L}* )?день|средний день трат)/u.test(q);
+}
+export function analyticalReadSpec(question:string,date:string):{mode:'calendar_daily_mean'|'category_declines'|'expense_month_ranking';parameters:Parameters;combined?:true;purchaseQuote?:string;defaultPeriod?:'previous_month'|'last_twelve_complete'}|null{
  const phrase=foldSource(question).replace(/[?!.]+$/u,'').trim();
- const daily=/^(?:сколько (?:я )?трачу в среднем за день|(?:покажи|посчитай|рассчитай) средние расходы (?:за|на) (?:календарный )?день|каковы средние расходы (?:за|на) (?:календарный )?день)(?:,? (?:с учетом дней без покупок|включая дни без покупок|включая дни без расходов|по всем календарным дням))?(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ const daily=/^(?:сколько (?:я )?трачу в среднем (?:за|в) день|сколько (?:я )?в среднем (?:за|в) день трачу|(?:покажи|посчитай|рассчитай) средние (?:расходы|траты) (?:за|на|в) (?:календарный )?день|каковы средние расходы (?:за|на) (?:календарный )?день)(?:,? (?:с учетом дней без покупок|включая дни без покупок|включая дни без расходов|по всем календарным дням))?(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  const both=/^(?:покажи|посчитай|рассчитай) средние расходы за календарный день и среднюю сумму покупки отдельно(?: (за .+|с .+|в .+))?$/u.exec(phrase);
- const days=daily??both;
- if(days&&(!days[1]||isExactPeriodLiteral(days[1],date)))return {mode:'calendar_daily_mean',parameters:{...empty,metric:'expenses',grouping:'none',comparison:'none',conditions:days[1]?[setPeriod(days[1])]:[],options:{statistic:'mean'}},...(both?{combined:true as const}:{}),...(!days[1]?{defaultPeriod:'previous_month' as const}:{})};
- const decline=/^(?:покажи|найди|выведи) (?:пять|5|топ[- ]?5) категорий с (?:наибольшим|самым большим|максимальным) снижением(?: расходов)?(?: (.+))?$/u.exec(phrase);
- if(decline){
-  const pair=decline[1]?/^(.+?) (и|относительно|по сравнению с) (.+)$/u.exec(decline[1]):null;
-  if(!decline[1])return {mode:'category_declines',defaultPeriod:'previous_month',parameters:{...empty,metric:'expenses',grouping:'category',comparison:'previous_month',options:{topN:5,chart:'table'}}};
-  if(pair&&isExactPeriodLiteral(pair[1]!,date)&&isExactPeriodLiteral(pair[3]!,date))try{
+ const bothCheck=/^(?:(?:покажи|посчитай|рассчитай) )?средний день трат и средний чек(?: ?[—–-])? отдельно(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ const days=daily??both??bothCheck;
+ if(days&&(!days[1]||isExactPeriodLiteral(days[1],date)))return {mode:'calendar_daily_mean',parameters:{...empty,metric:'expenses',grouping:'none',comparison:'none',conditions:days[1]?[setPeriod(days[1])]:[],options:{statistic:'mean'}},...(both||bothCheck?{combined:true as const,purchaseQuote:bothCheck?'средний чек':'покупки'}:{}),...(!days[1]?{defaultPeriod:'previous_month' as const}:{})};
+ const pairPeriods=(body:string)=>{
+  const pair=/^(.+?) (и|относительно|по сравнению с) (.+)$/u.exec(body);
+  if(!pair||!isExactPeriodLiteral(pair[1]!,date)||!isExactPeriodLiteral(pair[3]!,date))return null;
+  try{
    const phrases=[pair[1]!,pair[3]!] as const,ranges=[periodExpression(phrases[0],question,date),periodExpression(phrases[1],question,date)] as const;
    const [base,target]=comparisonPeriodOrder(ranges,question,date),{from,through}=ranges[base];
-   if(from&&through)return {mode:'category_declines',parameters:{...empty,metric:'expenses',grouping:'category',comparison:'custom',conditions:[setPeriod(phrases[target])],options:{topN:5,chart:'table',comparisonPeriod:{from,through}}}};
-  }catch(error){if(!(error instanceof TypeError))throw error;}
+   return from&&through?{conditions:[setPeriod(phrases[target])],comparisonPeriod:{from,through}}:null;
+  }catch(error){if(error instanceof TypeError)return null;throw error;}
+ };
+ const compareDaily=/^(?:сравни|сопоставь) средние расходы за календарный день (.+)$/u.exec(phrase);
+ if(compareDaily){
+  const pair=pairPeriods(compareDaily[1]!);
+  if(pair)return {mode:'calendar_daily_mean',parameters:{...empty,metric:'expenses',grouping:'none',comparison:'custom',conditions:pair.conditions,options:{statistic:'mean',comparisonPeriod:pair.comparisonPeriod}}};
+  return null;
+ }
+ const decline=/^(?:покажи|найди|выведи) (?:топ[- ]?)?(\d{1,2}|одну|две|три|четыре|пять|десять) категори(?:й|и|ю) с (?:наибольшим|самым большим|максимальным) снижением(?: расходов)?(?: (.+))?$/u.exec(phrase);
+ if(decline){
+  const n=({одну:1,две:2,три:3,четыре:4,пять:5,десять:10} as Record<string,number>)[decline[1]!]??Number(decline[1]);
+  if(!Number.isSafeInteger(n)||n<1||n>50)return null;
+  if(!decline[2])return {mode:'category_declines',defaultPeriod:'previous_month',parameters:{...empty,metric:'expenses',grouping:'category',comparison:'previous_month',options:{topN:n,chart:'table'}}};
+  const pair=pairPeriods(decline[2]);
+  if(pair)return {mode:'category_declines',parameters:{...empty,metric:'expenses',grouping:'category',comparison:'custom',conditions:pair.conditions,options:{topN:n,chart:'table',comparisonPeriod:pair.comparisonPeriod}}};
   return null;
  }
  const months=/^(?:какие месяцы были самыми дорогими|(?:покажи|выведи) месяцы с самыми большими расходами|(?:покажи|отсортируй) месяцы по убыванию расходов|какие месяцы были наиболее затратными)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
@@ -438,7 +458,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  const analytical=analyticalReadSpec(env.question,env.date);
  if(analytical){
   const first=read(analytical.parameters,newReport);
-  if(analytical.combined)return report([first,baseRead('gross_expenses',[{field:'kind',op:'set',expression:'покупки'},...analytical.parameters.conditions],{statistic:'mean'})]);
+  if(analytical.combined)return report([first,baseRead('gross_expenses',[{field:'kind',op:'set',expression:analytical.purchaseQuote??'покупки'},...analytical.parameters.conditions],{statistic:'mean'})]);
   return first;
  }
  const extra=qualifiedExpenseRead(phrase,env)??scopedComparison(phrase,env)??additionalLocalReport(phrase,env.date)??quotedRead(phrase,env);

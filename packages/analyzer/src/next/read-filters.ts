@@ -28,7 +28,7 @@ export function literalReadFilter(field:Condition,expression:string):OperationsF
  if(field==='role'&&/^(?:не определен[аыо]? как доход или расход|с неопределенным финансовым смыслом|финансовый смысл которых (?:мы )?(?:еще )?не определили|неразобранные (?:операции|движения))$/u.test(text))return {role:'unresolved'};
  if(field==='inclusion'&&/^(?:исключен(?:о|ные|ных) из аналитики|по отключенному(?: от аналитики)?(?: счету)?|отключенный от аналитики счет)$/u.test(text))return {inclusion:'excluded',includeExcluded:true};
  if(field==='kind'&&/^возврат(?:ы|ов)?$/u.test(text))return {kind:'refund'};
- if(field==='kind'&&/^покуп(?:ка|ку|ки|ок)$/u.test(text))return {kind:'purchase'};
+ if(field==='kind'&&/^(?:покуп(?:ка|ку|ки|ок)|средний чек)$/u.test(text))return {kind:'purchase'};
  if(field==='amount'&&/^(?:платежи|списания|списаний|списано|списали)$/u.test(text))return {amountThrough:'-1',amountBasis:'signed_operation'};
  if(field==='amount'&&/^(?:поступления|поступлений|зачисления|зачислений|поступило|зачислено)$/u.test(text))return {amountFrom:'1',amountBasis:'signed_operation'};
  return null;

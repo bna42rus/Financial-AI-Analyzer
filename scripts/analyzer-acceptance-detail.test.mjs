@@ -293,8 +293,11 @@ test('analytical comparison fixture independently verifies exact selections and 
  const {buildAnalyticalComparisonAcceptance}=await import('./analyzer-analytical-comparison-vectors.mjs');
  const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/standard-ledger-analytical-comparison.json',import.meta.url),'utf8');
  const f=buildAnalyticalComparisonAcceptance();assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
- assert.equal(f.scenarios.length,72);
+ assert.equal(f.scenarios.length,80);
  const by=id=>f.scenarios.find(s=>s.id===id).turns[0];
+ assert.equal(by('rank-category-declines-conversational').checks.find(c=>c.id==='through').value,'2026-12-03');
+ assert.equal(by('compare-calendar-day-means-conversational').checks.find(c=>c.id==='calendar-days').value,3);
+ assert.equal(by('compare-calendar-day-means-boundary').checks.find(c=>c.id==='percent-change').value,null);
  assert.equal(by('daily-calendar-mean-baseline').checks.find(c=>c.id==='days').value,31);
  assert.equal(by('daily-calendar-mean-baseline').checks.find(c=>c.id==='daily').value,'19677');
  assert.equal(by('day-versus-purchase-mean-baseline').checks.find(c=>c.id==='purchase-mean').value,'122000');

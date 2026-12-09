@@ -283,3 +283,53 @@ test('category declines include comparison-only groups and sort by delta instead
  assert.equal(result.groupCount,result.tablePoints?.length);
  assert.equal(result.points[0]?.label,analysis.comparison?.largestDecrease?.label);
 });
+
+test('daily average compiler limits a current month to elapsed dates and does not expose a wire-only mode',()=>{
+ const e=env('Посчитай средние расходы за календарный день за ноябрь 2026');
+ const intent=localReportIntent(e,emptyState(scope));assert.ok(intent);
+ const p=prepareTask(emptyState(scope),e,intent);assert.equal(p.status,'ready');if(p.status!=='ready'||p.task.kind!=='read')throw Error('read');
+ assert.equal(p.task.node.query.filter.through,'2026-11-25');
+ assert.equal(p.task.node.query.options?.analysisMode,'calendar_daily_mean');
+ const forged={...intent,parameters:{...intent.parameters,options:{statistic:'mean',analysisMode:'category_declines'}}};
+ assert.throws(()=>prepareTask(emptyState(scope),e,forged));
+ const rich=env('Покажи средние расходы за календарный день по категориям за октябрь 2026 со счёта «Учебный счёт»');
+ const proposed={version:intentVersion,action:'read',binding:{mode:'new'},parameters:{metric:'expenses',grouping:'category',comparison:'none',conditions:[{field:'period',op:'set',expression:'за октябрь 2026'},{field:'accounts',op:'set',expression:'Учебный счёт'}],options:{statistic:'mean'}},presentation:{format:'auto',detail:'normal'}};
+ const a=prepareTask(emptyState(scope),rich,proposed);
+ assert.equal(a.status,'ready');if(a.status!=='ready'||a.task.kind!=='read')throw Error('read');
+ assert.equal(a.task.node.query.options?.analysisMode,'calendar_daily_mean');
+ assert.deepEqual(a.task.node.query.filter.accountIds,[account]);
+ assert.throws(()=>prepareTask(emptyState(scope),rich,{...proposed,parameters:{...proposed.parameters,options:{statistic:'sum'}}}),/TASK_ANALYSIS_SCOPE_CONFLICT/);
+});
+test('daily comparisons use each calendar denominator, including grouped amounts and zero bases',()=>{
+ const filter={from:'2025-10-01',through:'2025-10-31'},comparisonPeriod={from:'2025-09-01',through:'2025-09-30'};
+ const query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'custom',filter,options:{statistic:'mean',analysisMode:'calendar_daily_mean',comparisonPeriod}};
+ const widget=parseWidget({id:id(979),name:'Тест',metrics:['expenses'],grouping:'category',filter,period:'fixed',comparison:{kind:'custom',...comparisonPeriod},chart:'table'});
+ const result=calculateWidget(widget,rows,catalog,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true);
+ const a=decorateAnalysis(query,rows,catalog,result);
+ assert.equal(a.value,'542');assert.equal(a.previousValue,'400');assert.equal(a.calendarDays,31);assert.equal(a.previousCalendarDays,30);
+ assert.equal(a.comparison?.difference,'142');assert.equal(a.comparison?.percentageChange,'35.50');
+ assert.equal(result.points.find(p=>p.label==='Продукты')?.values.expenses,'484');
+ assert.equal(result.points.find(p=>p.label==='Продукты')?.previous.expenses,'333');
+});
+test('decline ranking searches beyond the amount preview and keeps disappeared categories',()=>{
+ const custom=structuredClone(catalog),ledger:typeof rows=[];
+ for(let i=0;i<13;i++){
+  const category=id(1200+i),name='Категория '+String(i).padStart(2,'0');custom.categories.push({id:category,name,parentId:null,role:'expense',hidden:false});
+  for(const previous of [true,false]){
+   if(!previous&&i===12)continue;
+   const op=structuredClone(rows[0]!),amount=String(-(previous?(i+1)*10000:10000));
+   op.id=id(1300+i*2+Number(previous));op.date={precision:'day',date:previous?'2025-09-10':'2025-10-10'};op.amountMinor=amount;
+   op.classification.category={...op.classification.category,value:category};
+   op.parts=[{...op.parts[0]!,id:id(1500+i*2+Number(previous)),categoryId:category,amountMinor:amount}];ledger.push(op);
+  }
+ }
+ const filter={from:'2025-10-01',through:'2025-10-31'},comparisonPeriod={from:'2025-09-01',through:'2025-09-30'};
+ const query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'custom',filter,options:{analysisMode:'category_declines',topN:5,comparisonPeriod}};
+ const widget=parseWidget({id:id(980),name:'Тест',metrics:['expenses'],grouping:'category',filter,period:'fixed',comparison:{kind:'custom',...comparisonPeriod},topN:5,chart:'table'});
+ const result=calculateWidget(widget,ledger,custom,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true);
+ assert.ok(!result.points.some(p=>p.label==='Категория 12'));
+ const a=decorateAnalysis(query,ledger,custom,result);
+ assert.equal(a.value,'120000');assert.equal(a.comparison?.previousValue,'910000');assert.equal(a.comparison?.largestDecrease?.difference,'-130000');
+ assert.deepEqual(result.points.map(p=>p.label),['Категория 12','Категория 11','Категория 10','Категория 09','Категория 08']);
+ assert.equal(result.groupCount,12);assert.equal(result.tablePoints?.length,12);
+});

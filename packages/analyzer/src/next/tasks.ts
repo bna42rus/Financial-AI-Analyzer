@@ -54,7 +54,7 @@ import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
 import {asksForSourceDate,resolveFinancialSource} from './local-source.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import {reportFollowUp} from './report-followup.ts';
-import {localComposedReadClarification,analyticalReadSpec} from './local-report.ts';
+import {localComposedReadClarification,analyticalReadSpec,dailyMeanSourceSignal} from './local-report.ts';
 import {compositionReference,dependentAmountFilterRoles,explicitNewCompositionTask,sourceQuotedClauses} from './independent-composition.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,supportsCompositionBinding,supportsLoanCompositionBinding,supportsReadCompositionBinding} from './composition-bindings.ts';
 import {compositionDomainError,compositionReadError,assertReadResultScope,compositionDependencyFailed,compositionResultsValid,partitionReadReportResults,readReportResultsValid,compositionErrorCodes} from './composition-errors.ts';
@@ -839,7 +839,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    if(intent.binding.conditions!=='pin'||previous?.kind!=='read_report'||!previous.parts||!follow||previous.globalRevision!==env.global.revision)
     fail('TASK_CONTEXT_INCOMPATIBLE');
    const queries=previous.parts.filter(part=>!follow.only||part.query.metric===follow.only).map(part=>{
-    const {query}=part,grouping=follow.grouping??query.grouping;
+    const {query}=part,grouping=follow.grouping??query.grouping,mode=query.options?.analysisMode;
+    if(mode==='calendar_daily_mean'&&grouping==='operation'||mode==='category_declines'&&grouping!=='category'||mode==='expense_month_ranking'&&(grouping!=='time'||follow.granularity&&follow.granularity!=='month'))fail('TASK_ANALYSIS_SCOPE_CONFLICT');
     return {query:parseTool({...query,grouping,options:{...query.options,...(follow.granularity?{granularity:follow.granularity}:{})}}) as Query,presentation:intent.presentation};
    });
    if(!queries.length)fail('TASK_REPORT_READ_INCOMPLETE');
@@ -996,6 +997,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
    const a=reads[order[0]]!,b=reads[order[1]]!,base=clone(a.node.query),target=clone(b.node.query);
    if(readScopeWithoutPeriod(a,false)!==readScopeWithoutPeriod(b,false)||!base.filter.from||!base.filter.through||!target.filter.from||!target.filter.through)fail('TASK_COMPARISON_SCOPE_MISMATCH');
+   if(target.options?.analysisMode==='expense_month_ranking'||target.options?.analysisMode==='category_declines')fail('TASK_COMPARISON_SCOPE_MISMATCH');
    const node=readBase(state,env,b!,true,target.metric,target.grouping,'custom',[]);
    node.query={...node.query,options:{...target.options,comparisonPeriod:{from:base.filter.from,through:base.filter.through}}};
    return start(state,env,{kind:'read',node},intent.presentation,b!.handle);
@@ -1150,8 +1152,13 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
      canonical(options.comparisonPeriod??null)!==canonical(expected.options.comparisonPeriod??null)||p.conditions.some(e=>e.field!=='period'))
    fail('TASK_ANALYSIS_SCOPE_CONFLICT');
   options.analysisMode=analytical.mode;
+ }else if(!analytical&&dailyMeanSourceSignal(env.question)&&node.query.metric==='expenses'){
+  // A reviewed model may supply extra owned account/category filters; the
+  // calendar denominator still has to be proved from the original question.
+  if(options.statistic!=='mean'||node.query.grouping==='operation'||options.dateBasis==='posted')fail('TASK_ANALYSIS_SCOPE_CONFLICT');
+  options.analysisMode='calendar_daily_mean';
  }else if(options.analysisMode){
-  const compatible=options.analysisMode==='calendar_daily_mean'?node.query.metric==='expenses'&&node.query.grouping==='none'&&node.query.comparison==='none'&&options.statistic==='mean':
+  const compatible=options.analysisMode==='calendar_daily_mean'?node.query.metric==='expenses'&&node.query.grouping!=='operation'&&options.statistic==='mean'&&options.dateBasis!=='posted':
    options.analysisMode==='category_declines'?node.query.metric==='expenses'&&node.query.grouping==='category'&&node.query.comparison!=='none'&&(!options.statistic||options.statistic==='sum'):
    node.query.metric==='expenses'&&node.query.grouping==='time'&&node.query.comparison==='none'&&options.granularity==='month'&&(!options.statistic||options.statistic==='sum');
   if(!compatible)delete options.analysisMode;
@@ -1161,9 +1168,15 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   node.query.filter=parseOperationsFilter({...node.query.filter,...periodLiteral(period,period,env.date)});
  }
  if(options.analysisMode||analyticalChild){
+  if(options.analysisMode==='calendar_daily_mean'&&!node.query.filter.from&&!node.query.filter.through)
+   node.query.filter=parseOperationsFilter({...node.query.filter,...periodLiteral('прошлый месяц','прошлый месяц',env.date)});
   const {from,through}=node.query.filter;
   if(!from||!through||from>env.date)fail('TASK_ANALYSIS_PERIOD_REQUIRED');
   if(through>env.date)node.query.filter=parseOperationsFilter({...node.query.filter,through:env.date});
+  if(options.comparisonPeriod){
+   if(options.comparisonPeriod.from>env.date)fail('TASK_ANALYSIS_PERIOD_REQUIRED');
+   if(options.comparisonPeriod.through>env.date)options.comparisonPeriod={...options.comparisonPeriod,through:env.date};
+  }
  }
  node.query=parseTool({...node.query,options}) as Query;
  if(requestsMatchedMonths(env.question)){
