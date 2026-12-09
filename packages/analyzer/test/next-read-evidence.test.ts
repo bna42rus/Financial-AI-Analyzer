@@ -400,3 +400,29 @@ test('expense reconciliation distinguishes confirmed reimbursements from refunds
  assert.equal(read('gross_expenses'),'16800');assert.equal(read('refunds'),'4000');assert.equal(read('reimbursements'),'1500');
  assert.equal(read('expense_reductions'),'5500');assert.equal(read('expenses'),'11300');
 });
+
+test('unresolved transfer sums exclude confirmed neutral parts and count each parent once',()=>{
+ const make=(n:number,kind:'transfer_in'|'transfer_out'|'own_transfer'|'purchase',amount:string,parts:{role:'neutral'|'unresolved';amountMinor:string}[])=>{
+  const o=structuredClone(rows[2]!);o.id=id(n);o.amountMinor=amount;o.decompositionActive=parts.length>1;
+  o.classification.kind.value=kind;
+  const template=o.parts[0]!;
+  o.parts=parts.map((p,i)=>({...template,id:id(n*10+i),categoryId:null,subcategoryId:null,...p}));
+  return o;
+ };
+ const ledger=[
+  make(988,'transfer_out','-10000',[{role:'neutral',amountMinor:'-7000'},{role:'unresolved',amountMinor:'-2000'},{role:'unresolved',amountMinor:'-1000'}]),
+  make(989,'transfer_in','4000',[{role:'unresolved',amountMinor:'4000'}]),
+  make(990,'own_transfer','-5000',[{role:'neutral',amountMinor:'-5000'}]),
+  make(991,'purchase','-9000',[{role:'unresolved',amountMinor:'-9000'}])
+ ];
+ const run=(amountFilter:Query['filter']={})=>{
+  const filter={from:'2025-10-01',through:'2025-10-31',transfer:true,...amountFilter},query:Query={name:'query_finances',metric:'unresolved',grouping:'none',comparison:'none',filter,options:{}};
+  const widget=parseWidget({id:id(992),name:'Тест',metrics:['unresolved'],grouping:'none',filter,period:'fixed',comparison:{kind:'none'},chart:'table'});
+  return decorateAnalysis(query,ledger,catalog,calculateWidget(widget,ledger,catalog,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true));
+ };
+ const total=run(),out=run({amountBasis:'signed_operation',amountThrough:'-1'}),incoming=run({amountBasis:'signed_operation',amountFrom:'1'});
+ assert.equal(total.value,'7000');assert.equal(total.count,2);
+ assert.equal(out.value,'3000');assert.equal(out.count,1);
+ assert.equal(incoming.value,'4000');assert.equal(incoming.count,1);
+ assert.equal(BigInt(total.value!),BigInt(out.value!)+BigInt(incoming.value!));
+});
