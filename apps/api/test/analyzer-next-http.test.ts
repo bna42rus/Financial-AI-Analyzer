@@ -3685,6 +3685,50 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     if(index===6)await db.query("UPDATE finance.transaction SET analytics_override='exclude' WHERE user_id='first' AND id=$1",[row.transactionId]);
    }
   }
+  if(fixture.id==='standard-ledger-isolated-recurring-audit'){
+   const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
+   const {previewFinance,commitFinance}=await import('../src/finance.ts');
+   const command=async(intent:unknown)=>{
+    const state=await financeView(db,'first'),actionId=randomUUID();
+    await previewFinance(db,'first',{actionId,generation:state.generation,revision:state.revision,intent});
+    await commitFinance(db,'first',{actionId});
+   };
+   const categoryFor=async(names:string[])=>{
+    const existing=(await financeView(db,'first')).categories.find(c=>c.parentId===null&&names.includes(c.name));
+    if(existing)return existing.id;
+    const id=randomUUID();await command({kind:'category',id,create:true,patch:{name:names[0],role:'expense',parentId:null,hidden:false}});return id;
+   };
+   const subs=await categoryFor(['Подписки','Подписки и цифровые сервисы']),utils=await categoryFor(['Коммунальные услуги','Коммунальные платежи','ЖКХ']);
+   const anchor=acceptanceClockDay(),shift=(n:number)=>new Date(Date.parse(anchor+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+   const rows=[
+    ['2026-03-01',tbank,-100,'Учебная подписка A',subs,'purchase'],
+    ['2026-03-08',tbank,-100,'Учебная подписка A',subs,'purchase'],
+    ['2026-03-15',tbank,-150,'Учебная подписка A',subs,'purchase'],
+    ['2026-03-03',sber,-50,'Учебная подписка B',subs,'purchase'],
+    ['2026-03-04',sber,-50,'Учебная подписка B',subs,'purchase'],
+    ['2026-03-06',sber,-70,'Учебная подписка C',subs,'purchase'],
+    ['2026-03-02',tbank,-200,'Учебная коммуналка',utils,'purchase'],
+    ['2026-03-09',tbank,-200,'Учебная коммуналка',utils,'purchase'],
+    ['2026-03-16',tbank,-200,'Учебная коммуналка',utils,'purchase'],
+    ['2026-03-07',sber,-400,'Учебный продуктовый',category.id,'purchase'],
+    ['2026-03-10',sber,-300,'Учебный без категории',null,'purchase'],
+    ['2026-03-20',tbank,20,'Учебная подписка A',subs,'refund'],
+    [shift(-18),tbank,-120,'Учебный актуальный ритм',subs,'purchase'],
+    [shift(-11),tbank,-120,'Учебный актуальный ритм',subs,'purchase'],
+    [shift(-4),tbank,-120,'Учебный актуальный ритм',subs,'purchase'],
+    [shift(-26),sber,-120,'Учебный просроченный ритм',subs,'purchase'],
+    [shift(-19),sber,-120,'Учебный просроченный ритм',subs,'purchase'],
+    [shift(-12),sber,-120,'Учебный просроченный ритм',subs,'purchase'],
+   ] as const;
+   for(const [index,[day,accountId,rubles,merchant,categoryId,kind]] of rows.entries()){
+    const w=await financeView(db,'first'),date={precision:'day' as const,date:day};
+    const row=await acceptObservation(db,'first',importEpoch(w),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:String(rubles*100),currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-recurring-audit',normalizer:'1',sanitizer:'1'}},kind);
+    transactions.set(index+21,row.transactionId);
+    if(kind==='purchase')await command({kind:'operation',id:row.transactionId,patch:{role:'expense',categoryId,subcategoryId:null}});
+    await db.query("UPDATE finance.transaction SET review_reasons='[]'::jsonb WHERE user_id='first' AND id=$1",[row.transactionId]);
+   }
+   await command({kind:'link',link:{sourceId:transactions.get(32),targetId:transactions.get(21),kind:'refund',amountMinor:'2000',status:'confirmed'}});
+  }
   if(fixture.id==='standard-ledger-isolated-advanced-history'){
    const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
    const transport=current.categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
@@ -4370,6 +4414,7 @@ test('R11 isolated extended ledger analytics verifies native currency evidence a
 test('R11 standard-ledger-advanced-history independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'standard-ledger-advanced-history'));
 test('R11 overlapping review reasons, uncertainty, duplicates and statement quality',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-review-quality'));
 test('R11 upcoming confirmed obligations and separate historical candidates',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-upcoming-payments'));
+test('R11 recurring price changes, close debits, subscription audit, conditional dates and utility split',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-recurring-audit'));
 test('R11 standard-ledger-isolated-advanced-history independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-advanced-history'));
 test('R11 credit-ledger-accounting-modes independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'credit-ledger-accounting-modes'));
 

@@ -536,3 +536,15 @@ test('upcoming payment fixtures distinguish saved schedules, conditional amounts
  assert.equal(value('known-obligation-baseline','planned'),'План по этим событиям: 1\u00a0400,00 ₽');
  assert.equal(value('upcoming-two-weeks-baseline','planned'),'План по этим событиям: 1\u00a0550,00 ₽');
 });
+
+
+test('recurring audit fixtures freeze five obligations with independent monetary gold and read-only routes',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildRecurringAuditFixtures}=await import('./analyzer-recurring-audit-vectors.mjs');
+ const fixtures=buildRecurringAuditFixtures();
+ for(const f of fixtures){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
+ const cases=fixtures.flatMap(f=>f.scenarios);assert.equal(cases.length,20);
+ for(const id of ['A16-03','A16-04','A16-05','A16-06','A16-08'])assert.deepEqual(cases.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
+ const value=(id,key)=>cases.find(s=>s.id===id).turns[0].checks.find(c=>c.id===key).value;
+ assert.equal(value('utility-subscription-baseline','total'),'Всего чистых расходов: 1\u00a0800,00 ₽');
+ assert.ok(cases.every(s=>s.turns.every(t=>t.route==='server'&&t.checks.some(c=>c.id==='no-write'))));
+});

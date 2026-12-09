@@ -1,0 +1,1245 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-recurring-audit",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "recurring-growth-baseline",
+      "links": [
+        "A16-03"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие регулярные платежи подорожали за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с ростом суммы: 1."
+            },
+            {
+              "id": "not-price",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост суммы не доказывает изменение тарифа."
+            },
+            {
+              "id": "increase",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-03-08 100,00 ₽ → 2026-03-15 150,00 ₽, рост 50,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-growth-conversational",
+      "links": [
+        "A16-03"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи рост регулярных списаний за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с ростом суммы: 1."
+            },
+            {
+              "id": "not-price",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост суммы не доказывает изменение тарифа."
+            },
+            {
+              "id": "increase",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-03-08 100,00 ₽ → 2026-03-15 150,00 ₽, рост 50,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Сберу",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с ростом суммы: 0."
+            },
+            {
+              "id": "not-price",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост суммы не доказывает изменение тарифа."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-growth-structural",
+      "links": [
+        "A16-03"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Где выросла сумма повторяющихся платежей с 1 по 14 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с ростом суммы: 0."
+            },
+            {
+              "id": "not-price",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост суммы не доказывает изменение тарифа."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-growth-boundary",
+      "links": [
+        "A16-03"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Были ли увеличения регулярных платежей за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с ростом суммы: 0."
+            },
+            {
+              "id": "not-price",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост суммы не доказывает изменение тарифа."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-close-baseline",
+      "links": [
+        "A16-04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Найди похожие повторные списания за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с близкими одинаковыми суммами: 1."
+            },
+            {
+              "id": "not-duplicate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Близкие списания не доказывают дубль."
+            },
+            {
+              "id": "no-delete",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не удалено."
+            },
+            {
+              "id": "pair",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-03-03 и 2026-03-04, по 50,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-close-conversational",
+      "links": [
+        "A16-04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи близкие одинаковые списания за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с близкими одинаковыми суммами: 1."
+            },
+            {
+              "id": "not-duplicate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Близкие списания не доказывают дубль."
+            },
+            {
+              "id": "no-delete",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не удалено."
+            },
+            {
+              "id": "pair",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-03-03 и 2026-03-04, по 50,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с близкими одинаковыми суммами: 0."
+            },
+            {
+              "id": "not-duplicate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Близкие списания не доказывают дубль."
+            },
+            {
+              "id": "no-delete",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не удалено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-close-structural",
+      "links": [
+        "A16-04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Какие повторные платежи прошли почти одновременно с 3 по 4 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с близкими одинаковыми суммами: 1."
+            },
+            {
+              "id": "not-duplicate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Близкие списания не доказывают дубль."
+            },
+            {
+              "id": "no-delete",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не удалено."
+            },
+            {
+              "id": "pair",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-03-03 и 2026-03-04, по 50,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-close-boundary",
+      "links": [
+        "A16-04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Были ли близкие одинаковые платежи за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с близкими одинаковыми суммами: 0."
+            },
+            {
+              "id": "not-duplicate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Близкие списания не доказывают дубль."
+            },
+            {
+              "id": "no-delete",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не удалено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "subscription-audit-baseline",
+      "links": [
+        "A16-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие подписки проверить за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кандидатов на проверку подписок: 3."
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория и повторы не доказывают действующую подписку"
+            },
+            {
+              "id": "subscription-a",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "3 спис., 350,00 ₽"
+            },
+            {
+              "id": "subscription-b",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2 спис., 100,00 ₽"
+            },
+            {
+              "id": "subscription-c",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "1 спис., 70,00 ₽. Одного наблюдения недостаточно для регулярности."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "subscription-audit-conversational",
+      "links": [
+        "A16-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи кандидатов на проверку подписок за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кандидатов на проверку подписок: 3."
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория и повторы не доказывают действующую подписку"
+            },
+            {
+              "id": "subscription-a",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "3 спис., 350,00 ₽"
+            },
+            {
+              "id": "subscription-b",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2 спис., 100,00 ₽"
+            },
+            {
+              "id": "subscription-c",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "1 спис., 70,00 ₽. Одного наблюдения недостаточно для регулярности."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Сберу",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кандидатов на проверку подписок: 2."
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория и повторы не доказывают действующую подписку"
+            },
+            {
+              "id": "subscription-b",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2 спис., 100,00 ₽"
+            },
+            {
+              "id": "subscription-c",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "1 спис., 70,00 ₽. Одного наблюдения недостаточно для регулярности."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "subscription-audit-structural",
+      "links": [
+        "A16-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Какие расходы отмечены как подписки с 6 по 6 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кандидатов на проверку подписок: 1."
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория и повторы не доказывают действующую подписку"
+            },
+            {
+              "id": "subscription-c",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "1 спис., 70,00 ₽. Одного наблюдения недостаточно для регулярности."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "subscription-audit-boundary",
+      "links": [
+        "A16-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Есть ли подписки для проверки за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кандидатов на проверку подписок: 0."
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория и повторы не доказывают действующую подписку"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-next-baseline",
+      "links": [
+        "A16-06"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Когда следующий возможный регулярный платёж за последние 90 дней",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с возможной следующей датой:"
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Даты условны, просроченные потоки не переносятся автоматически."
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Это не обязательства."
+            },
+            {
+              "id": "active",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебный актуальный ритм"
+            },
+            {
+              "id": "pattern",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "наблюдений 3, типичная сумма 120,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-next-conversational",
+      "links": [
+        "A16-06"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи предполагаемые следующие даты регулярных платежей за последние 90 дней",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с возможной следующей датой:"
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Даты условны, просроченные потоки не переносятся автоматически."
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Это не обязательства."
+            },
+            {
+              "id": "active",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебный актуальный ритм"
+            },
+            {
+              "id": "pattern",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "наблюдений 3, типичная сумма 120,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с возможной следующей датой:"
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Даты условны, просроченные потоки не переносятся автоматически."
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Это не обязательства."
+            },
+            {
+              "id": "zero",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с возможной следующей датой: 0."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-next-structural",
+      "links": [
+        "A16-06"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Спрогнозируй следующие даты повторных платежей за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с возможной следующей датой:"
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Даты условны, просроченные потоки не переносятся автоматически."
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Это не обязательства."
+            },
+            {
+              "id": "zero",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с возможной следующей датой: 0."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-next-boundary",
+      "links": [
+        "A16-06"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Есть ли ожидаемые даты повторных списаний за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с возможной следующей датой:"
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Даты условны, просроченные потоки не переносятся автоматически."
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Это не обязательства."
+            },
+            {
+              "id": "zero",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Потоков с возможной следующей датой: 0."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "utility-subscription-baseline",
+      "links": [
+        "A16-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Раздели коммунальные платежи и подписки за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "utilities",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Коммунальные услуги: 600,00 ₽"
+            },
+            {
+              "id": "subscriptions",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подписки: 500,00 ₽"
+            },
+            {
+              "id": "other",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Прочие категории: 400,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не размечено или неоднозначно: 300,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 1 800,00 ₽"
+            },
+            {
+              "id": "parts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Возвраты уменьшают свою категорию; части учтены один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "utility-subscription-conversational",
+      "links": [
+        "A16-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сколько ушло на коммуналку и подписки отдельно за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "utilities",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Коммунальные услуги: 600,00 ₽"
+            },
+            {
+              "id": "subscriptions",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подписки: 500,00 ₽"
+            },
+            {
+              "id": "other",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Прочие категории: 400,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не размечено или неоднозначно: 300,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 1 800,00 ₽"
+            },
+            {
+              "id": "parts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Возвраты уменьшают свою категорию; части учтены один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Сберу",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "utilities",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Коммунальные услуги: 0,00 ₽"
+            },
+            {
+              "id": "subscriptions",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подписки: 170,00 ₽"
+            },
+            {
+              "id": "other",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Прочие категории: 400,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не размечено или неоднозначно: 300,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 870,00 ₽"
+            },
+            {
+              "id": "parts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Возвраты уменьшают свою категорию; части учтены один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "utility-subscription-structural",
+      "links": [
+        "A16-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи отдельно коммунальные расходы подписки и прочее с 1 по 7 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "utilities",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Коммунальные услуги: 200,00 ₽"
+            },
+            {
+              "id": "subscriptions",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подписки: 270,00 ₽"
+            },
+            {
+              "id": "other",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Прочие категории: 400,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не размечено или неоднозначно: 0,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 870,00 ₽"
+            },
+            {
+              "id": "parts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Возвраты уменьшают свою категорию; части учтены один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "utility-subscription-boundary",
+      "links": [
+        "A16-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сопоставь коммунальные расходы и подписки за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "utilities",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Коммунальные услуги: 0,00 ₽"
+            },
+            {
+              "id": "subscriptions",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подписки: 0,00 ₽"
+            },
+            {
+              "id": "other",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Прочие категории: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не размечено или неоднозначно: 0,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 0,00 ₽"
+            },
+            {
+              "id": "parts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Возвраты уменьшают свою категорию; части учтены один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

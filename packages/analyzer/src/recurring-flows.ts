@@ -3,7 +3,7 @@
 import {dateFact} from '../../finance-core/src/model.ts';
 export type FlowKind='salary_candidate'|'income_candidate'|'subscription_candidate'|'utility_candidate'|'debt_candidate'|'expense_candidate';
 export type FlowObservation={accountId:string;identity:string;label:string;categoryId:string|null;categoryLabel:string;kind:FlowKind;date:string;amountMinor:string;operationId:string};
-export type RecurringFlow={label:string;categoryLabel:string;kind:FlowKind;cadence:'weekly'|'fixed_days'|'monthly'|'twice_monthly'|'quarterly'|'annual'|'annual_candidate'|'irregular';count:number;firstDate:string;lastDate:string;minimumMinor:string;maximumMinor:string;typicalMinor:string;observedMonthlyMinimumMinor?:string;observedMonthlyMaximumMinor?:string;monthlyEstimateMinor?:string;nextDate?:string;status:'observed_pattern'|'insufficient_or_irregular'|'overdue_or_stale';increase?:{previousMinor:string;lastMinor:string};sameAmountCloseDates?:[string,string]};
+export type RecurringFlow={label:string;categoryLabel:string;kind:FlowKind;cadence:'weekly'|'fixed_days'|'monthly'|'twice_monthly'|'quarterly'|'annual'|'annual_candidate'|'irregular';count:number;firstDate:string;lastDate:string;minimumMinor:string;maximumMinor:string;typicalMinor:string;observedMonthlyMinimumMinor?:string;observedMonthlyMaximumMinor?:string;monthlyEstimateMinor?:string;nextDate?:string;status:'observed_pattern'|'insufficient_or_irregular'|'overdue_or_stale';increase?:{previousMinor:string;lastMinor:string};sameAmountCloseDates?:[string,string];totalMinor?:string;previousDate?:string;closeAmountMinor?:string};
 export type RecurringFlowEvidence={version:'recurring-flows/1';flows:RecurringFlow[];limited:boolean;unidentifiedCount:number;ambiguousCount:number;unusableDateCount:number};
 const dayMs=86400000;
 function index(s:string){dateFact({precision:'day',date:s});return Date.parse(s+'T00:00:00Z')/dayMs;}
@@ -51,7 +51,7 @@ function cadenceFor(dates:string[]){
 /** Shared cadence rule for historical partitions. It does not imply a contract or future payment. */
 export function observedRecurringCadence(dates:readonly string[]){const result=cadenceFor([...dates].sort());return result.cadence==='irregular'||result.cadence==='annual_candidate'?null:result.cadence;}
 /** All money is in integer minor units. No imputed missing dates/amounts. */
-export function detectRecurringFlows(observations:readonly FlowObservation[],asOf:string,diagnostics:{unidentifiedCount:number;ambiguousCount:number;unusableDateCount:number}):RecurringFlowEvidence{
+export function detectRecurringFlows(observations:readonly FlowObservation[],asOf:string,diagnostics:{unidentifiedCount:number;ambiguousCount:number;unusableDateCount:number},details?:{includeSingles?:boolean}):RecurringFlowEvidence{
  index(asOf);
  const groups=new Map<string,FlowObservation[]>();
  const seen=new Set<string>(),end=index(asOf);
@@ -66,13 +66,14 @@ export function detectRecurringFlows(observations:readonly FlowObservation[],asO
  if(groups.size>5000)return {version:'recurring-flows/1',flows:[],limited:true,...diagnostics};
  const flows:RecurringFlow[]=[];
  for(const a of groups.values()){
-  if(a.length<2)continue;
+  if(a.length<2&&!details?.includeSingles)continue;
   if(a.length>1000){limited=true;continue;}
   a.sort((x,y)=>x.date.localeCompare(y.date)||x.operationId.localeCompare(y.operationId));
   const dates=a.map(o=>o.date),amounts=a.map(o=>BigInt(o.amountMinor)).sort(cmp),first=dates[0]!,last=dates.at(-1)!;
   const schedule=cadenceFor(dates),cadence=schedule.cadence;
   const status:RecurringFlow['status']=cadence==='irregular'||cadence==='annual_candidate'?'insufficient_or_irregular':'observed_pattern';
   const f:RecurringFlow={label:a[0]!.label,categoryLabel:a[0]!.categoryLabel,kind:a[0]!.kind,cadence,count:a.length,firstDate:first,lastDate:last,minimumMinor:String(amounts[0]),maximumMinor:String(amounts.at(-1)),typicalMinor:String(med(amounts)),status};
+  if(details){f.totalMinor=String(amounts.reduce((x,y)=>x+y,0n));if(a.length>1)f.previousDate=a.at(-2)!.date;}
   if(cadence==='monthly'||cadence==='twice_monthly'){
    const byMonth=new Map<number,bigint>();
    for(const o of a)byMonth.set(month(o.date),(byMonth.get(month(o.date))??0n)+BigInt(o.amountMinor));
@@ -83,7 +84,7 @@ export function detectRecurringFlows(observations:readonly FlowObservation[],asO
   else if((cadence==='quarterly'||cadence==='annual')&&amounts[0]===amounts.at(-1))f.monthlyEstimateMinor=String(rounded(amounts[0]!,BigInt(schedule.monthStep!)));
   // Report near-equal dates and rate changes only within this stream.
   const lastByAmount=new Map<string,string>();
-  for(const entry of a){const prev=lastByAmount.get(entry.amountMinor);if(prev&&index(entry.date)-index(prev)<=2)f.sameAmountCloseDates=[prev,entry.date];lastByAmount.set(entry.amountMinor,entry.date);}
+  for(const entry of a){const prev=lastByAmount.get(entry.amountMinor);if(prev&&index(entry.date)-index(prev)<=2){f.sameAmountCloseDates=[prev,entry.date];if(details)f.closeAmountMinor=entry.amountMinor;}lastByAmount.set(entry.amountMinor,entry.date);}
   if(a.length>=3&&cadence!=='irregular'&&cadence!=='annual_candidate'&&cadence!=='twice_monthly'){
    const recent=a.slice(-3).map(o=>BigInt(o.amountMinor));
    if(recent[0]===recent[1]&&recent[2]!>recent[1]!)f.increase={previousMinor:String(recent[1]),lastMinor:String(recent[2])};
