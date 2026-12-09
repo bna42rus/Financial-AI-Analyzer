@@ -263,9 +263,9 @@ export function analyticalReadSpec(question:string,date:string):{mode:'calendar_
  * admits excluded entries; included expenses are a different scope. */
 export function ledgerDebitReconciliation(question:string){
  const q=foldSource(question).replace(/[?!.]+$/u,'').trim();
- const own=/^(?:покажи|посчитай|рассчитай|сумма) (?:сумму )?(все списания|всех списаний)(?: с переводами)?(?:,? включая исключенные операции)?(?:,? (?:но без|кроме|исключая) (?:своих|собственных) переводов)(?: (за .+|с .+|в .+))?$/u.exec(q);
+ const own=/^(?:покажи|посчитай|рассчитай|сумма) (?:сумму )?(все списания|всех списаний)(?: с переводами)?(?:,? включая исключенные операции)?(?:,? (?:(?:но без|кроме) (?:своих|собственных) переводов|исключая (?:свои|собственные) переводы))(?: (за .+|с .+|в .+))?$/u.exec(q);
  if(own)return {kind:'without_own' as const,all:own[1]!,debit:own[1]!.endsWith('списания')?'списания':'списаний',period:own[2]??null};
- const balance=/^(?:сверь|сопоставь|покажи) (все списания|сумму всех списаний)(?:,? включая исключенные операции)? (?:и|с) (учтенные расходы|учтенными расходами|учтенные в аналитике расходы)(?:,? (?:и )?объясни разницу)?(?: (за .+|с .+|в .+))?$/u.exec(q);
+ const balance=/^(?:сверь|сопоставь|покажи) (все списания|сумму всех списаний)(?:,? включая исключенные операции,?)? (?:и|с) (учтенные расходы|учтенными расходами|учтенные в аналитике расходы)(?:,? (?:и )?объясни разницу)?(?: (за .+|с .+|в .+))?$/u.exec(q);
  if(balance)return {kind:'expense_bridge' as const,all:balance[1]!.replace(/^сумму /u,''),debit:balance[1]!.endsWith('списания')?'списания':'списаний',included:balance[2]!,period:balance[3]??null};
  const why=/^почему (мои расходы) отличаются от (общей суммы списаний)(?: банка)?(?: (за .+|с .+|в .+))?$/u.exec(q);
  if(why)return {kind:'expense_bridge' as const,all:why[2]!,debit:'списаний',included:why[1]!,period:why[3]??null};

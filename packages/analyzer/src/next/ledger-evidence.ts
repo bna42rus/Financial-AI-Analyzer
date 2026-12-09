@@ -34,7 +34,7 @@ function refundQuestion(question:string){
 export function localLedgerEvidenceIntent(question:string):SimpleIntent|null{
  const plain=question.trim().replace(/[?!.]+$/u,'').trimEnd();
  const children=/^(?:покажи|перечисли|назови) (?:все )?(?:подкатегории|дочерние категории) (?:внутри |у )?(?:моей )?категории [«"“]([^«»"“”\r\n]{1,160})[»"”]$/iu.exec(plain);
- const dates=/^(?:покажи|сравни|объясни|уточни) даты операции и проводки (?:по |для )?покупки (?:от |за )?(\d{4}-\d{2}-\d{2})(?:,)? (?:на сумму |на )?(\d[\d ]*(?:[.,]\d{1,2})?\s*(?:рублей|рубля|рубль|₽))$/iu.exec(plain);
+ const dates=/^(?:покажи|сравни|объясни|уточни) даты операции и проводки (?:(?:по )?покупке|(?:для )?покупки) (?:от |за )?(\d{4}-\d{2}-\d{2})(?:,)? (?:на сумму |на )?(\d[\d ]*(?:[.,]\d{1,2})?\s*(?:рублей|рубля|рубль|₽))$/iu.exec(plain);
  const origin=/^(?:почему|объясни, почему) (?:покупка|платеж|платёж|списание) (?:в магазине|у получателя) [«"“]([^«»"“”\r\n]{1,160})[»"”] (?:отнесен[ао]?|отнесён[ао]?|относится) к категории [«"“]([^«»"“”\r\n]{1,160})[»"”] ((?:за|с|в) .+)$/iu.exec(plain);
  const refund=refundQuestion(question);
  const subject:LedgerSubject|null=children?{kind:'category_children',categoryQuote:children[1]!}:dates?{kind:'operation_dates',dateQuote:dates[1]!,amountQuote:dates[2]!}:origin?{kind:'category_origin',merchantQuote:origin[1]!,categoryQuote:origin[2]!,periodQuote:origin[3]!}:refund?{kind:'refund_origin',purchaseQuote:refund.purchaseQuote,refundQuote:refund.refundQuote}:null;

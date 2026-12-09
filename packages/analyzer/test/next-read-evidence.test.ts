@@ -451,3 +451,9 @@ test('N57 top category share preserves the full denominator and rejects addition
  assert.equal(p.task.node.query.options?.topN,3);
  assert.equal(localReportIntent(env(q+' и удали операции'),emptyState(scope)),null);
 });
+
+test('debit reconciliation accepts inflected exclusion and parenthetical inclusion without dropping either scope',()=>{
+ for(const q of ['Рассчитай все списания, включая исключенные операции, исключая свои переводы за декабрь 2026','Сопоставь все списания, включая исключенные операции, с учтенными расходами и объясни разницу за декабрь 2026']){
+  const e={...env(q),date:'2026-12-09'},intent=localReportIntent(e,emptyState(scope));assert.equal(intent?.action,'report',q);assert.equal(prepareTask(emptyState(scope),e,intent).status,'ready',q);
+ }
+});
