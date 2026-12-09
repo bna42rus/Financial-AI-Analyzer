@@ -3,6 +3,7 @@ import {createOperationSelector,operationPartMatches} from '../../../packages/fi
 import type {OperationRow,OperationsCatalog,OperationsFilter} from '../../../packages/finance-core/src/operations.ts';
 import {metricAmount} from '../../../packages/finance-core/src/metrics.ts';
 import {factDisplay} from '../../../packages/analyzer/src/report.ts';
+import {ledgerModeInFamily,ledgerRequestSupported} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import type {PurchaseAnalyticsRequest,PurchasePeriod} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
 import {extendedLedgerAnalytics} from './analyzer-next-extended-ledger.ts';
@@ -23,7 +24,8 @@ const cmp=(a:bigint,b:bigint)=>a>b?-1:a<b?1:0;
  * other UI constraint, including fixed operation IDs, is preserved. */
 export function purchaseAnalytics(request:PurchaseAnalyticsRequest,global:OperationsFilter,dataset:Dataset):{text:string;dependencyIds:string[];summary?:{medianTwice?:bigint;count?:number;remaining?:bigint}}{
  const say=(text:string,ids:Iterable<string>=[],summary?:{medianTwice?:bigint;count?:number;remaining?:bigint})=>({text,dependencyIds:[...new Set(ids)],summary});
- if(!['above_median','without_top_three','frequency_change','merchant_increase'].includes(request.analysis))return extendedLedgerAnalytics(request,global,dataset);
+ if(!ledgerRequestSupported(request))return say('Для этого режима не установлен допустимый расчёт.');
+ if(!ledgerModeInFamily(request.analysis,'purchase'))return extendedLedgerAnalytics(request,global,dataset);
  if('period'in request&&request.comparison){
   const {comparison,...base}=request;
   const a=purchaseAnalytics(base,global,dataset),b=purchaseAnalytics({...base,period:comparison},global,dataset);

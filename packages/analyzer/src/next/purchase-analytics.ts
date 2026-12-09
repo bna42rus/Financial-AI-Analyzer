@@ -5,14 +5,58 @@ import {foldSource} from './source-literals.ts';
 import {literalReadFilter} from './read-filters.ts';
 
 export type PurchasePeriod={from:string;through:string};
-export const singleLedgerModes=['above_median','without_top_three','income_stability','native_currency','refund_remaining','split_parts','statement_gaps','quarter_coverage','income_floor','abnormal_categories','recurring_partition','loan_modes','review_summary','result_reliability','duplicate_review','recurring_increases','recurring_close_debits','subscription_check','recurring_next','utility_subscription_split'] as const;
-export const pairLedgerModes=['frequency_change','merchant_increase','expense_period_change'] as const;
-export type SingleLedgerMode=typeof singleLedgerModes[number];
-export type PairLedgerMode=typeof pairLedgerModes[number];
+/** One registry for period arity, dispatch and provider guidance.
+ * Object insertion order preserves the existing model contract. */
+export const ledgerCapabilities={
+ above_median:{family:'purchase',arity:'single',guide:"покупки строго дороже медианного чека"},
+ without_top_three:{family:'purchase',arity:'single',guide:"чистые расходы без трёх крупнейших покупок и связанных возвратов"},
+ frequency_change:{family:'purchase',arity:'pair',guide:"изменение валовой суммы покупок за счёт частоты и среднего чека"},
+ merchant_increase:{family:'purchase',arity:'pair',guide:"рост чистых расходов по магазинам при снижении числа покупок"},
+ income_stability:{family:'extended',arity:'single',guide:"статистика фактически сохранённых доходов по полным календарным месяцам"},
+ native_currency:{family:'extended',arity:'single',guide:"покупки по исходной валюте и учтённым рублям (не текущий курс)"},
+ refund_remaining:{family:'extended',arity:'single',guide:"частично возвращённые покупки с подтверждёнными связями, без обещания возврата"},
+ split_parts:{family:'extended',arity:'single',guide:"выбранные части смешанных покупок, обязательно буквальное условие категории"},
+ statement_gaps:{family:'extended',arity:'single',guide:"проверка заявленных периодов выписок по счетам"},
+ expense_period_change:{family:'extended',arity:'pair',guide:"сопоставление двух явно указанных непересекающихся периодов до и после события. Для события без даты и границ запроси уточнение, не выдумывай их"},
+ quarter_coverage:{family:'advanced',arity:'single',guide:"квартальные суммы и сверка покрытия, не считать неизвестные кварталы нулевыми"},
+ income_floor:{family:'advanced',arity:'single',guide:"минимум дохода только из сверенных полных месяцев, потолок всех расходов, не свободный бюджет"},
+ abnormal_categories:{family:'advanced',arity:'single',guide:"сравнение с медианой трёх предшествующих календарных месяцев или одинаковых отрезков при неполном месяце, фиксированный порог строго больше 50%, иной заданный порог требует уточнения"},
+ recurring_partition:{family:'advanced',arity:'single',guide:"наблюдаемая регулярность, однократные наблюдения и неопределённые, не утверждать факт договора"},
+ loan_modes:{family:'advanced',arity:'single',guide:"изолированное сравнение cashflow и economic по тем же кредитным платежам, все overrides гипотетически заменяются, ручные назначения сохраняются"},
+ review_summary:{family:'review',arity:'single',guide:"очередь проверки с уникальными операциями и суммами выбранных частей"},
+ result_reliability:{family:'review',arity:'single',guide:"назначенные и неопределённые суммы отдельно, покрытие выписок"},
+ duplicate_review:{family:'review',arity:'single',guide:"сохранённые признаки возможного дубля, без удаления"},
+ recurring_increases:{family:'recurring',arity:'single',guide:"рост наблюдаемого регулярного платежа"},
+ recurring_close_debits:{family:'recurring',arity:'single',guide:"близкие одинаковые суммы одного потока, не доказательство дубля"},
+ subscription_check:{family:'recurring',arity:'single',guide:"расходы по категориям подписок, не подтверждение действующего договора"},
+ recurring_next:{family:'recurring',arity:'single',guide:"условная следующая дата только при устойчивом ритме без просрочки"},
+ utility_subscription_split:{family:'recurring',arity:'single',guide:"отдельные чистые расходы на коммунальные услуги, подписки, прочее и неразмеченное"},
+} as const;
+export type LedgerMode=keyof typeof ledgerCapabilities;
+export type LedgerFamily=typeof ledgerCapabilities[LedgerMode]['family'];
+type ModesWith<K extends 'family'|'arity',V extends string>={[M in LedgerMode]:typeof ledgerCapabilities[M][K] extends V?M:never}[LedgerMode];
+export type LedgerFamilyMode<F extends LedgerFamily>=ModesWith<'family',F>;
+export type SingleLedgerMode=ModesWith<'arity','single'>;
+export type PairLedgerMode=ModesWith<'arity','pair'>;
+const ledgerModes=Object.keys(ledgerCapabilities) as LedgerMode[];
+export const singleLedgerModes=ledgerModes.filter((m):m is SingleLedgerMode=>ledgerCapabilities[m].arity==='single');
+export const pairLedgerModes=ledgerModes.filter((m):m is PairLedgerMode=>ledgerCapabilities[m].arity==='pair');
+export function ledgerModeInFamily<F extends LedgerFamily>(mode:string,family:F):mode is LedgerFamilyMode<F>{
+ return Object.hasOwn(ledgerCapabilities,mode)&&ledgerCapabilities[mode as LedgerMode].family===family;
+}
+export function ledgerModesInFamily<F extends LedgerFamily>(family:F):LedgerFamilyMode<F>[]{
+ return ledgerModes.filter((m):m is LedgerFamilyMode<F>=>ledgerModeInFamily(m,family));
+}
+export const ledgerAnalysisGuide=ledgerModes.map((mode,i)=>(i===0?'':mode==='quarter_coverage'?'. ':'; ')+mode+' — '+ledgerCapabilities[mode].guide).join('');
 export type PurchaseAnalyticsRequest=
  |{kind:'purchase_analysis';analysis:SingleLedgerMode;period:PurchasePeriod;comparison?:PurchasePeriod}
  |{kind:'purchase_analysis';analysis:PairLedgerMode;before:PurchasePeriod;after:PurchasePeriod;eventDate?:string};
 export function ledgerPairMode(mode:string):mode is PairLedgerMode{return (pairLedgerModes as readonly string[]).includes(mode);}
+/** Defensive dispatch boundary: invalid discriminants or period shapes cannot fall into a different calculation. */
+export function ledgerRequestSupported(request:PurchaseAnalyticsRequest):boolean{
+ if(!Object.hasOwn(ledgerCapabilities,request.analysis))return false;
+ return ledgerPairMode(request.analysis)?'before'in request&&'after'in request&&!('period'in request)&&request.before.through<request.after.from:'period'in request&&!('before'in request)&&!('after'in request);
+}
 
 /** Whole-question local grammar. Neither an unqualified "ordinary check"
  * nor arbitrary additional clauses get silently translated to this route. */
