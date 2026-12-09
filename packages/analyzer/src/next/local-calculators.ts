@@ -322,6 +322,22 @@ const calculators:readonly Calculator[]=[
  ]},
 ];
 
+/** Shared registration for every existing calculator grammar. Keep the
+ * executable schema authoritative; labels are never permission to add a field.
+ * Some structured readers have multiple names for one field. */
+export function calculatorGrammarInventory(){
+ return calculators.map(spec=>{
+  const capability=calculatorCapabilities.find(c=>c.kind===spec.kind);
+  if(!capability)throw new TypeError('CALCULATOR_GRAMMAR_UNREGISTERED');
+  return {kind:spec.kind,names:[...spec.names],fields:Object.entries(Object.fromEntries(
+   spec.fields.map(([field,label])=>[field,spec.fields.filter(f=>f[0]===field).map(f=>f[1])])
+  )).map(([field,labels])=>({field,labels})),required:[...capability.requiredFields],
+   requiredPhrases:[...spec.requiredPhrases??[]]};
+ });
+}
+export function calculatorFieldLabel(kind:string,field:string){
+ return decisionScenarioMetadata[kind]?.fields[field]?.[0]??calculators.find(c=>c.kind===kind)?.fields.find(f=>f[0]===field)?.[1];
+}
 function labelled(calculator:Calculator,body:string):Values|null{
  const values:Values={},claims=new Set(calculator.requiredPhrases??[]);
  // A decimal comma has no following space. Slash separates items within a field.
@@ -547,28 +563,40 @@ function naturalBudgetScenario(phrase:string,quote:string):SimpleIntent|null{
 
 /** The API may prefer this complete explicit grammar to a broad goal hint.
  * A caller must still check the pending-task boundary and normal authorization. */
-export function localRegisteredCalculatorIntent(question:string):SimpleIntent|null{
+/** Parse the complete labelled request once, for old and new families.
+ * Unknown clauses, duplicate fields and incompatible conditions cannot be
+ * discarded by the proof. Only this entry point can outrank fuzzy routing. */
+function explicitCalculatorProof(question:string,onlyExtensions=false):SimpleIntent|null{
  const quote=(explicitNewTaskBody(question)??question).trim();
  if(!quote||quote.length>1000)return null;
  const phrase=foldSource(quote).replace(/[.!?]+$/u,'').trimEnd().replace(/^(?:посчитай|рассчитай) /u,'');
  const heading=/^([^:]+):\s*(.+)$/u.exec(phrase);
- const spec=heading?calculators.find(c=>decisionCalculatorKinds.includes(c.kind)&&c.names.includes(heading[1]!.trim())):undefined;
+ const spec=heading?calculators.find(c=>(!onlyExtensions||decisionCalculatorKinds.includes(c.kind))&&c.names.includes(heading[1]!.trim())):undefined;
  if(spec){
-  const values=labelled(spec,heading![2]!);
-  if(values){
-   const capability=calculatorCapabilities.find(c=>c.kind===spec.kind);
-   if(!capability)return null;
-   try{for(const [field,value] of Object.entries(values))assertClosedSchema(value,(capability.schema.properties as Record<string,unknown>)[field]);}catch{return null;}
-   return calculation(spec.kind,values,quote);
+  const capability=calculatorCapabilities.find(c=>c.kind===spec.kind);
+  if(!capability)return null;
+  let values=labelled(spec,heading![2]!);
+  if(!values&&!spec.requiredPhrases?.length){
+   const fields=[...new Set(spec.fields.map(([field])=>field))];
+   const edits=scalarClarificationEdits(heading![2]!,fields,fields,{},spec.kind);
+   if(edits?.length)values=Object.fromEntries(edits.map(e=>[e.field,e.value]));
   }
-  const fields=spec.fields.map(([field])=>field);
-  const edits=scalarClarificationEdits(heading![2]!,fields,fields,{},spec.kind);
-  return edits?.length?calculation(spec.kind,Object.fromEntries(edits.map(e=>[e.field,e.value])),quote):null;
+  if(!values)return null;
+  const properties=capability.schema.properties as Record<string,unknown>;
+  try{for(const [field,value] of Object.entries(values)){
+   if(!Object.hasOwn(properties,field)||field==='kind')return null;
+   assertClosedSchema(value,properties[field]);
+  }}catch{return null;}
+  return calculation(spec.kind,values,quote);
  }
+ // Bare extension headings intentionally ask for missing values. Existing
+ // natural loan, deposit and concept grammar retains its own behavior.
  const bare=calculators.find(c=>decisionCalculatorKinds.includes(c.kind)&&c.names.includes(phrase));
  if(bare&&(/^(?:посчитай|рассчитай) /u.test(foldSource(quote))||/^(?:сколько|какой) /u.test(phrase)))return calculation(bare.kind,{},quote);
  return null;
 }
+export function localRegisteredCalculatorIntent(question:string):SimpleIntent|null{return explicitCalculatorProof(question,true);}
+export function localExplicitCalculatorIntent(question:string):SimpleIntent|null{return explicitCalculatorProof(question);}
 export function localNaturalBudgetScenario(question:string):SimpleIntent|null{
  const registered=localRegisteredCalculatorIntent(question);if(registered)return registered;
  const quote=question.trim();
@@ -721,6 +749,7 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
  const heading=/^([^:]+):\s*(.+)$/u.exec(phrase);
  const spec=heading?calculators.find(c=>c.names.includes(heading[1]!.trim())):undefined;
  if(spec){
+  const proved=localExplicitCalculatorIntent(quote);if(proved)return proved;
   const values=labelled(spec,heading![2]!);
   if(values)return calculation(spec.kind,values,quote);
   if(spec.requiredPhrases?.length)return null;

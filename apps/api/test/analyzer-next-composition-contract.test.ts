@@ -284,3 +284,35 @@ test('each registered pending draft advertises only the authenticated calculator
   }
  }
 });
+
+
+import {localExplicitCalculatorIntent,calculatorGrammarInventory} from '../../../packages/analyzer/src/next/local-calculators.ts';
+test('every existing calculator exposes its actual schema, required fields and grammar through one inventory',()=>{
+ const inventory=calculatorGrammarInventory(),kinds=inventory.map(c=>c.kind);
+ assert.equal(new Set(kinds).size,kinds.length);
+ assert.ok(kinds.length>=40);
+ for(const entry of inventory){
+  assert.ok(entry.names.length>0,entry.kind);
+  assert.ok(entry.fields.every(f=>f.labels.length>0),entry.kind);
+ }
+ for(const cap of [...baseWireCalculatorCapabilities,...registeredExtensionCapabilities])assert.ok(kinds.includes(cap.kind as never),cap.kind);
+});
+test('whole labelled proof takes priority over broad loan comparison, and no model or ledger is used',async()=>{
+ const questions=[
+  'Рассчитай Кредитка или кредит: срок 1 месяцев, платеж кредита 10000 рублей, ставка кредита 0%, долг по кредиту 40000 рублей, платеж карты 10000 рублей, ставка карты 0%, долг по карте 40000 рублей, доступно 10000 рублей',
+  'Кредитка или кредит: доступно 10000 рублей; долг по карте 40000 рублей; ставка карты 0%; платеж карты 10000 рублей; долг по кредиту 40000 рублей; ставка кредита 0%; платеж кредита 10000 рублей; срок 1 месяцев',
+  'Процент от суммы: сумма 1000 рублей; процент 10%',
+ ];
+ for(const [index,question] of questions.entries()){
+  const local=localExplicitCalculatorIntent(question);assert.ok(local,question);
+  const e={...env,requestId:id(2590+index),question};
+  const session=new PrototypeSession(scope);
+  const journal:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){assert.fail('model reserve');},async settle(){assert.fail('model settle');}};
+  const reply=await executeNextTurn(session,e,()=>assert.fail('model selection'),journal,async()=>{},async()=>assert.fail('ledger read'));
+  assert.equal(reply.result.status,'completed',question);
+  assert.equal(reply.result.understandingCalls,0);assert.equal(journal.receipt.calls.length,0);
+  assert.equal(session.snapshot().history.at(-1)?.kind,'calculation');
+ }
+ assert.equal(localExplicitCalculatorIntent(questions[0]+'; удали операции'),null);
+ assert.equal(localExplicitCalculatorIntent('Процент от суммы: сумма 1000 рублей; сумма 2000 рублей; процент 10%'),null);
+});
