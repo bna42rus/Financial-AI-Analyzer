@@ -178,3 +178,24 @@ test('deep financial vectors are reproducible, parseable and reject altered sche
   }
  }
 });
+
+test('deep planning fixtures reproduce inverse bounds and detect a one-kopeck or one-month deviation',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildPlanningAcceptance}=await import('./analyzer-planning-deep-vectors.mjs');
+ const {evaluateChecks}=await import('./analyzer-acceptance-fixture.ts');
+ const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/empty-planning-deep-variants.json',import.meta.url),'utf8');
+ assert.deepEqual(JSON.parse(bytes),buildPlanningAcceptance());
+ const fixture=parseAcceptanceFixture(bytes);
+ assert.equal(fixture.scenarios.length,48);
+ assert.equal(fixture.scenarios.flatMap(s=>s.turns).length,72);
+ for(const scenario of fixture.scenarios)for(const turn of scenario.turns){
+  for(const check of turn.checks.filter(c=>c.op==='eq'&&/\.metrics\.\d+\.value$/.test(c.path))){
+   const segments=check.path.split('.'),projection={};let cursor=projection;
+   for(const segment of segments.slice(0,-1)){cursor[segment]??={};cursor=cursor[segment];}
+   cursor[segments.at(-1)]=check.value;
+   assert.deepEqual(evaluateChecks(projection,[check]),[],scenario.id);
+   cursor[segments.at(-1)]=String(BigInt(check.value)+1n);
+   assert.equal(evaluateChecks(projection,[check]).length,1,scenario.id);
+  }
+ }
+});
