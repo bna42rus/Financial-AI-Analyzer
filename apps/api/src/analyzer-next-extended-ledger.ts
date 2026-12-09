@@ -13,7 +13,7 @@ import {sanitizeText} from '../../../packages/privacy/src/text.ts';
 import type {PurchaseAnalyticsRequest,PurchasePeriod} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import type {Dataset} from './analyzer-next-purchase-analysis.ts';
 
-export type NativePurchaseFact={minor:string;currency:string;booked:string};
+export type NativePurchaseFact={minor:string;currency:string;booked:string;conflict?:true};
 export type LedgerAdditionalEvidence={asOf:string;native?:ReadonlyMap<string,NativePurchaseFact>;coverage?:StatementCoverage};
 type Response={text:string;dependencyIds:string[]};
 const sum=(values:readonly bigint[])=>values.reduce((a,b)=>a+b,0n);
@@ -124,7 +124,7 @@ export function extendedLedgerAnalytics(request:PurchaseAnalyticsRequest,global:
   const groups=new Map<string,{count:number;booked:bigint;native:bigint;known:number}>(),native=dataset.evidence?.native;
   for(const {row,amount} of purchases){
    const fact=native?.get(row.id),valid=fact&&/^[A-Z]{3}$/u.test(fact.currency)&&/^-?\d+$/u.test(fact.minor)&&/^-?\d+$/u.test(fact.booked);
-   const currency=valid?fact.currency:'не указана';
+   const currency=valid?fact.currency:fact?.conflict?'противоречивые данные':'не указана';
    const g=groups.get(currency)??{count:0,booked:0n,native:0n,known:0};
    g.count++;g.booked+=amount;
    if(valid&&BigInt(fact.booked)===BigInt(row.amountMinor)&&BigInt(row.amountMinor)<0n&&amount===abs(BigInt(row.amountMinor))&&BigInt(fact.minor)!==0n){
@@ -134,7 +134,7 @@ export function extendedLedgerAnalytics(request:PurchaseAnalyticsRequest,global:
   }
   const ordered=[...groups].sort(([a],[b])=>a.localeCompare(b,'ru'));
   const detail=ordered.slice(0,20).map(([currency,g])=>currency+': покупок '+g.count+', учтено в расходах до возвратов '+money(g.booked)+'. '+(g.known?'Исходная сумма по '+g.known+' из '+g.count+': '+nativeAmount(g.native,currency)+'.':'Исходная сумма не подтверждена.'));
-  return say(prefix+'Покупок: '+purchases.length+'. Сумма учтённых покупок в рублях: '+money(sum(purchases.map(p=>p.amount)))+'. '+(detail.join(' ')||'Нет покупок в выбранной области.')+(ordered.length>20?' Показаны первые 20 валют.':'')+' Использованы сохранённые рублёвые суммы, не текущие курсы. Неизвестные валюты и неполные исходные суммы не восстановлены.'+observationNote,ids);
+  return say(prefix+'Покупок: '+purchases.length+'. Сумма учтённых покупок в рублях: '+money(sum(purchases.map(p=>p.amount)))+'. '+(detail.join(' ')||'Нет покупок в выбранной области.')+(ordered.length>20?' Показаны первые 20 валют.':'')+' Использованы сохранённые рублёвые суммы, не текущие курсы. Неизвестные валюты, противоречивые сведения и неполные исходные суммы не восстановлены.'+observationNote,ids);
  }
  if(analysis==='split_parts'){
   if(!global.categoryIds?.length&&!global.subcategoryIds?.length)return say(prefix+'Укажите категорию или подкатегорию, части которой нужно показать.');

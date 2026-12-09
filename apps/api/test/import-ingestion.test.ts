@@ -11,10 +11,12 @@ import {createLocalPreparation} from '../../../packages/imports/src/local.ts';
 import type {ExtractedRow,LocalContext} from '../../../packages/imports/src/local.ts';
 import type {PreparedBatch} from '../../../packages/imports/src/contract.ts';
 import {sourceSanitizer} from '../../../packages/imports/src/safe-source.ts';
-import {descriptionSourceSanitizer,localSourceSanitizer} from '../../../packages/imports/src/safe-source.ts';
+import {merchantSourceSanitizer,descriptionSourceSanitizer,localSourceSanitizer} from '../../../packages/imports/src/safe-source.ts';
 import {localBankAdapter,parseBankTable,csvTable} from '../../../packages/imports/src/bank-table.ts';
 import {parseBankPdf,pdfParserVersions} from '../../../packages/imports/src/bank-pdf.ts';
 import {syntheticLayout} from '../../../packages/imports/test/synthetic-layout.ts';
+import {readNativePurchaseEvidence} from '../src/analyzer-native-evidence.ts';
+import {inspectAnalyzerChange} from '../src/analyzer-next-inspection.ts';
 import {readStatementCoverage} from '../src/import-statement-coverage.ts';
 import {operationsDataset} from '../src/operations.ts';
 import type {Config} from '../src/types.ts';
@@ -772,4 +774,28 @@ test('R11 contradictory empty balances invalidate only the affected account and 
  assert.equal(affected.coveredDays,0);assert.equal(affected.balanceConflictFiles,2);assert.equal(unaffected.coveredDays,30);
  await command({kind:'cancel_import',batchId:conflict.batchId});
  assert.ok((await cover()).accounts.every(a=>a.coveredDays===30));
+});
+
+test('native denomination survives actual table import, canonical duplicate matching, conflict and cancellation',async()=>{
+ async function imported(value:string|null,suffix:string){
+  const header='Банк;Т-Банк\nНомер счета;'+account+'\n';
+  const csv=header+(value===null?'Дата операции;Сумма в рублях;Валюта списания;Описание\n2026-09-01T10:00:00+03:00;-1000;RUB;Покупка OZON Synthetic Terminal':'Дата операции;Сумма в валюте операции;Валюта операции;Сумма в рублях;Валюта списания;Описание\n2026-09-01T10:00:00+03:00;'+value+';USD;-1000;RUB;Покупка OZON Synthetic Terminal');
+  const c=await context();assert.ok(c.normalizers?.includes('strict-source/3'));
+  const session=await createLocalPreparation(c,undefined,localBankAdapter,merchantSourceSanitizer);
+  let b:PreparedBatch;
+  try{b=await session.prepare(randomUUID(),[parseBankTable(randomUUID(),new TextEncoder().encode(csv+'\n'+suffix),csvTable(csv))]);}finally{session.dispose();}
+  await accept(b);await drain(b.batchId);return b.batchId;
+ }
+ const first=await imported('12.34','First');
+ const native=()=>within('first',db=>readNativePurchaseEvidence(db,'first'));
+ const facts=await native();assert.equal(facts.size,1);const id=[...facts.keys()][0]!;
+ assert.deepEqual(facts.get(id),{minor:'-1234',currency:'USD',booked:'-100000'});
+ const inspect=()=>within('first',db=>inspectAnalyzerChange(db,'first',{kind:'purchase_analysis',analysis:'native_currency',period:{from:'2026-09-01',through:'2026-09-01'}},null,{now:new Date('2026-09-30T12:00:00Z'),timezone:'Europe/Moscow',currentDate:'2026-09-30'}));
+ assert.match((await inspect()).text,/USD/);
+ const missing=await imported(null,'Missing');assert.equal((await counts()).transaction,1);assert.deepEqual((await native()).get(id),facts.get(id));
+ const conflict=await imported('15.00','Conflict');assert.equal((await counts()).transaction,1);assert.equal((await native()).get(id)?.conflict,true);
+ assert.match((await inspect()).text,/противоречивые данные/);
+ await command({kind:'cancel_import',batchId:conflict});assert.deepEqual((await native()).get(id),facts.get(id));
+ assert.equal((await within('second',db=>readNativePurchaseEvidence(db,'second'))).size,0);
+ await command({kind:'cancel_import',batchId:missing});await command({kind:'cancel_import',batchId:first});assert.equal((await native()).size,0);
 });

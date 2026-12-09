@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {csvTable,parseBankTable,tableDate,localBankAdapter} from '../src/bank-table.ts';
-import {localSourceSanitizer,extractSafeSource,parseSafeSource,sourceFields} from '../src/safe-source.ts';
+import {merchantSourceSanitizer,localSourceSanitizer,extractSafeSource,parseSafeSource,sourceFields} from '../src/safe-source.ts';
 import {createLocalPreparation} from '../src/local.ts';
 import {validatePreparedBatch} from '../src/contract.ts';
 import {reconcilesStatementRows,statementPeriodVersion,statementPeriodVersion2} from '../src/statement-period.ts';
@@ -114,4 +114,18 @@ test('statement totals are exact, directionally reconciled, currency-scoped and 
   const negative=structuredClone(b);Object.assign(negative.files[0]!.statementTotals!,{debitMinor:'-100'});assert.throws(()=>validatePreparedBatch(negative),/INVALID_IMPORT_PAYLOAD/);
  }finally{session.dispose();}
  assert.equal((await prepare(f)).files[0]!.statementTotals,undefined);
+});
+
+test('explicit original currency survives only the current structured table contract, without changing booked RUB',async()=>{
+ const csv='Банк;Т-Банк\nНомер счета;00000000000000000001\nДата операции;Сумма в валюте операции;Валюта операции;Сумма в рублях;Валюта списания;Описание\n01.09.2026;12.34;USD;-1000;RUB;Покупка OZON\n02.09.2026;1234;JPY;-650;RUB;Покупка OZON\n03.09.2026;bad;EUR;-200;RUB;Покупка OZON\n04.09.2026;+12;USD;-300;RUB;Покупка OZON\n05.09.2026;15;XXX;-400;RUB;Покупка OZON';
+ const file=parse(csv),session=await createLocalPreparation({contextId:randomUUID(),generation:randomUUID(),keyVersion:randomUUID(),key:Buffer.alloc(32,17).toString('base64url'),expiresAt:new Date(Date.now()+60000).toISOString(),normalizers:['strict-source/3']},undefined,localBankAdapter,merchantSourceSanitizer);
+ try{
+  const b=await session.prepare(randomUUID(),[file]),rows=b.files[0]!.rows;
+  assert.deepEqual(rows.map(x=>[x.amountMinor,x.operationCurrency??null,x.operationAmountMinor??null]),[['-100000','USD','-1234'],['-65000','JPY','-1234'],['-20000',null,null],['-30000',null,null],['-40000',null,null]]);
+  assert.equal(validatePreparedBatch(b).report.counts.validRows,5);
+  for(const alter of [(r:any)=>delete r.operationCurrency,(r:any)=>r.operationAmountMinor='1234',(r:any)=>r.operationCurrency='XXX',(r:any)=>r.parser='tbank-ocr/1']){
+   const forged=structuredClone(b);alter(forged.files[0]!.rows[0]);assert.throws(()=>validatePreparedBatch(forged),/INVALID_IMPORT_PAYLOAD/);
+  }
+  const old=await prepare(file);assert.equal(old.files[0]!.rows[0]!.operationCurrency,undefined);
+ }finally{session.dispose();}
 });

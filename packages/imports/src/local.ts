@@ -5,6 +5,7 @@ import {localBankAdapter} from './bank-table.ts';
 import {extractSafeSource,parseSafeSource,hasBankDescription,merchantSourceSanitizer,sourceSanitizer,localSourceSanitizer,sourceProfiles,normalizeSourceDescription} from './safe-source.ts';
 import {dateFact,uuid} from '../../finance-core/src/model.ts';
 import {parsePersistedMinor} from '../../finance-core/src/money.ts';
+import {validatedNativeMoney} from './native-money.ts';
 import {aliasKinds,banks,MAX_FILES,MAX_ROWS,parseContext,validatePreparedBatch,versions} from './contract.ts';
 import type {AliasKind,Bank,Context,IssueCode,PreparedBatch,PreparedFile,PreparedRow,ProcessingVersions} from './contract.ts';
 import {adapterVersions} from './contract.ts';
@@ -99,7 +100,8 @@ export async function createLocalPreparation(input:LocalContext,signal?:AbortSig
        counterpartyEvidence={kind:match.kind,hmac,...(name?{name}:{})};
       }
      }
-     result.rows.push({ordinal,operationDate,postedDate,amountMinor,currency:'RUB',direction:direction as PreparedRow['direction'],account,bankRefHmac,...(counterpartyEvidence?{counterpartyEvidence}:{}),...(transferAccounts.length?{transferAccounts}:{}),...(sanitizer!=='text-free/1'?{safeSource}:{}),...((sanitizer===sourceSanitizer||sanitizer===localSourceSanitizer||hasBankDescription(sanitizer))?{descriptionHmac}:{}),...(adapter===localBankAdapter?{parser:row.parser as PreparedRow['parser']}:{})});
+     const native=adapter===localBankAdapter&&sanitizer===merchantSourceSanitizer&&normalizer==='strict-source/3'&&typeof row.parser==='string'&&row.parser.endsWith('-table/1')?validatedNativeMoney(row.operationCurrency,row.operationAmountMinor,amountMinor):null;
+     result.rows.push({ordinal,operationDate,postedDate,amountMinor,currency:'RUB',direction:direction as PreparedRow['direction'],account,bankRefHmac,...(native??{}),...(counterpartyEvidence?{counterpartyEvidence}:{}),...(transferAccounts.length?{transferAccounts}:{}),...(sanitizer!=='text-free/1'?{safeSource}:{}),...((sanitizer===sourceSanitizer||sanitizer===localSourceSanitizer||hasBankDescription(sanitizer))?{descriptionHmac}:{}),...(adapter===localBankAdapter?{parser:row.parser as PreparedRow['parser']}:{})});
     }catch(error){if(!(error instanceof RowFailure))throw error;result.issues.push({ordinal,code:error.code});}
    }
    if(!file.error&&file.statementPeriod&&!file.rows.some(r=>typeof r.parser==='string'&&r.parser.includes('-ocr/'))){

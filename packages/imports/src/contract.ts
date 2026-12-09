@@ -1,3 +1,4 @@
+import {validatedNativeMoney} from './native-money.ts';
 import {counterpartyEvidenceKinds,counterpartyNameHint,ownTransferEvidence} from './counterparty-evidence.ts';
 import type {CounterpartyEvidence} from './counterparty-evidence.ts';
 import {localBankAdapter,localParserVersions} from './bank-table.ts';
@@ -24,7 +25,7 @@ export const issueCodes=['INVALID_DATE','INVALID_AMOUNT','INVALID_CURRENCY','INV
 export type IssueCode=typeof issueCodes[number];
 export type RowIssue={ordinal:number;code:IssueCode};
 export type Context={contextId:string;generation:string;keyVersion:string};
-export type PreparedRow={ordinal:number;operationDate:BankDate;postedDate:BankDate|null;amountMinor:string;currency:'RUB';direction:'debit'|'credit'|'unknown';account:{kind:AliasKind;hmac:string};bankRefHmac:string|null;safeSource?:SafeSource|null;descriptionHmac?:string|null;counterpartyEvidence?:CounterpartyEvidence;transferAccounts?:{bank:Bank;kind:AliasKind;hmac:string}[];parser?:typeof localParserVersions[number]};
+export type PreparedRow={ordinal:number;operationDate:BankDate;postedDate:BankDate|null;amountMinor:string;currency:'RUB';operationCurrency?:string;operationAmountMinor?:string;direction:'debit'|'credit'|'unknown';account:{kind:AliasKind;hmac:string};bankRefHmac:string|null;safeSource?:SafeSource|null;descriptionHmac?:string|null;counterpartyEvidence?:CounterpartyEvidence;transferAccounts?:{bank:Bank;kind:AliasKind;hmac:string}[];parser?:typeof localParserVersions[number]};
 export type PreparedFile={fileId:string;fileHmac:string;bank:Bank;rowsFound:number;status:'prepared'|'blocked';error:'LOCAL_READ_FAILED'|null;rows:PreparedRow[];issues:RowIssue[];statementPeriod?:StatementPeriod;statementAccount?:PreparedRow['account'];statementTotals?:StatementTotals};
 export type PreparedBatch={schemaVersion:1;versions:ProcessingVersions;context:Context;batchId:string;files:PreparedFile[]};
 // Development contract guards; these do not promise supported bank file/device limits.
@@ -46,7 +47,7 @@ function parseCounterpartyEvidence(value:unknown):CounterpartyEvidence{
 }
 function parseRow(value:unknown,profile:ProcessingVersions['sanitizer'],local=false):PreparedRow{
  const structured=profile!=='text-free/1',identity=profile===sourceSanitizer||profile===localSourceSanitizer||hasBankDescription(profile);
- const r=allowed(value,['ordinal','operationDate','postedDate','amountMinor','currency','direction','account','bankRefHmac',...(structured?['safeSource']:[]),...(identity?['descriptionHmac']:[]),...(local?['parser',...(profile===merchantSourceSanitizer?['counterpartyEvidence','transferAccounts']:[])]:[])]);
+ const r=allowed(value,['ordinal','operationDate','postedDate','amountMinor','currency','direction','account','bankRefHmac',...(structured?['safeSource']:[]),...(identity?['descriptionHmac']:[]),...(local?['parser',...(profile===merchantSourceSanitizer?['counterpartyEvidence','transferAccounts','operationCurrency','operationAmountMinor']:[])]:[])]);
  if(r.transferAccounts!==undefined&&(!Array.isArray(r.transferAccounts)||r.transferAccounts.length>9||r.transferAccounts.some((v:unknown)=>{const p=allowed(v,['bank','kind','hmac']);return !banks.includes(p.bank as Bank)||!aliasKinds.includes(p.kind as AliasKind)||!hmacValue(p.hmac);})))throw new ImportContractError();
  const ordinal=count(r.ordinal,1),operationDate=rowDate(r.operationDate),postedDate=r.postedDate===null||r.postedDate===undefined?null:rowDate(r.postedDate),amountMinor=rowAmount(r.amountMinor);
  if(!r.account||typeof r.account!=='object'||Array.isArray(r.account))throw new InvalidRow('INVALID_ACCOUNT');
@@ -55,8 +56,10 @@ function parseRow(value:unknown,profile:ProcessingVersions['sanitizer'],local=fa
  if(!aliasKinds.includes(account.kind as AliasKind))throw new InvalidRow('INVALID_ACCOUNT');
  if(!hmacValue(account.hmac)||r.bankRefHmac!==null&&r.bankRefHmac!==undefined&&!hmacValue(r.bankRefHmac))throw new InvalidRow('INVALID_PSEUDONYM');
  if(!['debit','credit','unknown'].includes(r.direction as string)||r.direction==='debit'&&BigInt(amountMinor)>=0n||r.direction==='credit'&&BigInt(amountMinor)<=0n)throw new InvalidRow('INVALID_DIRECTION');
+ const native=Object.hasOwn(r,'operationCurrency')||Object.hasOwn(r,'operationAmountMinor')?validatedNativeMoney(r.operationCurrency,r.operationAmountMinor,amountMinor):null;
+ if((Object.hasOwn(r,'operationCurrency')||Object.hasOwn(r,'operationAmountMinor'))&&!native)throw new ImportContractError();
  let safeSource:SafeSource|null=null;if(structured){try{safeSource=parseSafeSource(r.safeSource,amountMinor,profile as typeof sourceProfiles[number]);}catch{throw new ImportContractError();}}
- return {ordinal,operationDate,postedDate,amountMinor,currency:'RUB',direction:r.direction as PreparedRow['direction'],account:{kind:account.kind as AliasKind,hmac:account.hmac},bankRefHmac:(r.bankRefHmac??null) as string|null,...(r.transferAccounts!==undefined?{transferAccounts:r.transferAccounts as PreparedRow['transferAccounts']}:{}),...(r.counterpartyEvidence!==undefined?{counterpartyEvidence:parseCounterpartyEvidence(r.counterpartyEvidence)}:{}),...(structured?{safeSource}:{}),...(identity?{descriptionHmac:r.descriptionHmac as string|null}:{}),...(local?{parser:r.parser as PreparedRow['parser']}:{})};
+ return {ordinal,operationDate,postedDate,amountMinor,currency:'RUB',...(native??{}),direction:r.direction as PreparedRow['direction'],account:{kind:account.kind as AliasKind,hmac:account.hmac},bankRefHmac:(r.bankRefHmac??null) as string|null,...(r.transferAccounts!==undefined?{transferAccounts:r.transferAccounts as PreparedRow['transferAccounts']}:{}),...(r.counterpartyEvidence!==undefined?{counterpartyEvidence:parseCounterpartyEvidence(r.counterpartyEvidence)}:{}),...(structured?{safeSource}:{}),...(identity?{descriptionHmac:r.descriptionHmac as string|null}:{}),...(local?{parser:r.parser as PreparedRow['parser']}:{})};
 }
 
 /** The server independently validates; invalid facts become technical issues, never zero/date guesses. */
@@ -83,12 +86,13 @@ export function validatePreparedBatch(input:unknown){
   for(const value of f.issues){const i=closed(value,['ordinal','code']);if(!issueCodes.includes(i.code as IssueCode))throw new ImportContractError();issues.push({ordinal:ordinal(i.ordinal),code:i.code as IssueCode});}
   for(const value of f.rows){
    // Inspect field names even on an invalid row: never silently ignore a raw identifier/text field.
-   const item=allowed(value,['ordinal','operationDate','postedDate','amountMinor','currency','direction','account','bankRefHmac',...(structured?['safeSource']:[]),...(identity?['descriptionHmac']:[]),...(local?['parser',...(v.sanitizer===merchantSourceSanitizer?['counterpartyEvidence','transferAccounts']:[])]:[])]),n=ordinal(item.ordinal);
+   const item=allowed(value,['ordinal','operationDate','postedDate','amountMinor','currency','direction','account','bankRefHmac',...(structured?['safeSource']:[]),...(identity?['descriptionHmac']:[]),...(local?['parser',...(v.sanitizer===merchantSourceSanitizer?['counterpartyEvidence','transferAccounts','operationCurrency','operationAmountMinor']:[])]:[])]),n=ordinal(item.ordinal);
    if(item.account&&typeof item.account==='object'&&!Array.isArray(item.account))allowed(item.account,['kind','hmac']);
    // Nested date fields also have a closed schema, including rows with a different invalid fact.
    for(const d of [item.operationDate,item.postedDate])if(d!==null&&typeof d==='object'&&!Array.isArray(d)){
     const date=d as Record<string,unknown>;if(Object.keys(date).some(k=>!["precision","date","instant",...(v.normalizer!=='strict-source/1'?['sourceOffsetMinutes']:[]),...(v.normalizer==='strict-source/3'?['time']:[])].includes(k)))throw new ImportContractError();
    }
+   if((Object.hasOwn(item,'operationCurrency')||Object.hasOwn(item,'operationAmountMinor'))&&(v.normalizer!=='strict-source/3'||v.sanitizer!==merchantSourceSanitizer||typeof item.parser!=='string'||!item.parser.endsWith('-table/1')||!validatedNativeMoney(item.operationCurrency,item.operationAmountMinor,item.amountMinor)))throw new ImportContractError();
    if(Object.hasOwn(item,'transferAccounts')&&(v.normalizer!=='strict-source/3'||!Array.isArray(item.transferAccounts)||item.transferAccounts.length>9))throw new ImportContractError();
    if(Object.hasOwn(item,'counterpartyEvidence')){
     if(typeof item.parser!=='string'||!(item.parser.endsWith('-table/1')||v.normalizer==='strict-source/3'&&item.parser.endsWith('-pdf/3'))||item.direction==='unknown')throw new ImportContractError();

@@ -1,5 +1,6 @@
 import {counterpartyEvidenceKinds} from './counterparty-evidence.ts';
 import {BankPdfError,pdfMoney} from './bank-pdf.ts';
+import {explicitTableNativeMoney} from './native-money.ts';
 import {dateFact} from '../../finance-core/src/model.ts';
 import {extractSafeSource,localSourceSanitizer} from './safe-source.ts';
 import type {ExtractedFile,ExtractedRow} from './local.ts';
@@ -56,7 +57,7 @@ export function parseBankTable(fileId:string,bytes:Uint8Array,table:string[][]):
  const headers=table.flatMap((r,i)=>r.map(norm).includes('дата операции')?[i]:[]);if(headers.length!==1)throw new BankPdfError('UNSUPPORTED_LAYOUT');
  const h=headers[0]!,header=table[h]!.map(norm);if(new Set(header).size!==header.length)throw new BankPdfError('AMBIGUOUS_FORMAT');
  const idx=(names:string[])=>header.findIndex(v=>names.includes(v));
- const date=idx(['дата операции']),amount=idx(['сумма операции','сумма в рублях']),currency=idx(['валюта']),description=idx(['описание','описание операции','назначение платежа']),bankColumn=idx(['банк']),accountColumn=idx(['номер счета','номер лицевого счета','номер договора']),posted=idx(['дата обработки','дата проводки']);
+ const date=idx(['дата операции']),rubles=idx(['сумма в рублях']),amount=rubles>=0?rubles:idx(['сумма операции']),bookedCurrency=idx(['валюта списания','валюта счета']),currency=bookedCurrency>=0?bookedCurrency:idx(['валюта']),nativeAmount=idx(['сумма в валюте операции']),nativeCurrency=idx(['валюта операции']),description=idx(['описание','описание операции','назначение платежа']),bankColumn=idx(['банк']),accountColumn=idx(['номер счета','номер лицевого счета','номер договора']),posted=idx(['дата обработки','дата проводки']);
  if([date,amount,currency,description].some(i=>i<0))throw new BankPdfError('UNSUPPORTED_LAYOUT');
  const meta=(names:string[])=>table.slice(0,h).filter(r=>r.length===2&&names.includes(norm(r[0]!))).map(r=>r[1]!);
  const bankMeta=meta(['банк']),accountMeta=meta(['номер счета','номер лицевого счета','номер договора']);
@@ -72,6 +73,11 @@ export function parseBankTable(fileId:string,bytes:Uint8Array,table:string[][]):
   try{row.operationDate=tableDate(r[date]!);if(posted>=0&&r[posted]!.trim())row.postedDate=tableDate(r[posted]!);}catch{row.operationDate=undefined;}
   try{const a=r[amount]!.trim();Object.assign(row,pdfMoney(/^[+-]?\d+$/.test(a)?a+'.00':/^[+-]?\d+[.,]\d$/.test(a)?a+'0':a));}catch{/* Never turn bad money into zero. */}
   row.currency=['RUB','RUR','643','₽','руб.'].includes(r[currency]!.trim())?'RUB':r[currency];
+  // Only a separate, explicitly labelled pair. Incomplete/invalid native
+  // evidence never changes a valid booked RUB amount or invents a rate.
+  if(row.currency==='RUB'&&nativeAmount>=0&&nativeCurrency>=0){
+   const evidence=explicitTableNativeMoney(r[nativeCurrency]!,r[nativeAmount]!,row.amountMinor);if(evidence)Object.assign(row,evidence);
+  }
   // A per-row account must agree with explicit file metadata when both are present.
   if(accountMeta.length&&accountColumn>=0&&norm(r[accountColumn]??'')!==norm(accountMeta[0]!))row.account.value=undefined;
   const side=row.direction==='debit'?'получателя':row.direction==='credit'?'отправителя':null;
