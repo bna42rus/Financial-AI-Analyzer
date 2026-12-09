@@ -42,5 +42,27 @@ export function buildBudgetScenarioFixtures(){
   const expected=Math.floor((minor(base)*minor(p)+5000)/10000)+minor(factFixed);
   add('fee-tariff','N45',i,turn(heads[i]+'Сверка комиссии по тарифу: сумма операции '+rub(base)+'; процент комиссии '+rate(p)+'; фиксированная комиссия '+rub(factFixed)+'; фактическая комиссия '+rub(actual),'fee_tariff',{baseRubles:String(base),percent:String(p),fixedFeeRubles:String(factFixed),actualFeeRubles:String(actual)},[expected,minor(actual),minor(actual)-expected]));
  }
- return [{version:'cashneuro-acceptance-fixture/1',id:'empty-budget-scenario-adapters',dataSet:'empty_workspace',corpus:'public_dev',scenarios}];
+ return [{version:'cashneuro-acceptance-fixture/1',id:'empty-budget-scenario-adapters',dataSet:'empty_workspace',corpus:'public_dev',scenarios},buildNaturalBudgetFixture(scenarios)];
+}
+
+function naturalQuestion(kind,p,i){
+ const rub=v=>v+" рублей", pct=v=>v+"%",term=v=>v+" месяцев", verb=i%2?"получаю":"зарабатываю";
+ switch(kind){
+ case "goal_budget_gap":return `${i%2?"Планирую":"Хочу"} накопить ${rub(p.targetRubles)} за ${term(p.months)}, ${i%2?"уже накоплено":"сейчас есть"} ${rub(p.initialRubles)}, ставка ${pct(p.annualRatePercent)}, ${verb} ${rub(p.monthlyIncomeRubles)} в месяц, трачу ${rub(p.monthlyExpensesRubles)} в месяц и ещё плачу ${rub(p.monthlyOtherCommitmentsRubles)} в месяц отдельно от этих расходов, ${i%2?"сравни с моим бюджетом":"хватит ли денег на цель"}?`;
+ case "loan_budget":return `${i%2?"Планирую взять":"Беру"} новый кредит на ${rub(p.principalRubles)} под ${pct(p.annualRatePercent)} на ${term(p.months)} с ${p.payment==="annuity"?"аннуитетными":"дифференцированными"} платежами, ${verb} ${rub(p.monthlyIncomeRubles)} в месяц, все текущие кассовые расходы ${rub(p.monthlyCashExpensesRubles)} в месяц, страховка по новому кредиту ${rub(p.monthlyInsuranceRubles)} в месяц, разовая комиссия ${rub(p.upfrontFeesRubles)}, сколько денег останется?`;
+ case "delivery_savings":return `Если заменять ${p.weeklyCount} доставок в неделю в течение ${p.weeks} недель, один заказ стоит ${rub(p.deliveryRubles)}, замена ${i%2?"обойдётся в":"стоит"} ${rub(p.replacementRubles)}, сколько сэкономлю?`;
+ case "transit_savings":return `Сейчас на такси уходит ${rub(p.taxiRubles)} в месяц, проездной стоит ${rub(p.transitRubles)} в месяц, на оставшиеся поездки на такси уйдёт ${rub(p.residualTaxiRubles)} в месяц, сколько я сэкономлю за ${term(p.months)}?`;
+ case "savings_alternatives":return `Сравни три независимых варианта сокращения расходов на ${pct(p.percentA)}, ${pct(p.percentB)} и ${pct(p.percentC)} от одной суммы ${rub(p.baseRubles)}`;
+ case "bonus_goal":return `${i%2?"Планирую":"Хочу"} накопить ${rub(p.targetRubles)} за ${term(p.months)} с учётом премий, ${i%2?"уже накоплено":"сейчас есть"} ${rub(p.initialRubles)}, ставка ${pct(p.annualRatePercent)}, ${p.additions.length?p.additions.map(e=>`в конце ${e.month}-го месяца ${i%2?"ожидаю":"получу"} ${rub(e.amountRubles)}`).join(" и "):"премий не будет"}, сколько откладывать ежемесячно?`;
+ case "income_allocation":return `${i%2?"Получаю":"Зарабатываю"} ${rub(p.monthlyIncomeRubles)} в месяц, обязательные расходы ${rub(p.monthlyExpensesRubles)} в месяц, хочу откладывать ${rub(p.reserveTargetRubles)} в резерв и ${rub(p.goalTargetRubles)} на цель каждый месяц, как распределить деньги?`;
+ case "fee_tariff":return `С операции на ${rub(p.baseRubles)} по тарифу берут ${pct(p.percent)} плюс ${rub(p.fixedFeeRubles)}, фактически списали ${rub(p.actualFeeRubles)} комиссии, совпадает ли комиссия с тарифом?`;
+ default:throw Error("unknown natural scenario");
+ }
+}
+function buildNaturalBudgetFixture(scenarios){
+ return {version:"cashneuro-acceptance-fixture/1",id:"empty-budget-natural-scenarios",dataSet:"empty_workspace",corpus:"public_dev",scenarios:scenarios.map((s,i)=>{
+  const t=s.turns[0],p=Object.fromEntries(t.checks.filter(c=>c.path.startsWith("answer.calculation.input.")).map(c=>[c.path.slice("answer.calculation.input.".length),c.value]));
+  const kind=t.checks.find(c=>c.id==="kind").value;
+  return {...s,id:"natural-"+s.id,turns:[{...t,text:naturalQuestion(kind,p,i)}]};
+ })};
 }

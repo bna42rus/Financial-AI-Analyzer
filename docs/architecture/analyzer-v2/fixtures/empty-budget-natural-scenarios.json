@@ -1,0 +1,3746 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "empty-budget-natural-scenarios",
+  "dataSet": "empty_workspace",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "natural-goal-budget-baseline",
+      "links": [
+        "N28"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Хочу накопить 120000 рублей за 12 месяцев, сейчас есть 0 рублей, ставка 0%, зарабатываю 100000 рублей в месяц, трачу 70000 рублей в месяц и ещё плачу 5000 рублей в месяц отдельно от этих расходов, хватит ли денег на цель?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_budget_gap"
+            },
+            {
+              "id": "input-targetrubles",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "input-initialrubles",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "input-monthlyincomerubles",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "input-monthlyexpensesrubles",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "input-monthlyothercommitmentsrubles",
+              "path": "answer.calculation.input.monthlyOtherCommitmentsRubles",
+              "op": "eq",
+              "value": "5000"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 6
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountMinor": "1000000",
+                  "closingMinor": "1000000"
+                },
+                {
+                  "month": 2,
+                  "amountMinor": "1000000",
+                  "closingMinor": "2000000"
+                },
+                {
+                  "month": 3,
+                  "amountMinor": "1000000",
+                  "closingMinor": "3000000"
+                },
+                {
+                  "month": 4,
+                  "amountMinor": "1000000",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 5,
+                  "amountMinor": "1000000",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 6,
+                  "amountMinor": "1000000",
+                  "closingMinor": "6000000"
+                },
+                {
+                  "month": 7,
+                  "amountMinor": "1000000",
+                  "closingMinor": "7000000"
+                },
+                {
+                  "month": 8,
+                  "amountMinor": "1000000",
+                  "closingMinor": "8000000"
+                },
+                {
+                  "month": 9,
+                  "amountMinor": "1000000",
+                  "closingMinor": "9000000"
+                },
+                {
+                  "month": 10,
+                  "amountMinor": "1000000",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 11,
+                  "amountMinor": "1000000",
+                  "closingMinor": "11000000"
+                },
+                {
+                  "month": 12,
+                  "amountMinor": "1000000",
+                  "closingMinor": "12000000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-goal-budget-conversational",
+      "links": [
+        "N28"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Планирую накопить 360000 рублей за 12 месяцев, уже накоплено 60000 рублей, ставка 12%, получаю 95000 рублей в месяц, трачу 60000 рублей в месяц и ещё плачу 12000 рублей в месяц отдельно от этих расходов, сравни с моим бюджетом?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_budget_gap"
+            },
+            {
+              "id": "input-targetrubles",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "input-initialrubles",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "input-monthlyincomerubles",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "95000"
+            },
+            {
+              "id": "input-monthlyexpensesrubles",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "input-monthlyothercommitmentsrubles",
+              "path": "answer.calculation.input.monthlyOtherCommitmentsRubles",
+              "op": "eq",
+              "value": "12000"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "36000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "2305464"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "36000005"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "2300000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "5464"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "-5464"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 6
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountMinor": "2305464",
+                  "closingMinor": "8365464"
+                },
+                {
+                  "month": 2,
+                  "amountMinor": "2305464",
+                  "closingMinor": "10754583"
+                },
+                {
+                  "month": 3,
+                  "amountMinor": "2305464",
+                  "closingMinor": "13167593"
+                },
+                {
+                  "month": 4,
+                  "amountMinor": "2305464",
+                  "closingMinor": "15604733"
+                },
+                {
+                  "month": 5,
+                  "amountMinor": "2305464",
+                  "closingMinor": "18066244"
+                },
+                {
+                  "month": 6,
+                  "amountMinor": "2305464",
+                  "closingMinor": "20552370"
+                },
+                {
+                  "month": 7,
+                  "amountMinor": "2305464",
+                  "closingMinor": "23063358"
+                },
+                {
+                  "month": 8,
+                  "amountMinor": "2305464",
+                  "closingMinor": "25599456"
+                },
+                {
+                  "month": 9,
+                  "amountMinor": "2305464",
+                  "closingMinor": "28160915"
+                },
+                {
+                  "month": 10,
+                  "amountMinor": "2305464",
+                  "closingMinor": "30747988"
+                },
+                {
+                  "month": 11,
+                  "amountMinor": "2305464",
+                  "closingMinor": "33360932"
+                },
+                {
+                  "month": 12,
+                  "amountMinor": "2305464",
+                  "closingMinor": "36000005"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-goal-budget-structural",
+      "links": [
+        "N28"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Хочу накопить 400000 рублей за 10 месяцев, сейчас есть 0 рублей, ставка 0%, зарабатываю 50000 рублей в месяц, трачу 55000 рублей в месяц и ещё плачу 0 рублей в месяц отдельно от этих расходов, хватит ли денег на цель?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_budget_gap"
+            },
+            {
+              "id": "input-targetrubles",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "input-initialrubles",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 10
+            },
+            {
+              "id": "input-monthlyincomerubles",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "50000"
+            },
+            {
+              "id": "input-monthlyexpensesrubles",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "55000"
+            },
+            {
+              "id": "input-monthlyothercommitmentsrubles",
+              "path": "answer.calculation.input.monthlyOtherCommitmentsRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "40000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "40000000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "-500000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "4500000"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "-4500000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 6
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountMinor": "4000000",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 2,
+                  "amountMinor": "4000000",
+                  "closingMinor": "8000000"
+                },
+                {
+                  "month": 3,
+                  "amountMinor": "4000000",
+                  "closingMinor": "12000000"
+                },
+                {
+                  "month": 4,
+                  "amountMinor": "4000000",
+                  "closingMinor": "16000000"
+                },
+                {
+                  "month": 5,
+                  "amountMinor": "4000000",
+                  "closingMinor": "20000000"
+                },
+                {
+                  "month": 6,
+                  "amountMinor": "4000000",
+                  "closingMinor": "24000000"
+                },
+                {
+                  "month": 7,
+                  "amountMinor": "4000000",
+                  "closingMinor": "28000000"
+                },
+                {
+                  "month": 8,
+                  "amountMinor": "4000000",
+                  "closingMinor": "32000000"
+                },
+                {
+                  "month": 9,
+                  "amountMinor": "4000000",
+                  "closingMinor": "36000000"
+                },
+                {
+                  "month": 10,
+                  "amountMinor": "4000000",
+                  "closingMinor": "40000000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-goal-budget-boundary",
+      "links": [
+        "N28"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Планирую накопить 10000 рублей за 1 месяцев, уже накоплено 15000 рублей, ставка 0%, получаю 10000 рублей в месяц, трачу 10000 рублей в месяц и ещё плачу 0 рублей в месяц отдельно от этих расходов, сравни с моим бюджетом?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "goal_budget_gap"
+            },
+            {
+              "id": "input-targetrubles",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-initialrubles",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "input-monthlyincomerubles",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-monthlyexpensesrubles",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-monthlyothercommitmentsrubles",
+              "path": "answer.calculation.input.monthlyOtherCommitmentsRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 6
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountMinor": "0",
+                  "closingMinor": "1500000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-loan-budget-baseline",
+      "links": [
+        "N29"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Беру новый кредит на 120000 рублей под 0% на 12 месяцев с аннуитетными платежами, зарабатываю 80000 рублей в месяц, все текущие кассовые расходы 50000 рублей в месяц, страховка по новому кредиту 500 рублей в месяц, разовая комиссия 1000 рублей, сколько денег останется?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "loan_budget"
+            },
+            {
+              "id": "input-principalrubles",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "input-monthlyincomerubles",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "80000"
+            },
+            {
+              "id": "input-monthlycashexpensesrubles",
+              "path": "answer.calculation.input.monthlyCashExpensesRubles",
+              "op": "eq",
+              "value": "50000"
+            },
+            {
+              "id": "input-monthlyinsurancerubles",
+              "path": "answer.calculation.input.monthlyInsuranceRubles",
+              "op": "eq",
+              "value": "500"
+            },
+            {
+              "id": "input-upfrontfeesrubles",
+              "path": "answer.calculation.input.upfrontFeesRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-payment",
+              "path": "answer.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1150000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "1850000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "1850000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "12700000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 6
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountMinor": "1150000",
+                  "closingMinor": "11000000"
+                },
+                {
+                  "month": 2,
+                  "amountMinor": "1050000",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 3,
+                  "amountMinor": "1050000",
+                  "closingMinor": "9000000"
+                },
+                {
+                  "month": 4,
+                  "amountMinor": "1050000",
+                  "closingMinor": "8000000"
+                },
+                {
+                  "month": 5,
+                  "amountMinor": "1050000",
+                  "closingMinor": "7000000"
+                },
+                {
+                  "month": 6,
+                  "amountMinor": "1050000",
+                  "closingMinor": "6000000"
+                },
+                {
+                  "month": 7,
+                  "amountMinor": "1050000",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 8,
+                  "amountMinor": "1050000",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 9,
+                  "amountMinor": "1050000",
+                  "closingMinor": "3000000"
+                },
+                {
+                  "month": 10,
+                  "amountMinor": "1050000",
+                  "closingMinor": "2000000"
+                },
+                {
+                  "month": 11,
+                  "amountMinor": "1050000",
+                  "closingMinor": "1000000"
+                },
+                {
+                  "month": 12,
+                  "amountMinor": "1050000",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-loan-budget-conversational",
+      "links": [
+        "N29"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Планирую взять новый кредит на 60000 рублей под 0% на 3 месяцев с дифференцированными платежами, получаю 30000 рублей в месяц, все текущие кассовые расходы 20000 рублей в месяц, страховка по новому кредиту 0 рублей в месяц, разовая комиссия 5000 рублей, сколько денег останется?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "loan_budget"
+            },
+            {
+              "id": "input-principalrubles",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "input-monthlyincomerubles",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "30000"
+            },
+            {
+              "id": "input-monthlycashexpensesrubles",
+              "path": "answer.calculation.input.monthlyCashExpensesRubles",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "input-monthlyinsurancerubles",
+              "path": "answer.calculation.input.monthlyInsuranceRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-upfrontfeesrubles",
+              "path": "answer.calculation.input.upfrontFeesRubles",
+              "op": "eq",
+              "value": "5000"
+            },
+            {
+              "id": "input-payment",
+              "path": "answer.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "-1500000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "-1500000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "3"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "6500000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 6
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountMinor": "2500000",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 2,
+                  "amountMinor": "2000000",
+                  "closingMinor": "2000000"
+                },
+                {
+                  "month": 3,
+                  "amountMinor": "2000000",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-loan-budget-structural",
+      "links": [
+        "N29"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Беру новый кредит на 10000 рублей под 12% на 1 месяцев с аннуитетными платежами, зарабатываю 15000 рублей в месяц, все текущие кассовые расходы 5000 рублей в месяц, страховка по новому кредиту 100 рублей в месяц, разовая комиссия 200 рублей, сколько денег останется?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "loan_budget"
+            },
+            {
+              "id": "input-principalrubles",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "input-monthlyincomerubles",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "input-monthlycashexpensesrubles",
+              "path": "answer.calculation.input.monthlyCashExpensesRubles",
+              "op": "eq",
+              "value": "5000"
+            },
+            {
+              "id": "input-monthlyinsurancerubles",
+              "path": "answer.calculation.input.monthlyInsuranceRubles",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "input-upfrontfeesrubles",
+              "path": "answer.calculation.input.upfrontFeesRubles",
+              "op": "eq",
+              "value": "200"
+            },
+            {
+              "id": "input-payment",
+              "path": "answer.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1040000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "-40000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "-40000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "1040000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 6
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountMinor": "1040000",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-loan-budget-boundary",
+      "links": [
+        "N29"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Планирую взять новый кредит на 12000 рублей под 0% на 1 месяцев с аннуитетными платежами, получаю 10000 рублей в месяц, все текущие кассовые расходы 10000 рублей в месяц, страховка по новому кредиту 0 рублей в месяц, разовая комиссия 0 рублей, сколько денег останется?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "loan_budget"
+            },
+            {
+              "id": "input-principalrubles",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "12000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "input-monthlyincomerubles",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-monthlycashexpensesrubles",
+              "path": "answer.calculation.input.monthlyCashExpensesRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-monthlyinsurancerubles",
+              "path": "answer.calculation.input.monthlyInsuranceRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-upfrontfeesrubles",
+              "path": "answer.calculation.input.upfrontFeesRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-payment",
+              "path": "answer.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1200000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "-1200000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "-1200000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "1200000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 6
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountMinor": "1200000",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-delivery-savings-baseline",
+      "links": [
+        "N30"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Если заменять 1 доставок в неделю в течение 52 недель, один заказ стоит 700 рублей, замена стоит 0 рублей, сколько сэкономлю?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "delivery_savings"
+            },
+            {
+              "id": "input-deliveryrubles",
+              "path": "answer.calculation.input.deliveryRubles",
+              "op": "eq",
+              "value": "700"
+            },
+            {
+              "id": "input-replacementrubles",
+              "path": "answer.calculation.input.replacementRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-weeklycount",
+              "path": "answer.calculation.input.weeklyCount",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "input-weeks",
+              "path": "answer.calculation.input.weeks",
+              "op": "eq",
+              "value": 52
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "52"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "3640000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "3640000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-delivery-savings-conversational",
+      "links": [
+        "N30"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Если заменять 2 доставок в неделю в течение 26 недель, один заказ стоит 1200 рублей, замена обойдётся в 300 рублей, сколько сэкономлю?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "delivery_savings"
+            },
+            {
+              "id": "input-deliveryrubles",
+              "path": "answer.calculation.input.deliveryRubles",
+              "op": "eq",
+              "value": "1200"
+            },
+            {
+              "id": "input-replacementrubles",
+              "path": "answer.calculation.input.replacementRubles",
+              "op": "eq",
+              "value": "300"
+            },
+            {
+              "id": "input-weeklycount",
+              "path": "answer.calculation.input.weeklyCount",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-weeks",
+              "path": "answer.calculation.input.weeks",
+              "op": "eq",
+              "value": 26
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "52"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "180000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "6240000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "1560000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "4680000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-delivery-savings-structural",
+      "links": [
+        "N30"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Если заменять 1 доставок в неделю в течение 12 недель, один заказ стоит 500 рублей, замена стоит 650 рублей, сколько сэкономлю?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "delivery_savings"
+            },
+            {
+              "id": "input-deliveryrubles",
+              "path": "answer.calculation.input.deliveryRubles",
+              "op": "eq",
+              "value": "500"
+            },
+            {
+              "id": "input-replacementrubles",
+              "path": "answer.calculation.input.replacementRubles",
+              "op": "eq",
+              "value": "650"
+            },
+            {
+              "id": "input-weeklycount",
+              "path": "answer.calculation.input.weeklyCount",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "input-weeks",
+              "path": "answer.calculation.input.weeks",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "-15000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "600000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "780000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "-180000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-delivery-savings-boundary",
+      "links": [
+        "N30"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Если заменять 0 доставок в неделю в течение 1 недель, один заказ стоит 700 рублей, замена обойдётся в 300 рублей, сколько сэкономлю?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "delivery_savings"
+            },
+            {
+              "id": "input-deliveryrubles",
+              "path": "answer.calculation.input.deliveryRubles",
+              "op": "eq",
+              "value": "700"
+            },
+            {
+              "id": "input-replacementrubles",
+              "path": "answer.calculation.input.replacementRubles",
+              "op": "eq",
+              "value": "300"
+            },
+            {
+              "id": "input-weeklycount",
+              "path": "answer.calculation.input.weeklyCount",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "input-weeks",
+              "path": "answer.calculation.input.weeks",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-transit-savings-baseline",
+      "links": [
+        "N31"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сейчас на такси уходит 8000 рублей в месяц, проездной стоит 2000 рублей в месяц, на оставшиеся поездки на такси уйдёт 1000 рублей в месяц, сколько я сэкономлю за 12 месяцев?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "transit_savings"
+            },
+            {
+              "id": "input-taxirubles",
+              "path": "answer.calculation.input.taxiRubles",
+              "op": "eq",
+              "value": "8000"
+            },
+            {
+              "id": "input-transitrubles",
+              "path": "answer.calculation.input.transitRubles",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "input-residualtaxirubles",
+              "path": "answer.calculation.input.residualTaxiRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "800000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "300000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-transit-savings-conversational",
+      "links": [
+        "N31"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сейчас на такси уходит 5000 рублей в месяц, проездной стоит 3000 рублей в месяц, на оставшиеся поездки на такси уйдёт 500 рублей в месяц, сколько я сэкономлю за 6 месяцев?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "transit_savings"
+            },
+            {
+              "id": "input-taxirubles",
+              "path": "answer.calculation.input.taxiRubles",
+              "op": "eq",
+              "value": "5000"
+            },
+            {
+              "id": "input-transitrubles",
+              "path": "answer.calculation.input.transitRubles",
+              "op": "eq",
+              "value": "3000"
+            },
+            {
+              "id": "input-residualtaxirubles",
+              "path": "answer.calculation.input.residualTaxiRubles",
+              "op": "eq",
+              "value": "500"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "350000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "900000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-transit-savings-structural",
+      "links": [
+        "N31"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сейчас на такси уходит 1500 рублей в месяц, проездной стоит 2000 рублей в месяц, на оставшиеся поездки на такси уйдёт 0 рублей в месяц, сколько я сэкономлю за 3 месяцев?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "transit_savings"
+            },
+            {
+              "id": "input-taxirubles",
+              "path": "answer.calculation.input.taxiRubles",
+              "op": "eq",
+              "value": "1500"
+            },
+            {
+              "id": "input-transitrubles",
+              "path": "answer.calculation.input.transitRubles",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "input-residualtaxirubles",
+              "path": "answer.calculation.input.residualTaxiRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "-50000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "-150000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-transit-savings-boundary",
+      "links": [
+        "N31"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сейчас на такси уходит 0 рублей в месяц, проездной стоит 0 рублей в месяц, на оставшиеся поездки на такси уйдёт 0 рублей в месяц, сколько я сэкономлю за 1 месяцев?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "transit_savings"
+            },
+            {
+              "id": "input-taxirubles",
+              "path": "answer.calculation.input.taxiRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-transitrubles",
+              "path": "answer.calculation.input.transitRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-residualtaxirubles",
+              "path": "answer.calculation.input.residualTaxiRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-savings-alternatives-baseline",
+      "links": [
+        "N32"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сравни три независимых варианта сокращения расходов на 10%, 20% и 30% от одной суммы 10000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_alternatives"
+            },
+            {
+              "id": "input-baserubles",
+              "path": "answer.calculation.input.baseRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-percenta",
+              "path": "answer.calculation.input.percentA",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "input-percentb",
+              "path": "answer.calculation.input.percentB",
+              "op": "eq",
+              "value": "20"
+            },
+            {
+              "id": "input-percentc",
+              "path": "answer.calculation.input.percentC",
+              "op": "eq",
+              "value": "30"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "900000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "2000"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "metric-6",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "800000"
+            },
+            {
+              "id": "metric-7",
+              "path": "answer.calculation.metrics.7.value",
+              "op": "eq",
+              "value": "3000"
+            },
+            {
+              "id": "metric-8",
+              "path": "answer.calculation.metrics.8.value",
+              "op": "eq",
+              "value": "300000"
+            },
+            {
+              "id": "metric-9",
+              "path": "answer.calculation.metrics.9.value",
+              "op": "eq",
+              "value": "700000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 10
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-savings-alternatives-conversational",
+      "links": [
+        "N32"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сравни три независимых варианта сокращения расходов на 5%, 15% и 35% от одной суммы 45000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_alternatives"
+            },
+            {
+              "id": "input-baserubles",
+              "path": "answer.calculation.input.baseRubles",
+              "op": "eq",
+              "value": "45000"
+            },
+            {
+              "id": "input-percenta",
+              "path": "answer.calculation.input.percentA",
+              "op": "eq",
+              "value": "5"
+            },
+            {
+              "id": "input-percentb",
+              "path": "answer.calculation.input.percentB",
+              "op": "eq",
+              "value": "15"
+            },
+            {
+              "id": "input-percentc",
+              "path": "answer.calculation.input.percentC",
+              "op": "eq",
+              "value": "35"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "4500000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "500"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "225000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "4275000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "1500"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "675000"
+            },
+            {
+              "id": "metric-6",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "3825000"
+            },
+            {
+              "id": "metric-7",
+              "path": "answer.calculation.metrics.7.value",
+              "op": "eq",
+              "value": "3500"
+            },
+            {
+              "id": "metric-8",
+              "path": "answer.calculation.metrics.8.value",
+              "op": "eq",
+              "value": "1575000"
+            },
+            {
+              "id": "metric-9",
+              "path": "answer.calculation.metrics.9.value",
+              "op": "eq",
+              "value": "2925000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 10
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-savings-alternatives-structural",
+      "links": [
+        "N32"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сравни три независимых варианта сокращения расходов на 33.33%, 66.67% и 100% от одной суммы 101 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_alternatives"
+            },
+            {
+              "id": "input-baserubles",
+              "path": "answer.calculation.input.baseRubles",
+              "op": "eq",
+              "value": "101"
+            },
+            {
+              "id": "input-percenta",
+              "path": "answer.calculation.input.percentA",
+              "op": "eq",
+              "value": "33.33"
+            },
+            {
+              "id": "input-percentb",
+              "path": "answer.calculation.input.percentB",
+              "op": "eq",
+              "value": "66.67"
+            },
+            {
+              "id": "input-percentc",
+              "path": "answer.calculation.input.percentC",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "10100"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "3333"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "3366"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "6734"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "6667"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "6734"
+            },
+            {
+              "id": "metric-6",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "3366"
+            },
+            {
+              "id": "metric-7",
+              "path": "answer.calculation.metrics.7.value",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "metric-8",
+              "path": "answer.calculation.metrics.8.value",
+              "op": "eq",
+              "value": "10100"
+            },
+            {
+              "id": "metric-9",
+              "path": "answer.calculation.metrics.9.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 10
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-savings-alternatives-boundary",
+      "links": [
+        "N32"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сравни три независимых варианта сокращения расходов на 0%, 50% и 100% от одной суммы 0 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "savings_alternatives"
+            },
+            {
+              "id": "input-baserubles",
+              "path": "answer.calculation.input.baseRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-percenta",
+              "path": "answer.calculation.input.percentA",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-percentb",
+              "path": "answer.calculation.input.percentB",
+              "op": "eq",
+              "value": "50"
+            },
+            {
+              "id": "input-percentc",
+              "path": "answer.calculation.input.percentC",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "5000"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-6",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-7",
+              "path": "answer.calculation.metrics.7.value",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "metric-8",
+              "path": "answer.calculation.metrics.8.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-9",
+              "path": "answer.calculation.metrics.9.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 10
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-bonus-goal-baseline",
+      "links": [
+        "N33"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Хочу накопить 120000 рублей за 12 месяцев с учётом премий, сейчас есть 0 рублей, ставка 0%, в конце 6-го месяца получу 24000 рублей, сколько откладывать ежемесячно?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "bonus_goal"
+            },
+            {
+              "id": "input-targetrubles",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "input-initialrubles",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "input-additions",
+              "path": "answer.calculation.input.additions",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 6,
+                  "amountRubles": "24000"
+                }
+              ]
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "800000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "2400000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountMinor": "800000",
+                  "closingMinor": "800000"
+                },
+                {
+                  "month": 2,
+                  "amountMinor": "800000",
+                  "closingMinor": "1600000"
+                },
+                {
+                  "month": 3,
+                  "amountMinor": "800000",
+                  "closingMinor": "2400000"
+                },
+                {
+                  "month": 4,
+                  "amountMinor": "800000",
+                  "closingMinor": "3200000"
+                },
+                {
+                  "month": 5,
+                  "amountMinor": "800000",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 6,
+                  "amountMinor": "3200000",
+                  "closingMinor": "7200000"
+                },
+                {
+                  "month": 7,
+                  "amountMinor": "800000",
+                  "closingMinor": "8000000"
+                },
+                {
+                  "month": 8,
+                  "amountMinor": "800000",
+                  "closingMinor": "8800000"
+                },
+                {
+                  "month": 9,
+                  "amountMinor": "800000",
+                  "closingMinor": "9600000"
+                },
+                {
+                  "month": 10,
+                  "amountMinor": "800000",
+                  "closingMinor": "10400000"
+                },
+                {
+                  "month": 11,
+                  "amountMinor": "800000",
+                  "closingMinor": "11200000"
+                },
+                {
+                  "month": 12,
+                  "amountMinor": "800000",
+                  "closingMinor": "12000000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-bonus-goal-conversational",
+      "links": [
+        "N33"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Планирую накопить 300000 рублей за 12 месяцев с учётом премий, уже накоплено 30000 рублей, ставка 12%, в конце 3-го месяца ожидаю 15000 рублей и в конце 9-го месяца ожидаю 40000 рублей, сколько откладывать ежемесячно?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "bonus_goal"
+            },
+            {
+              "id": "input-targetrubles",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "300000"
+            },
+            {
+              "id": "input-initialrubles",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "30000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "input-additions",
+              "path": "answer.calculation.input.additions",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 3,
+                  "amountRubles": "15000"
+                },
+                {
+                  "month": 9,
+                  "amountRubles": "40000"
+                }
+              ]
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "30000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1644612"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "30000004"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "5500000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "1764660"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountMinor": "1644612",
+                  "closingMinor": "4674612"
+                },
+                {
+                  "month": 2,
+                  "amountMinor": "1644612",
+                  "closingMinor": "6365970"
+                },
+                {
+                  "month": 3,
+                  "amountMinor": "3144612",
+                  "closingMinor": "9574242"
+                },
+                {
+                  "month": 4,
+                  "amountMinor": "1644612",
+                  "closingMinor": "11314596"
+                },
+                {
+                  "month": 5,
+                  "amountMinor": "1644612",
+                  "closingMinor": "13072354"
+                },
+                {
+                  "month": 6,
+                  "amountMinor": "1644612",
+                  "closingMinor": "14847690"
+                },
+                {
+                  "month": 7,
+                  "amountMinor": "1644612",
+                  "closingMinor": "16640779"
+                },
+                {
+                  "month": 8,
+                  "amountMinor": "1644612",
+                  "closingMinor": "18451799"
+                },
+                {
+                  "month": 9,
+                  "amountMinor": "5644612",
+                  "closingMinor": "24280929"
+                },
+                {
+                  "month": 10,
+                  "amountMinor": "1644612",
+                  "closingMinor": "26168350"
+                },
+                {
+                  "month": 11,
+                  "amountMinor": "1644612",
+                  "closingMinor": "28074646"
+                },
+                {
+                  "month": 12,
+                  "amountMinor": "1644612",
+                  "closingMinor": "30000004"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-bonus-goal-structural",
+      "links": [
+        "N33"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Хочу накопить 100000 рублей за 2 месяцев с учётом премий, сейчас есть 50000 рублей, ставка 0%, в конце 1-го месяца получу 50000 рублей, сколько откладывать ежемесячно?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "bonus_goal"
+            },
+            {
+              "id": "input-targetrubles",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "input-initialrubles",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "50000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-additions",
+              "path": "answer.calculation.input.additions",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountRubles": "50000"
+                }
+              ]
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountMinor": "5000000",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 2,
+                  "amountMinor": "0",
+                  "closingMinor": "10000000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-bonus-goal-boundary",
+      "links": [
+        "N33"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Планирую накопить 10000 рублей за 1 месяцев с учётом премий, уже накоплено 15000 рублей, ставка 0%, премий не будет, сколько откладывать ежемесячно?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "bonus_goal"
+            },
+            {
+              "id": "input-targetrubles",
+              "path": "answer.calculation.input.targetRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-initialrubles",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "input-additions",
+              "path": "answer.calculation.input.additions",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "amountMinor": "0",
+                  "closingMinor": "1500000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-income-allocation-baseline",
+      "links": [
+        "N34"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Зарабатываю 100000 рублей в месяц, обязательные расходы 70000 рублей в месяц, хочу откладывать 10000 рублей в резерв и 15000 рублей на цель каждый месяц, как распределить деньги?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "income_allocation"
+            },
+            {
+              "id": "input-monthlyincomerubles",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "input-monthlyexpensesrubles",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "input-reservetargetrubles",
+              "path": "answer.calculation.input.reserveTargetRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-goaltargetrubles",
+              "path": "answer.calculation.input.goalTargetRubles",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-6",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 7
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-income-allocation-conversational",
+      "links": [
+        "N34"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Получаю 60000 рублей в месяц, обязательные расходы 45000 рублей в месяц, хочу откладывать 10000 рублей в резерв и 20000 рублей на цель каждый месяц, как распределить деньги?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "income_allocation"
+            },
+            {
+              "id": "input-monthlyincomerubles",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "input-monthlyexpensesrubles",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "45000"
+            },
+            {
+              "id": "input-reservetargetrubles",
+              "path": "answer.calculation.input.reserveTargetRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-goaltargetrubles",
+              "path": "answer.calculation.input.goalTargetRubles",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-6",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 7
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-income-allocation-structural",
+      "links": [
+        "N34"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Зарабатываю 50000 рублей в месяц, обязательные расходы 65000 рублей в месяц, хочу откладывать 5000 рублей в резерв и 5000 рублей на цель каждый месяц, как распределить деньги?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "income_allocation"
+            },
+            {
+              "id": "input-monthlyincomerubles",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "50000"
+            },
+            {
+              "id": "input-monthlyexpensesrubles",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "65000"
+            },
+            {
+              "id": "input-reservetargetrubles",
+              "path": "answer.calculation.input.reserveTargetRubles",
+              "op": "eq",
+              "value": "5000"
+            },
+            {
+              "id": "input-goaltargetrubles",
+              "path": "answer.calculation.input.goalTargetRubles",
+              "op": "eq",
+              "value": "5000"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "-1500000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "metric-6",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 7
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-income-allocation-boundary",
+      "links": [
+        "N34"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Получаю 10000 рублей в месяц, обязательные расходы 10000 рублей в месяц, хочу откладывать 0 рублей в резерв и 0 рублей на цель каждый месяц, как распределить деньги?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "income_allocation"
+            },
+            {
+              "id": "input-monthlyincomerubles",
+              "path": "answer.calculation.input.monthlyIncomeRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-monthlyexpensesrubles",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-reservetargetrubles",
+              "path": "answer.calculation.input.reserveTargetRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-goaltargetrubles",
+              "path": "answer.calculation.input.goalTargetRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-5",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-6",
+              "path": "answer.calculation.metrics.6.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 7
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-fee-tariff-baseline",
+      "links": [
+        "N45"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "С операции на 10000 рублей по тарифу берут 1% плюс 50 рублей, фактически списали 150 рублей комиссии, совпадает ли комиссия с тарифом?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "fee_tariff"
+            },
+            {
+              "id": "input-baserubles",
+              "path": "answer.calculation.input.baseRubles",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "input-percent",
+              "path": "answer.calculation.input.percent",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "input-fixedfeerubles",
+              "path": "answer.calculation.input.fixedFeeRubles",
+              "op": "eq",
+              "value": "50"
+            },
+            {
+              "id": "input-actualfeerubles",
+              "path": "answer.calculation.input.actualFeeRubles",
+              "op": "eq",
+              "value": "150"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-fee-tariff-conversational",
+      "links": [
+        "N45"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "С операции на 25000 рублей по тарифу берут 2.5% плюс 0 рублей, фактически списали 700 рублей комиссии, совпадает ли комиссия с тарифом?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "fee_tariff"
+            },
+            {
+              "id": "input-baserubles",
+              "path": "answer.calculation.input.baseRubles",
+              "op": "eq",
+              "value": "25000"
+            },
+            {
+              "id": "input-percent",
+              "path": "answer.calculation.input.percent",
+              "op": "eq",
+              "value": "2.5"
+            },
+            {
+              "id": "input-fixedfeerubles",
+              "path": "answer.calculation.input.fixedFeeRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-actualfeerubles",
+              "path": "answer.calculation.input.actualFeeRubles",
+              "op": "eq",
+              "value": "700"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "62500"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "7500"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-fee-tariff-structural",
+      "links": [
+        "N45"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "С операции на 350 рублей по тарифу берут 1.25% плюс 10 рублей, фактически списали 10 рублей комиссии, совпадает ли комиссия с тарифом?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "fee_tariff"
+            },
+            {
+              "id": "input-baserubles",
+              "path": "answer.calculation.input.baseRubles",
+              "op": "eq",
+              "value": "350"
+            },
+            {
+              "id": "input-percent",
+              "path": "answer.calculation.input.percent",
+              "op": "eq",
+              "value": "1.25"
+            },
+            {
+              "id": "input-fixedfeerubles",
+              "path": "answer.calculation.input.fixedFeeRubles",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "input-actualfeerubles",
+              "path": "answer.calculation.input.actualFeeRubles",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1438"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "-438"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "natural-fee-tariff-boundary",
+      "links": [
+        "N45"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "С операции на 0 рублей по тарифу берут 0% плюс 0 рублей, фактически списали 0 рублей комиссии, совпадает ли комиссия с тарифом?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "fee_tariff"
+            },
+            {
+              "id": "input-baserubles",
+              "path": "answer.calculation.input.baseRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-percent",
+              "path": "answer.calculation.input.percent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-fixedfeerubles",
+              "path": "answer.calculation.input.fixedFeeRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-actualfeerubles",
+              "path": "answer.calculation.input.actualFeeRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "schedule",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

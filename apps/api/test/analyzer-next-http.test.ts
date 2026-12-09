@@ -4327,6 +4327,7 @@ test('R11 credit-ledger-accounting-modes independent coverage and accounting acc
 
 
 test('R11 explicit budget scenario arithmetic independent acceptance',async t=>runEmptyAcceptanceFixture(t,'empty-budget-scenario-adapters'));
+test('R11 natural explicit budget scenario arithmetic independent acceptance',async t=>runEmptyAcceptanceFixture(t,'empty-budget-natural-scenarios'));
 
 
 test('R11 goal budget binds two actual historical monthly facts without treating cashflow as balance',async()=>{

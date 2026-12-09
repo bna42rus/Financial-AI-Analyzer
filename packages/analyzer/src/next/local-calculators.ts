@@ -495,6 +495,49 @@ function calculation(kind:CalculatorInput['kind'],values:Values,quote:string,bin
  const parameters={calculator:kind,edits:Object.entries(values).map(([field,value])=>({field,op:'set',value,quote}))} as CalculationParameters;
  return {version:intentVersion,action:'calculate',binding,parameters,presentation:{format:'auto',detail:'normal'}};
 }
+/** Complete explicit-input requests in ordinary Russian. Every clause must
+ * match a financial role; extra instructions and missing assumptions fall
+ * through to the normal clarification/model route, never an implicit zero. */
+function naturalBudgetScenario(phrase:string,quote:string):SimpleIntent|null{
+ const count=(max:number)=> (value:string)=>boundedCount(value,max);
+ const positiveWeeks=(value:string)=>{const n=boundedCount(value,520);return n===0?null:n;};
+ const bonusEvents=(value:string)=>{
+  if(value==='премий не будет')return [];
+  const events=value.split(' и ').map(part=>{
+   const m=/^в конце (\d{1,3})(?:-го)? месяца (?:получу|ожидаю) (.+)$/u.exec(part);
+   const month=m?Number(m[1]):0,amountRubles=m?money(m[2]!):null;
+   return month>=1&&month<=600&&amountRubles!==null?{month,amountRubles}:null;
+  });
+  return events.length<=120&&events.every(e=>e!==null)&&new Set(events.map(e=>e?.month)).size===events.length?events:null;
+ };
+ type NaturalSpec={kind:CalculatorInput['kind'];pattern:RegExp;fields:readonly (readonly [string,Parse])[]};
+ const specs:NaturalSpec[]=[
+  {kind:'goal_budget_gap',pattern:/^(?:хочу|планирую) накопить (.+?) за (.+?), (?:сейчас есть|уже накоплено) (.+?), ставка (.+?), (?:зарабатываю|получаю) (.+?) в месяц, трачу (.+?) в месяц и еще плачу (.+?) в месяц отдельно от этих расходов, (?:хватит ли денег на цель|сравни с моим бюджетом)$/u,fields:[['targetRubles',money],['months',months],['initialRubles',money],['annualRatePercent',localLoanRate],['monthlyIncomeRubles',money],['monthlyExpensesRubles',money],['monthlyOtherCommitmentsRubles',money]]},
+  {kind:'loan_budget',pattern:/^(?:беру|планирую взять) новый кредит на (.+?) под (.+?) на (.+?) с (аннуитетными|дифференцированными) платежами, (?:зарабатываю|получаю) (.+?) в месяц, все текущие кассовые расходы (.+?) в месяц, страховка по новому кредиту (.+?) в месяц, разовая комиссия (.+?), сколько (?:денег )?останется$/u,fields:[['principalRubles',money],['annualRatePercent',localLoanRate],['months',months],['payment',v=>v==='аннуитетными'?'annuity':'differentiated'],['monthlyIncomeRubles',money],['monthlyCashExpensesRubles',money],['monthlyInsuranceRubles',money],['upfrontFeesRubles',money]]},
+  {kind:'delivery_savings',pattern:/^если заменять (\d{1,4}) достав(?:ку|ки|ок) в неделю в течение (\d{1,3}) недел(?:и|ь), один заказ стоит (.+?), замена (?:стоит|обойдется в) (.+?), сколько (?:я )?сэкономлю$/u,fields:[['weeklyCount',count(1000)],['weeks',positiveWeeks],['deliveryRubles',money],['replacementRubles',money]]},
+  {kind:'transit_savings',pattern:/^сейчас на такси уходит (.+?) в месяц, проездной стоит (.+?) в месяц, на оставшиеся поездки на такси уйдет (.+?) в месяц, сколько (?:я )?сэкономлю за (.+)$/u,fields:[['taxiRubles',money],['transitRubles',money],['residualTaxiRubles',money],['months',months]]},
+  {kind:'savings_alternatives',pattern:/^сравни три независимых варианта сокращения расходов на (.+?), (.+?) и (.+?) от одной суммы (.+)$/u,fields:[['percentA',localLoanRate],['percentB',localLoanRate],['percentC',localLoanRate],['baseRubles',money]]},
+  {kind:'bonus_goal',pattern:/^(?:хочу|планирую) накопить (.+?) за (.+?) с учетом премий, (?:сейчас есть|уже накоплено) (.+?), ставка (.+?), (.+?), сколько откладывать ежемесячно$/u,fields:[['targetRubles',money],['months',months],['initialRubles',money],['annualRatePercent',localLoanRate],['additions',bonusEvents]]},
+  {kind:'income_allocation',pattern:/^(?:зарабатываю|получаю) (.+?) в месяц, обязательные расходы (.+?) в месяц, хочу откладывать (.+?) в резерв и (.+?) на цель каждый месяц, как распределить деньги$/u,fields:[['monthlyIncomeRubles',money],['monthlyExpensesRubles',money],['reserveTargetRubles',money],['goalTargetRubles',money]]},
+  {kind:'fee_tariff',pattern:/^с операции на (.+?) по тарифу берут (.+?) плюс (.+?), фактически списали (.+?) комиссии, совпадает ли комиссия с тарифом$/u,fields:[['baseRubles',money],['percent',localLoanRate],['fixedFeeRubles',money],['actualFeeRubles',money]]},
+ ];
+ for(const spec of specs){
+  const m=spec.pattern.exec(phrase);
+  if(!m)continue;
+  const values:Values={};
+  for(const [i,[field,parse]] of spec.fields.entries()){
+   const value=parse(m[i+1]!);
+   if(value===null||value===undefined)return null;
+   values[field]=value;
+  }
+  // Reject unsupported precision, horizons, conflicting percentages and
+  // duplicate/out-of-range bonus dates before selecting a local calculation.
+  try{parseCalculatorInput({kind:spec.kind,...values});}catch{return null;}
+  return calculation(spec.kind,values,quote);
+ }
+ return null;
+}
+
 function naturalDeposit(phrase:string,quote:string):SimpleIntent|null{
  const match=/^вклад (.+?) под (.+?) на (.+?)(?: (с (?:ежемесячной )?капитализацией|без капитализации))?(?: и пополнением (.+?) в конце каждого месяца|(?:,| и)? (без (?:ежемесячных )?пополнений))?$/u.exec(phrase);
  if(!match)return null;
@@ -645,6 +688,8 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   const fields=spec.fields.map(([field])=>field),edits=scalarClarificationEdits(heading![2]!,fields,fields,{},spec.kind);
   return edits?.length?calculation(spec.kind,Object.fromEntries(edits.map(e=>[e.field,e.value])),quote):null;
  }
+ const naturalBudget=naturalBudgetScenario(phrase,quote);
+ if(naturalBudget)return naturalBudget;
  const barePlanning:Record<string,CalculatorInput['kind']>={'сколько нужно откладывать с учетом разовых премий':'bonus_goal','если отказаться от одной доставки в неделю какой эффект за год':'delivery_savings','сколько я сэкономлю если заменю такси проездным':'transit_savings','разбей зарплату после обязательств по целям':'income_allocation','сколько денег останется после нового кредита и обычных трат':'loan_budget'};
  const planning=barePlanning[phrase.replace(/,/gu,'')];if(planning)return calculation(planning,phrase.startsWith('если отказаться')?{weeklyCount:1}: {},quote);
  const percentage=/^(\d+(?:[.,]\d{1,2})?\s*%) от (.+)$/u.exec(phrase);

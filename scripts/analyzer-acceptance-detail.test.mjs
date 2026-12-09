@@ -507,7 +507,7 @@ test('advanced history gold has independent numeric and safety oracles for five 
 
 test('budget scenario fixtures are independently reproducible and no-write',async()=>{
  const {readFile}=await import('node:fs/promises'),{buildBudgetScenarioFixtures}=await import('./analyzer-budget-scenario-vectors.mjs');
- const fs=buildBudgetScenarioFixtures();assert.equal(fs[0].scenarios.length,32);for(const f of fs){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
+ const fs=buildBudgetScenarioFixtures();assert.equal(fs[0].scenarios.length,32);assert.equal(fs[1].scenarios.length,32);assert.ok(fs[1].scenarios.every(s=>s.id.startsWith('natural-')&&s.turns[0].text!==fs[0].scenarios.find(x=>'natural-'+x.id===s.id).turns[0].text));for(const f of fs){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
  const scenarios=fs[0].scenarios;assert.ok(scenarios.every(s=>s.turns.every(t=>t.route==='server'&&t.checks.some(c=>c.id==='no-write'))));
  assert.equal(scenarios.find(s=>s.id==='delivery-savings-baseline').turns[0].checks.find(c=>c.id==='metric-4').value,'3640000');
  assert.equal(scenarios.find(s=>s.id==='bonus-goal-baseline').turns[0].checks.find(c=>c.id==='metric-1').value,'800000');
