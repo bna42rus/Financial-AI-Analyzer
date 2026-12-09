@@ -3627,10 +3627,12 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    // Deliberately overlapping visible root and leaf, plus unverified raw
    // observations for the changed-only historical-rule oracle.
    const before=await financeView(db,'first');
-   await editFinance(db,'first',{actionId:randomUUID(),generation:before.generation,revision:before.revision,intent:{kind:'category',id:randomUUID(),create:true,patch:{name:'Такси',role:'expense',parentId:null,hidden:false}}});
+   const {previewFinance,commitFinance}=await import('../src/finance.ts'),actionId=randomUUID();
+   await previewFinance(db,'first',{actionId,generation:before.generation,revision:before.revision,intent:{kind:'category',id:randomUUID(),create:true,patch:{name:'Такси',role:'expense',parentId:null,hidden:false}}});
+   await commitFinance(db,'first',{actionId});
    const accountId=(await financeView(db,'first')).accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id;
    for(const [index,merchant] of ['Учебная неразмеченная A','Учебная неразмеченная B'].entries()){
-    const current=await financeView(db,'first'),day='2026-03-0'+(index+8),date={precision:'day' as const,date:day};
+    const current=await financeView(db,'first'),day='2026-03-'+String(index+8).padStart(2,'0'),date={precision:'day' as const,date:day};
     const row=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:'-10000',currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-rule-history',normalizer:'1',sanitizer:'1'}},'purchase');
     transactions.set(21+index,row.transactionId);
    }
