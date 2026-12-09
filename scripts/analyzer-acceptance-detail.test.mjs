@@ -388,3 +388,33 @@ test('goal-history variants independently reconcile savings, confirmations, repe
  assert.equal(value(decimals,3,'contribution'),'32166.65');
  for(const s of raw.scenarios.slice(2))assert.ok(s.turns.every(t=>t.checks.some(c=>c.id==='no-write')));
 });
+
+test('disposable staging HTTP selector covers every registered fixture and rejects stale or ambiguous wiring',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {loadPublicAcceptanceFixtures}=await import('./analyzer-v2-coverage.mjs');
+ const {publicAcceptanceHttpTests,publicAcceptanceHttpPattern}=await import('./analyzer-offline-test-selection.mjs');
+ const fixtures=await loadPublicAcceptanceFixtures(),source=await readFile(new URL('../apps/api/test/analyzer-next-http.test.ts',import.meta.url),'utf8');
+ const registrations=publicAcceptanceHttpTests(fixtures,source),regex=new RegExp(publicAcceptanceHttpPattern(fixtures,source),'u');
+ assert.equal(registrations.length,fixtures.length);
+ assert.ok(registrations.every(r=>regex.test(r.name)&&!regex.test(r.name+' extra')));
+ const actual=source.split('\n').filter(l=>l.startsWith("test('")&&/run(?:LocalLedgerFixture|EmptyAcceptanceFixture|PopulatedAcceptanceFixture)\(t/.test(l)&&l.endsWith('));'));
+ assert.equal(actual.length,fixtures.length);
+ for(const line of actual)assert.throws(()=>publicAcceptanceHttpTests(fixtures,source.replace(line,'')),/ACCEPTANCE_HTTP_REGISTRATION_INVALID/);
+ assert.throws(()=>publicAcceptanceHttpTests(fixtures,source+'\n'+actual[0]),/ACCEPTANCE_HTTP_REGISTRATION_INVALID/);
+ assert.throws(()=>publicAcceptanceHttpTests(fixtures.slice(1),source),/ACCEPTANCE_HTTP_REGISTRATION_INVALID/);
+ const wrapper=await readFile(new URL('./check-analyzer-standard-staging.sh',import.meta.url),'utf8');
+ assert.ok(wrapper.includes('analyzer-offline-test-selection.mjs'));assert.ok(wrapper.includes('--test-name-pattern="$pattern"'));
+});
+test('public live batches cannot substitute an unregistered fixture, modified oracle, dataset or scenario',async()=>{
+ const {loadPublicAcceptanceFixtures}=await import('./analyzer-v2-coverage.mjs');
+ const {assertRegisteredPublicAcceptanceFixture,selectAcceptanceScenarios}=await import('./analyzer-acceptance-fixture.ts');
+ const all=await loadPublicAcceptanceFixtures(),f=all.find(f=>f.dataSet==='standard_ledger'&&!f.execution);
+ assertRegisteredPublicAcceptanceFixture(f,all);
+ const selected=selectAcceptanceScenarios(f,[f.scenarios[0].id]);assertRegisteredPublicAcceptanceFixture(selected,all);
+ for(const change of [
+  {id:'unknown'},{sha256:'f'.repeat(64)},{dataSet:'credit_ledger'},{scenarios:[]},
+  {scenarios:[{...selected.scenarios[0],turns:[{...selected.scenarios[0].turns[0],text:'Modified'}]}]},
+  {scenarios:[selected.scenarios[0],selected.scenarios[0]]}
+ ])assert.throws(()=>assertRegisteredPublicAcceptanceFixture({...selected,...change},all),/ACCEPTANCE_PUBLIC_FIXTURE_NOT_REGISTERED/);
+ assertRegisteredPublicAcceptanceFixture({...selected,corpus:'generated_holdout'},all);
+});

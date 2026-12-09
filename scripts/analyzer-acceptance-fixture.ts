@@ -27,6 +27,13 @@ export function assertLiveAcceptanceFixture(f:AcceptanceFixture){
  if(f.execution!==undefined||f.scenarios.some(s=>s.turns.some(t=>t.proposalOracle!==undefined)))throw Error('ACCEPTANCE_ISOLATED_PROPOSAL_ONLY');
  if(!liveAcceptanceDatasets.includes(f.dataSet))throw Error('ACCEPTANCE_LIVE_DATASET_NOT_PROVISIONED');
 }
+/** A public-dev transcript must match the immutable registered fixture. */
+export function assertRegisteredPublicAcceptanceFixture(f:AcceptanceFixture,registered:readonly AcceptanceFixture[]){
+ assertLiveAcceptanceFixture(f);
+ if(f.corpus!=='public_dev')return;
+ const matches=registered.filter(x=>x.id===f.id),original=matches[0];
+ if(matches.length!==1||!original||original.corpus!=='public_dev'||original.execution!==undefined||original.sha256!==f.sha256||original.dataSet!==f.dataSet||!f.scenarios.length||new Set(f.scenarios.map(s=>s.id)).size!==f.scenarios.length||f.scenarios.some(s=>!isDeepStrictEqual(s,original.scenarios.find(x=>x.id===s.id))))throw Error('ACCEPTANCE_PUBLIC_FIXTURE_NOT_REGISTERED');
+}
 export type FixtureTurn={scenario:string;links:string[];variant:Variant;turn:number;expected:Turn};
 export type FixtureLiveCase=LiveCase&{acceptance:FixtureTurn;route?:'local'|'model'};
 const invalid=():never=>{throw Error('ACCEPTANCE_FIXTURE_INVALID');};

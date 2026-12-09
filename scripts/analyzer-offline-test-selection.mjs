@@ -1,0 +1,31 @@
+/** Select the entire registered public acceptance denominator. No database,
+ * model or network access. Literal direct registrations are a checked
+ * contract between the HTTP suite and disposable staging runner. */
+import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {loadPublicAcceptanceFixtures} from './analyzer-v2-coverage.mjs';
+export function publicAcceptanceHttpTests(fixtures,source){
+ const fail=reason=>{throw Error('ACCEPTANCE_HTTP_REGISTRATION_INVALID: '+reason);};
+ const byId=new Map(),names=new Set();
+ const registrations=source.matchAll(/^test\('([^'\r\n]+)',async t=>(runLocalLedgerFixture|runEmptyAcceptanceFixture|runPopulatedAcceptanceFixture)\(t(?:,'([a-z0-9-]+)')?\)\);$/gmu);
+ for(const [,name,handler,explicit] of registrations){
+  const id=handler==='runPopulatedAcceptanceFixture'&&!explicit?'standard-ledger-model-routes':explicit;
+  if(!id||handler==='runPopulatedAcceptanceFixture'&&explicit||byId.has(id)||names.has(name))fail('duplicate or malformed '+String(id));
+  byId.set(id,{id,name,handler});names.add(name);
+ }
+ if(!fixtures.length||new Set(fixtures.map(f=>f.id)).size!==fixtures.length||byId.size!==fixtures.length)fail('inventory count');
+ return fixtures.map(f=>{
+  const reg=byId.get(f.id);
+  if(!reg||f.corpus!=='public_dev'||reg.handler==='runEmptyAcceptanceFixture'&&!['empty_workspace','goal_history'].includes(f.dataSet)||reg.handler==='runLocalLedgerFixture'&&!['standard_ledger','credit_ledger'].includes(f.dataSet)||reg.handler==='runPopulatedAcceptanceFixture'&&f.dataSet!=='standard_ledger')fail('missing or incompatible '+f.id);
+  if(f.execution==='isolated_proposal'&&reg.handler!=='runLocalLedgerFixture')fail('isolated executor '+f.id);
+  return reg;
+ });
+}
+export function publicAcceptanceHttpPattern(fixtures,source){
+ const escape=name=>name.replace(/[.*+?^\$\{\}()|[\]\\]/gu,'\\$&');
+ return '^(?:'+publicAcceptanceHttpTests(fixtures,source).map(r=>escape(r.name)).join('|')+')$';
+}
+if(process.argv[1]===fileURLToPath(import.meta.url)){
+ if(process.argv.length!==2)throw Error('ACCEPTANCE_HTTP_SELECTOR_ARGUMENTS');
+ console.log(publicAcceptanceHttpPattern(await loadPublicAcceptanceFixtures(),await readFile(new URL('../apps/api/test/analyzer-next-http.test.ts',import.meta.url),'utf8')));
+}

@@ -54,3 +54,17 @@ test('isolated proposal admission requires exact source, preview, scope, referen
  assert.throws(()=>verifyOfflineAcceptanceEvidence([iso],{...good,rows:[{...good.rows[0],proposalObservation:{...observed,impact:[2]}}]},commit),/ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED/);
  assert.equal(offlineEvidence([{...iso,execution:undefined,scenarios:[{...iso.scenarios[0],turns:[{route:'server'}]}]}],line(success),commit).status,'INCOMPLETE_OR_FAILED');
 });
+
+test('offline evidence rejects inconsistent report summaries and malformed typed log rows',()=>{
+ const second={...row,case:'one-t02',ms:10},good=offlineEvidence([f],line(row)+line(second),commit);
+ assert.equal(good.measurements.msP95,10);
+ for(const [key,value] of Object.entries(good.measurements)){
+  const bad={...good,measurements:{...good.measurements,[key]:typeof value==='number'?value+1:'1'}};
+  assert.throws(()=>verifyOfflineAcceptanceEvidence([f],bad,commit),/ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED/);
+ }
+ assert.throws(()=>verifyOfflineAcceptanceEvidence([f],{...good,measurements:undefined},commit));
+ for(const malformed of [null,[],true,42,{...second,actualRoute:42}]){
+  const report=offlineEvidence([f],line(row)+line(malformed),commit);
+  assert.notEqual(report.status,'PASS');
+ }
+});

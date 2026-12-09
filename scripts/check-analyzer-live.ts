@@ -18,7 +18,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {createAcceptancePacer} from './analyzer-acceptance-pacing.ts';
 import {summarizeAnalyzerRun,accountProjectPeriodCost} from './analyzer-run-metrics.ts';
 import type {RouteSample} from './analyzer-run-metrics.ts';
-import {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence,assertLiveAcceptanceFixture,acceptanceValueAt} from './analyzer-acceptance-fixture.ts';
+import {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence,assertLiveAcceptanceFixture,assertRegisteredPublicAcceptanceFixture,acceptanceValueAt} from './analyzer-acceptance-fixture.ts';
 import type {FixtureLiveCase} from './analyzer-acceptance-fixture.ts';
 import {acceptanceClockDay} from './analyzer-calendar-oracle.ts';
 import {verifyOfflineAcceptanceEvidence} from './analyzer-offline-evidence.mjs';
@@ -45,7 +45,10 @@ if(scenarioIds&&!fixtureFile)throw Error('ACCEPTANCE_SCENARIO_SELECTION_INVALID'
 if(fixtureFile&&(!canary||names||group||resume))throw Error('ACCEPTANCE_FIXTURE_SELECTOR_INVALID');
 if(fixtureFile){const info=lstatSync(fixtureFile);if(!info.isFile()||info.size>2_000_000)throw Error('ACCEPTANCE_FIXTURE_INVALID');}
 const acceptanceFixture=fixtureFile?selectAcceptanceScenarios(parseAcceptanceFixture(readFileSync(fixtureFile,'utf8')),scenarioIds):null;
-if(acceptanceFixture)assertLiveAcceptanceFixture(acceptanceFixture);
+if(acceptanceFixture){
+ assertLiveAcceptanceFixture(acceptanceFixture);
+ if(acceptanceFixture.corpus==='public_dev')assertRegisteredPublicAcceptanceFixture(acceptanceFixture,await loadPublicAcceptanceFixtures());
+}
 const releaseEvidence=acceptanceFixture?acceptanceReleaseEvidence(process.env.CASHNEURO_ACCEPTANCE_RUNNER_SHA,process.env.CASHNEURO_ACCEPTANCE_ACTIVE_SHA):null;
 if(acceptanceFixture&&acceptanceFixture.corpus!=='public_dev'){
  const info=lstatSync(fixtureFile!);
