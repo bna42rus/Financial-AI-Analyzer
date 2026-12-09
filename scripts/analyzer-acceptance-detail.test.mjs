@@ -561,3 +561,10 @@ test('scoped selection fixtures require exact persisted dependency selection and
  assert.equal(union.checks.find(c=>c.id==='total').value,'Сумма: 1\u00a0300,00 ₽');
  assert.ok(cases.every(s=>s.turns.every(t=>t.route==='server'&&Array.isArray(t.dependencySelection)&&t.checks.some(c=>c.id==='no-write'))));
 });
+
+test('decision scenarios have frozen independent arithmetic, four variants and no writes',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildDecisionScenarioFixtures}=await import('./analyzer-decision-scenario-vectors.mjs');
+ const f=buildDecisionScenarioFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,36);
+ for(const id of ['A09-05','A09-06','A11-02','A11-08','A11-09','A12-05','A13-04','A13-09','N64'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
+ assert.ok(f.scenarios.every(s=>s.turns[0].route==='server'&&s.turns[0].checks.some(c=>c.id==='no-write')));
+});

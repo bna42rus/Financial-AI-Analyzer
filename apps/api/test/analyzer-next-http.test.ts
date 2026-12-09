@@ -4484,3 +4484,5 @@ test('R11 goal budget binds two actual historical monthly facts without treating
  const free=BigInt(income.result.totals.income)-BigInt(expenses.result.totals.expenses)-100000n;
  assert.equal(goal.result.kind,'goal_budget_gap');assert.equal(goal.result.metrics[1].value,'1000000');assert.equal(goal.result.metrics[3].value,String(free));assert.equal(goal.result.metrics[5].value,String(free-1000000n));assert.equal(calls,0);
 });
+
+test('R11 explicit financial decision scenarios verify independent costs, liquidity, dates and comparison schedules',async t=>runEmptyAcceptanceFixture(t,'empty-decision-scenario-adapters'));

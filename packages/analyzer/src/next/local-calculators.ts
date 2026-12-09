@@ -1,3 +1,4 @@
+import {decisionCalculatorKinds} from './decision-scenario-calculators.ts';
 import {scalarContextIntent} from './scalar-context.ts';
 import {independentReportClauses,explicitNewTaskBody,freshTaskParsingState,maxCompositionSections} from './independent-composition.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
@@ -214,6 +215,16 @@ function cashEvents(value:string){
 }
 const boundedCount=(value:string,max:number)=>{const m=/^(\d{1,4})(?: (?:недел\p{L}*|раз|достав\p{L}*))?$/u.exec(value);const n=m?Number(m[1]):NaN;return Number.isSafeInteger(n)&&n>=0&&n<=max?n:null;};
 const calculators:readonly Calculator[]=[
+ {kind:'reserve_vacation_split',names:['резерв и отпуск','подушка и отпуск'],fields:[available,['reserveCurrentRubles','уже в резерве',money],['reserveTargetRubles','цель резерва',money],['vacationCurrentRubles','уже на отпуск',money],['vacationTargetRubles','цель отпуска',money],term]},
+ {kind:'reserve_debt_compare',names:['резерв или долг','подушка или досрочное погашение'],fields:[available,['reserveRubles','целевой резерв',money],principal,annual,payment,term]},
+ {kind:'minimum_down_payment',names:['минимальный первоначальный взнос','взнос под лимит платежа'],fields:[['priceRubles','цена',money],payment,annual,term,['monthlyInsuranceRubles','ежемесячная страховка',money],['upfrontFeesRubles','разовые комиссии',money]]},
+ {kind:'credit_or_save',names:['кредит или накопление','купить в кредит или накопить'],fields:[['priceRubles','цена',money],initial,annual,['savingsRatePercent','ставка накоплений',localLoanRate],term,['monthlyInsuranceRubles','ежемесячная страховка',money],['upfrontFeesRubles','разовые комиссии',money]]},
+ {kind:'credit_holiday',names:['кредитные каникулы','стоимость кредитных каникул'],fields:[principal,annual,term,['holidayMonths','каникулы',months],['newMonths','срок после каникул',months],['interestTreatment','проценты',v=>v==='капитализируются ежемесячно'?'capitalized':v==='прибавляются в конце'?'accrued_once':v==='плачу ежемесячно'?'interest_paid':null],fees]},
+ {kind:'payoff_deadline',names:['закрыть долг к дате','досрочный взнос к сроку'],fields:[principal,annual,payment,['asOf','первый платеж',day],['through','закрыть до',day]]},
+ {kind:'card_loan_compare',names:['кредитка или кредит','очередность погашения карты и кредита'],fields:[available,['cardBalanceRubles','долг по карте',money],['cardRatePercent','ставка карты',localLoanRate],['cardPaymentRubles','платеж карты',money],['loanBalanceRubles','долг по кредиту',money],['loanRatePercent','ставка кредита',localLoanRate],['loanPaymentRubles','платеж кредита',money],term]},
+ {kind:'missed_payment_budget',names:['пропуск платежа','пропуск платежа и бюджет'],fields:[payment,income,expense,['penaltyBaseRubles','база неустойки',money],['penaltyRatePercent','годовая неустойка',localLoanRate],['daysLate','дней просрочки',days],['yearDays','база года',days],fees,['additionalInterestRubles','дополнительные проценты',money]]},
+ {kind:'daily_allowance',names:['дневной лимит до зарплаты','сколько тратить до зарплаты'],fields:[available,['commitmentsRubles','обязательства',money],['reserveRubles','резерв',money],['asOf','сегодня',day],['through','зарплата',day],['availabilityBasis','основа',v=>v==='остаток средств'?'cash':v==='остаток бюджета'?'budget':null]]},
+
  {kind:'goal_budget_gap',names:['цель и бюджет','сравнение бюджета с планом накоплений'],fields:[target,initial,annual,term,income,expense,['monthlyOtherCommitmentsRubles','дополнительные обязательства в месяц',money]]},
  {kind:'loan_budget',names:['новый кредит и бюджет','новый кредит после обычных трат'],fields:[principal,annual,term,income,['monthlyCashExpensesRubles','кассовые ежемесячные расходы',money],['monthlyInsuranceRubles','ежемесячная страховка',money],['upfrontFeesRubles','разовые комиссии',money],['payment','схема',v=>v==='аннуитетная'||v==='аннуитетный'?'annuity':v==='дифференцированная'||v==='дифференцированный'?'differentiated':null]]},
  {kind:'delivery_savings',names:['экономия на доставке','замена доставок'],fields:[['deliveryRubles','стоимость доставки',money],['replacementRubles','стоимость замены',money],['weeklyCount','доставок в неделю',v=>boundedCount(v,1000)],['weeks','недель',v=>{const n=boundedCount(v,520);return n===0?null:n;}]]},
@@ -544,6 +555,9 @@ export function localNaturalBudgetScenario(question:string):SimpleIntent|null{
  const quote=question.trim();
  if(!quote||quote.length>1000)return null;
  const phrase=foldSource(quote).replace(/[.!?]+$/u,'').trimEnd().replace(/^(?:посчитай|рассчитай) /u,'');
+ const heading=/^([^:]+):\s*(.+)$/u.exec(phrase);
+ const spec=heading?calculators.find(c=>decisionCalculatorKinds.includes(c.kind)&&c.names.includes(heading[1]!.trim())):undefined;
+ if(spec){const values=labelled(spec,heading![2]!);if(!values)return null;try{parseCalculatorInput({kind:spec.kind,...values});}catch{return null;}return calculation(spec.kind,values,quote);}
  return naturalBudgetScenario(phrase,quote);
 }
 

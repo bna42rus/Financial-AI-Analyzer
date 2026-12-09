@@ -6,6 +6,8 @@ import {assertClosedSchema} from './closed-schema.ts';
 import type {BasicCalculatorInput,BasicCalculatorResult} from './calculators.ts';
 import {calculateExtraScenario,extraScenarioSchemas,extraCalculatorKinds} from './next/scenario-tools.ts';
 import type {ExtraScenarioInput} from './next/scenario-tools.ts';
+import {decisionScenarioSchemas,decisionCalculatorKinds,calculateDecisionScenario} from './next/decision-scenario-calculators.ts';
+import type {DecisionScenarioInput} from './next/decision-scenario-calculators.ts';
 const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
 const k=(v:string)=>({type:'string',enum:[v]}),decimal={type:'string',minLength:1,maxLength:40,pattern:'^[0-9][0-9 \\u00a0\\u202f]*(?:[.,][0-9]{1,2})?$'},months={type:'integer',minimum:1,maximum:600};
 export const scenarioSchemas=[...planningSchemas,
@@ -18,6 +20,7 @@ export const scenarioSchemas=[...planningSchemas,
  closed({kind:k('reserve'),monthlyExpensesRubles:decimal,reserveMonths:months,availableRubles:decimal}),
  closed({kind:k('percentage'),baseRubles:decimal,percent:decimal}),
  ...extraScenarioSchemas,
+ ...decisionScenarioSchemas,
 ];
 export type BaseScenarioInput=
  |{kind:'loan_capacity';monthlyPaymentRubles:string;annualRatePercent:string;months:number}
@@ -28,7 +31,7 @@ export type BaseScenarioInput=
  |{kind:'affordability';priceRubles:string;availableRubles:string;monthlyIncomeRubles:string;monthlyExpensesRubles:string;reserveRubles:string;months:number}
  |{kind:'reserve';monthlyExpensesRubles:string;reserveMonths:number;availableRubles:string}
  |{kind:'percentage';baseRubles:string;percent:string};
-export type ScenarioInput=BaseScenarioInput|PlanningInput|ExtraScenarioInput|StandaloneInvestmentInput|CashflowCalendarInput;
+export type ScenarioInput=BaseScenarioInput|PlanningInput|ExtraScenarioInput|DecisionScenarioInput|StandaloneInvestmentInput|CashflowCalendarInput;
 type ScenarioRow={month:number;amountMinor:string;closingMinor:string};
 export type ScenarioResult={version:'cashneuro-scenario/1';kind:ScenarioInput['kind'];input:ScenarioInput;title:string;metrics:{metricId?:string;label:string;value:string;unit:'money'|'count'|'percent'}[];rows:ScenarioRow[];assumptions:string[];scenarios?:BasicCalculatorResult[];
  debtSchedules?:{label:string;rows:ScenarioRow[]}[];days?:{date:string;amountMinor:string;closingMinor:string}[];calendar?:CashflowCalendarDetails};
@@ -44,8 +47,8 @@ const openingLimit=(cash:bigint,bps:bigint)=>(cash*monthDenominator+monthDenomin
  * Invert the capped final payment and the preceding A(U) payments. Any principal
  * above the resulting bound is infeasible, even if its own regular payment is lower.
  * Repeat only when that bound decreases; no repeated generation of full loan schedules. */
-function capacityPrincipal(cap:bigint,bps:bigint,months:number,payment:(p:bigint,b:bigint,m:number)=>bigint){
- let lo=0n,hi=cap*BigInt(months);if(hi>maxPrincipal)hi=maxPrincipal;
+function capacityPrincipal(cap:bigint,bps:bigint,months:number,payment:(p:bigint,b:bigint,m:number)=>bigint,limit=maxPrincipal){
+ let lo=0n,hi=cap*BigInt(months);if(hi>maxPrincipal)hi=maxPrincipal;if(hi>limit)hi=limit;
  while(lo<hi){const mid=(lo+hi+1n)/2n;if(payment(mid,bps,months)<=cap)lo=mid;else hi=mid-1n;}
  while(lo){
   const ordinary=payment(lo,bps,months);let allowed=openingLimit(cap,bps);
@@ -56,6 +59,7 @@ function capacityPrincipal(cap:bigint,bps:bigint,months:number,payment:(p:bigint
  return 0n;
 }
 export function calculateScenario(rawInput:ScenarioInput,tools:{money:(v:string)=>string;payment:(principal:bigint,rate:bigint,months:number)=>bigint;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
+ if(decisionCalculatorKinds.includes(rawInput.kind))return calculateDecisionScenario(rawInput as DecisionScenarioInput,tools,(cap,bps,n,limit)=>capacityPrincipal(cap,bps,n,tools.payment,limit));
  if(extraCalculatorKinds.includes(rawInput.kind))return calculateExtraScenario(rawInput as ExtraScenarioInput,tools);
  if(['investment_change','tax_by_rules','insurance_case','savings_schedule'].includes(rawInput.kind))return calculatePlanning(rawInput as PlanningInput,tools.money);
  const input=rawInput as BaseScenarioInput;
