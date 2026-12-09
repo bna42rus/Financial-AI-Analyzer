@@ -13,6 +13,7 @@ import {sanitizeText} from '../../../packages/privacy/src/text.ts';
 import type {PurchaseAnalyticsRequest,PurchasePeriod} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import type {Dataset} from './analyzer-next-purchase-analysis.ts';
 import {advancedLedgerAnalytics,advancedLedgerModes} from './analyzer-next-advanced-ledger.ts';
+import {reviewLedgerAnalytics} from './analyzer-next-review-ledger.ts';
 
 export type NativePurchaseFact={minor:string;currency:string;booked:string;conflict?:true};
 export type LedgerAdditionalEvidence={asOf:string;native?:ReadonlyMap<string,NativePurchaseFact>;coverage?:StatementCoverage;loanModes?:{cashflow:OperationRow[];economic:OperationRow[]}};
@@ -52,6 +53,7 @@ export function extendedLedgerAnalytics(request:PurchaseAnalyticsRequest,global:
   return say('Первый период: '+a.text+' Второй период: '+b.text+' Оба результата пересчитаны на одной области данных; разные показатели не суммируются.',[...a.dependencyIds,...b.dependencyIds]);
  }
  if(advancedLedgerModes.has(analysis)&&'period'in request)return advancedLedgerAnalytics(request,global,dataset);
+ if('period'in request&&(analysis==='review_summary'||analysis==='result_reliability'||analysis==='duplicate_review'))return reviewLedgerAnalytics(analysis,request.period,global,dataset);
  const metric:Metric=analysis==='income_stability'?'income':'expenses';
  if(analysis!=='statement_gaps'&&global.metric&&global.metric!==metric)return say('Текущий показатель фильтра не совместим с этим расчётом. Уточните область; фильтр не изменён.');
  if(analysis!=='statement_gaps'&&global.calendarBasis==='posted')return say('Для этого расчёта необходимы даты операций. Даты проводки не подменены датами операций.');

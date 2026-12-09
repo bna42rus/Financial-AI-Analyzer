@@ -1,0 +1,1515 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-review-quality",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "review-amounts-baseline",
+      "links": [
+        "A06-06"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие суммы требуют моего решения за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций на проверку: 6."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма на проверку: 2 700,00 ₽"
+            },
+            {
+              "id": "included",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Включённых в аналитику частей: 2 100,00 ₽"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённых частей: 600,00 ₽"
+            },
+            {
+              "id": "unresolved",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 1 400,00 ₽"
+            },
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "итог по причинам не складывается"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пустая очередь не доказывает полноту выписок."
+            },
+            {
+              "id": "duplicate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "возможный дубль: 2 оп., 400,00 ₽"
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "отмечено пользователем: 6 оп., 2 700,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "review-amounts-conversational",
+      "links": [
+        "A06-06"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сколько денег в операциях на проверку за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций на проверку: 6."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма на проверку: 2 700,00 ₽"
+            },
+            {
+              "id": "included",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Включённых в аналитику частей: 2 100,00 ₽"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённых частей: 600,00 ₽"
+            },
+            {
+              "id": "unresolved",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 1 400,00 ₽"
+            },
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "итог по причинам не складывается"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пустая очередь не доказывает полноту выписок."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций на проверку: 4."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма на проверку: 2 000,00 ₽"
+            },
+            {
+              "id": "included",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Включённых в аналитику частей: 1 400,00 ₽"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённых частей: 600,00 ₽"
+            },
+            {
+              "id": "unresolved",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 1 000,00 ₽"
+            },
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "итог по причинам не складывается"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пустая очередь не доказывает полноту выписок."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "review-amounts-structural",
+      "links": [
+        "A06-06"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи операции с причинами проверки и суммами с 1 по 3 апреля 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций на проверку: 3."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма на проверку: 1 400,00 ₽"
+            },
+            {
+              "id": "included",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Включённых в аналитику частей: 1 400,00 ₽"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённых частей: 0,00 ₽"
+            },
+            {
+              "id": "unresolved",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 1 000,00 ₽"
+            },
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "итог по причинам не складывается"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пустая очередь не доказывает полноту выписок."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "review-amounts-boundary",
+      "links": [
+        "A06-06"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Какие операции требуют моего решения за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций на проверку: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма на проверку: 0,00 ₽"
+            },
+            {
+              "id": "included",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Включённых в аналитику частей: 0,00 ₽"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённых частей: 0,00 ₽"
+            },
+            {
+              "id": "unresolved",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 0,00 ₽"
+            },
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "итог по причинам не складывается"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пустая очередь не доказывает полноту выписок."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "review-queue-baseline",
+      "links": [
+        "N04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Что ещё надо разобрать и на какую сумму за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций на проверку: 6."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма на проверку: 2 700,00 ₽"
+            },
+            {
+              "id": "included",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Включённых в аналитику частей: 2 100,00 ₽"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённых частей: 600,00 ₽"
+            },
+            {
+              "id": "unresolved",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 1 400,00 ₽"
+            },
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "итог по причинам не складывается"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пустая очередь не доказывает полноту выписок."
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "отмечено пользователем: 6 оп., 2 700,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "review-queue-conversational",
+      "links": [
+        "N04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сколько операций осталось на проверку за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций на проверку: 6."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма на проверку: 2 700,00 ₽"
+            },
+            {
+              "id": "included",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Включённых в аналитику частей: 2 100,00 ₽"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённых частей: 600,00 ₽"
+            },
+            {
+              "id": "unresolved",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 1 400,00 ₽"
+            },
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "итог по причинам не складывается"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пустая очередь не доказывает полноту выписок."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь только по Сберу",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций на проверку: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма на проверку: 700,00 ₽"
+            },
+            {
+              "id": "included",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Включённых в аналитику частей: 700,00 ₽"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённых частей: 0,00 ₽"
+            },
+            {
+              "id": "unresolved",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 400,00 ₽"
+            },
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "итог по причинам не складывается"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пустая очередь не доказывает полноту выписок."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "review-queue-structural",
+      "links": [
+        "N04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи очередь проверки без двойного подсчёта с 2 по 5 апреля 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций на проверку: 4."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма на проверку: 1 100,00 ₽"
+            },
+            {
+              "id": "included",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Включённых в аналитику частей: 1 100,00 ₽"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённых частей: 0,00 ₽"
+            },
+            {
+              "id": "unresolved",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 400,00 ₽"
+            },
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "итог по причинам не складывается"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пустая очередь не доказывает полноту выписок."
+            },
+            {
+              "id": "duplicate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "возможный дубль: 2 оп., 400,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "review-queue-boundary",
+      "links": [
+        "N04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи суммы по причинам проверки за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций на проверку: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма на проверку: 0,00 ₽"
+            },
+            {
+              "id": "included",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Включённых в аналитику частей: 0,00 ₽"
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённых частей: 0,00 ₽"
+            },
+            {
+              "id": "unresolved",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 0,00 ₽"
+            },
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "итог по причинам не складывается"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пустая очередь не доказывает полноту выписок."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reliability-baseline",
+      "links": [
+        "A06-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Могу ли я доверять итогу, если часть операций ещё не разобрана за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "expenses",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы по сохранённым назначениям: 1 200,00 ₽"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доходы по сохранённым назначениям: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 1 400,00 ₽"
+            },
+            {
+              "id": "assigned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учтённые доходные и расходные части операций с причинами проверки (по модулю): 700,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций на проверку в выбранной области: 6."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покрытие заявленными сверенными интервалами не подтверждено."
+            },
+            {
+              "id": "no-add",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "их нельзя целиком прибавлять к расходам"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reliability-conversational",
+      "links": [
+        "A06-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Насколько достоверен итог расходов и доходов за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "expenses",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы по сохранённым назначениям: 1 200,00 ₽"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доходы по сохранённым назначениям: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 1 400,00 ₽"
+            },
+            {
+              "id": "assigned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учтённые доходные и расходные части операций с причинами проверки (по модулю): 700,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций на проверку в выбранной области: 6."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покрытие заявленными сверенными интервалами не подтверждено."
+            },
+            {
+              "id": "no-add",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "их нельзя целиком прибавлять к расходам"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "expenses",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы по сохранённым назначениям: 400,00 ₽"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доходы по сохранённым назначениям: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 1 000,00 ₽"
+            },
+            {
+              "id": "assigned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учтённые доходные и расходные части операций с причинами проверки (по модулю): 400,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций на проверку в выбранной области: 4."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покрытие заявленными сверенными интервалами не подтверждено."
+            },
+            {
+              "id": "no-add",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "их нельзя целиком прибавлять к расходам"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reliability-structural",
+      "links": [
+        "A06-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи учтённые и неопределённые суммы отдельно с 4 по 6 апреля 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "expenses",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы по сохранённым назначениям: 800,00 ₽"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доходы по сохранённым назначениям: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 400,00 ₽"
+            },
+            {
+              "id": "assigned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учтённые доходные и расходные части операций с причинами проверки (по модулю): 300,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций на проверку в выбранной области: 2."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покрытие заявленными сверенными интервалами не подтверждено."
+            },
+            {
+              "id": "no-add",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "их нельзя целиком прибавлять к расходам"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reliability-boundary",
+      "links": [
+        "A06-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Можно ли считать отчёт полным за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "expenses",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы по сохранённым назначениям: 0,00 ₽"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доходы по сохранённым назначениям: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в расчётной области: 0,00 ₽"
+            },
+            {
+              "id": "assigned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учтённые доходные и расходные части операций с причинами проверки (по модулю): 0,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций на проверку в выбранной области: 0."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покрытие заявленными сверенными интервалами не подтверждено."
+            },
+            {
+              "id": "no-add",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "их нельзя целиком прибавлять к расходам"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "duplicate-review-baseline",
+      "links": [
+        "A06-04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему здесь две похожие операции за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с признаком возможного дубля: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма кандидатов: 400,00 ₽"
+            },
+            {
+              "id": "not-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не является доказательством"
+            },
+            {
+              "id": "no-merge",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не объединено и не удалено."
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-04-02 Учебный повтор: 200,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-04-03 Учебный повтор: 200,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "duplicate-review-conversational",
+      "links": [
+        "A06-04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи возможные дубли и причины проверки за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с признаком возможного дубля: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма кандидатов: 400,00 ₽"
+            },
+            {
+              "id": "not-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не является доказательством"
+            },
+            {
+              "id": "no-merge",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не объединено и не удалено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Сберу",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с признаком возможного дубля: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма кандидатов: 0,00 ₽"
+            },
+            {
+              "id": "not-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не является доказательством"
+            },
+            {
+              "id": "no-merge",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не объединено и не удалено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "duplicate-review-structural",
+      "links": [
+        "A06-04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди операции с признаком возможного дубля с 2 по 2 апреля 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с признаком возможного дубля: 1."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма кандидатов: 200,00 ₽"
+            },
+            {
+              "id": "not-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не является доказательством"
+            },
+            {
+              "id": "no-merge",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не объединено и не удалено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "duplicate-review-boundary",
+      "links": [
+        "A06-04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Есть ли возможные дубли за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с признаком возможного дубля: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма кандидатов: 0,00 ₽"
+            },
+            {
+              "id": "not-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не является доказательством"
+            },
+            {
+              "id": "no-merge",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не объединено и не удалено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "statement-quality-baseline",
+      "links": [
+        "A06-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Есть ли дни или счета, по которым могла отсутствовать выписка за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждено дней 0 из 30."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные интервалы: 2026-04-01 — 2026-04-30"
+            },
+            {
+              "id": "not-missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пропуски не означают отсутствие операций или потерянные файлы."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "statement-quality-conversational",
+      "links": [
+        "A06-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи возможные пробелы в выписках за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждено дней 0 из 30."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные интервалы: 2026-04-01 — 2026-04-30"
+            },
+            {
+              "id": "not-missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пропуски не означают отсутствие операций или потерянные файлы."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждено дней 0 из 30."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные интервалы: 2026-04-01 — 2026-04-30"
+            },
+            {
+              "id": "not-missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пропуски не означают отсутствие операций или потерянные файлы."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "statement-quality-structural",
+      "links": [
+        "A06-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди непроверенные дни по счетам с 1 по 7 апреля 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждено дней 0 из 7."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные интервалы: 2026-04-01 — 2026-04-07"
+            },
+            {
+              "id": "not-missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пропуски не означают отсутствие операций или потерянные файлы."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "statement-quality-boundary",
+      "links": [
+        "A06-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Проверь, где полнота выписок не подтверждена за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждено дней 0 из 31."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные интервалы: 2025-01-01 — 2025-01-31"
+            },
+            {
+              "id": "not-missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пропуски не означают отсутствие операций или потерянные файлы."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

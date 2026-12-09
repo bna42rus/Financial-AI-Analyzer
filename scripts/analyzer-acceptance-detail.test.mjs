@@ -512,3 +512,15 @@ test('budget scenario fixtures are independently reproducible and no-write',asyn
  assert.equal(scenarios.find(s=>s.id==='delivery-savings-baseline').turns[0].checks.find(c=>c.id==='metric-4').value,'3640000');
  assert.equal(scenarios.find(s=>s.id==='bonus-goal-baseline').turns[0].checks.find(c=>c.id==='metric-1').value,'800000');
 });
+
+
+test('review quality independent fixture has four variants per obligation, correct absolute totals and no writes',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildReviewQualityFixtures}=await import('./analyzer-review-quality-vectors.mjs');
+ const fixtures=buildReviewQualityFixtures();
+ for(const f of fixtures){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
+ const cases=fixtures.flatMap(f=>f.scenarios);assert.equal(cases.length,20);
+ for(const id of ['A06-04','A06-06','A06-07','A06-10','N04'])assert.deepEqual(cases.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
+ const value=(id,key)=>cases.find(s=>s.id===id).turns[0].checks.find(c=>c.id===key).value;
+ assert.equal(value('review-amounts-baseline','total'),'Сумма на проверку: 2\u00a0700,00 ₽');assert.equal(value('reliability-baseline','unknown'),'Неопределённые части в расчётной области: 1\u00a0400,00 ₽');
+ assert.ok(cases.every(s=>s.turns.every(t=>t.route==='server'&&t.checks.some(c=>c.id==='no-write'))));
+});

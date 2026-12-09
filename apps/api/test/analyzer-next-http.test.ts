@@ -3639,6 +3639,28 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    for(const [name,merchant,enabled] of [['Новая история','Учебная неразмеченная A',true],['Другая новая история','Учебная неразмеченная B',true],['Нет истории','Нет такого магазина',true],['Выключенная история','Учебная неразмеченная A',false]] as const)
     await db.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES('first',$1,$2,$3,0,$4,$5)",[randomUUID(),name,enabled,JSON.stringify({merchantEquals:merchant,kind:'purchase'}),JSON.stringify({categoryId:category.id})]);
   }
+  if(fixture.id==='standard-ledger-isolated-review-quality'){
+   const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
+   const observations=[
+    ['2026-04-01',tbank,'transfer_out',-1000,'Учебный неизвестный перевод',false,['user_requested_review']],
+    ['2026-04-02',tbank,'purchase',-200,'Учебный повтор',true,['possible_duplicate','user_requested_review']],
+    ['2026-04-03',tbank,'purchase',-200,'Учебный повтор',true,['possible_duplicate','user_requested_review']],
+    ['2026-04-04',sber,'purchase',-300,'Учебный без категории',false,['user_requested_review']],
+    ['2026-04-05',sber,'transfer_in',400,'Учебный неизвестный входящий',false,['user_requested_review']],
+    ['2026-04-06',sber,'purchase',-500,'Учебный проверенный',true,[]],
+    ['2026-04-07',tbank,'purchase',-600,'Учебный исключённый',true,['user_requested_review']],
+   ] as const;
+   for(const [index,[day,accountId,kind,rubles,merchant,categorized,reasons]] of observations.entries()){
+    const w=await financeView(db,'first'),date={precision:'day' as const,date:day};
+    const row=await acceptObservation(db,'first',importEpoch(w),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:String(rubles*100),currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-review-quality',normalizer:'1',sanitizer:'1'}},kind);
+    transactions.set(index+21,row.transactionId);
+    if(kind==='purchase'){
+     const next=await financeView(db,'first');await editFinance(db,'first',{actionId:randomUUID(),generation:next.generation,revision:next.revision,intent:{kind:'operation',id:row.transactionId,patch:{role:'expense',categoryId:categorized?category.id:null,subcategoryId:null}}});
+    }
+    await db.query("UPDATE finance.transaction SET review_reasons=$2::jsonb WHERE user_id='first' AND id=$1",[row.transactionId,JSON.stringify(reasons)]);
+    if(index===6)await db.query("UPDATE finance.transaction SET analytics_override='exclude' WHERE user_id='first' AND id=$1",[row.transactionId]);
+   }
+  }
   if(fixture.id==='standard-ledger-isolated-advanced-history'){
    const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
    const transport=current.categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
@@ -4322,6 +4344,7 @@ test('R11 extended ledger analytics verifies event windows, income statistics, s
 test('R11 isolated extended ledger analytics verifies native currency evidence and mixed terminal parts without writes',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-extended-analytics'));
 
 test('R11 standard-ledger-advanced-history independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'standard-ledger-advanced-history'));
+test('R11 overlapping review reasons, uncertainty, duplicates and statement quality',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-review-quality'));
 test('R11 standard-ledger-isolated-advanced-history independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-advanced-history'));
 test('R11 credit-ledger-accounting-modes independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'credit-ledger-accounting-modes'));
 

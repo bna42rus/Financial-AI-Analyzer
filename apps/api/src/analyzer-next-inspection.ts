@@ -53,7 +53,7 @@ export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspecti
    };
    evidence.loanModes={cashflow:projection('cashflow'),economic:projection('economic')};
   }
-  if(['statement_gaps','income_stability','income_floor','quarter_coverage','abnormal_categories'].includes(inspection.analysis)&&'period'in inspection){
+  if(['statement_gaps','income_stability','income_floor','quarter_coverage','abnormal_categories','result_reliability'].includes(inspection.analysis)&&'period'in inspection){
    const periods=[inspection.period,...(inspection.comparison?[inspection.comparison]:[])];
    let from=periods.map(p=>p.from).sort()[0]!;const through=periods.map(p=>p.through).sort().at(-1)!;
    if(inspection.analysis==='abnormal_categories'){
