@@ -159,8 +159,8 @@ test('deep financial vectors are reproducible, parseable and reject altered sche
  const raw=JSON.parse(bytes);
  assert.deepEqual(raw,buildFinancialAcceptance());
  const fixture=parseAcceptanceFixture(bytes);
- assert.equal(fixture.scenarios.length,72);
- assert.equal(fixture.scenarios.reduce((n,s)=>n+s.turns.length,0),108);
+ assert.equal(fixture.scenarios.length,76);
+ assert.equal(fixture.scenarios.reduce((n,s)=>n+s.turns.length,0),116);
  assert.equal(fixture.corpus,'public_dev');
  const {evaluateChecks}=await import('./analyzer-acceptance-fixture.ts');
  for(const s of fixture.scenarios)for(const t of s.turns){
@@ -186,8 +186,8 @@ test('deep planning fixtures reproduce inverse bounds and detect a one-kopeck or
  const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/empty-planning-deep-variants.json',import.meta.url),'utf8');
  assert.deepEqual(JSON.parse(bytes),buildPlanningAcceptance());
  const fixture=parseAcceptanceFixture(bytes);
- assert.equal(fixture.scenarios.length,48);
- assert.equal(fixture.scenarios.flatMap(s=>s.turns).length,72);
+ assert.equal(fixture.scenarios.length,56);
+ assert.equal(fixture.scenarios.flatMap(s=>s.turns).length,84);
  for(const scenario of fixture.scenarios)for(const turn of scenario.turns){
   for(const check of turn.checks.filter(c=>c.op==='eq'&&/\.metrics\.\d+\.value$/.test(c.path))){
    const segments=check.path.split('.'),projection={};let cursor=projection;
