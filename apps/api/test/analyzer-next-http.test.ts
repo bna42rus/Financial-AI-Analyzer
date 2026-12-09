@@ -3555,6 +3555,7 @@ test('R11 frozen goal advice fixture verifies affordable plans, deficit, mortgag
 test('R11 frozen goal history fixture verifies numeric advice, confirmation and unchanged financial data',async t=>runEmptyAcceptanceFixture(t,'goal-history-advice'));
 test('R11 frozen financial variants fixture verifies independent arithmetic and reviewed explanations',async t=>runEmptyAcceptanceFixture(t,'empty-financial-variants'));
 test('R11 deep financial fixtures verify complete schedules, loan alternatives, debt strategies and cash planning',async t=>runEmptyAcceptanceFixture(t,'empty-finance-deep-variants'));
+test('R11 deep planning fixtures verify goal minimality, budget safety and inverse loans',async t=>runEmptyAcceptanceFixture(t,'empty-planning-deep-variants'));
 
 
 // Real authenticated HTTP and PostgreSQL, but deliberately no real provider POSTs.
