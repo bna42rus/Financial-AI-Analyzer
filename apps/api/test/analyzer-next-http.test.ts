@@ -3571,9 +3571,8 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    ] as const;
    for(const [index,[day,kind,amountMinor,merchant]] of seed.entries()){
     const current=await financeView(db,'first'),date={precision:'day' as const,date:day};
-    const created=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{accountId:account,operationDate:date,postedDate:date,amountMinor,currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-proposal-1',normalizer:'1',sanitizer:'1'}},kind);
+    const created=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{accountId:account,operationDate:date,postedDate:date,amountMinor,currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-proposal-1',normalizer:'1',sanitizer:'1',...([6,7,8].includes(index)?{counterpartyEvidence:'counterparty-identity/1'}:{})}},kind);
     transactions.set(index+21,created.transactionId);
-    if([6,7,8].includes(index))await db.query("UPDATE finance.source_observation SET versions=versions||jsonb_build_object('counterpartyEvidence','counterparty-identity/1') WHERE user_id='first' AND id=$1",[created.observationId]);
     if(kind==='purchase'){
      const state=await financeView(db,'first');
      await editFinance(db,'first',{actionId:randomUUID(),generation:state.generation,revision:state.revision,intent:{kind:'operation',id:created.transactionId,patch:{role:'expense',categoryId:category.id,subcategoryId:null}}});
