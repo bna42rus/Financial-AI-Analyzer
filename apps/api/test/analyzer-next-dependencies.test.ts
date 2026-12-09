@@ -984,3 +984,38 @@ test('known malformed weak interpretation of a dependency graph recovers once wi
  const replay=await executeNextTurn(new PrototypeSession(scope),q,()=>weak,journal,async()=>{},async()=>assert.fail('single read'),'replay_only',additional);
  assert.equal(replay.result.status,'completed',JSON.stringify(replay.result));assert.deepEqual([weakCalls,strongCalls,reads],[2,1,2]);
 });
+
+test('registered semantic calculation facts are executed and bound by exact stable key, never by position or untyped daily count',async()=>{
+ const {explicitDependencyIntent}=await import('../../../packages/analyzer/src/next/explicit-dependencies.ts');
+ const {financialMetric}=await import('../../../packages/analyzer/src/financial-metrics.ts');
+ const question='Минимальный первоначальный взнос: цена 120000 рублей, ежемесячный платеж 1000 рублей, ставка 0%, срок 12 месяцев, ежемесячная страховка 0 рублей, разовые комиссии 0 рублей. Процент от суммы: сумма из раздела 1 (минимальный взнос), процент 25%.';
+ const e={...env,requestId:id(2598),question};
+ const state=emptyState(scope),intent=explicitDependencyIntent(state,e);
+ assert.ok(intent,'registered source and exact fact label must share the local graph grammar');
+ assert.deepEqual(intent.parameters.steps[1]?.bindings,[{field:'baseRubles',step:'s1',fact:'down_payment'}]);
+ const p=compileTask(state,e,intent).preparation;
+ assert.equal(p.status,'ready',JSON.stringify(p));
+ if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('report');
+ const outcome=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('unexpected ledger read')});
+ if(outcome.kind!=='composed_report'||outcome.sections[0]?.kind!=='calculation'||outcome.sections[1]?.kind!=='bound_calculation'||outcome.sections[1].result.kind!=='percentage')assert.fail('calculation chain');
+ assert.equal(financialMetric(outcome.sections[0].result,'down_payment','money'),'10800000');
+ assert.equal(outcome.sections[1].result.input.baseRubles,'108000.00');
+ assert.equal(financialMetric(outcome.sections[1].result,'share','money'),'2700000');
+ assert.deepEqual(outcome.sections[1].facts.map(f=>[f.ref,f.value,f.unit]),[['s1.down_payment','10800000','money']]);
+ const source=p.task.sections[0]!,target=p.task.sections[1]!;
+ if(source.kind!=='calculation'||target.kind!=='bound_calculation')assert.fail('compiled graph');
+ assert.ok(supportsCompositionBinding(source,{field:'targetRubles',step:source.key,fact:'down_payment'},e.date));
+ for(const field of ['principalRubles','monthlyPaymentRubles','months','targetRubles'])assert.equal(supportsCompositionBinding(source,{field,step:source.key,fact:'payment'},e.date),false);
+ const altered=structuredClone(outcome.sections[0]);
+ if(altered.result.kind==='loan')assert.fail('scenario');
+ for(const m of altered.result.metrics)delete m.metricId;
+ assert.throws(()=>resolveBoundCompositionInput(target,[source],[altered]),/TASK_COMPOSITION_FACT_UNAVAILABLE/u);
+ const duplicate=structuredClone(outcome.sections[0]);
+ if(duplicate.result.kind==='loan')assert.fail('scenario');
+ const metric=duplicate.result.metrics.find(m=>m.metricId==='down_payment');
+ assert.ok(metric);duplicate.result.metrics.push(structuredClone(metric));
+ assert.throws(()=>resolveBoundCompositionInput(target,[source],[duplicate]),/TASK_COMPOSITION_FACT_UNAVAILABLE/u);
+ const daily:CompositionSection={key:'daily',kind:'calculation',presentation:presentation as any,input:{kind:'daily_allowance',availableRubles:'1200',commitmentsRubles:'0',reserveRubles:'0',asOf:'2026-12-05',through:'2026-12-16',availabilityBasis:'cash'}};
+ for(const fact of ['daily','days','available','deficit'])for(const field of ['baseRubles','principalRubles','months','monthlyExpensesRubles'])
+  assert.equal(supportsCompositionBinding(daily,{field,step:daily.key,fact},e.date),false,fact+' -> '+field);
+});
