@@ -134,7 +134,7 @@ export function localLoanIntent(question:string,state:State):SimpleIntent|null{
  if(chart&&!chart.loan.unresolvedFields?.length)
   return calculation({mode:'reference',handle:chart.loan.handle,conditions:'pin'},chart.both?[{field:'payment',op:'clear'}]:[],'chart');
  if(active?.kind!=='loan')return null;
- const comparePrepayments=/^сравни (?:сокращение|уменьшение) срока и (?:снижение|уменьшение) платежа(?: по процентам)?$/u.test(phrase);
+ const comparePrepayments=/^сравни (?:сокращение|уменьшение) срока и (?:(?:снижение|уменьшение) )?платежа(?: по процентам)?$/u.test(phrase);
  if(comparePrepayments){
   const scenarios=previousPrepaymentPair(state,active);
   if(scenarios)return {...frame,action:'compare',binding:newLoan,parameters:{scenarios,criterion:'interest',objective:'min'},
