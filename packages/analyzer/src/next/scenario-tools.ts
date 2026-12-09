@@ -1,13 +1,15 @@
 import {dateFact} from '../../../finance-core/src/model.ts';
 import type {BasicCalculatorInput,BasicCalculatorResult} from '../calculators.ts';
 import type {ScenarioResult} from '../scenario-calculators.ts';
+import {budgetScenarioSchemas,budgetScenarioKinds,calculateBudgetScenario} from './budget-scenario-calculators.ts';
+import type {BudgetScenarioInput} from './budget-scenario-calculators.ts';
 
 const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
 const kind=(value:string)=>({type:'string',enum:[value]});
 const decimal={type:'string',minLength:1,maxLength:40,pattern:'^[0-9][0-9 \\u00a0\\u202f]*(?:[.,][0-9]{1,2})?$'};
 const date={type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'};
 const months={type:'integer',minimum:1,maximum:600};
-export const extraScenarioSchemas=[
+export const extraScenarioSchemas=[...budgetScenarioSchemas,
  closed({kind:kind('secured_loan'),priceRubles:decimal,downPaymentRubles:decimal,annualRatePercent:decimal,months,
   upfrontFeesRubles:decimal,monthlyInsuranceRubles:decimal}),
  closed({kind:kind('card_grace'),statementRubles:decimal,alreadyPaidRubles:decimal,graceThrough:date,asOf:date}),
@@ -27,7 +29,7 @@ export const extraScenarioSchemas=[
 ];
 export const extraCalculatorKinds=extraScenarioSchemas.map(schema=>(schema.properties.kind as ReturnType<typeof kind>).enum[0]!);
 export const depositAndCashCalculatorKinds=['deposit_net','deposit_early_close','savings_rate_change','deposit_or_prepay','cash_runway','rent_increase'] satisfies string[];
-export type ExtraScenarioInput=
+export type ExtraScenarioInput=BudgetScenarioInput
  |{kind:'secured_loan';priceRubles:string;downPaymentRubles:string;annualRatePercent:string;months:number;upfrontFeesRubles:string;monthlyInsuranceRubles:string}
  |{kind:'card_grace';statementRubles:string;alreadyPaidRubles:string;graceThrough:string;asOf:string}
  |{kind:'income_stress';initialRubles:string;monthlyIncomeRubles:string;monthlyExpensesRubles:string;incomeDropPercent:string;months:number}
@@ -75,7 +77,10 @@ function debtSchedule(input:Extract<ExtraScenarioInput,{kind:'debt_strategies'}>
  return fail('CALCULATOR_TERM_EXCEEDS_600_MONTHS');
 }
 
+function isBudgetScenario(input:ExtraScenarioInput):input is BudgetScenarioInput{return budgetScenarioKinds.includes(input.kind);}
+
 export function calculateExtraScenario(input:ExtraScenarioInput,tools:{money:(v:string)=>string;calculate:(input:BasicCalculatorInput)=>BasicCalculatorResult}):ScenarioResult{
+ if(isBudgetScenario(input))return calculateBudgetScenario(input,tools);
  const money=(value:string)=>BigInt(tools.money(value));
  const result:ScenarioResult={version:'cashneuro-scenario/1',kind:input.kind,input,title:'Расчёт по заданным условиям',metrics:[],rows:[],assumptions:[]};
  const metric=(metricId:string|null,label:string,value:bigint,unit:'money'|'count'='money')=>result.metrics.push({...(metricId?{metricId}:{}),label,value:String(value),unit});

@@ -7,6 +7,7 @@ import {foldSource} from './source-literals.ts';
 import {spokenDurationMonths,spokenMoneyLiteral,spokenPercentLiteral} from './spoken-numbers.ts';
 export type ScalarEdit={field:string;op:'set';value:string|number|boolean;quote:string};
 const aliases:Record<string,string[]>={
+ monthlyCashExpensesRubles:['кассовые ежемесячные расходы','кассовые расходы в месяц'],monthlyOtherCommitmentsRubles:['дополнительные обязательства в месяц'],deliveryRubles:['стоимость доставки'],replacementRubles:['стоимость замены'],taxiRubles:['такси в месяц'],transitRubles:['проездной в месяц'],residualTaxiRubles:['оставшееся такси в месяц'],reserveTargetRubles:['взнос в резерв'],goalTargetRubles:['взнос на цель'],fixedFeeRubles:['фиксированная комиссия'],actualFeeRubles:['фактическая комиссия'],weeklyCount:['доставок в неделю'],weeks:['недель'],percentA:['первый процент'],percentB:['второй процент'],percentC:['третий процент'],
  principalRubles:['сумма кредита','сумма займа','сумма вклада','сумма депозита','основной долг','начальная сумма','сумма'],
  targetRubles:['целевая сумма','сумма цели','цель'],initialRubles:['уже накоплено','накоплено','начальный капитал','начальный остаток','начальная сумма'],
  priceRubles:['стоимость покупки','цена покупки','цена'],downPaymentRubles:['первоначальный взнос'],
@@ -44,9 +45,9 @@ const aliases:Record<string,string[]>={
  exitKind:['выход'],planCoverage:['полнота плана'],
 };
 // Qualified aliases have financial roles, not just matching scalar types.
-const loanRoles=['loan','loan_term','loan_capacity','secured_loan','refinance','deposit_or_prepay'];
+const loanRoles=['loan','loan_term','loan_capacity','secured_loan','refinance','deposit_or_prepay','loan_budget'];
 const depositRoles=['deposit','deposit_net','deposit_early_close','deposit_bond'];
-const savingRoles=['savings_goal','goal_term','savings_schedule'];
+const savingRoles=['savings_goal','goal_term','savings_schedule','bonus_goal','goal_budget_gap'];
 // Explicit noun-object inflections are still the same financial role.
 function aliasForms(label:string){
  const forms=[label];
@@ -70,7 +71,10 @@ export function scalarValue(field:string,literal:string,explicit:boolean):Scalar
   if(!explicit&&!/^\d[\d ,.]*\s*(?:[кk]|тыс(?:яч[а-я]*)?\.?|млн\.?|миллион[а-я]*|руб(?:лей|ля|ль)?\.?|р\.?|₽)$/u.test(literal))return null;
   try{const n=BigInt(parseMoneyLiteral(literal.replace(/(?<=\d)\s*[кk]$/u,' тыс')));return n<0n||n>1000000000000000n?null:(n/100n).toString()+(n%100n?'.'+(n%100n).toString().padStart(2,'0'):'');}catch{return null;}
  }
- if(field==='percent'||field.endsWith('Percent')){
+ if(['weeklyCount','weeks'].includes(field)){
+  const match=/^(\d{1,4})(?: (?:недел\p{L}*|раз|достав\p{L}*))?$/u.exec(literal),n=match?Number(match[1]):NaN;return Number.isSafeInteger(n)&&n>=(field==='weeks'?1:0)&&n<=(field==='weeks'?520:1000)?n:null;
+ }
+ if(field==='percent'||field.endsWith('Percent')||['percentA','percentB','percentC'].includes(field)){
   // The field's declared schema still validates signed/unsigned values.
   const sign=/^(?:минус |[-−])/u.exec(literal),unsigned=literal.slice(sign?.[0].length??0),rate=localLoanRate(unsigned)??localLoanRate(spokenPercentLiteral(unsigned)??'');
   if(sign&&!['netReturnPercent','inflationPercent','changePercent'].includes(field))return null;

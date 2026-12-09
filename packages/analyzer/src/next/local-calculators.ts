@@ -212,7 +212,16 @@ function cashEvents(value:string){
   return date&&amountRubles!==null?{date,kind:fields[2]==='доход'?'income':'expense',amountRubles}:null;
  },64);
 }
+const boundedCount=(value:string,max:number)=>{const m=/^(\d{1,4})(?: (?:недел\p{L}*|раз|достав\p{L}*))?$/u.exec(value);const n=m?Number(m[1]):NaN;return Number.isSafeInteger(n)&&n>=0&&n<=max?n:null;};
 const calculators:readonly Calculator[]=[
+ {kind:'goal_budget_gap',names:['цель и бюджет','сравнение бюджета с планом накоплений'],fields:[target,initial,annual,term,income,expense,['monthlyOtherCommitmentsRubles','дополнительные обязательства в месяц',money]]},
+ {kind:'loan_budget',names:['новый кредит и бюджет','новый кредит после обычных трат'],fields:[principal,annual,term,income,['monthlyCashExpensesRubles','кассовые ежемесячные расходы',money],['monthlyInsuranceRubles','ежемесячная страховка',money],['upfrontFeesRubles','разовые комиссии',money],['payment','схема',v=>v==='аннуитетная'||v==='аннуитетный'?'annuity':v==='дифференцированная'||v==='дифференцированный'?'differentiated':null]]},
+ {kind:'delivery_savings',names:['экономия на доставке','замена доставок'],fields:[['deliveryRubles','стоимость доставки',money],['replacementRubles','стоимость замены',money],['weeklyCount','доставок в неделю',v=>boundedCount(v,1000)],['weeks','недель',v=>{const n=boundedCount(v,520);return n===0?null:n;}]]},
+ {kind:'transit_savings',names:['такси или проездной','замена такси проездным'],fields:[['taxiRubles','такси в месяц',money],['transitRubles','проездной в месяц',money],['residualTaxiRubles','оставшееся такси в месяц',money],term]},
+ {kind:'savings_alternatives',names:['три сценария экономии','три варианта экономии'],fields:[['baseRubles','сумма',money],['percentA','первый процент',localLoanRate],['percentB','второй процент',localLoanRate],['percentC','третий процент',localLoanRate]]},
+ {kind:'bonus_goal',names:['ежемесячный взнос с премиями','цель с премиями'],fields:[target,initial,annual,term,['additions','премии в конце месяца',v=>v==='нет'?[]:contributions(v)]]},
+ {kind:'income_allocation',names:['распределение дохода по целям','распределение зарплаты между резервом и целью'],fields:[income,expense,['reserveTargetRubles','взнос в резерв',money],['goalTargetRubles','взнос на цель',money]]},
+ {kind:'fee_tariff',names:['сверка комиссии по тарифу','проверка комиссии по заданному тарифу'],fields:[['baseRubles','сумма операции',money],['percent','процент комиссии',localLoanRate],['fixedFeeRubles','фиксированная комиссия',money],['actualFeeRubles','фактическая комиссия',money]]},
  {kind:'loan',names:['кредит'],fields:[principal,annual,term,
   ['payment','схема',v=>v==='аннуитетная'||v==='аннуитетный'?'annuity':v==='дифференцированная'||v==='дифференцированный'?'differentiated':null],
   ['prepayments','досрочные взносы',prepayments],['rateChanges','изменения ставки',rateChanges],
@@ -636,6 +645,8 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   const fields=spec.fields.map(([field])=>field),edits=scalarClarificationEdits(heading![2]!,fields,fields,{},spec.kind);
   return edits?.length?calculation(spec.kind,Object.fromEntries(edits.map(e=>[e.field,e.value])),quote):null;
  }
+ const barePlanning:Record<string,CalculatorInput['kind']>={'сколько нужно откладывать с учетом разовых премий':'bonus_goal','если отказаться от одной доставки в неделю какой эффект за год':'delivery_savings','сколько я сэкономлю если заменю такси проездным':'transit_savings','разбей зарплату после обязательств по целям':'income_allocation','сколько денег останется после нового кредита и обычных трат':'loan_budget'};
+ const planning=barePlanning[phrase.replace(/,/gu,'')];if(planning)return calculation(planning,phrase.startsWith('если отказаться')?{weeklyCount:1}: {},quote);
  const percentage=/^(\d+(?:[.,]\d{1,2})?\s*%) от (.+)$/u.exec(phrase);
  if(percentage){
   const percent=localLoanRate(percentage[1]!),baseRubles=money(percentage[2]!);

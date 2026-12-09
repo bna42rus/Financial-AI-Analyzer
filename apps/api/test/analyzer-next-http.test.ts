@@ -4324,3 +4324,6 @@ test('R11 isolated extended ledger analytics verifies native currency evidence a
 test('R11 standard-ledger-advanced-history independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'standard-ledger-advanced-history'));
 test('R11 standard-ledger-isolated-advanced-history independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-advanced-history'));
 test('R11 credit-ledger-accounting-modes independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'credit-ledger-accounting-modes'));
+
+
+test('R11 explicit budget scenario arithmetic independent acceptance',async t=>runEmptyAcceptanceFixture(t,'empty-budget-scenario-adapters'));
