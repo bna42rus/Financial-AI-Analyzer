@@ -35,6 +35,8 @@ import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-c
 import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {NextChange} from '../../../packages/analyzer/src/next/change.ts';
 import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/analyzer/src/budget-read.ts';
+import {classificationDialogRequest} from '../../../packages/analyzer/src/next/classification-dialog.ts';
+import type {ClassificationDialogRequest} from '../../../packages/analyzer/src/next/classification-dialog.ts';
 import {localLedgerEvidenceIntent} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
 import {localScopedSelectionIntent} from '../../../packages/analyzer/src/next/scoped-selection.ts';
 import {localContextInformation,localResultExplanation,needsDailyDepositTerms,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
@@ -97,7 +99,7 @@ function keepCompositionRead(entry:ReadExecution):boolean{
 type GraphRun=Parameters<import('../../../packages/analyzer/src/next/tasks.ts').GraphReadSnapshot>[0];
 export type NextDiagnosticCode='bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{strong?:()=>AssistantModel;weakReady?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
   const routeStarted=performance.now();
   const deadline=additional?.deadline??routeStarted+nextModelDeadlineMs;
   const recordRoutingTime=()=>additional?.observe?.('route',performance.now()-routeStarted);
@@ -112,7 +114,15 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const registryTask=!explicitCalculatorLocal&&registryReferenceSignal(localText);
   const explicitGraph=!explicitCalculatorLocal&&runtimeExplicitGraphSignal(localText);
   const revisionTask=!explicitCalculatorLocal&&!explicitGraph&&(reportRevisionSignal(env.question)||reportRevisionSignal(env.question,true)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question)));
-  const obligationRequest=!hasRoute&&!explicitCalculatorLocal&&!revisionTask&&!needsSourceComposition(localText)&&additional?.obligations?obligationDialogRequest(localText):null;
+  const classification=!hasRoute&&!explicitCalculatorLocal&&!dependent&&!registryTask&&!revisionTask&&!initialState?.running&&additional?.classification?classificationDialogRequest(localText,env.date):null;
+   if(classification){
+    recordRoutingTime();await authorize();
+    const inspected=await additional!.classification!(classification);await authorize();additional?.reviewDecision?.('local_grammar');
+    const result:TurnResult={status:'explanation',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false,preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
+    const answer:Answer={registryVersion,mode:'deterministic',text:inspected.text};
+    return {result,answer,dependencyIds:inspected.dependencyIds};
+   }
+   const obligationRequest=!hasRoute&&!explicitCalculatorLocal&&!revisionTask&&!needsSourceComposition(localText)&&additional?.obligations?obligationDialogRequest(localText):null;
   const savedObligations=obligationRequest?await additional!.obligations!(obligationRequest):null;
   if(savedObligations?.kind==='information'){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');

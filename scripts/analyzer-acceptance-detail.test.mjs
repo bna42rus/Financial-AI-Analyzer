@@ -568,3 +568,9 @@ test('decision scenarios have frozen independent arithmetic, four variants and n
  for(const id of ['A09-05','A09-06','A11-02','A11-08','A11-09','A12-05','A13-04','A13-09','N64'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
  assert.ok(f.scenarios.every(s=>s.turns[0].route==='server'&&s.turns[0].checks.some(c=>c.id==='no-write')));
 });
+
+test('classification status and exact candidate scope have frozen independent gold',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildClassificationFixtures}=await import('./analyzer-classification-vectors.mjs');
+ const [f]=buildClassificationFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
+ assert.equal(f.scenarios.length,12);for(const id of ['N01','N02','N14'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
+});

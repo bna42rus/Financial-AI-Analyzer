@@ -14,6 +14,7 @@ import type {AssistantModel} from './assistant-workflow.ts';
 import {prepareAssistantChange} from './assistant-changes.ts';
 import {ledgerEvidence} from './analyzer-next-ledger-evidence.ts';
 import {inspectAnalyzerChange} from './analyzer-next-inspection.ts';
+import {readAnalyzerClassification} from './classification-store.ts';
 import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
 import {operationsDataset} from './operations.ts';
@@ -107,6 +108,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
   if(pendingRegistry||revisionRegistry||localRegistryRequest?.kind==='plan'||registryReferenceSignal(env.question)&&!localRegistryRequest)env.registrySnapshot=await within(db=>timed('readMs',()=>obligationRegistrySnapshot(db,userId,env.dataRevision)));
   const execution=await executeNextTurn(session,env,()=>observed(provider.forNextRequest()),journal,()=>within(async()=>{}),
    (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
+    classification:request=>within(db=>readAnalyzerClassification(db,userId,provider,request)),
     obligations:request=>within(db=>obligationDialog(db,userId,env,request)),
     registryRead:request=>within(db=>registryDialogRead(db,userId,env,request)),
     deadline:performance.now()+Math.max(0,nextModelDeadlineMs-Math.max(0,Date.now()-calendar.now.getTime())),

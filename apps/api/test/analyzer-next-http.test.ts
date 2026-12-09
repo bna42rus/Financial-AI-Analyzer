@@ -3623,6 +3623,16 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
   const category=(await financeView(db,'first')).categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
   for(const [name,merchant,priority] of [['Учебное правило','Магазин A',2],['Второе правило','Магазин A',1],['Правило связи','Связь E',0]] as const)
    await db.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES('first',$1,$2,true,$3,$4,$5)",[randomUUID(),name,priority,JSON.stringify({merchantEquals:merchant,kind:'purchase'}),JSON.stringify({categoryId:category.id})]);
+  if(fixture.id==='standard-ledger-isolated-classification'){
+   const accountId=(await financeView(db,'first')).accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id;
+   for(const [index,day] of ['2026-03-01','2026-03-31','2026-04-01'].entries()){
+    const current=await financeView(db,'first'),date={precision:'day' as const,date:day},merchant='Учебный кандидат '+index;
+    const row=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:'-10000',currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-classification',normalizer:'1',sanitizer:'1'}},'purchase');
+    transactions.set(21+index,row.transactionId);
+   }
+   const current=await financeView(db,'first');
+   await db.query("INSERT INTO finance.classification_dispatch(user_id,generation,state) VALUES('first',$1,'queued') ON CONFLICT(user_id) DO UPDATE SET state='queued'",[current.generation]);
+  }
   if(fixture.id==='standard-ledger-isolated-budget-history'){
    // Deliberately overlapping visible root and leaf, plus unverified raw
    // observations for the changed-only historical-rule oracle.
@@ -3907,7 +3917,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
   }
   await db.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
  });
- const snapshot=async()=>Object.fromEntries(await Promise.all(['transaction','category','counterparty','rule','account','budget','component','link','category_binding','source_observation','observation_account','observation_counterparty','observation_peer_account','counterparty_alias','account_alias'].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY to_jsonb(t)::text")).rows])));
+ const snapshot=async()=>Object.fromEntries(await Promise.all(['transaction','category','counterparty','rule','account','budget','component','link','category_binding','source_observation','observation_account','observation_counterparty','observation_peer_account','counterparty_alias','account_alias',...(fixture.id==='standard-ledger-isolated-classification'?['classification_dispatch','classification_run','classification_cache']:[])].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY to_jsonb(t)::text")).rows])));
  const original=isolated?await snapshot():undefined,previousRead=new Map<string,string>();
  const revision=await within(async db=>(await financeView(db,'first')).revision);
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
@@ -4003,6 +4013,7 @@ test('R11 exact ledger evidence and unresolved counterparty scopes',async t=>run
 test('R11 complete debit reconciliation with own transfer subtraction and included/excluded scopes',async t=>runLocalLedgerFixture(t,'standard-ledger-debit-bridge'));
 test('R11 scoped ledger conditions preserve date, bank, category, strict amount and exception filters',async t=>runLocalLedgerFixture(t,'standard-ledger-scoped-conditions'));
 test('R11 analytical comparisons verify exact account and category scopes, mean purchases, budget facts and matched dates',async t=>runLocalLedgerFixture(t,'standard-ledger-analytical-comparison'));
+test('R11 classification status and scoped requests never enqueue or mutate',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-classification'));
 test('R11 isolated operation proposals verify fixed selections, exact preview and unchanged finance tables',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-operation-proposals'));
 test('R11 isolated entity proposals verify category, counterparty and rule references and no historical writes',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-entity-proposals'));
 test('R11 isolated linked proposals verify refund capacity, bank identities, rule diagnostics and no unintended writes',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-linked-proposals'));

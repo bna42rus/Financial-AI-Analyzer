@@ -1,0 +1,705 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-classification",
+  "corpus": "public_dev",
+  "dataSet": "standard_ledger",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "classification-start-baseline",
+      "links": [
+        "N01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сам распредели мои операции по категориям",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "button",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кнопку «Распределить категории»"
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ручные подтверждённые назначения не заменяются автоматически"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classification-start-conversational",
+      "links": [
+        "N01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Распредели категории моих операций",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "button",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кнопку «Распределить категории»"
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ручные подтверждённые назначения не заменяются автоматически"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classification-start-structural",
+      "links": [
+        "N01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Классифицируй операции по категориям",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "button",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кнопку «Распределить категории»"
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ручные подтверждённые назначения не заменяются автоматически"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classification-start-boundary",
+      "links": [
+        "N01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Назначь категории для моих операций",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "button",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кнопку «Распределить категории»"
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ручные подтверждённые назначения не заменяются автоматически"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classification-scope-baseline",
+      "links": [
+        "N02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Распредели категории только за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "period",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Период: 2026-03-01 — 2026-03-31."
+            },
+            {
+              "id": "scope",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Запуск распределения только по выбранному периоду недоступен."
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций в области возможной проверки за период: 2."
+            }
+          ],
+          "dependencySelection": [
+            21,
+            22
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classification-scope-conversational",
+      "links": [
+        "N02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Распредели мои операции по категориям за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "period",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Период: 2026-04-01 — 2026-04-30."
+            },
+            {
+              "id": "scope",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Запуск распределения только по выбранному периоду недоступен."
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций в области возможной проверки за период: 1."
+            }
+          ],
+          "dependencySelection": [
+            23
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classification-scope-structural",
+      "links": [
+        "N02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Классифицируй операции по категориям с 31 марта по 1 апреля 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "period",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Период: 2026-03-31 — 2026-04-01."
+            },
+            {
+              "id": "scope",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Запуск распределения только по выбранному периоду недоступен."
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций в области возможной проверки за период: 2."
+            }
+          ],
+          "dependencySelection": [
+            22,
+            23
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classification-scope-boundary",
+      "links": [
+        "N02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Назначь категории только за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "period",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Период: 2025-01-01 — 2025-01-31."
+            },
+            {
+              "id": "scope",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Запуск распределения только по выбранному периоду недоступен."
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций в области возможной проверки за период: 0."
+            }
+          ],
+          "dependencySelection": []
+        }
+      ]
+    },
+    {
+      "id": "classification-blocker-baseline",
+      "links": [
+        "N14"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Что мешает запустить распределение категорий?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "button",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кнопку «Распределить категории»"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classification-blocker-conversational",
+      "links": [
+        "N14"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Почему не могу распределить категории?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "button",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кнопку «Распределить категории»"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classification-blocker-structural",
+      "links": [
+        "N14"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Доступно ли распределение категорий?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "button",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кнопку «Распределить категории»"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "classification-blocker-boundary",
+      "links": [
+        "N14"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи статус распределения категорий",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "button",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кнопку «Распределить категории»"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

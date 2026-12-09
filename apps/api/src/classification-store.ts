@@ -8,7 +8,8 @@ import {merchantCatalogVersion} from '../../../packages/finance-core/src/merchan
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import type {Pool,PoolClient} from 'pg';
-import {object} from '../../../packages/finance-core/src/model.ts';
+import {object,effective,operationDay} from '../../../packages/finance-core/src/model.ts';
+import type {ClassificationDialogRequest} from '../../../packages/analyzer/src/next/classification-dialog.ts';
 import type {Usage} from '../../../packages/analyzer/src/cost.ts';
 import {prepareFinance,loadFinance} from './finance.ts';
 import {isAssistantProvider} from './analyzer-assistant-provider.ts';
@@ -23,12 +24,14 @@ export async function enqueueClassification(db:PoolClient,userId:string){
  await db.query(`INSERT INTO finance.classification_dispatch(user_id,generation) VALUES($1,$2)
  ON CONFLICT(user_id) DO UPDATE SET generation=EXCLUDED.generation,state='queued',updated_at=clock_timestamp()`,[userId,workspace.generation]);
 }
-export async function classificationStatus(db:PoolClient,userId:string,input:unknown,provider?:AssistantProvider){
+type ClassificationDiagnostic={blockers:string[];candidates:number;scopeCandidates:number;dependencyIds:string[]};
+type ClassificationObserver={scope?:{from:string;through:string};report:(value:ClassificationDiagnostic)=>void};
+export async function classificationStatus(db:PoolClient,userId:string,input:unknown,provider?:AssistantProvider,observer?:ClassificationObserver){
  const r=object(input,['start']);if(r.start!==undefined&&r.start!==true)throw new TypeError('INVALID_INPUT');
  const workspace=await prepareFinance(db,userId);
  const email=(await db.query('SELECT email FROM identity.auth_user WHERE id=$1',[userId])).rows[0]?.email;
  const enabled=!!provider&&isAssistantProvider(provider)&&provider.allowed(email??'');
- if(!enabled){if(r.start)throw new HttpError(503,'CLASSIFICATION_UNAVAILABLE');return {enabled:false,state:'idle',calls:0,applied:0,uncertain:0,canStart:false,sourceKey:'',passId:null,last:null};}
+ if(!enabled){observer?.report({blockers:['service_unavailable'],candidates:0,scopeCandidates:0,dependencyIds:[]});if(r.start)throw new HttpError(503,'CLASSIFICATION_UNAVAILABLE');return {enabled:false,state:'idle',calls:0,applied:0,uncertain:0,canStart:false,sourceKey:'',passId:null,last:null};}
  const loaded=await loadFinance(db,userId);
  const dispatch=(await db.query('SELECT state FROM finance.classification_dispatch WHERE user_id=$1',[userId])).rows[0];
  const stats=(await db.query(`SELECT count(*) FILTER(WHERE engine LIKE 'cashneuro-category-classification/%')::int AS calls,COALESCE(sum(applied),0)::int AS applied,
@@ -42,10 +45,45 @@ export async function classificationStatus(db:PoolClient,userId:string,input:unk
  const operatingBudget=await provider?.budgetState?.(db);
  const available=enabled&&(!work.requiresModel||dispatchAllowed&&(!operatingBudget||BigInt(operatingBudget.remainingAtoms)>=required))&&!unresolvedReceipt;
  const importing=!!(await db.query("SELECT 1 FROM finance.ingestion_batch WHERE user_id=$1 AND status IN ('accepted','processing') LIMIT 1",[userId])).rowCount;
- const canStart=loaded.graph.categories.some(c=>!c.hidden)&&available&&!importing&&dispatch?.state!=='queued'&&Number(stats.uncertain)===0&&work.needed;
+ const categoriesAvailable=loaded.graph.categories.some(c=>!c.hidden);
+ const canStart=categoriesAvailable&&available&&!importing&&dispatch?.state!=='queued'&&Number(stats.uncertain)===0&&work.needed;
+ if(observer){
+  const candidates=[...new Map([...work.targets,...work.localChanges.map(c=>c.op)].map(op=>[op.id,op])).values()];
+  const scoped=observer.scope?candidates.filter(op=>{const day=operationDay(effective(op).operationDate);return day>=observer.scope!.from&&day<=observer.scope!.through;}):candidates;
+  const blockers=[
+   ...(!categoriesAvailable?['no_categories']:[]),
+   ...(unresolvedReceipt?['unresolved_receipt']:[]),
+   ...(work.requiresModel&&(!dispatchAllowed||operatingBudget&&BigInt(operatingBudget.remainingAtoms)<required)?['admission']:[]),
+   ...(importing?['importing']:[]),
+   ...(dispatch?.state==='queued'?['queued']:[]),
+   ...(Number(stats.uncertain)!==0?['uncertain']:[]),
+   ...(!work.needed?['no_work']:[]),
+  ];
+  observer.report({blockers,candidates:candidates.length,scopeCandidates:scoped.length,dependencyIds:scoped.map(op=>op.id)});
+ }
  if(r.start){if(!available)throw new HttpError(503,'CLASSIFICATION_UNAVAILABLE');if(canStart)await enqueueClassification(db,userId);else if(dispatch?.state!=='queued')throw new HttpError(409,'CLASSIFICATION_NOT_NEEDED');}
  const last=work.last&&['completed','failed'].includes(work.last.state)&&work.last.catalog_hash===work.inputHash&&work.last.decisions.summary?{id:work.last.id,...work.last.decisions.summary,...(work.last.decisions.summary.unresolved<=1000?{unresolvedIds:work.last.decisions.baseline.map(b=>b.id).filter(id=>loaded.graph.operations.some(op=>op.id===id&&op.semantics.category.value===null))}:{})}:null;
  return {enabled,state:r.start?'queued':dispatch?.state??'idle',...stats,canStart:r.start?false:canStart,sourceKey:work.inputHash,passId:work.last?.id??null,last};
+}
+/** Reuses the existing button admission. Never enqueues or calls a model. */
+export async function readAnalyzerClassification(db:PoolClient,userId:string,provider:AssistantProvider,request:ClassificationDialogRequest){
+ if(request.kind==='scope_unresolved')return {text:'Уточните точные границы периода. Распределение по одному периоду недоступно; общий запуск не выполнен. Никаких изменений не сделано.',dependencyIds:[]};
+ const scope=request.kind==='scope'?{from:request.from,through:request.through}:undefined;
+ let diagnostic:ClassificationDiagnostic|undefined;
+ const status=await classificationStatus(db,userId,{},provider,{scope,report:value=>{diagnostic=value;}});
+ if(!diagnostic)throw Error('CLASSIFICATION_DIAGNOSTIC_MISSING');
+ const d:ClassificationDiagnostic=diagnostic;
+ const reasons:Record<string,string>={service_unavailable:'Сервис распределения недоступен для текущего доступа.',no_categories:'Нет доступных категорий.',unresolved_receipt:'Есть незавершённое или неподтверждённое обращение к модели.',admission:'Не выполнены условия допуска модельного этапа (лимиты, тариф или период).',importing:'Выполняется импорт операций.',queued:'Распределение уже поставлено в очередь.',uncertain:'Есть обращения классификатора с неподтверждённым результатом.',no_work:'Нового объёма работы для распределения не обнаружено.'};
+ const lines:string[]=[];
+ if(scope){
+  lines.push('Период: '+scope.from+' — '+scope.through+'.','Запуск распределения только по выбранному периоду недоступен. Общий запуск не выполнен.');
+  if(status.enabled)lines.push('Операций в области возможной проверки за период: '+d.scopeCandidates+'. Это не число будущих изменений.');
+ }else if(status.enabled)lines.push('Операций в области возможной проверки: '+d.candidates+'. Это не число будущих изменений.');
+ lines.push(status.canStart?'Общий запуск сейчас доступен.':'Общий запуск сейчас недоступен.');
+ for(const blocker of d.blockers)lines.push(reasons[blocker]!);
+ if(status.last)lines.push('Последний проход по актуальным входным данным: проверено '+status.last.scanned+', изменено '+status.last.changed+', без категории '+status.last.unresolved+', требуют проверки '+status.last.needsReview+'.');
+ lines.push('Для общего распределения используйте существующую кнопку «Распределить категории», когда она доступна. Для отдельных операций используйте «Проверка операций». Ручные подтверждённые назначения не заменяются автоматически; смысл неизвестных переводов требует доказательств. Никаких изменений не сделано.');
+ return {text:lines.join('\n'),dependencyIds:d.dependencyIds};
 }
 async function transaction<T>(pool:Pool,userId:string,action:(db:PoolClient)=>Promise<T>){
  const db=await pool.connect();try{await db.query('BEGIN');await db.query("SELECT set_config('app.user_id',$1,true)",[userId]);const result=await action(db);await db.query('COMMIT');return result;}
