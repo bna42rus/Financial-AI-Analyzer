@@ -99,9 +99,9 @@ test('metric selection contains only financially contributing parts while explic
  const rows=[included,excluded,mixed],ids=(f:OperationsFilter)=>query(rows,f).operations.map(o=>o.id).sort();
  assert.deepEqual(ids({}),rows.map(o=>o.id).sort());
  assert.deepEqual(ids({metric:'expenses'}),[included.id,mixed.id].sort());
- assert.equal(query(rows,{metric:'expenses'}).metricMinor,'24345');
+ assert.equal(query(rows,{metric:'expenses'}).summary.metricMinor,'24345');
  assert.deepEqual(ids({metric:'expenses',inclusion:'excluded',includeExcluded:true}),[excluded.id,mixed.id].sort());
- assert.equal(query(rows,{metric:'expenses',inclusion:'excluded',includeExcluded:true}).metricMinor,'20345');
+ assert.equal(query(rows,{metric:'expenses',inclusion:'excluded',includeExcluded:true}).summary.metricMinor,'20345');
  assert.deepEqual(ids({metric:'expenses',includeExcluded:true}),rows.map(o=>o.id).sort());
  assert.deepEqual(ids({metric:'operation_count'}),rows.map(o=>o.id).sort());
  assert.deepEqual(ids({metric:'attention'}),rows.map(o=>o.id).sort());
