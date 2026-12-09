@@ -500,7 +500,7 @@
               "value": "out"
             },
             {
-              "id": "kind",
+              "id": "transfer-kind",
               "path": "answer.proposal.intent.patch.conditions.kind",
               "op": "eq",
               "value": "transfer_out"
@@ -1133,7 +1133,7 @@
               "value": "out"
             },
             {
-              "id": "kind",
+              "id": "transfer-kind",
               "path": "answer.proposal.intent.patch.conditions.kind",
               "op": "eq",
               "value": "transfer_out"
@@ -1766,7 +1766,7 @@
               "value": "out"
             },
             {
-              "id": "kind",
+              "id": "transfer-kind",
               "path": "answer.proposal.intent.patch.conditions.kind",
               "op": "eq",
               "value": "transfer_out"
@@ -2399,7 +2399,7 @@
               "value": "out"
             },
             {
-              "id": "kind",
+              "id": "transfer-kind",
               "path": "answer.proposal.intent.patch.conditions.kind",
               "op": "eq",
               "value": "transfer_out"

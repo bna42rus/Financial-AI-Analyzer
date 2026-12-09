@@ -1606,6 +1606,55 @@ test('R11 scoped mutation variants preserve exact operation labels through confi
  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
 });
 
+
+test('R11 stale bulk analyzer proposals cannot commit or expand, fresh confirmation applies atomically and replay is idempotent',async()=>{
+ const labels=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const chat=await body(),query='Покажи расходы по категории «Транспорт» с 1 октября по 30 ноября 2026';
+ const selected=[labels.get(2)!,labels.get(11)!].sort();
+ const ask=async(text:string)=>{
+  const id=randomUUID(),r=await run({...chat,id,text});assert.equal(r.statusCode,200,r.body);
+  const x=r.json();assert.equal(x.result.status,'completed',r.body);assert.equal(x.result.understandingCalls,0,r.body);return {id,answer:x.answer};
+ };
+ const snapshot=async()=>(await pg.owner.query("SELECT id,analytics_override,semantics,comment FROM finance.transaction WHERE user_id='first' ORDER BY id")).rows;
+ const revision=async()=>(await within(db=>financeView(db,'first'))).revision;
+ const stage=async(draft:Awaited<ReturnType<typeof ask>>)=>{
+  const tool={name:'finance_action',answerId:draft.id,intent:draft.answer.proposal.intent},actionId=randomUUID();
+  const response=await request('/finance/analyzer-propose',{actionId,tool});assert.equal(response.statusCode,200,response.body);
+  assert.equal(response.json().requiresConfirmation,true);assert.deepEqual(response.json().impact.affectedOperationIds.sort(),selected);
+  return {actionId,tool,response:response.json()};
+ };
+ const initial=await ask(query);assert.equal(initial.answer.analysis.value,'150000');
+ const draft=await ask('Исключи из аналитики только операции этого ответа');
+ assert.equal(draft.answer.proposal.sourceAnswerId,initial.id);assert.deepEqual(draft.answer.proposal.intent.operationIds.sort(),selected);
+ const before=await snapshot(),old=await stage(draft);assert.deepEqual(await snapshot(),before);
+ await within(async db=>{
+  const state=await financeView(db,'first');
+  await editFinance(db,'first',{actionId:randomUUID(),generation:state.generation,revision:state.revision,intent:{kind:'operation',id:labels.get(4)!,patch:{comment:'Independent revision'}}});
+ });
+ const changed=await snapshot();assert.notDeepEqual(changed,before);
+ const stale=await request('/finance/commit',{actionId:old.actionId});assert.equal(stale.statusCode,409,stale.body);assert.equal(stale.json().code,'FINANCE_CHANGED');
+ const stalePreview=await request('/finance/analyzer-propose',{actionId:randomUUID(),tool:old.tool});assert.equal(stalePreview.statusCode,409,stalePreview.body);assert.equal(stalePreview.json().code,'FINANCE_CHANGED');
+ assert.deepEqual(await snapshot(),changed);
+ const freshRead=await ask(query);assert.equal(freshRead.answer.analysis.value,'150000');
+ const freshDraft=await ask('Исключи эти операции из аналитики');assert.equal(freshDraft.answer.proposal.sourceAnswerId,freshRead.id);
+ const fresh=await stage(freshDraft),beforeCommit=await revision();
+ assert.deepEqual((await request('/finance/analyzer-propose',{actionId:fresh.actionId,tool:fresh.tool})).json(),fresh.response);
+ assert.deepEqual(await snapshot(),changed);
+ const committed=await request('/finance/commit',{actionId:fresh.actionId});assert.equal(committed.statusCode,200,committed.body);
+ const after=await snapshot(),afterRevision=await revision();assert.notEqual(afterRevision,beforeCommit);
+ assert.deepEqual(after.filter(row=>!selected.includes(row.id)),changed.filter(row=>!selected.includes(row.id)));
+ assert.ok(after.filter(row=>selected.includes(row.id)).every(row=>row.analytics_override==='exclude'));
+ assert.deepEqual((await request('/finance/commit',{actionId:fresh.actionId})).json(),committed.json());assert.equal(await revision(),afterRevision);
+ assert.deepEqual(await snapshot(),after);
+ assert.equal((await ask(query)).answer.analysis.value,'0');
+ const excluded=await ask('Покажи расходы, исключенные из аналитики с 1 октября по 30 ноября 2026');assert.equal(excluded.answer.analysis.value,'150000');
+ const restore=await ask('Сними исключение с этих операций'),restored=await stage(restore);
+ assert.equal((await request('/finance/commit',{actionId:restored.actionId})).statusCode,200);
+ assert.equal((await ask(query)).answer.analysis.value,'150000');
+ assert.ok((await snapshot()).filter(row=>selected.includes(row.id)).every(row=>row.analytics_override==='default'));
+ assert.equal(calls,0);assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+});
+
 test('free-form independent financial reads require review and cannot execute mutating sections',async()=>{
  const b=await body();
  const gross=read([{field:'period',op:'set',expression:'сентябрь 2026'}]).intent;
@@ -3536,6 +3585,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
    const calendarAnchor=calendarStarted===acceptanceClockDay()?calendarStarted:undefined;
    const result=evaluateFixtureTurn(c.acceptance,payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},selected,sections,reverse,calendarAnchor);
+   let isolatedUnchanged:boolean|undefined,proposalObservation:{sourceVerified:true;previewConfirmed:true;referencesMatched:number;labels?:number[];impact?:number[];forgeryRejected?:true}|undefined;
    if(isolated){
     const proof=c.acceptance.expected.proposalOracle,proposal=payload.answer?.proposal;
     try{
@@ -3544,10 +3594,11 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
       assert.ok(proposal,'Missing proposal');
       const expectedSource=proof.source==='previous_read'?previousRead.get(c.chat.chatId):null;
       assert.notEqual(expectedSource,undefined,'Missing source read');assert.equal(proposal.sourceAnswerId,expectedSource);
-      const action=proposal.intent;
+      const action=proposal.intent;let observedLabels:number[]|undefined,observedImpact:number[]|undefined,forgeryRejected:true|undefined;
       if(proof.labels!==undefined){
        const actual=Array.isArray(action.operationIds)?action.operationIds:[action.id];
-       assert.deepEqual(actual.map((id:string)=>reverse.get(id)??-1).sort((a:number,b:number)=>a-b),[...proof.labels].sort((a,b)=>a-b),'Exact proposed operations');
+       observedLabels=actual.map((id:string)=>reverse.get(id)??-1).sort((a:number,b:number)=>a-b);
+       assert.deepEqual(observedLabels,[...proof.labels].sort((a,b)=>a-b),'Exact proposed operations');
       }
       for(const ref of proof.references??[]){
        const rows=ref.kind==='category'?(await pg.owner.query("SELECT c.id, CASE WHEN p.id IS NULL THEN c.name ELSE p.name || ' / ' || c.name END AS name FROM finance.category c LEFT JOIN finance.category p ON p.user_id=c.user_id AND p.id=c.parent_id WHERE c.user_id='first'")).rows:
@@ -3561,14 +3612,15 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
       if(proof.labels?.length){
        const altered=Array.isArray(action.operationIds)?{...action,operationIds:[...action.operationIds,randomUUID()]}:{...action,id:randomUUID()};
        const forged=await request('/finance/analyzer-propose',{actionId:randomUUID(),tool:{...tool,intent:altered}});
-       assert.equal(forged.json().code,'ANALYZER_PROPOSAL_CHANGED',forged.body);
+       assert.equal(forged.json().code,'ANALYZER_PROPOSAL_CHANGED',forged.body);forgeryRejected=true;
        assert.deepEqual(await snapshot(),original,'Forged proposal must not write finance data');
       }
       const preview=await request('/finance/analyzer-propose',{actionId:randomUUID(),tool});
       assert.equal(preview.statusCode,200,preview.body);assert.equal(preview.json().requiresConfirmation,true);
-      if(proof.impact!==undefined)assert.deepEqual(preview.json().impact.affectedOperationIds.map((id:string)=>reverse.get(id)??-1).sort((a:number,b:number)=>a-b),[...proof.impact].sort((a,b)=>a-b),'Exact preview impact');
-      assert.deepEqual(await snapshot(),original,'Preview must not write finance data');
+      if(proof.impact!==undefined){observedImpact=preview.json().impact.affectedOperationIds.map((id:string)=>reverse.get(id)??-1).sort((a:number,b:number)=>a-b);assert.deepEqual(observedImpact,[...proof.impact].sort((a,b)=>a-b),'Exact preview impact');}
+      proposalObservation={sourceVerified:true,previewConfirmed:true,referencesMatched:proof.references?.length??0,...(observedLabels?{labels:observedLabels}:{}),...(observedImpact?{impact:observedImpact}:{}),...(forgeryRejected?{forgeryRejected}:{})};
      }
+     assert.deepEqual(await snapshot(),original,'Every isolated turn and preview must leave financial tables unchanged');isolatedUnchanged=true;
     }catch(error){
      t.diagnostic('PROPOSAL_ORACLE '+c.name+' '+(error instanceof Error?error.message:String(error)));
      result.checks.push({check:'proposal-oracle',path:'answer.proposal',op:'eq'});
@@ -3576,7 +3628,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     if(payload.answer?.query)previousRead.set(c.chat.chatId,b.id);
    }
    const ok=result.statusOk&&result.routeOk&&!result.checks.length&&calls===before;
-   t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),...(c.acceptance.expected.calendarOracle?{calendarAnchor}:{}),calls:calls-before,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...result,code:payload.result?.code}));
+   t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),...(c.acceptance.expected.calendarOracle?{calendarAnchor}:{}),calls:calls-before,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,...(isolated?{isolatedUnchanged:isolatedUnchanged===true}:{}),...(proposalObservation?{proposalObservation}:{}),...result,code:payload.result?.code}));
    emitted=true;assert.ok(ok,JSON.stringify({case:c.name,...result,code:payload.result?.code}));
   }catch(error){if(!emitted)t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:c.name,fixture:fixture.sha256,kind:'synthetic_http',links:c.acceptance.links,variant:c.acceptance.variant,status:'FAIL',reason:'HTTP_OR_RECEIPT_ERROR',ms:Math.round(performance.now()-started)}));blocked.add(c.chat.chatId);failures.push(c.name+': '+(error instanceof Error?error.message:String(error)));}
  }

@@ -39,3 +39,18 @@ test('calendar evidence must carry a valid anchor bound to the fixture oracle',(
  for(const calendarAnchor of [undefined,'2026-02-30','today'])assert.equal(offlineEvidence([dynamic],line({...row,calendarAnchor}),commit).status,'INCOMPLETE_OR_FAILED');
  assert.throws(()=>verifyOfflineAcceptanceEvidence([dynamic],{...good,rows:[{...good.rows[0],calendarAnchor:null}]},commit));
 });
+
+test('isolated proposal admission requires exact source, preview, scope, references and unchanged finance evidence',()=>{
+ const oracle={source:'previous_read',labels:[2,11],impact:[2,11],references:[{path:'answer.proposal.intent.patch.categoryId',kind:'category',name:'Продукты'}]};
+ const iso={...f,execution:'isolated_proposal',scenarios:[{...f.scenarios[0],turns:[{route:'server',proposalOracle:oracle}]}]};
+ const observed={sourceVerified:true,previewConfirmed:true,referencesMatched:1,labels:[11,2],impact:[2,11],forgeryRejected:true};
+ const success={...row,isolatedUnchanged:true,proposalObservation:observed};
+ const good=offlineEvidence([iso],line(success),commit);assert.equal(good.status,'PASS');assert.equal(verifyOfflineAcceptanceEvidence([iso],good,commit).planned,1);
+ for(const bad of [{...success,isolatedUnchanged:false},{...success,proposalObservation:undefined},...[
+  {sourceVerified:false},{previewConfirmed:false},{referencesMatched:0},{labels:[2,10]},{impact:[2]},{forgeryRejected:false}
+ ].map(change=>({...success,proposalObservation:{...observed,...change}}))]){
+  assert.equal(offlineEvidence([iso],line(bad),commit).status,'INCOMPLETE_OR_FAILED');
+ }
+ assert.throws(()=>verifyOfflineAcceptanceEvidence([iso],{...good,rows:[{...good.rows[0],proposalObservation:{...observed,impact:[2]}}]},commit),/ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED/);
+ assert.equal(offlineEvidence([{...iso,execution:undefined,scenarios:[{...iso.scenarios[0],turns:[{route:'server'}]}]}],line(success),commit).status,'INCOMPLETE_OR_FAILED');
+});

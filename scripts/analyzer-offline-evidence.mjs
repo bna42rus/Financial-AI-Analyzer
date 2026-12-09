@@ -10,6 +10,15 @@ const atoms=v=>typeof v==='string'&&/^\d{1,40}$/u.test(v);
 export const routeCallCounts={server:[0],weak_one:[1],weak_review:[2],strong_direct:[1],strong_direct_review:[2],recovery_truncation:[2,3],recovery_invalid_interpretation:[2,3],recovery_semantic:[2],recovery_invalid_review:[3]};
 const code=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,100}$/u.test(v)?v:null;
 const id=v=>typeof v==='string'&&/^[a-z0-9-]{1,100}$/u.test(v)?v:null;
+/** The isolated proposal lane carries explicit observed confirmation and
+ * identity evidence. Ordinary live-safe fixtures cannot supply this marker. */
+function proposalEvidenceMatches(expected,actual){
+ if(!expected)return actual===undefined;
+ if(!actual||actual.sourceVerified!==true||actual.previewConfirmed!==true||actual.referencesMatched!==(expected.references?.length??0))return false;
+ const exact=(a,b)=>a===undefined?b===undefined:Array.isArray(b)&&b.every(integer)&&JSON.stringify([...a].sort((x,y)=>x-y))===JSON.stringify([...b].sort((x,y)=>x-y));
+ return exact(expected.labels,actual.labels)&&exact(expected.impact,actual.impact)&&
+  (expected.labels!==undefined?actual.forgeryRejected===true:actual.forgeryRejected===undefined);
+}
 export function offlineEvidence(fixtures,log,commit){
  if(!revision.test(commit))throw Error('OFFLINE_EVIDENCE_REVISION_REQUIRED');
  const planned=new Map();
@@ -18,7 +27,7 @@ export function offlineEvidence(fixtures,log,commit){
   for(const s of f.scenarios)for(const [i,t] of s.turns.entries()){
    const name=s.id+'-t'+String(i+1).padStart(2,'0'),key=f.sha256+'/'+name;
    if(planned.has(key))throw Error('OFFLINE_EVIDENCE_DUPLICATE_PLAN');
-   planned.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1,...(t.calendarOracle?{calendarOracle:t.calendarOracle}:{}),status:'NOT_RUN',reason:'EVIDENCE_MISSING',ms:null,calls:null,inputTokens:null,outputTokens:null,simulatedSpentAtoms:null,heldAtoms:null});
+   planned.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1,...(t.calendarOracle?{calendarOracle:t.calendarOracle}:{}),...(f.execution==='isolated_proposal'?{execution:f.execution}:{}),...(t.proposalOracle?{proposalOracle:t.proposalOracle}:{}),status:'NOT_RUN',reason:'EVIDENCE_MISSING',ms:null,calls:null,inputTokens:null,outputTokens:null,simulatedSpentAtoms:null,heldAtoms:null});
   }
  }
  const seen=new Set(),violations=[];
@@ -35,8 +44,9 @@ export function offlineEvidence(fixtures,log,commit){
   const route=typeof row.actualRoute==='string'&&fixtureRouteMatches(entry.expectedRoute,row.actualRoute)&&Object.hasOwn(routeCallCounts,row.actualRoute)&&routeCallCounts[row.actualRoute].includes(row.calls);
   const exact=Array.isArray(row.links)&&JSON.stringify(row.links)===JSON.stringify(entry.links)&&row.variant===entry.variant;
   const zeroLocal=row.actualRoute!=='server'||row.calls===0&&row.inputTokens===0&&row.outputTokens===0&&row.spentAtoms==='0';
-  const passed=row.status==='PASS'&&measurements&&row.heldAtoms==='0'&&row.statusOk===true&&row.routeOk===true&&route&&exact&&checks?.length===0&&zeroLocal&&(!entry.calendarOracle||validOracleDay(row.calendarAnchor));
-  Object.assign(entry,{status:passed?'PASS':'FAIL',reason:passed?null:row.status==='PASS'?'INVALID_PASS_EVIDENCE':code(row.reason)??'ORACLE_OR_ROUTE_MISMATCH',actualRoute:id(row.actualRoute?.replaceAll('_','-'))?row.actualRoute:null,code:code(row.code),failedAssertions:checks??[],...(entry.calendarOracle?{calendarAnchor:validOracleDay(row.calendarAnchor)?row.calendarAnchor:null}:{}),ms:integer(row.ms)?row.ms:null,calls:integer(row.calls)?row.calls:null,inputTokens:integer(row.inputTokens)?row.inputTokens:null,outputTokens:integer(row.outputTokens)?row.outputTokens:null,simulatedSpentAtoms:atoms(row.spentAtoms)?row.spentAtoms:null,heldAtoms:atoms(row.heldAtoms)?row.heldAtoms:null});
+  const passed=row.status==='PASS'&&measurements&&row.heldAtoms==='0'&&row.statusOk===true&&row.routeOk===true&&route&&exact&&checks?.length===0&&zeroLocal&&(!entry.calendarOracle||validOracleDay(row.calendarAnchor))&&
+    (entry.execution==='isolated_proposal'?row.isolatedUnchanged===true:row.isolatedUnchanged===undefined)&&proposalEvidenceMatches(entry.proposalOracle,row.proposalObservation);
+  Object.assign(entry,{status:passed?'PASS':'FAIL',reason:passed?null:row.status==='PASS'?'INVALID_PASS_EVIDENCE':code(row.reason)??'ORACLE_OR_ROUTE_MISMATCH',actualRoute:id(row.actualRoute?.replaceAll('_','-'))?row.actualRoute:null,code:code(row.code),failedAssertions:checks??[],...(entry.calendarOracle?{calendarAnchor:validOracleDay(row.calendarAnchor)?row.calendarAnchor:null}:{}),...(entry.execution==='isolated_proposal'?{isolatedUnchanged:row.isolatedUnchanged===true}:{}),...(entry.proposalOracle?{proposalObservation:row.proposalObservation??null}:{}),ms:integer(row.ms)?row.ms:null,calls:integer(row.calls)?row.calls:null,inputTokens:integer(row.inputTokens)?row.inputTokens:null,outputTokens:integer(row.outputTokens)?row.outputTokens:null,simulatedSpentAtoms:atoms(row.spentAtoms)?row.spentAtoms:null,heldAtoms:atoms(row.heldAtoms)?row.heldAtoms:null});
   if(row.status==='PASS'&&!passed)violations.push('INVALID_PASS_EVIDENCE');
  }
  const rows=[...planned.values()],counts=Object.fromEntries(['PASS','FAIL','BLOCKED','NOT_RUN'].map(status=>[status,rows.filter(r=>r.status===status).length]));
@@ -56,14 +66,15 @@ export function verifyOfflineAcceptanceEvidence(fixtures,report,commit){
  for(const f of fixtures)for(const s of f.scenarios)for(const [i,t] of s.turns.entries()){
   const name=s.id+'-t'+String(i+1).padStart(2,'0'),key=f.sha256+'/'+name;
   if(expected.has(key))fail();
-  expected.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1,...(t.calendarOracle?{calendarOracle:t.calendarOracle}:{})});
+  expected.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1,...(t.calendarOracle?{calendarOracle:t.calendarOracle}:{}),...(f.execution==='isolated_proposal'?{execution:f.execution}:{}),...(t.proposalOracle?{proposalOracle:t.proposalOracle}:{})});
  }
  if(!expected.size||report.planned!==expected.size||report.rows.length!==expected.size||
     report.counts?.PASS!==expected.size||['FAIL','BLOCKED','NOT_RUN'].some(k=>report.counts?.[k]!==0))fail();
  for(const row of report.rows){
   const key=row?.sha256+'/'+row?.case,want=expected.get(key);
   if(!want||Object.keys(want).some(k=>JSON.stringify(row[k])!==JSON.stringify(want[k]))||row.status!=='PASS'||row.reason!==null||
-     want.calendarOracle&&!validOracleDay(row.calendarAnchor)||!Array.isArray(row.failedAssertions)||row.failedAssertions.length||!fixtureRouteMatches(want.expectedRoute,row.actualRoute)||
+     want.calendarOracle&&!validOracleDay(row.calendarAnchor)||
+     (want.execution==='isolated_proposal'?row.isolatedUnchanged!==true:row.isolatedUnchanged!==undefined)||!proposalEvidenceMatches(want.proposalOracle,row.proposalObservation)||!Array.isArray(row.failedAssertions)||row.failedAssertions.length||!fixtureRouteMatches(want.expectedRoute,row.actualRoute)||
      !Object.hasOwn(routeCallCounts,row.actualRoute)||!routeCallCounts[row.actualRoute].includes(row.calls)||
      ![row.ms,row.calls,row.inputTokens,row.outputTokens].every(integer)||!atoms(row.simulatedSpentAtoms)||row.heldAtoms!=='0'||
      row.actualRoute==='server'&&(row.inputTokens!==0||row.outputTokens!==0||row.simulatedSpentAtoms!=='0'))fail();
