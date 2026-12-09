@@ -441,3 +441,6 @@ test('remaining public fixtures reproduce independent gold and keep read/proposa
  assert.ok(recurring.scenarios.every(s=>s.turns[1].checks.some(c=>c.id==='no-write')));
  assert.ok(isolated.scenarios.filter(s=>s.links.includes('A08-05')).every(s=>s.turns[0].proposalOracle.impact.length===0));
 });
+
+// Independent candidate gold remains separate from the public acceptance manifest.
+import './analyzer-financial-oracle-candidates.test.mjs';

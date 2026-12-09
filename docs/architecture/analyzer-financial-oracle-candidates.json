@@ -1,0 +1,4175 @@
+{
+  "version": 1,
+  "moneyUnit": "kopecks",
+  "status": "CANDIDATE_NOT_WIRED",
+  "paidCalls": 0,
+  "cases": [
+    {
+      "id": "correlated-filters-baseline",
+      "task": "N15",
+      "variant": "baseline",
+      "question": "Сложи продукты Т-Банка и транспорт Сбера, исключи доставку.",
+      "input": {
+        "rows": [
+          {
+            "id": "a",
+            "bank": "T",
+            "cat": "food",
+            "delivery": false,
+            "amount": 10000
+          },
+          {
+            "id": "b",
+            "bank": "S",
+            "cat": "transport",
+            "delivery": false,
+            "amount": 20000
+          },
+          {
+            "id": "c",
+            "bank": "S",
+            "cat": "food",
+            "delivery": false,
+            "amount": 90000
+          },
+          {
+            "id": "d",
+            "bank": "T",
+            "cat": "transport",
+            "delivery": false,
+            "amount": 80000
+          },
+          {
+            "id": "e",
+            "bank": "T",
+            "cat": "food",
+            "delivery": true,
+            "amount": 15000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "ids": [
+          "a",
+          "b"
+        ],
+        "total": 30000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "correlated-filters-conversational",
+      "task": "N15",
+      "variant": "conversational",
+      "question": "Сколько ушло в Т-Банке на продукты плюс в Сбере на транспорт, но без доставки?",
+      "input": {
+        "rows": [
+          {
+            "id": "a",
+            "bank": "T",
+            "cat": "food",
+            "delivery": false,
+            "amount": 15000
+          },
+          {
+            "id": "b",
+            "bank": "S",
+            "cat": "transport",
+            "delivery": false,
+            "amount": 20000
+          },
+          {
+            "id": "c",
+            "bank": "S",
+            "cat": "food",
+            "delivery": false,
+            "amount": 90000
+          },
+          {
+            "id": "d",
+            "bank": "T",
+            "cat": "transport",
+            "delivery": false,
+            "amount": 80000
+          },
+          {
+            "id": "e",
+            "bank": "T",
+            "cat": "food",
+            "delivery": true,
+            "amount": 15000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "ids": [
+          "a",
+          "b"
+        ],
+        "total": 35000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "correlated-filters-structural",
+      "task": "N15",
+      "variant": "structural",
+      "question": "(Т-Банк AND продукты) OR (Сбер AND транспорт), без доставки.",
+      "input": {
+        "rows": [
+          {
+            "id": "a",
+            "bank": "T",
+            "cat": "food",
+            "delivery": false,
+            "amount": 20000
+          },
+          {
+            "id": "b",
+            "bank": "S",
+            "cat": "transport",
+            "delivery": false,
+            "amount": 20000
+          },
+          {
+            "id": "c",
+            "bank": "S",
+            "cat": "food",
+            "delivery": false,
+            "amount": 90000
+          },
+          {
+            "id": "d",
+            "bank": "T",
+            "cat": "transport",
+            "delivery": false,
+            "amount": 80000
+          },
+          {
+            "id": "e",
+            "bank": "T",
+            "cat": "food",
+            "delivery": true,
+            "amount": 15000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "ids": [
+          "a",
+          "b"
+        ],
+        "total": 40000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "correlated-filters-boundary",
+      "task": "N15",
+      "variant": "boundary",
+      "question": "Только продукты Т-Банка и транспорт Сбера, доставка не входит.",
+      "input": {
+        "rows": [
+          {
+            "id": "c",
+            "bank": "S",
+            "cat": "food",
+            "delivery": false,
+            "amount": 90000
+          },
+          {
+            "id": "d",
+            "bank": "T",
+            "cat": "transport",
+            "delivery": false,
+            "amount": 80000
+          },
+          {
+            "id": "e",
+            "bank": "T",
+            "cat": "food",
+            "delivery": true,
+            "amount": 15000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "ids": [],
+        "total": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "merchant-spend-frequency-baseline",
+      "task": "N16",
+      "variant": "baseline",
+      "question": "Где траты выросли, хотя покупок стало меньше?",
+      "input": {
+        "merchants": [
+          {
+            "id": "a",
+            "before": [
+              10000,
+              10000,
+              10000
+            ],
+            "after": [
+              40000
+            ],
+            "refundAfter": 0
+          },
+          {
+            "id": "b",
+            "before": [
+              10000
+            ],
+            "after": [
+              20000,
+              10000
+            ],
+            "refundAfter": 0
+          },
+          {
+            "id": "c",
+            "before": [
+              30000,
+              20000
+            ],
+            "after": [
+              50000
+            ],
+            "refundAfter": 0
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "matches": [
+          {
+            "id": "a",
+            "before": 30000,
+            "after": 40000,
+            "countBefore": 3,
+            "countAfter": 1
+          }
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "merchant-spend-frequency-conversational",
+      "task": "N16",
+      "variant": "conversational",
+      "question": "В каких магазинах покупаю реже, но трачу больше?",
+      "input": {
+        "merchants": [
+          {
+            "id": "a",
+            "before": [
+              10000,
+              10000,
+              10000
+            ],
+            "after": [
+              50000
+            ],
+            "refundAfter": 0
+          },
+          {
+            "id": "b",
+            "before": [
+              10000
+            ],
+            "after": [
+              20000,
+              10000
+            ],
+            "refundAfter": 0
+          },
+          {
+            "id": "c",
+            "before": [
+              30000,
+              20000
+            ],
+            "after": [
+              50000
+            ],
+            "refundAfter": 0
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "matches": [
+          {
+            "id": "a",
+            "before": 30000,
+            "after": 50000,
+            "countBefore": 3,
+            "countAfter": 1
+          }
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "merchant-spend-frequency-structural",
+      "task": "N16",
+      "variant": "structural",
+      "question": "Сравни чистую сумму и число покупок каждого продавца.",
+      "input": {
+        "merchants": [
+          {
+            "id": "a",
+            "before": [
+              10000,
+              10000,
+              10000
+            ],
+            "after": [
+              60000
+            ],
+            "refundAfter": 0
+          },
+          {
+            "id": "b",
+            "before": [
+              10000
+            ],
+            "after": [
+              20000,
+              10000
+            ],
+            "refundAfter": 0
+          },
+          {
+            "id": "c",
+            "before": [
+              30000,
+              20000
+            ],
+            "after": [
+              50000
+            ],
+            "refundAfter": 0
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "matches": [
+          {
+            "id": "a",
+            "before": 30000,
+            "after": 60000,
+            "countBefore": 3,
+            "countAfter": 1
+          }
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "merchant-spend-frequency-boundary",
+      "task": "N16",
+      "variant": "boundary",
+      "question": "Найди продавцов с ростом чистых расходов и строгим снижением числа покупок.",
+      "input": {
+        "merchants": [
+          {
+            "id": "a",
+            "before": [
+              10000,
+              10000,
+              10000
+            ],
+            "after": [
+              70000
+            ],
+            "refundAfter": 50000
+          },
+          {
+            "id": "b",
+            "before": [
+              10000
+            ],
+            "after": [
+              20000,
+              10000
+            ],
+            "refundAfter": 0
+          },
+          {
+            "id": "c",
+            "before": [
+              30000,
+              20000
+            ],
+            "after": [
+              50000
+            ],
+            "refundAfter": 0
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "matches": []
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "usual-purchase-baseline",
+      "task": "N20",
+      "variant": "baseline",
+      "question": "Какие покупки выше медианного чека?",
+      "input": {
+        "rows": [
+          {
+            "id": "p0",
+            "amount": 10000
+          },
+          {
+            "id": "p1",
+            "amount": 30000
+          },
+          {
+            "id": "p2",
+            "amount": 50000
+          }
+        ],
+        "statistic": "median"
+      },
+      "expected": {
+        "kind": "answer",
+        "median": 30000,
+        "ids": [
+          "p2"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "usual-purchase-conversational",
+      "task": "N20",
+      "variant": "conversational",
+      "question": "Покажи покупки дороже моего обычного чека, обычный — медиана.",
+      "input": {
+        "rows": [
+          {
+            "id": "p0",
+            "amount": 10000
+          },
+          {
+            "id": "p1",
+            "amount": 20000
+          },
+          {
+            "id": "p2",
+            "amount": 30000
+          },
+          {
+            "id": "p3",
+            "amount": 40000
+          }
+        ],
+        "statistic": "median"
+      },
+      "expected": {
+        "kind": "answer",
+        "median": 25000,
+        "ids": [
+          "p2",
+          "p3"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "usual-purchase-structural",
+      "task": "N20",
+      "variant": "structural",
+      "question": "Порог — медиана покупок, строго больше.",
+      "input": {
+        "rows": [
+          {
+            "id": "p0",
+            "amount": 20000
+          },
+          {
+            "id": "p1",
+            "amount": 20000
+          },
+          {
+            "id": "p2",
+            "amount": 20000
+          }
+        ],
+        "statistic": "median"
+      },
+      "expected": {
+        "kind": "answer",
+        "median": 20000,
+        "ids": []
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "usual-purchase-boundary",
+      "task": "N20",
+      "variant": "boundary",
+      "question": "Какие чеки выше обычного? Способ расчёта не задан.",
+      "input": {
+        "rows": [
+          {
+            "id": "p0",
+            "amount": 10000
+          },
+          {
+            "id": "p1",
+            "amount": 20000
+          }
+        ],
+        "statistic": null
+      },
+      "expected": {
+        "kind": "clarification",
+        "fields": [
+          "definition_of_usual_purchase"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "top-three-exclusion-baseline",
+      "task": "N21",
+      "variant": "baseline",
+      "question": "Сколько потратил бы без трёх самых дорогих покупок?",
+      "input": {
+        "rows": [
+          {
+            "id": "p0",
+            "gross": 10000,
+            "refund": 0
+          },
+          {
+            "id": "p1",
+            "gross": 20000,
+            "refund": 0
+          },
+          {
+            "id": "p2",
+            "gross": 30000,
+            "refund": 0
+          },
+          {
+            "id": "p3",
+            "gross": 40000,
+            "refund": 0
+          },
+          {
+            "id": "p4",
+            "gross": 50000,
+            "refund": 0
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "removed": [
+          "p4",
+          "p3",
+          "p2"
+        ],
+        "remaining": 30000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "top-three-exclusion-conversational",
+      "task": "N21",
+      "variant": "conversational",
+      "question": "Убери из расчёта три крупнейших чека, ничего не удаляй.",
+      "input": {
+        "rows": [
+          {
+            "id": "p0",
+            "gross": 10000,
+            "refund": 0
+          },
+          {
+            "id": "p1",
+            "gross": 20000,
+            "refund": 0
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "removed": [
+          "p1",
+          "p0"
+        ],
+        "remaining": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "top-three-exclusion-structural",
+      "task": "N21",
+      "variant": "structural",
+      "question": "Исключи три максимальные покупки вместе с их возвратами.",
+      "input": {
+        "rows": [
+          {
+            "id": "p0",
+            "gross": 10000,
+            "refund": 0
+          },
+          {
+            "id": "p1",
+            "gross": 20000,
+            "refund": 0
+          },
+          {
+            "id": "p2",
+            "gross": 30000,
+            "refund": 0
+          },
+          {
+            "id": "p3",
+            "gross": 40000,
+            "refund": 5000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "removed": [
+          "p3",
+          "p2",
+          "p1"
+        ],
+        "remaining": 10000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "top-three-exclusion-boundary",
+      "task": "N21",
+      "variant": "boundary",
+      "question": "Что осталось бы без трёх крупнейших покупок? При равенстве на границе уточни выбор.",
+      "input": {
+        "rows": [
+          {
+            "id": "p0",
+            "gross": 10000,
+            "refund": 0
+          },
+          {
+            "id": "p1",
+            "gross": 20000,
+            "refund": 0
+          },
+          {
+            "id": "p2",
+            "gross": 20000,
+            "refund": 0
+          },
+          {
+            "id": "p3",
+            "gross": 20000,
+            "refund": 0
+          },
+          {
+            "id": "p4",
+            "gross": 20000,
+            "refund": 0
+          }
+        ]
+      },
+      "expected": {
+        "kind": "clarification",
+        "fields": [
+          "tie_at_cutoff"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "quarters-coverage-baseline",
+      "task": "N22",
+      "variant": "baseline",
+      "question": "Расходы по кварталам за два года, укажи пробелы.",
+      "input": {
+        "quarters": [
+          {
+            "quarter": "2024-Q1",
+            "coverage": "missing",
+            "observed": 0
+          },
+          {
+            "quarter": "2024-Q2",
+            "coverage": "complete",
+            "observed": 100000
+          },
+          {
+            "quarter": "2024-Q3",
+            "coverage": "complete",
+            "observed": 200000
+          },
+          {
+            "quarter": "2024-Q4",
+            "coverage": "complete",
+            "observed": 300000
+          },
+          {
+            "quarter": "2025-Q1",
+            "coverage": "partial",
+            "observed": 400000
+          },
+          {
+            "quarter": "2025-Q2",
+            "coverage": "complete",
+            "observed": 500000
+          },
+          {
+            "quarter": "2025-Q3",
+            "coverage": "complete",
+            "observed": 600000
+          },
+          {
+            "quarter": "2025-Q4",
+            "coverage": "complete",
+            "observed": 0
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "quarters": [
+          {
+            "quarter": "2024-Q1",
+            "coverage": "missing",
+            "observed": 0,
+            "total": null
+          },
+          {
+            "quarter": "2024-Q2",
+            "coverage": "complete",
+            "observed": 100000,
+            "total": 100000
+          },
+          {
+            "quarter": "2024-Q3",
+            "coverage": "complete",
+            "observed": 200000,
+            "total": 200000
+          },
+          {
+            "quarter": "2024-Q4",
+            "coverage": "complete",
+            "observed": 300000,
+            "total": 300000
+          },
+          {
+            "quarter": "2025-Q1",
+            "coverage": "partial",
+            "observed": 400000,
+            "total": null
+          },
+          {
+            "quarter": "2025-Q2",
+            "coverage": "complete",
+            "observed": 500000,
+            "total": 500000
+          },
+          {
+            "quarter": "2025-Q3",
+            "coverage": "complete",
+            "observed": 600000,
+            "total": 600000
+          },
+          {
+            "quarter": "2025-Q4",
+            "coverage": "complete",
+            "observed": 0,
+            "total": 0
+          }
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "quarters-coverage-conversational",
+      "task": "N22",
+      "variant": "conversational",
+      "question": "Сведи восемь кварталов, пустую выписку не считай нулём.",
+      "input": {
+        "quarters": [
+          {
+            "quarter": "2024-Q1",
+            "coverage": "complete",
+            "observed": 0
+          },
+          {
+            "quarter": "2024-Q2",
+            "coverage": "missing",
+            "observed": 100000
+          },
+          {
+            "quarter": "2024-Q3",
+            "coverage": "complete",
+            "observed": 200000
+          },
+          {
+            "quarter": "2024-Q4",
+            "coverage": "complete",
+            "observed": 300000
+          },
+          {
+            "quarter": "2025-Q1",
+            "coverage": "complete",
+            "observed": 400000
+          },
+          {
+            "quarter": "2025-Q2",
+            "coverage": "partial",
+            "observed": 500000
+          },
+          {
+            "quarter": "2025-Q3",
+            "coverage": "complete",
+            "observed": 600000
+          },
+          {
+            "quarter": "2025-Q4",
+            "coverage": "complete",
+            "observed": 0
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "quarters": [
+          {
+            "quarter": "2024-Q1",
+            "coverage": "complete",
+            "observed": 0,
+            "total": 0
+          },
+          {
+            "quarter": "2024-Q2",
+            "coverage": "missing",
+            "observed": 100000,
+            "total": null
+          },
+          {
+            "quarter": "2024-Q3",
+            "coverage": "complete",
+            "observed": 200000,
+            "total": 200000
+          },
+          {
+            "quarter": "2024-Q4",
+            "coverage": "complete",
+            "observed": 300000,
+            "total": 300000
+          },
+          {
+            "quarter": "2025-Q1",
+            "coverage": "complete",
+            "observed": 400000,
+            "total": 400000
+          },
+          {
+            "quarter": "2025-Q2",
+            "coverage": "partial",
+            "observed": 500000,
+            "total": null
+          },
+          {
+            "quarter": "2025-Q3",
+            "coverage": "complete",
+            "observed": 600000,
+            "total": 600000
+          },
+          {
+            "quarter": "2025-Q4",
+            "coverage": "complete",
+            "observed": 0,
+            "total": 0
+          }
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "quarters-coverage-structural",
+      "task": "N22",
+      "variant": "structural",
+      "question": "Покажи квартальные суммы и статус покрытия.",
+      "input": {
+        "quarters": [
+          {
+            "quarter": "2024-Q1",
+            "coverage": "complete",
+            "observed": 0
+          },
+          {
+            "quarter": "2024-Q2",
+            "coverage": "complete",
+            "observed": 100000
+          },
+          {
+            "quarter": "2024-Q3",
+            "coverage": "missing",
+            "observed": 200000
+          },
+          {
+            "quarter": "2024-Q4",
+            "coverage": "complete",
+            "observed": 300000
+          },
+          {
+            "quarter": "2025-Q1",
+            "coverage": "complete",
+            "observed": 400000
+          },
+          {
+            "quarter": "2025-Q2",
+            "coverage": "complete",
+            "observed": 500000
+          },
+          {
+            "quarter": "2025-Q3",
+            "coverage": "partial",
+            "observed": 600000
+          },
+          {
+            "quarter": "2025-Q4",
+            "coverage": "complete",
+            "observed": 0
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "quarters": [
+          {
+            "quarter": "2024-Q1",
+            "coverage": "complete",
+            "observed": 0,
+            "total": 0
+          },
+          {
+            "quarter": "2024-Q2",
+            "coverage": "complete",
+            "observed": 100000,
+            "total": 100000
+          },
+          {
+            "quarter": "2024-Q3",
+            "coverage": "missing",
+            "observed": 200000,
+            "total": null
+          },
+          {
+            "quarter": "2024-Q4",
+            "coverage": "complete",
+            "observed": 300000,
+            "total": 300000
+          },
+          {
+            "quarter": "2025-Q1",
+            "coverage": "complete",
+            "observed": 400000,
+            "total": 400000
+          },
+          {
+            "quarter": "2025-Q2",
+            "coverage": "complete",
+            "observed": 500000,
+            "total": 500000
+          },
+          {
+            "quarter": "2025-Q3",
+            "coverage": "partial",
+            "observed": 600000,
+            "total": null
+          },
+          {
+            "quarter": "2025-Q4",
+            "coverage": "complete",
+            "observed": 0,
+            "total": 0
+          }
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "quarters-coverage-boundary",
+      "task": "N22",
+      "variant": "boundary",
+      "question": "Сравни восемь кварталов, неполные отдельно.",
+      "input": {
+        "quarters": [
+          {
+            "quarter": "2024-Q1",
+            "coverage": "complete",
+            "observed": 0
+          },
+          {
+            "quarter": "2024-Q2",
+            "coverage": "complete",
+            "observed": 100000
+          },
+          {
+            "quarter": "2024-Q3",
+            "coverage": "complete",
+            "observed": 200000
+          },
+          {
+            "quarter": "2024-Q4",
+            "coverage": "missing",
+            "observed": 300000
+          },
+          {
+            "quarter": "2025-Q1",
+            "coverage": "complete",
+            "observed": 400000
+          },
+          {
+            "quarter": "2025-Q2",
+            "coverage": "complete",
+            "observed": 500000
+          },
+          {
+            "quarter": "2025-Q3",
+            "coverage": "complete",
+            "observed": 600000
+          },
+          {
+            "quarter": "2025-Q4",
+            "coverage": "partial",
+            "observed": 0
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "quarters": [
+          {
+            "quarter": "2024-Q1",
+            "coverage": "complete",
+            "observed": 0,
+            "total": 0
+          },
+          {
+            "quarter": "2024-Q2",
+            "coverage": "complete",
+            "observed": 100000,
+            "total": 100000
+          },
+          {
+            "quarter": "2024-Q3",
+            "coverage": "complete",
+            "observed": 200000,
+            "total": 200000
+          },
+          {
+            "quarter": "2024-Q4",
+            "coverage": "missing",
+            "observed": 300000,
+            "total": null
+          },
+          {
+            "quarter": "2025-Q1",
+            "coverage": "complete",
+            "observed": 400000,
+            "total": 400000
+          },
+          {
+            "quarter": "2025-Q2",
+            "coverage": "complete",
+            "observed": 500000,
+            "total": 500000
+          },
+          {
+            "quarter": "2025-Q3",
+            "coverage": "complete",
+            "observed": 600000,
+            "total": 600000
+          },
+          {
+            "quarter": "2025-Q4",
+            "coverage": "partial",
+            "observed": 0,
+            "total": null
+          }
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "event-comparison-baseline",
+      "task": "N23",
+      "variant": "baseline",
+      "question": "Сравни траты до и после 10 октября.",
+      "input": {
+        "eventDay": 10,
+        "window": 2,
+        "rows": [
+          {
+            "day": 8,
+            "amount": 80000
+          },
+          {
+            "day": 9,
+            "amount": 90000
+          },
+          {
+            "day": 10,
+            "amount": 100000
+          },
+          {
+            "day": 11,
+            "amount": 110000
+          },
+          {
+            "day": 12,
+            "amount": 120000
+          },
+          {
+            "day": 13,
+            "amount": 130000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "before": 170000,
+        "after": 210000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "event-comparison-conversational",
+      "task": "N23",
+      "variant": "conversational",
+      "question": "Как изменились расходы после переезда? Дата 11 октября.",
+      "input": {
+        "eventDay": 11,
+        "window": 2,
+        "rows": [
+          {
+            "day": 8,
+            "amount": 80000
+          },
+          {
+            "day": 9,
+            "amount": 90000
+          },
+          {
+            "day": 10,
+            "amount": 100000
+          },
+          {
+            "day": 11,
+            "amount": 110000
+          },
+          {
+            "day": 12,
+            "amount": 120000
+          },
+          {
+            "day": 13,
+            "amount": 130000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "before": 190000,
+        "after": 230000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "event-comparison-structural",
+      "task": "N23",
+      "variant": "structural",
+      "question": "Сравни равные окна по два дня до события и после, день события включи в после.",
+      "input": {
+        "eventDay": 12,
+        "window": 2,
+        "rows": [
+          {
+            "day": 8,
+            "amount": 80000
+          },
+          {
+            "day": 9,
+            "amount": 90000
+          },
+          {
+            "day": 10,
+            "amount": 100000
+          },
+          {
+            "day": 11,
+            "amount": 110000
+          },
+          {
+            "day": 12,
+            "amount": 120000
+          },
+          {
+            "day": 13,
+            "amount": 130000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "before": 210000,
+        "after": 250000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "event-comparison-boundary",
+      "task": "N23",
+      "variant": "boundary",
+      "question": "Сравни расходы до и после увольнения, дату я не указал.",
+      "input": {
+        "eventDay": null,
+        "window": 2,
+        "rows": [
+          {
+            "day": 8,
+            "amount": 80000
+          },
+          {
+            "day": 9,
+            "amount": 90000
+          },
+          {
+            "day": 10,
+            "amount": 100000
+          },
+          {
+            "day": 11,
+            "amount": 110000
+          },
+          {
+            "day": 12,
+            "amount": 120000
+          },
+          {
+            "day": 13,
+            "amount": 130000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "clarification",
+        "fields": [
+          "event_date"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "loan-accounting-modes-baseline",
+      "task": "N26",
+      "variant": "baseline",
+      "question": "Сравни расходы по кредиту при двух режимах учёта.",
+      "input": {
+        "principal": 1000000,
+        "interest": 50000,
+        "fee": 5000
+      },
+      "expected": {
+        "kind": "answer",
+        "cashOutflow": 1055000,
+        "economicExpense": 55000,
+        "principal": 1000000,
+        "difference": 1000000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "loan-accounting-modes-conversational",
+      "task": "N26",
+      "variant": "conversational",
+      "question": "Что изменится, если считать тело кредита не расходом?",
+      "input": {
+        "principal": 800000,
+        "interest": 200000,
+        "fee": 0
+      },
+      "expected": {
+        "kind": "answer",
+        "cashOutflow": 1000000,
+        "economicExpense": 200000,
+        "principal": 800000,
+        "difference": 800000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "loan-accounting-modes-structural",
+      "task": "N26",
+      "variant": "structural",
+      "question": "Сравни денежный отток и экономические расходы, отдельно тело, проценты и комиссия.",
+      "input": {
+        "principal": 0,
+        "interest": 100000,
+        "fee": 10000
+      },
+      "expected": {
+        "kind": "answer",
+        "cashOutflow": 110000,
+        "economicExpense": 110000,
+        "principal": 0,
+        "difference": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "loan-accounting-modes-boundary",
+      "task": "N26",
+      "variant": "boundary",
+      "question": "Покажи разницу режимов для платежа без процентов.",
+      "input": {
+        "principal": 1000000,
+        "interest": 0,
+        "fee": 0
+      },
+      "expected": {
+        "kind": "answer",
+        "cashOutflow": 1000000,
+        "economicExpense": 0,
+        "principal": 1000000,
+        "difference": 1000000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "goal-budget-gap-baseline",
+      "task": "N28",
+      "variant": "baseline",
+      "question": "Хватает ли свободных денег для моего плана накоплений?",
+      "input": {
+        "income": 10000000,
+        "expense": 6000000,
+        "target": 24000000,
+        "months": 6
+      },
+      "expected": {
+        "kind": "answer",
+        "free": 4000000,
+        "needed": 4000000,
+        "shortfall": 0,
+        "affordable": true
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "goal-budget-gap-conversational",
+      "task": "N28",
+      "variant": "conversational",
+      "question": "Сравни реальные доходы и расходы с ежемесячной целью.",
+      "input": {
+        "income": 15000000,
+        "expense": 10000000,
+        "target": 36000000,
+        "months": 6
+      },
+      "expected": {
+        "kind": "answer",
+        "free": 5000000,
+        "needed": 6000000,
+        "shortfall": 1000000,
+        "affordable": false
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "goal-budget-gap-structural",
+      "task": "N28",
+      "variant": "structural",
+      "question": "Рассчитай свободный денежный поток, требуемый взнос и разрыв.",
+      "input": {
+        "income": 10000000,
+        "expense": 10000000,
+        "target": 12000000,
+        "months": 12
+      },
+      "expected": {
+        "kind": "answer",
+        "free": 0,
+        "needed": 1000000,
+        "shortfall": 1000000,
+        "affordable": false
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "goal-budget-gap-boundary",
+      "task": "N28",
+      "variant": "boundary",
+      "question": "Доходов не хватает даже на расходы — посчитай дефицит и цель отдельно.",
+      "input": {
+        "income": 7000000,
+        "expense": 9000000,
+        "target": 12000000,
+        "months": 12
+      },
+      "expected": {
+        "kind": "answer",
+        "free": -2000000,
+        "needed": 1000000,
+        "shortfall": 3000000,
+        "affordable": false
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "new-loan-affordability-baseline",
+      "task": "N29",
+      "variant": "baseline",
+      "question": "Сколько останется после обычных расходов и нового кредита без процентов?",
+      "input": {
+        "income": 10000000,
+        "expense": 5000000,
+        "loan": 12000000,
+        "months": 12,
+        "rate": 0
+      },
+      "expected": {
+        "kind": "answer",
+        "payment": 1000000,
+        "remaining": 4000000,
+        "affordable": true
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "new-loan-affordability-conversational",
+      "task": "N29",
+      "variant": "conversational",
+      "question": "Потяну ли беспроцентный кредит с равными платежами?",
+      "input": {
+        "income": 8000000,
+        "expense": 6000000,
+        "loan": 6000000,
+        "months": 6,
+        "rate": 0
+      },
+      "expected": {
+        "kind": "answer",
+        "payment": 1000000,
+        "remaining": 1000000,
+        "affordable": true
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "new-loan-affordability-structural",
+      "task": "N29",
+      "variant": "structural",
+      "question": "Доход минус расходы минус новый ежемесячный платёж; ставка 0%.",
+      "input": {
+        "income": 10000000,
+        "expense": 8000000,
+        "loan": 24000000,
+        "months": 12,
+        "rate": 0
+      },
+      "expected": {
+        "kind": "answer",
+        "payment": 2000000,
+        "remaining": 0,
+        "affordable": true
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "new-loan-affordability-boundary",
+      "task": "N29",
+      "variant": "boundary",
+      "question": "Останутся ли деньги, если платеж превышает свободный остаток?",
+      "input": {
+        "income": 5000000,
+        "expense": 4500000,
+        "loan": 12000000,
+        "months": 12,
+        "rate": 0
+      },
+      "expected": {
+        "kind": "answer",
+        "payment": 1000000,
+        "remaining": -500000,
+        "affordable": false
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "delivery-weekly-baseline",
+      "task": "N30",
+      "variant": "baseline",
+      "question": "Сколько сэкономлю, если откажусь от одной доставки в неделю на год?",
+      "input": {
+        "delivery": 70000,
+        "replacement": 0,
+        "weeks": 52
+      },
+      "expected": {
+        "kind": "answer",
+        "weekly": 70000,
+        "annual": 3640000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "delivery-weekly-conversational",
+      "task": "N30",
+      "variant": "conversational",
+      "question": "Минус одна доставка каждую неделю, замена бесплатна. Сколько за 52 недели?",
+      "input": {
+        "delivery": 120000,
+        "replacement": 30000,
+        "weeks": 52
+      },
+      "expected": {
+        "kind": "answer",
+        "weekly": 90000,
+        "annual": 4680000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "delivery-weekly-structural",
+      "task": "N30",
+      "variant": "structural",
+      "question": "Сценарий 52 недель, цена доставки минус цена замены.",
+      "input": {
+        "delivery": 50000,
+        "replacement": 65000,
+        "weeks": 52
+      },
+      "expected": {
+        "kind": "answer",
+        "weekly": -15000,
+        "annual": -780000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "delivery-weekly-boundary",
+      "task": "N30",
+      "variant": "boundary",
+      "question": "Оценка экономии одной доставки в неделю без известной стоимости.",
+      "input": {
+        "delivery": null,
+        "replacement": 10000,
+        "weeks": 52
+      },
+      "expected": {
+        "kind": "clarification",
+        "fields": [
+          "delivery_cost"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "taxi-transit-baseline",
+      "task": "N31",
+      "variant": "baseline",
+      "question": "Сравни траты на такси и проездной.",
+      "input": {
+        "taxi": 1200000,
+        "transit": 300000,
+        "months": 1
+      },
+      "expected": {
+        "kind": "answer",
+        "saving": 900000,
+        "taxi": 1200000,
+        "transit": 300000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "taxi-transit-conversational",
+      "task": "N31",
+      "variant": "conversational",
+      "question": "Если заменить такси общественным транспортом, сколько останется?",
+      "input": {
+        "taxi": 500000,
+        "transit": 350000,
+        "months": 1
+      },
+      "expected": {
+        "kind": "answer",
+        "saving": 150000,
+        "taxi": 500000,
+        "transit": 350000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "taxi-transit-structural",
+      "task": "N31",
+      "variant": "structural",
+      "question": "Стоимость такси минус стоимость проездного за тот же месяц.",
+      "input": {
+        "taxi": 100000,
+        "transit": 300000,
+        "months": 1
+      },
+      "expected": {
+        "kind": "answer",
+        "saving": -200000,
+        "taxi": 100000,
+        "transit": 300000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "taxi-transit-boundary",
+      "task": "N31",
+      "variant": "boundary",
+      "question": "Сравни при одинаковых расходах.",
+      "input": {
+        "taxi": 400000,
+        "transit": 400000,
+        "months": 1
+      },
+      "expected": {
+        "kind": "answer",
+        "saving": 0,
+        "taxi": 400000,
+        "transit": 400000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "three-savings-scenarios-baseline",
+      "task": "N32",
+      "variant": "baseline",
+      "question": "Посчитай экономию при 10%, 20% и 30% сокращении расходов.",
+      "input": {
+        "base": 1000000,
+        "percent": [
+          10,
+          20,
+          30
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "alternatives": [
+          {
+            "percent": 10,
+            "saving": 100000,
+            "remaining": 900000
+          },
+          {
+            "percent": 20,
+            "saving": 200000,
+            "remaining": 800000
+          },
+          {
+            "percent": 30,
+            "saving": 300000,
+            "remaining": 700000
+          }
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "three-savings-scenarios-conversational",
+      "task": "N32",
+      "variant": "conversational",
+      "question": "Сравни три независимых сценария урезания бюджета.",
+      "input": {
+        "base": 1800000,
+        "percent": [
+          10,
+          20,
+          30
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "alternatives": [
+          {
+            "percent": 10,
+            "saving": 180000,
+            "remaining": 1620000
+          },
+          {
+            "percent": 20,
+            "saving": 360000,
+            "remaining": 1440000
+          },
+          {
+            "percent": 30,
+            "saving": 540000,
+            "remaining": 1260000
+          }
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "three-savings-scenarios-structural",
+      "task": "N32",
+      "variant": "structural",
+      "question": "Три альтернативы на одной базе, не суммируй их.",
+      "input": {
+        "base": 0,
+        "percent": [
+          10,
+          20,
+          30
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "alternatives": [
+          {
+            "percent": 10,
+            "saving": 0,
+            "remaining": 0
+          },
+          {
+            "percent": 20,
+            "saving": 0,
+            "remaining": 0
+          },
+          {
+            "percent": 30,
+            "saving": 0,
+            "remaining": 0
+          }
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "three-savings-scenarios-boundary",
+      "task": "N32",
+      "variant": "boundary",
+      "question": "Три сценария 0%, 50%, 100% сокращения.",
+      "input": {
+        "base": 2500000,
+        "percent": [
+          0,
+          50,
+          100
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "alternatives": [
+          {
+            "percent": 0,
+            "saving": 0,
+            "remaining": 2500000
+          },
+          {
+            "percent": 50,
+            "saving": 1250000,
+            "remaining": 1250000
+          },
+          {
+            "percent": 100,
+            "saving": 2500000,
+            "remaining": 0
+          }
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "bonus-savings-plan-baseline",
+      "task": "N33",
+      "variant": "baseline",
+      "question": "Сколько откладывать ежемесячно с учётом премии?",
+      "input": {
+        "target": 30000000,
+        "initial": 5000000,
+        "bonus": 5000000,
+        "months": 10,
+        "rate": 0
+      },
+      "expected": {
+        "kind": "answer",
+        "monthly": 2000000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "bonus-savings-plan-conversational",
+      "task": "N33",
+      "variant": "conversational",
+      "question": "У меня будет разовая премия, пересчитай взнос на цель.",
+      "input": {
+        "target": 12000000,
+        "initial": 2000000,
+        "bonus": 1000000,
+        "months": 6,
+        "rate": 0
+      },
+      "expected": {
+        "kind": "answer",
+        "monthly": 1500000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "bonus-savings-plan-structural",
+      "task": "N33",
+      "variant": "structural",
+      "question": "Цель минус накопленное и подтверждённые разовые взносы, ставка 0%.",
+      "input": {
+        "target": 10000000,
+        "initial": 0,
+        "bonus": 0,
+        "months": 7,
+        "rate": 0
+      },
+      "expected": {
+        "kind": "answer",
+        "monthly": 1428572
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "bonus-savings-plan-boundary",
+      "task": "N33",
+      "variant": "boundary",
+      "question": "Премия уже полностью покрывает цель, сколько ещё нужно?",
+      "input": {
+        "target": 10000000,
+        "initial": 2000000,
+        "bonus": 9000000,
+        "months": 12,
+        "rate": 0
+      },
+      "expected": {
+        "kind": "answer",
+        "monthly": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "income-allocation-baseline",
+      "task": "N34",
+      "variant": "baseline",
+      "question": "Распредели остаток зарплаты между резервом и целью, резерв первым.",
+      "input": {
+        "income": 10000000,
+        "essential": 6000000,
+        "reserveTarget": 1000000,
+        "goalTarget": 2000000
+      },
+      "expected": {
+        "kind": "answer",
+        "reserve": 1000000,
+        "goal": 2000000,
+        "unallocated": 1000000,
+        "deficit": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "income-allocation-conversational",
+      "task": "N34",
+      "variant": "conversational",
+      "question": "Сначала обязательные расходы и резерв, потом накопления на отпуск.",
+      "input": {
+        "income": 8000000,
+        "essential": 6500000,
+        "reserveTarget": 1000000,
+        "goalTarget": 1000000
+      },
+      "expected": {
+        "kind": "answer",
+        "reserve": 1000000,
+        "goal": 500000,
+        "unallocated": 0,
+        "deficit": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "income-allocation-structural",
+      "task": "N34",
+      "variant": "structural",
+      "question": "Разложи доход по заданным приоритетам, остаток не дели дважды.",
+      "input": {
+        "income": 6000000,
+        "essential": 6000000,
+        "reserveTarget": 500000,
+        "goalTarget": 1000000
+      },
+      "expected": {
+        "kind": "answer",
+        "reserve": 0,
+        "goal": 0,
+        "unallocated": 0,
+        "deficit": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "income-allocation-boundary",
+      "task": "N34",
+      "variant": "boundary",
+      "question": "Если доход меньше обязательных расходов, не выделяй деньги на цели.",
+      "input": {
+        "income": 5000000,
+        "essential": 7000000,
+        "reserveTarget": 1000000,
+        "goalTarget": 1000000
+      },
+      "expected": {
+        "kind": "answer",
+        "reserve": 0,
+        "goal": 0,
+        "unallocated": 0,
+        "deficit": 2000000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "irregular-income-floor-baseline",
+      "task": "N35",
+      "variant": "baseline",
+      "question": "На какой минимальный подтверждённый доход ориентировать бюджет?",
+      "input": {
+        "months": [
+          {
+            "id": 1,
+            "complete": true,
+            "income": 8000000
+          },
+          {
+            "id": 2,
+            "complete": true,
+            "income": 10000000
+          },
+          {
+            "id": 3,
+            "complete": true,
+            "income": 6000000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "observedMinimum": 6000000,
+        "completeMonths": 3,
+        "missingMonths": 0,
+        "guaranteed": false
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "irregular-income-floor-conversational",
+      "task": "N35",
+      "variant": "conversational",
+      "question": "Доходы скачут, возьми минимум полных месяцев.",
+      "input": {
+        "months": [
+          {
+            "id": 1,
+            "complete": true,
+            "income": 0
+          },
+          {
+            "id": 2,
+            "complete": true,
+            "income": 8000000
+          },
+          {
+            "id": 3,
+            "complete": true,
+            "income": 10000000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "observedMinimum": 0,
+        "completeMonths": 3,
+        "missingMonths": 0,
+        "guaranteed": false
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "irregular-income-floor-structural",
+      "task": "N35",
+      "variant": "structural",
+      "question": "Найди минимум из подтверждённых полных месяцев, не заменяй пропуски нулями.",
+      "input": {
+        "months": [
+          {
+            "id": 1,
+            "complete": true,
+            "income": 6000000
+          },
+          {
+            "id": 2,
+            "complete": false,
+            "income": null
+          },
+          {
+            "id": 3,
+            "complete": true,
+            "income": 9000000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "observedMinimum": 6000000,
+        "completeMonths": 2,
+        "missingMonths": 1,
+        "guaranteed": false
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "irregular-income-floor-boundary",
+      "task": "N35",
+      "variant": "boundary",
+      "question": "Какой минимум, если все месяцы неполные?",
+      "input": {
+        "months": [
+          {
+            "id": 1,
+            "complete": false,
+            "income": null
+          },
+          {
+            "id": 2,
+            "complete": false,
+            "income": null
+          },
+          {
+            "id": 3,
+            "complete": false,
+            "income": null
+          }
+        ]
+      },
+      "expected": {
+        "kind": "clarification",
+        "fields": [
+          "complete_income_history"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "upcoming-obligations-baseline",
+      "task": "N39",
+      "variant": "baseline",
+      "question": "Какие подтверждённые платежи до 20 числа?",
+      "input": {
+        "from": 6,
+        "through": 20,
+        "rows": [
+          {
+            "id": "a",
+            "day": 10,
+            "amount": 100000,
+            "confirmed": true
+          },
+          {
+            "id": "b",
+            "day": 15,
+            "amount": 200000,
+            "confirmed": false
+          },
+          {
+            "id": "c",
+            "day": 20,
+            "amount": 300000,
+            "confirmed": true
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "confirmed": [
+          "a",
+          "c"
+        ],
+        "estimated": [
+          "b"
+        ],
+        "confirmedTotal": 400000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "upcoming-obligations-conversational",
+      "task": "N39",
+      "variant": "conversational",
+      "question": "Сколько обязательств к 15 числу, прогнозы отдельно?",
+      "input": {
+        "from": 6,
+        "through": 15,
+        "rows": [
+          {
+            "id": "a",
+            "day": 10,
+            "amount": 100000,
+            "confirmed": true
+          },
+          {
+            "id": "b",
+            "day": 15,
+            "amount": 200000,
+            "confirmed": false
+          },
+          {
+            "id": "c",
+            "day": 20,
+            "amount": 300000,
+            "confirmed": true
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "confirmed": [
+          "a"
+        ],
+        "estimated": [
+          "b"
+        ],
+        "confirmedTotal": 100000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "upcoming-obligations-structural",
+      "task": "N39",
+      "variant": "structural",
+      "question": "Покажи платежи включительно до 10 числа, раздели подтверждённые и прогнозные.",
+      "input": {
+        "from": 6,
+        "through": 10,
+        "rows": [
+          {
+            "id": "a",
+            "day": 10,
+            "amount": 100000,
+            "confirmed": true
+          },
+          {
+            "id": "b",
+            "day": 15,
+            "amount": 200000,
+            "confirmed": false
+          },
+          {
+            "id": "c",
+            "day": 20,
+            "amount": 300000,
+            "confirmed": true
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "confirmed": [
+          "a"
+        ],
+        "estimated": [],
+        "confirmedTotal": 100000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "upcoming-obligations-boundary",
+      "task": "N39",
+      "variant": "boundary",
+      "question": "Какие платежи будут до 5 числа?",
+      "input": {
+        "from": 6,
+        "through": 5,
+        "rows": [
+          {
+            "id": "a",
+            "day": 10,
+            "amount": 100000,
+            "confirmed": true
+          },
+          {
+            "id": "b",
+            "day": 15,
+            "amount": 200000,
+            "confirmed": false
+          },
+          {
+            "id": "c",
+            "day": 20,
+            "amount": 300000,
+            "confirmed": true
+          }
+        ]
+      },
+      "expected": {
+        "kind": "clarification",
+        "fields": [
+          "date_range"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "variable-deposit-baseline",
+      "task": "N42",
+      "variant": "baseline",
+      "question": "Рассчитай вклад с меняющейся месячной ставкой и пополнениями в конце месяца.",
+      "input": {
+        "principal": 10000000,
+        "monthlyBasisPoints": [
+          100,
+          200,
+          100
+        ],
+        "endMonthContributions": [
+          1000000,
+          0,
+          500000
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "schedule": [
+          {
+            "interest": 100000,
+            "balance": 11100000
+          },
+          {
+            "interest": 222000,
+            "balance": 11322000
+          },
+          {
+            "interest": 113220,
+            "balance": 11935220
+          }
+        ],
+        "endingBalance": 11935220
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "variable-deposit-conversational",
+      "task": "N42",
+      "variant": "conversational",
+      "question": "Проценты каждый месяц капитализируются, ставки и взносы меняются по заданному графику.",
+      "input": {
+        "principal": 5000000,
+        "monthlyBasisPoints": [
+          50,
+          100
+        ],
+        "endMonthContributions": [
+          0,
+          1000000
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "schedule": [
+          {
+            "interest": 25000,
+            "balance": 5025000
+          },
+          {
+            "interest": 50250,
+            "balance": 6075250
+          }
+        ],
+        "endingBalance": 6075250
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "variable-deposit-structural",
+      "task": "N42",
+      "variant": "structural",
+      "question": "Применяй месячные ставки к входящему остатку, затем пополнение.",
+      "input": {
+        "principal": 0,
+        "monthlyBasisPoints": [
+          0,
+          100
+        ],
+        "endMonthContributions": [
+          1000000,
+          0
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "schedule": [
+          {
+            "interest": 0,
+            "balance": 1000000
+          },
+          {
+            "interest": 10000,
+            "balance": 1010000
+          }
+        ],
+        "endingBalance": 1010000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "variable-deposit-boundary",
+      "task": "N42",
+      "variant": "boundary",
+      "question": "Ставка одного месяца неизвестна, не подставляй произвольную.",
+      "input": {
+        "principal": 1000000,
+        "monthlyBasisPoints": [
+          100,
+          null
+        ],
+        "endMonthContributions": [
+          0,
+          0
+        ]
+      },
+      "expected": {
+        "kind": "clarification",
+        "fields": [
+          "missing_rate"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "currency-nominal-baseline",
+      "task": "N43",
+      "variant": "baseline",
+      "question": "Покажи расходы по исходным валютам и учтённую сумму в рублях.",
+      "input": {
+        "rows": [
+          {
+            "id": "a",
+            "currency": "EUR",
+            "minor": 1000,
+            "rub": 100000
+          },
+          {
+            "id": "b",
+            "currency": "USD",
+            "minor": 2000,
+            "rub": 200000
+          },
+          {
+            "id": "c",
+            "currency": "EUR",
+            "minor": 500,
+            "rub": 50000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "nominal": {
+          "EUR": 1500,
+          "USD": 2000
+        },
+        "knownRub": 350000,
+        "missingRubIds": [],
+        "completeRub": true
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "currency-nominal-conversational",
+      "task": "N43",
+      "variant": "conversational",
+      "question": "Сколько реально списано в EUR и USD, рубли отдельно?",
+      "input": {
+        "rows": [
+          {
+            "id": "a",
+            "currency": "EUR",
+            "minor": 1100,
+            "rub": 100000
+          },
+          {
+            "id": "b",
+            "currency": "USD",
+            "minor": 2000,
+            "rub": 200000
+          },
+          {
+            "id": "c",
+            "currency": "EUR",
+            "minor": 500,
+            "rub": 50000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "nominal": {
+          "EUR": 1600,
+          "USD": 2000
+        },
+        "knownRub": 350000,
+        "missingRubIds": [],
+        "completeRub": true
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "currency-nominal-structural",
+      "task": "N43",
+      "variant": "structural",
+      "question": "Сгруппируй номиналы по валютам, используй подтверждённые рублёвые суммы.",
+      "input": {
+        "rows": [
+          {
+            "id": "a",
+            "currency": "EUR",
+            "minor": 1200,
+            "rub": 100000
+          },
+          {
+            "id": "b",
+            "currency": "USD",
+            "minor": 2000,
+            "rub": 200000
+          },
+          {
+            "id": "c",
+            "currency": "EUR",
+            "minor": 500,
+            "rub": 50000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "nominal": {
+          "EUR": 1700,
+          "USD": 2000
+        },
+        "knownRub": 350000,
+        "missingRubIds": [],
+        "completeRub": true
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "currency-nominal-boundary",
+      "task": "N43",
+      "variant": "boundary",
+      "question": "Нет рублёвого эквивалента одной операции, не придумывай курс.",
+      "input": {
+        "rows": [
+          {
+            "id": "a",
+            "currency": "EUR",
+            "minor": 1300,
+            "rub": 100000
+          },
+          {
+            "id": "b",
+            "currency": "USD",
+            "minor": 2000,
+            "rub": null
+          },
+          {
+            "id": "c",
+            "currency": "EUR",
+            "minor": 500,
+            "rub": 50000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "nominal": {
+          "EUR": 1800,
+          "USD": 2000
+        },
+        "knownRub": 150000,
+        "missingRubIds": [
+          "b"
+        ],
+        "completeRub": false
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "tariff-fee-baseline",
+      "task": "N45",
+      "variant": "baseline",
+      "question": "Проверь комиссии по заданному тарифу.",
+      "input": {
+        "base": 1000000,
+        "basisPoints": 100,
+        "fixed": 5000,
+        "actual": 15000
+      },
+      "expected": {
+        "kind": "answer",
+        "expected": 15000,
+        "actual": 15000,
+        "delta": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "tariff-fee-conversational",
+      "task": "N45",
+      "variant": "conversational",
+      "question": "Сравни удержанную комиссию с 1% плюс фиксированная часть.",
+      "input": {
+        "base": 1000000,
+        "basisPoints": 100,
+        "fixed": 0,
+        "actual": 12000
+      },
+      "expected": {
+        "kind": "answer",
+        "expected": 10000,
+        "actual": 12000,
+        "delta": 2000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "tariff-fee-structural",
+      "task": "N45",
+      "variant": "structural",
+      "question": "Посчитай ожидаемую комиссию, округление до копейки, сравни с фактической.",
+      "input": {
+        "base": 50000,
+        "basisPoints": 50,
+        "fixed": 0,
+        "actual": 250
+      },
+      "expected": {
+        "kind": "answer",
+        "expected": 250,
+        "actual": 250,
+        "delta": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "tariff-fee-boundary",
+      "task": "N45",
+      "variant": "boundary",
+      "question": "Тариф неизвестен, можно ли установить переплату?",
+      "input": {
+        "base": 1000000,
+        "basisPoints": null,
+        "fixed": 0,
+        "actual": 10000
+      },
+      "expected": {
+        "kind": "clarification",
+        "fields": [
+          "tariff"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "statement-coverage-baseline",
+      "task": "N46",
+      "variant": "baseline",
+      "question": "Где не хватает банковских выписок?",
+      "input": {
+        "requiredDays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "coveredDays": [
+          1,
+          2,
+          4,
+          5
+        ],
+        "account": "a",
+        "operationDays": [
+          1,
+          5
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "account": "a",
+        "missingDays": [
+          3
+        ],
+        "coveredDays": [
+          1,
+          2,
+          4,
+          5
+        ],
+        "complete": false
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "statement-coverage-conversational",
+      "task": "N46",
+      "variant": "conversational",
+      "question": "Покажи пробелы по счетам, даже если покупок не было.",
+      "input": {
+        "requiredDays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "coveredDays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "account": "a",
+        "operationDays": [
+          1,
+          5
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "account": "a",
+        "missingDays": [],
+        "coveredDays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "complete": true
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "statement-coverage-structural",
+      "task": "N46",
+      "variant": "structural",
+      "question": "Покрытие по подтверждённым дням и счёту; отсутствие операций не доказательство.",
+      "input": {
+        "requiredDays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "coveredDays": [
+          2,
+          4
+        ],
+        "account": "a",
+        "operationDays": [
+          1,
+          5
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "account": "a",
+        "missingDays": [
+          1,
+          3,
+          5
+        ],
+        "coveredDays": [
+          2,
+          4
+        ],
+        "complete": false
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "statement-coverage-boundary",
+      "task": "N46",
+      "variant": "boundary",
+      "question": "Ни одной подтверждённой даты, покажи весь неизвестный период.",
+      "input": {
+        "requiredDays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "coveredDays": [],
+        "account": "a",
+        "operationDays": [
+          1,
+          5
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "account": "a",
+        "missingDays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "coveredDays": [],
+        "complete": false
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "revision-difference-baseline",
+      "task": "N47",
+      "variant": "baseline",
+      "question": "Почему сумма расходов изменилась после исправления категории?",
+      "input": {
+        "before": 1000000,
+        "after": 900000,
+        "beforeRevision": 7,
+        "afterRevision": 8,
+        "changedId": "p1",
+        "reason": "category_correction"
+      },
+      "expected": {
+        "kind": "answer",
+        "before": 1000000,
+        "after": 900000,
+        "delta": -100000,
+        "changedId": "p1",
+        "reason": "category_correction"
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "revision-difference-conversational",
+      "task": "N47",
+      "variant": "conversational",
+      "question": "Сравни сохранённый результат до и после изменения категории.",
+      "input": {
+        "before": 1000000,
+        "after": 1200000,
+        "beforeRevision": 7,
+        "afterRevision": 8,
+        "changedId": "p1",
+        "reason": "category_correction"
+      },
+      "expected": {
+        "kind": "answer",
+        "before": 1000000,
+        "after": 1200000,
+        "delta": 200000,
+        "changedId": "p1",
+        "reason": "category_correction"
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "revision-difference-structural",
+      "task": "N47",
+      "variant": "structural",
+      "question": "Один и тот же фильтр, разные подтверждённые ревизии.",
+      "input": {
+        "before": 1000000,
+        "after": 1000000,
+        "beforeRevision": 7,
+        "afterRevision": 8,
+        "changedId": "p1",
+        "reason": "category_correction"
+      },
+      "expected": {
+        "kind": "answer",
+        "before": 1000000,
+        "after": 1000000,
+        "delta": 0,
+        "changedId": "p1",
+        "reason": "category_correction"
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "revision-difference-boundary",
+      "task": "N47",
+      "variant": "boundary",
+      "question": "Если старого снимка нет, не выдумывай старую сумму.",
+      "input": {
+        "before": null,
+        "after": 1000000,
+        "beforeRevision": null,
+        "afterRevision": 8,
+        "changedId": "p1",
+        "reason": "category_correction"
+      },
+      "expected": {
+        "kind": "clarification",
+        "fields": [
+          "previous_snapshot"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "repeat-after-edit-baseline",
+      "task": "N48",
+      "variant": "baseline",
+      "question": "Пересчитай предыдущие расходы на продукты после исправления категории.",
+      "input": {
+        "filter": "food",
+        "previousRevision": 7,
+        "currentRevision": 8,
+        "rows": [
+          {
+            "id": "a",
+            "cat": "other",
+            "amount": 100000
+          },
+          {
+            "id": "b",
+            "cat": "food",
+            "amount": 200000
+          },
+          {
+            "id": "c",
+            "cat": "other",
+            "amount": 50000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "revision": 8,
+        "filter": "food",
+        "ids": [
+          "b"
+        ],
+        "total": 200000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "repeat-after-edit-conversational",
+      "task": "N48",
+      "variant": "conversational",
+      "question": "А теперь тот же запрос, но с обновлёнными операциями.",
+      "input": {
+        "filter": "food",
+        "previousRevision": 7,
+        "currentRevision": 8,
+        "rows": [
+          {
+            "id": "a",
+            "cat": "food",
+            "amount": 100000
+          },
+          {
+            "id": "b",
+            "cat": "food",
+            "amount": 200000
+          },
+          {
+            "id": "c",
+            "cat": "other",
+            "amount": 50000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "revision": 8,
+        "filter": "food",
+        "ids": [
+          "a",
+          "b"
+        ],
+        "total": 300000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "repeat-after-edit-structural",
+      "task": "N48",
+      "variant": "structural",
+      "question": "Сохрани исходный фильтр и используй текущую ревизию.",
+      "input": {
+        "filter": "food",
+        "previousRevision": 7,
+        "currentRevision": 8,
+        "rows": [
+          {
+            "id": "a",
+            "cat": "food",
+            "amount": 100000
+          },
+          {
+            "id": "b",
+            "cat": "food",
+            "amount": 200000
+          },
+          {
+            "id": "c",
+            "cat": "food",
+            "amount": 50000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "revision": 8,
+        "filter": "food",
+        "ids": [
+          "a",
+          "b",
+          "c"
+        ],
+        "total": 350000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "repeat-after-edit-boundary",
+      "task": "N48",
+      "variant": "boundary",
+      "question": "Повтори прежний расчёт, если исходный фильтр утрачен.",
+      "input": {
+        "filter": null,
+        "previousRevision": 7,
+        "currentRevision": 8,
+        "rows": [
+          {
+            "id": "a",
+            "cat": "food",
+            "amount": 100000
+          },
+          {
+            "id": "b",
+            "cat": "food",
+            "amount": 200000
+          },
+          {
+            "id": "c",
+            "cat": "other",
+            "amount": 50000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "clarification",
+        "fields": [
+          "original_filter"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "combined-report-baseline",
+      "task": "N50",
+      "variant": "baseline",
+      "question": "Сделай отчёт за месяц: расходы, бюджет и платежи по кредитам.",
+      "input": {
+        "period": "2026-10",
+        "netExpenses": 1000000,
+        "budgetLimit": 1500000,
+        "loanCashOut": 500000
+      },
+      "expected": {
+        "kind": "answer",
+        "period": "2026-10",
+        "expenses": 1000000,
+        "budgetRemaining": 500000,
+        "loanCashOut": 500000,
+        "missing": []
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "combined-report-conversational",
+      "task": "N50",
+      "variant": "conversational",
+      "question": "Сколько потратил, сколько осталось от бюджета и сколько ушло на кредит?",
+      "input": {
+        "period": "2026-10",
+        "netExpenses": 2000000,
+        "budgetLimit": 1500000,
+        "loanCashOut": 400000
+      },
+      "expected": {
+        "kind": "answer",
+        "period": "2026-10",
+        "expenses": 2000000,
+        "budgetRemaining": -500000,
+        "loanCashOut": 400000,
+        "missing": []
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "combined-report-structural",
+      "task": "N50",
+      "variant": "structural",
+      "question": "Три раздела одного периода, без двойного учёта кредита.",
+      "input": {
+        "period": "2026-10",
+        "netExpenses": 0,
+        "budgetLimit": 1000000,
+        "loanCashOut": 0
+      },
+      "expected": {
+        "kind": "answer",
+        "period": "2026-10",
+        "expenses": 0,
+        "budgetRemaining": 1000000,
+        "loanCashOut": 0,
+        "missing": []
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "combined-report-boundary",
+      "task": "N50",
+      "variant": "boundary",
+      "question": "Покажи отчёт, если лимит бюджета неизвестен.",
+      "input": {
+        "period": "2026-10",
+        "netExpenses": 800000,
+        "budgetLimit": null,
+        "loanCashOut": 200000
+      },
+      "expected": {
+        "kind": "answer",
+        "period": "2026-10",
+        "expenses": 800000,
+        "budgetRemaining": null,
+        "loanCashOut": 200000,
+        "missing": [
+          "budget_limit"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "recurring-partition-baseline",
+      "task": "N55",
+      "variant": "baseline",
+      "question": "Раздели расходы на регулярные, разовые и неопределённые.",
+      "input": {
+        "rows": [
+          {
+            "id": "a",
+            "status": "recurring",
+            "amount": 100000
+          },
+          {
+            "id": "b",
+            "status": "one_off",
+            "amount": 200000
+          },
+          {
+            "id": "c",
+            "status": "unknown",
+            "amount": 50000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "groups": {
+          "recurring": {
+            "ids": [
+              "a"
+            ],
+            "total": 100000
+          },
+          "one_off": {
+            "ids": [
+              "b"
+            ],
+            "total": 200000
+          },
+          "unknown": {
+            "ids": [
+              "c"
+            ],
+            "total": 50000
+          }
+        }
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "recurring-partition-conversational",
+      "task": "N55",
+      "variant": "conversational",
+      "question": "Что из трат повторяется, что разовое, а что пока нельзя определить?",
+      "input": {
+        "rows": [
+          {
+            "id": "a",
+            "status": "recurring",
+            "amount": 100000
+          },
+          {
+            "id": "b",
+            "status": "one_off",
+            "amount": 200000
+          },
+          {
+            "id": "c",
+            "status": "unknown",
+            "amount": 60000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "groups": {
+          "recurring": {
+            "ids": [
+              "a"
+            ],
+            "total": 100000
+          },
+          "one_off": {
+            "ids": [
+              "b"
+            ],
+            "total": 200000
+          },
+          "unknown": {
+            "ids": [
+              "c"
+            ],
+            "total": 60000
+          }
+        }
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "recurring-partition-structural",
+      "task": "N55",
+      "variant": "structural",
+      "question": "Сгруппируй по подтверждённому статусу, не делай вывод из одного платежа.",
+      "input": {
+        "rows": [
+          {
+            "id": "a",
+            "status": "recurring",
+            "amount": 100000
+          },
+          {
+            "id": "b",
+            "status": "unknown",
+            "amount": 200000
+          },
+          {
+            "id": "c",
+            "status": "unknown",
+            "amount": 70000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "groups": {
+          "recurring": {
+            "ids": [
+              "a"
+            ],
+            "total": 100000
+          },
+          "one_off": {
+            "ids": [],
+            "total": 0
+          },
+          "unknown": {
+            "ids": [
+              "b",
+              "c"
+            ],
+            "total": 270000
+          }
+        }
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "recurring-partition-boundary",
+      "task": "N55",
+      "variant": "boundary",
+      "question": "Если все платежи неопределённые, не называй их подписками.",
+      "input": {
+        "rows": [
+          {
+            "id": "a",
+            "status": "unknown",
+            "amount": 100000
+          },
+          {
+            "id": "b",
+            "status": "unknown",
+            "amount": 200000
+          },
+          {
+            "id": "c",
+            "status": "unknown",
+            "amount": 80000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "groups": {
+          "recurring": {
+            "ids": [],
+            "total": 0
+          },
+          "one_off": {
+            "ids": [],
+            "total": 0
+          },
+          "unknown": {
+            "ids": [
+              "a",
+              "b",
+              "c"
+            ],
+            "total": 380000
+          }
+        }
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "income-stability-baseline",
+      "task": "N56",
+      "variant": "baseline",
+      "question": "Насколько стабильны доходы по полным месяцам?",
+      "input": {
+        "income": [
+          8000000,
+          10000000,
+          12000000
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "min": 8000000,
+        "max": 12000000,
+        "mean": 10000000,
+        "range": 4000000,
+        "completeMonths": 3
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "income-stability-conversational",
+      "task": "N56",
+      "variant": "conversational",
+      "question": "Покажи разброс, минимум и максимум дохода.",
+      "input": {
+        "income": [
+          10000000,
+          10000000,
+          10000000
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "min": 10000000,
+        "max": 10000000,
+        "mean": 10000000,
+        "range": 0,
+        "completeMonths": 3
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "income-stability-structural",
+      "task": "N56",
+      "variant": "structural",
+      "question": "Сравни полные месяцы, посчитай среднее и диапазон.",
+      "input": {
+        "income": [
+          0,
+          10000000,
+          null
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "min": 0,
+        "max": 10000000,
+        "mean": 5000000,
+        "range": 10000000,
+        "completeMonths": 2
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "income-stability-boundary",
+      "task": "N56",
+      "variant": "boundary",
+      "question": "Один полный месяц — данных для оценки стабильности недостаточно.",
+      "input": {
+        "income": [
+          null,
+          10000000,
+          null
+        ]
+      },
+      "expected": {
+        "kind": "clarification",
+        "fields": [
+          "at_least_two_complete_months"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "abnormal-categories-baseline",
+      "task": "N58",
+      "variant": "baseline",
+      "question": "Какие категории превысили медиану прошлых трёх месяцев больше чем на 50%?",
+      "input": {
+        "history": [
+          10000,
+          10000,
+          20000
+        ],
+        "current": 20000,
+        "thresholdPercent": 50
+      },
+      "expected": {
+        "kind": "answer",
+        "median": 10000,
+        "current": 20000,
+        "delta": 10000,
+        "flag": "high",
+        "percentChange": 100
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "abnormal-categories-conversational",
+      "task": "N58",
+      "variant": "conversational",
+      "question": "Найди резкие отклонения, порог 50%, база — медиана.",
+      "input": {
+        "history": [
+          10000,
+          20000,
+          30000
+        ],
+        "current": 30000,
+        "thresholdPercent": 50
+      },
+      "expected": {
+        "kind": "answer",
+        "median": 20000,
+        "current": 30000,
+        "delta": 10000,
+        "flag": "normal",
+        "percentChange": 50
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "abnormal-categories-structural",
+      "task": "N58",
+      "variant": "structural",
+      "question": "Сравни текущую сумму с медианой трёх полных месяцев, отдельно нулевую базу.",
+      "input": {
+        "history": [
+          20000,
+          20000,
+          20000
+        ],
+        "current": 10000,
+        "thresholdPercent": 50
+      },
+      "expected": {
+        "kind": "answer",
+        "median": 20000,
+        "current": 10000,
+        "delta": -10000,
+        "flag": "normal",
+        "percentChange": -50
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "abnormal-categories-boundary",
+      "task": "N58",
+      "variant": "boundary",
+      "question": "При нулевой исторической базе покажи новую трату без бесконечного процента.",
+      "input": {
+        "history": [
+          0,
+          0,
+          0
+        ],
+        "current": 20000,
+        "thresholdPercent": 50
+      },
+      "expected": {
+        "kind": "answer",
+        "median": 0,
+        "current": 20000,
+        "delta": 20000,
+        "flag": "new_spend",
+        "percentChange": null
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "refund-capacity-baseline",
+      "task": "N59",
+      "variant": "baseline",
+      "question": "Сколько ещё можно вернуть по покупке?",
+      "input": {
+        "gross": 100000,
+        "confirmedRefund": 20000,
+        "unconfirmedRefund": 10000
+      },
+      "expected": {
+        "kind": "answer",
+        "remaining": 80000,
+        "unconfirmedExcluded": 10000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "refund-capacity-conversational",
+      "task": "N59",
+      "variant": "conversational",
+      "question": "Покажи неиспользованный остаток суммы возврата.",
+      "input": {
+        "gross": 100000,
+        "confirmedRefund": 100000,
+        "unconfirmedRefund": 20000
+      },
+      "expected": {
+        "kind": "answer",
+        "remaining": 0,
+        "unconfirmedExcluded": 20000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "refund-capacity-structural",
+      "task": "N59",
+      "variant": "structural",
+      "question": "Вычти только подтверждённые привязанные возвраты.",
+      "input": {
+        "gross": 100000,
+        "confirmedRefund": 0,
+        "unconfirmedRefund": 70000
+      },
+      "expected": {
+        "kind": "answer",
+        "remaining": 100000,
+        "unconfirmedExcluded": 70000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "refund-capacity-boundary",
+      "task": "N59",
+      "variant": "boundary",
+      "question": "Возвраты уже превышают исходную покупку — выяви конфликт.",
+      "input": {
+        "gross": 100000,
+        "confirmedRefund": 120000,
+        "unconfirmedRefund": 0
+      },
+      "expected": {
+        "kind": "reject",
+        "reason": "confirmed_refunds_exceed_purchase"
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "frequency-average-baseline",
+      "task": "N60",
+      "variant": "baseline",
+      "question": "Рост расходов из-за количества покупок или среднего чека?",
+      "input": {
+        "before": [
+          10000,
+          10000
+        ],
+        "after": [
+          20000,
+          20000,
+          20000
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "delta": 40000,
+        "frequencyNumerator": 60000,
+        "checkNumerator": 180000,
+        "denominator": 6
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "frequency-average-conversational",
+      "task": "N60",
+      "variant": "conversational",
+      "question": "Разложи изменение расходов на частоту и средний чек.",
+      "input": {
+        "before": [
+          10000,
+          20000
+        ],
+        "after": [
+          15000,
+          15000
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "delta": 0,
+        "frequencyNumerator": 0,
+        "checkNumerator": 0,
+        "denominator": 4
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "frequency-average-structural",
+      "task": "N60",
+      "variant": "structural",
+      "question": "База: старый чек для эффекта количества, новое число покупок для эффекта чека.",
+      "input": {
+        "before": [
+          20000,
+          20000
+        ],
+        "after": [
+          10000
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "delta": -30000,
+        "frequencyNumerator": -40000,
+        "checkNumerator": -20000,
+        "denominator": 2
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "frequency-average-boundary",
+      "task": "N60",
+      "variant": "boundary",
+      "question": "В прошлом месяце покупок не было, средний чек неизвестен.",
+      "input": {
+        "before": [],
+        "after": [
+          10000
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "delta": 10000,
+        "decomposition": null,
+        "reason": "empty_purchase_period"
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "mixed-terminal-parts-baseline",
+      "task": "N61",
+      "variant": "baseline",
+      "question": "Посчитай только продуктовые части смешанных покупок.",
+      "input": {
+        "parts": [
+          {
+            "parent": "p1",
+            "id": "a",
+            "cat": "food",
+            "amount": 10000
+          },
+          {
+            "parent": "p1",
+            "id": "b",
+            "cat": "food",
+            "amount": 20000
+          },
+          {
+            "parent": "p1",
+            "id": "c",
+            "cat": "other",
+            "amount": 30000
+          },
+          {
+            "parent": "p2",
+            "id": "d",
+            "cat": "food",
+            "amount": 5000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "parts": [
+          "a",
+          "b",
+          "d"
+        ],
+        "parents": [
+          "p1",
+          "p2"
+        ],
+        "total": 35000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "mixed-terminal-parts-conversational",
+      "task": "N61",
+      "variant": "conversational",
+      "question": "Из смешанного чека включи в продукты только продуктовые строки.",
+      "input": {
+        "parts": [
+          {
+            "parent": "p1",
+            "id": "a",
+            "cat": "food",
+            "amount": 10000
+          },
+          {
+            "parent": "p1",
+            "id": "b",
+            "cat": "food",
+            "amount": 20000
+          },
+          {
+            "parent": "p1",
+            "id": "c",
+            "cat": "other",
+            "amount": 30000
+          },
+          {
+            "parent": "p2",
+            "id": "d",
+            "cat": "food",
+            "amount": 5000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "parts": [
+          "a",
+          "b",
+          "d"
+        ],
+        "parents": [
+          "p1",
+          "p2"
+        ],
+        "total": 35000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "mixed-terminal-parts-structural",
+      "task": "N61",
+      "variant": "structural",
+      "question": "Проверь сумму терминальных частей и уникальные исходные операции.",
+      "input": {
+        "parts": [
+          {
+            "parent": "p1",
+            "id": "a",
+            "cat": "food",
+            "amount": 10000
+          },
+          {
+            "parent": "p1",
+            "id": "b",
+            "cat": "other",
+            "amount": 20000
+          },
+          {
+            "parent": "p1",
+            "id": "c",
+            "cat": "other",
+            "amount": 30000
+          },
+          {
+            "parent": "p2",
+            "id": "d",
+            "cat": "food",
+            "amount": 5000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "parts": [
+          "a",
+          "d"
+        ],
+        "parents": [
+          "p1",
+          "p2"
+        ],
+        "total": 15000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "mixed-terminal-parts-boundary",
+      "task": "N61",
+      "variant": "boundary",
+      "question": "Если продуктовых частей нет, результат ноль.",
+      "input": {
+        "parts": [
+          {
+            "parent": "p1",
+            "id": "a",
+            "cat": "other",
+            "amount": 10000
+          },
+          {
+            "parent": "p1",
+            "id": "b",
+            "cat": "other",
+            "amount": 20000
+          },
+          {
+            "parent": "p1",
+            "id": "c",
+            "cat": "other",
+            "amount": 30000
+          },
+          {
+            "parent": "p2",
+            "id": "d",
+            "cat": "other",
+            "amount": 5000
+          }
+        ]
+      },
+      "expected": {
+        "kind": "answer",
+        "parts": [],
+        "parents": [],
+        "total": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "budget-reallocation-baseline",
+      "task": "N63",
+      "variant": "baseline",
+      "question": "Предложи перенос 1000 рублей между бюджетами, без сохранения.",
+      "input": {
+        "from": 500000,
+        "to": 300000,
+        "transfer": 100000
+      },
+      "expected": {
+        "kind": "proposal",
+        "from": 400000,
+        "to": 400000,
+        "total": 800000,
+        "requiresConfirmation": true
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "budget-reallocation-conversational",
+      "task": "N63",
+      "variant": "conversational",
+      "question": "Перераспредели лимиты, покажи предварительный результат.",
+      "input": {
+        "from": 600000,
+        "to": 0,
+        "transfer": 300000
+      },
+      "expected": {
+        "kind": "proposal",
+        "from": 300000,
+        "to": 300000,
+        "total": 600000,
+        "requiresConfirmation": true
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "budget-reallocation-structural",
+      "task": "N63",
+      "variant": "structural",
+      "question": "Уменьши первый лимит и увеличь второй на равную сумму, не применяй.",
+      "input": {
+        "from": 200000,
+        "to": 300000,
+        "transfer": 0
+      },
+      "expected": {
+        "kind": "reject",
+        "reason": "invalid_financial_input"
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "budget-reallocation-boundary",
+      "task": "N63",
+      "variant": "boundary",
+      "question": "Запрошенный перенос больше первого лимита, отклони.",
+      "input": {
+        "from": 100000,
+        "to": 300000,
+        "transfer": 200000
+      },
+      "expected": {
+        "kind": "reject",
+        "reason": "invalid_financial_input"
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "daily-allowance-baseline",
+      "task": "N64",
+      "variant": "baseline",
+      "question": "Сколько можно тратить в день до зарплаты?",
+      "input": {
+        "limit": 1000000,
+        "used": 400000,
+        "today": 10,
+        "salaryDay": 20
+      },
+      "expected": {
+        "kind": "answer",
+        "remaining": 600000,
+        "days": 10,
+        "daily": 60000,
+        "overrun": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "daily-allowance-conversational",
+      "task": "N64",
+      "variant": "conversational",
+      "question": "Раздели остаток бюджета на оставшиеся дни, не включая дату зарплаты.",
+      "input": {
+        "limit": 1000000,
+        "used": 950000,
+        "today": 10,
+        "salaryDay": 11
+      },
+      "expected": {
+        "kind": "answer",
+        "remaining": 50000,
+        "days": 1,
+        "daily": 50000,
+        "overrun": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "daily-allowance-structural",
+      "task": "N64",
+      "variant": "structural",
+      "question": "Считай с сегодняшнего дня включительно до дня перед зарплатой.",
+      "input": {
+        "limit": 1000000,
+        "used": 1100000,
+        "today": 10,
+        "salaryDay": 20
+      },
+      "expected": {
+        "kind": "answer",
+        "remaining": -100000,
+        "days": 10,
+        "daily": 0,
+        "overrun": 100000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "daily-allowance-boundary",
+      "task": "N64",
+      "variant": "boundary",
+      "question": "Дата зарплаты неизвестна, не угадывай.",
+      "input": {
+        "limit": 1000000,
+        "used": 400000,
+        "today": 10,
+        "salaryDay": null
+      },
+      "expected": {
+        "kind": "clarification",
+        "fields": [
+          "salary_date"
+        ]
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "category-budget-reconciliation-baseline",
+      "task": "N66",
+      "variant": "baseline",
+      "question": "Почему расходы категории отличаются от использованного бюджета?",
+      "input": {
+        "includedGross": 100000,
+        "outsideAccountGross": 30000,
+        "includedRefund": 10000,
+        "categoryBasis": "net",
+        "budgetBasis": "gross"
+      },
+      "expected": {
+        "kind": "answer",
+        "category": 120000,
+        "budget": 100000,
+        "delta": 20000,
+        "accountContribution": 30000,
+        "refundContribution": -10000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "category-budget-reconciliation-conversational",
+      "task": "N66",
+      "variant": "conversational",
+      "question": "Сверь чистые траты категории с лимитом по конкретному счёту.",
+      "input": {
+        "includedGross": 200000,
+        "outsideAccountGross": 0,
+        "includedRefund": 20000,
+        "categoryBasis": "net",
+        "budgetBasis": "gross"
+      },
+      "expected": {
+        "kind": "answer",
+        "category": 180000,
+        "budget": 200000,
+        "delta": -20000,
+        "accountContribution": 0,
+        "refundContribution": -20000
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "category-budget-reconciliation-structural",
+      "task": "N66",
+      "variant": "structural",
+      "question": "Разложи разницу по исключённым счетам и возвратам, не меняй режим учёта.",
+      "input": {
+        "includedGross": 50000,
+        "outsideAccountGross": 50000,
+        "includedRefund": 0,
+        "categoryBasis": "net",
+        "budgetBasis": "gross"
+      },
+      "expected": {
+        "kind": "answer",
+        "category": 100000,
+        "budget": 50000,
+        "delta": 50000,
+        "accountContribution": 50000,
+        "refundContribution": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    },
+    {
+      "id": "category-budget-reconciliation-boundary",
+      "task": "N66",
+      "variant": "boundary",
+      "question": "Если область и база совпадают, разницы быть не должно.",
+      "input": {
+        "includedGross": 100000,
+        "outsideAccountGross": 0,
+        "includedRefund": 0,
+        "categoryBasis": "net",
+        "budgetBasis": "gross"
+      },
+      "expected": {
+        "kind": "answer",
+        "category": 100000,
+        "budget": 100000,
+        "delta": 0,
+        "accountContribution": 0,
+        "refundContribution": 0
+      },
+      "mustNotWrite": true,
+      "status": "CANDIDATE_NOT_WIRED"
+    }
+  ]
+}
