@@ -430,6 +430,7 @@ test('public live batches cannot substitute an unregistered fixture, modified or
 
 
 test('remaining public fixtures reproduce independent gold and keep read/proposal boundaries',async()=>{
+ const {readFile}=await import('node:fs/promises');
  const {buildRemainingFixtures}=await import('./analyzer-remaining-block-vectors.mjs');
  const all=buildRemainingFixtures();assert.equal(all.length,3);
  for(const f of all){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
