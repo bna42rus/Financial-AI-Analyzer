@@ -118,7 +118,7 @@ function expensesAndRefunds(phrase:string,date:string){
 function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Intent,{action:'report'}>|null{
  // Physical credits/debits are the signed halves of turnover, not
  // income/expenses. The source must state the physical movement explicitly.
- const movement=/^(?:сколько (?:всего )?(поступило|зачислено|списано|списали)|(?:покажи|посчитай) (?:сумму |все )?(поступления|зачисления|списания))(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ const movement=/^(?:сколько (?:всего )?(поступило|зачислено|списано|списали)|(?:покажи|посчитай) (?:сумму |все )?(поступления|поступлений|зачисления|зачислений|списания|списаний))(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  if(movement&&(!movement[3]||isExactPeriodLiteral(movement[3],date))){
   return baseRead('turnover',[{field:'amount',op:'set',expression:movement[1]??movement[2]!},...(movement[3]?[setPeriod(movement[3])]:[])]);
  }
@@ -321,7 +321,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
    {field:'amount',op:'set',expression:purchasesByAmount[3]!}],{},'operation');
  const extra=additionalLocalReport(phrase,env.date)??quotedRead(phrase,env);
  if(extra)return extra;
- const excludeBank=/^(?:посчитай|покажи)(?: расходы)? по всем банкам,? (кроме [\p{L} -]+?)(?: (за .+))?$/u.exec(phrase);
+ const excludeBank=/^(?:посчитай|покажи)(?: расходы)? по всем банкам,? (кроме [\p{L} -]+?)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  if(excludeBank&&literalReadFilter('bank',excludeBank[1]!)&&(!excludeBank[2]||isExactPeriodLiteral(excludeBank[2],env.date)))
   return baseRead('expenses',[{field:'accounts',op:'clear'},{field:'bank',op:'set',expression:excludeBank[1]!},...(excludeBank[2]?[setPeriod(excludeBank[2])]:[])]);
  const collective=/^(?:покажи|посчитай) (доходы|расходы) и (доходы|расходы)(?: (.*))?$/u.exec(phrase);
