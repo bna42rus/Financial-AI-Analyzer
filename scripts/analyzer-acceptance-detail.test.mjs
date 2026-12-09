@@ -299,3 +299,21 @@ test('analytical comparison fixture independently verifies exact selections and 
  assert.equal(by('expense-category-share-boundary').checks.find(c=>c.id==='sections').value,2);
  assert.equal(by('mean-purchase-comparison-baseline').checks.find(c=>c.id==='previous').value,'122000');
 });
+
+test('live fixture registry resolves all public read-only corpora and rejects isolated proposals before execution',async()=>{
+ const {loadPublicAcceptanceFixtures}=await import('./analyzer-v2-coverage.mjs');
+ const {resolveBuiltinLiveFixture}=await import('./resolve-analyzer-live-fixture.mjs');
+ const {acceptanceBatches}=await import('./analyzer-acceptance-batches.mjs');
+ const {assertLiveAcceptanceFixture}=await import('./analyzer-acceptance-fixture.ts');
+ const fs=await loadPublicAcceptanceFixtures(),plan=acceptanceBatches(fs);
+ for(const f of fs){
+  if(f.execution==='isolated_proposal'){assert.throws(()=>assertLiveAcceptanceFixture(f),/ACCEPTANCE_ISOLATED_PROPOSAL_ONLY/);await assert.rejects(resolveBuiltinLiveFixture(f.id),/ACCEPTANCE_ISOLATED_PROPOSAL_ONLY/);assert.ok(plan.isolatedProposalFixtures.some(s=>s.fixture===f.id));assert.ok(!plan.batches.some(b=>b.fixture===f.id));}
+  else {assertLiveAcceptanceFixture(f);assert.ok((await resolveBuiltinLiveFixture(f.id)).endsWith('/'+f.id+'.json'));}
+ }
+ for(const id of ['../standard-ledger-variants','unknown',''])await assert.rejects(resolveBuiltinLiveFixture(id),/ACCEPTANCE_FIXTURE_UNKNOWN/);
+ const copy=structuredClone(data);copy.scenarios[0].turns[0].checks=[{id:'kind',path:'answer.proposal.intent.kind',op:'eq',value:'operation'}];delete copy.scenarios[0].turns[0].rowSelections;
+ copy.scenarios[0].turns[0].proposalOracle={source:'previous_read',labels:[1],impact:[1]};
+ assert.throws(()=>parseAcceptanceFixture(JSON.stringify(copy)),/ACCEPTANCE_FIXTURE_INVALID/);
+ copy.execution='isolated_proposal';assert.throws(()=>assertLiveAcceptanceFixture(parseAcceptanceFixture(JSON.stringify(copy))),/ACCEPTANCE_ISOLATED_PROPOSAL_ONLY/);
+ copy.scenarios[0].turns[0].proposalOracle.labels=[1,1];assert.throws(()=>parseAcceptanceFixture(JSON.stringify(copy)),/ACCEPTANCE_FIXTURE_INVALID/);
+});

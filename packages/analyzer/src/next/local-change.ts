@@ -147,7 +147,7 @@ export function localChangeIntent(question:string,state:State,catalog:Catalog):S
   const matches=catalog.categories.filter(category=>foldSource(category.name)===foldSource(chosenCategory[1]??chosenCategory[2]!));
   if(matches.length!==1)return null;
   const category=matches[0]!,parent=catalog.categories.find(entry=>entry.id===category.parentId);
-  return propose({kind:'answer_operations',patch:parent?{categoryName:parent.name,subcategoryName:category.name}:{categoryName:category.name}},binding);
+  return propose({kind:'categorize_purchases',category:parent?.name??category.name,subcategory:parent?category.name:null},binding);
  }
  const apply=/^примени правило «([^«»\r\n]{1,160})» к этим операциям$/iu.exec(source)
   ?? /^покажи,? на какие из этих операций сработает правило «([^«»\r\n]{1,160})»$/iu.exec(source);

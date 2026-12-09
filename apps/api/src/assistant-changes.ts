@@ -76,6 +76,14 @@ export async function prepareAssistantChange(db:PoolClient,userId:string,request
    if(!reconcile({...graph,links:[...graph.links,candidate]}).links.find(item=>item.id===requestId)?.active)throw new ChangeError('ASSISTANT_REFUND_PAIR_REQUIRED');
    proposal={version:'cashneuro-change-proposal/1',intent:{kind:'link',id:requestId,link},sourceAnswerId,title:'Связать возврат с покупкой',description:['Возврат будет связан с выбранной покупкой после подтверждения.']};
   }
+ }else if(change.kind==='categorize_purchases'){
+  if(!operationIds?.length||operationIds.length>1000)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+  // A command about purchases must not affect refunds, transfers or salary
+  // merely because they are part of the preceding mixed expense report.
+  const {graph}=await loadFinance(db,userId),ids=new Set(operationIds),selected=graph.operations.filter(op=>ids.has(op.id));
+  if(selected.length!==ids.size||selected.some(op=>op.semantics.kind.value!=='purchase'||op.semantics.role.value!=='expense'||BigInt(effective(op).amountMinor)>=0n))
+   throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  proposal=compileAssistantChange({kind:'answer_operations',patch:{categoryName:change.category,...(change.subcategory?{subcategoryName:change.subcategory}:{})}},catalog,{newId:requestId,sourceAnswerId,operationIds,parseRubles:calculatorRublesMinor});
  }else if(change.kind==='selected_shop_rule'){
   if(!operationIds?.length||operationIds.length>1000)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
   const {graph}=await loadFinance(db,userId),ids=new Set(operationIds),rows=graph.operations.filter(op=>ids.has(op.id));

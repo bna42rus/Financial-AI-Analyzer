@@ -14,11 +14,19 @@ type RouteClass=typeof requiredRouteClasses[number];
 type RouteExpectation=RouteClass|'weak'|'strong'|'any_safe';
 type Check={id:string;path:string;op:'eq'|'absent'|'length'|'contains'|'point_values';value?:unknown};
 type SectionSelection={path:string;labels:number[]};
-type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];sectionSelections?:SectionSelection[];rowSelections?:SectionSelection[];calendarOracle?:CalendarOracle};
+type ProposalReference={path:string;kind:'category'|'counterparty'|'rule';name:string};
+type ProposalOracle={source:'previous_read'|'none';labels?:number[];references?:ProposalReference[];impact?:number[]};
+type Turn={text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];sectionSelections?:SectionSelection[];rowSelections?:SectionSelection[];calendarOracle?:CalendarOracle;proposalOracle?:ProposalOracle};
 type Scenario={id:string;links:string[];variant:Variant;turns:Turn[]};
-export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger'|'goal_history'|'credit_ledger';corpus:'public_dev'|'independent_holdout'|'generated_holdout';scenarios:Scenario[];sha256:string};
+export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger'|'goal_history'|'credit_ledger';corpus:'public_dev'|'independent_holdout'|'generated_holdout';execution?:'isolated_proposal';scenarios:Scenario[];sha256:string};
 /** Single source of truth for currently provisioned live dataset types. */
 export const liveAcceptanceDatasets:readonly AcceptanceFixture['dataSet'][]=Object.freeze(['empty_workspace','standard_ledger','goal_history','credit_ledger']);
+/** The isolated proposal corpus has a different execution contract. Never
+ * allow it through an authenticated live runner, even via a direct path. */
+export function assertLiveAcceptanceFixture(f:AcceptanceFixture){
+ if(f.execution!==undefined||f.scenarios.some(s=>s.turns.some(t=>t.proposalOracle!==undefined)))throw Error('ACCEPTANCE_ISOLATED_PROPOSAL_ONLY');
+ if(!liveAcceptanceDatasets.includes(f.dataSet))throw Error('ACCEPTANCE_LIVE_DATASET_NOT_PROVISIONED');
+}
 export type FixtureTurn={scenario:string;links:string[];variant:Variant;turn:number;expected:Turn};
 export type FixtureLiveCase=LiveCase&{acceptance:FixtureTurn;route?:'local'|'model'};
 const invalid=():never=>{throw Error('ACCEPTANCE_FIXTURE_INVALID');};
@@ -56,15 +64,16 @@ function check(raw:unknown):Check{
 }
 export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
  if(Buffer.byteLength(bytes)>2_000_000)invalid();
- const x=obj(JSON.parse(bytes),['version','id','dataSet','corpus','scenarios']);
+ const x=obj(JSON.parse(bytes),['version','id','dataSet','corpus','execution','scenarios']);
  if(x.version!=='cashneuro-acceptance-fixture/1'||(x.dataSet!=='empty_workspace'&&x.dataSet!=='standard_ledger'&&x.dataSet!=='goal_history'&&x.dataSet!=='credit_ledger')||x.corpus!=='public_dev'&&x.corpus!=='independent_holdout'&&x.corpus!=='generated_holdout')return invalid();
+ if(x.execution!==undefined&&(x.execution!=='isolated_proposal'||x.corpus!=='public_dev'||x.dataSet!=='standard_ledger'))invalid();
  const labelCount=x.dataSet==='credit_ledger'?2:x.dataSet==='standard_ledger'?20:0;
  const scenarios=list(x.scenarios,1,80).map(raw=>{
   const s=obj(raw,['id','links','variant','turns']),id=str(s.id,idPattern);
   const links=list(s.links,1,20).map(v=>str(v,linkPattern));unique(links);
   if(!variantNames.includes(s.variant as Variant))invalid();
   const turns=list(s.turns,1,25).map(rawTurn=>{
-   const t=obj(rawTurn,['text','status','route','checks','selection','sectionSelections','rowSelections','calendarOracle']);
+   const t=obj(rawTurn,['text','status','route','checks','selection','sectionSelections','rowSelections','calendarOracle','proposalOracle']);
    if(typeof t.text!=='string'||!t.text.trim()||t.text.length>4000||!statuses.includes(String(t.status))||!safeRoutes.includes(t.route as RouteExpectation))return invalid();
    const checks=list(t.checks,1,60).map(check);unique(checks.map(c=>c.id));
    // Require an explicit substantive answer oracle, not merely a status.
@@ -102,14 +111,32 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
       !validCalendarOracle(c))invalid();
     calendarOracle=c as CalendarOracle;
    }
+   let proposalOracle:ProposalOracle|undefined;
+   if(t.proposalOracle!==undefined){
+    const p=obj(t.proposalOracle,['source','labels','references','impact']);
+    if(x.execution!=='isolated_proposal'||t.status!=='completed'||t.route!=='server'||(p.source!=='previous_read'&&p.source!=='none')||t.calendarOracle!==undefined||t.selection!==undefined||t.sectionSelections!==undefined||t.rowSelections!==undefined||
+      !checks.some(c=>c.path==='answer.proposal.intent.kind'&&c.op==='eq'&&typeof c.value==='string'))invalid();
+    const labelList=(v:unknown,min:number)=>{const a=list(v,min,labelCount).map(n=>{if(typeof n!=='number'||!Number.isSafeInteger(n)||n<1||n>labelCount)return invalid();return n;});if(new Set(a).size!==a.length)invalid();return a;};
+    const references=p.references===undefined?undefined:list(p.references,1,20).map(v=>{
+     const r=obj(v,['path','kind','name']),path=str(r.path,/^answer\.proposal\.intent(?:\.(?:[A-Za-z][A-Za-z0-9_]*|0|[1-9]\d?)){1,10}$/u);
+     if(r.kind!=='category'&&r.kind!=='counterparty'&&r.kind!=='rule')return invalid();
+     const name=str(r.name,/^[^\r\n]{1,160}$/u);
+     return {path,kind:r.kind,name} as ProposalReference;
+    });
+    if(references)unique(references.map(r=>r.path));
+    proposalOracle={source:p.source as ProposalOracle['source'],...(p.labels!==undefined?{labels:labelList(p.labels,1)}:{}),...(p.impact!==undefined?{impact:labelList(p.impact,0)}:{}),...(references?{references}:{})};
+   }
+   if(x.execution==='isolated_proposal'){
+    if(t.route!=='server'||(!proposalOracle&&!checks.some(c=>c.path==='answer.proposal'&&c.op==='absent')))invalid();
+   }else if(checks.some(c=>c.path.startsWith('answer.proposal.')||c.path==='answer.proposal'&&c.op!=='absent'))invalid();
    if(t.status==='completed'&&!checks.some(c=>c.path.startsWith('answer.')&&c.op!=='absent'&&c.path!=='answer.mode'))invalid();
-   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks,...(selection?{selection}:{}),...(sectionSelections?{sectionSelections}:{}),...(rowSelections?{rowSelections}:{}),...(calendarOracle?{calendarOracle}:{})};
+   return {text:t.text,status:String(t.status),route:t.route as RouteExpectation,checks,...(selection?{selection}:{}),...(sectionSelections?{sectionSelections}:{}),...(rowSelections?{rowSelections}:{}),...(calendarOracle?{calendarOracle}:{}),...(proposalOracle?{proposalOracle}:{})};
   });
   return {id,links,variant:s.variant as Variant,turns};
  });
  unique(scenarios.map(s=>s.id));
  if(scenarios.reduce((n,s)=>n+s.turns.length,0)>128)invalid();
- return {version:x.version,id:str(x.id,idPattern),dataSet:x.dataSet,corpus:x.corpus,scenarios,sha256:createHash('sha256').update(bytes).digest('hex')};
+ return {version:x.version,id:str(x.id,idPattern),dataSet:x.dataSet,corpus:x.corpus,...(x.execution==='isolated_proposal'?{execution:x.execution}:{}),scenarios,sha256:createHash('sha256').update(bytes).digest('hex')};
 }
 /** Select complete scenarios, preserving context and original immutable fixture hash.
  * Never select an isolated follow-up or silently skip an unknown ID. */
