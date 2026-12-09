@@ -255,5 +255,6 @@
         }
       ]
     }
-  ]
+  ],
+  "execution": "isolated_proposal"
 }
