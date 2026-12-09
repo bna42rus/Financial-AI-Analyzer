@@ -918,10 +918,15 @@
               "value": "savings"
             },
             {
-              "id": "excluded-category",
-              "path": "answer.query.filter.excludedCategoryIds",
+              "id": "protected-category",
+              "path": "answer.query.options.savingsProtectedCategoryIds",
               "op": "length",
               "value": 1
+            },
+            {
+              "id": "no-filter-exclusion",
+              "path": "answer.query.filter.excludedCategoryIds",
+              "op": "absent"
             },
             {
               "id": "no-write",
@@ -1854,10 +1859,15 @@
               "value": "savings"
             },
             {
-              "id": "excluded-category",
-              "path": "answer.query.filter.excludedCategoryIds",
+              "id": "protected-category",
+              "path": "answer.query.options.savingsProtectedCategoryIds",
               "op": "length",
               "value": 1
+            },
+            {
+              "id": "no-filter-exclusion",
+              "path": "answer.query.filter.excludedCategoryIds",
+              "op": "absent"
             },
             {
               "id": "no-write",
@@ -2741,10 +2751,15 @@
               "value": "savings"
             },
             {
-              "id": "excluded-category",
-              "path": "answer.query.filter.excludedCategoryIds",
+              "id": "protected-category",
+              "path": "answer.query.options.savingsProtectedCategoryIds",
               "op": "length",
               "value": 1
+            },
+            {
+              "id": "no-filter-exclusion",
+              "path": "answer.query.filter.excludedCategoryIds",
+              "op": "absent"
             },
             {
               "id": "no-write",
@@ -3610,10 +3625,15 @@
               "value": "savings"
             },
             {
-              "id": "excluded-category",
-              "path": "answer.query.filter.excludedCategoryIds",
+              "id": "protected-category",
+              "path": "answer.query.options.savingsProtectedCategoryIds",
               "op": "length",
               "value": 1
+            },
+            {
+              "id": "no-filter-exclusion",
+              "path": "answer.query.filter.excludedCategoryIds",
+              "op": "absent"
             },
             {
               "id": "no-write",
@@ -3626,6 +3646,1291 @@
             "metric": "expenses",
             "analysis": "savings_without_cafe"
           }
+        }
+      ]
+    },
+    {
+      "id": "savings-habits-conditional-baseline",
+      "links": [
+        "A07-03"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Что можно сократить без изменения основных привычек за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "suggestion-count",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "label",
+              "path": "answer.analysis.savings.0.label",
+              "op": "eq",
+              "value": "Еда вне дома"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "soft",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "strict",
+              "path": "answer.analysis.savings.0.strictSavingMinor",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        },
+        {
+          "text": "«Еда вне дома» не трогай: где ещё можно сэкономить?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "protected",
+              "path": "answer.query.options.savingsProtectedCategoryIds",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "unchanged-filter",
+              "path": "answer.query.filter.excludedCategoryIds",
+              "op": "absent"
+            },
+            {
+              "id": "no-suggestions",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-fixed-period-baseline",
+      "links": [
+        "A07-01",
+        "A07-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Как сократить расходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "suggestion-count",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "label",
+              "path": "answer.analysis.savings.0.label",
+              "op": "eq",
+              "value": "Еда вне дома"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "soft",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "strict",
+              "path": "answer.analysis.savings.0.strictSavingMinor",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-explicit-net-baseline",
+      "links": [
+        "A07-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "За октябрь 2026 посчитай экономию, если сократить расходы по категории «Продукты» на 15%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "reduction",
+              "path": "answer.query.options.reductionPercent",
+              "op": "eq",
+              "value": 15
+            },
+            {
+              "id": "suggestions",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "label",
+              "path": "answer.analysis.savings.0.label",
+              "op": "eq",
+              "value": "Продукты"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "saving",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "no-strict",
+              "path": "answer.analysis.savings.0.strictSavingMinor",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-habits-conditional-conversational",
+      "links": [
+        "A07-03"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "На чем можно сэкономить без изменения привычек за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "suggestion-count",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "label",
+              "path": "answer.analysis.savings.0.label",
+              "op": "eq",
+              "value": "Еда вне дома"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "soft",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "12000"
+            },
+            {
+              "id": "strict",
+              "path": "answer.analysis.savings.0.strictSavingMinor",
+              "op": "eq",
+              "value": "24000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "text": "«Еда вне дома» не трогай: где ещё можно сэкономить?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "protected",
+              "path": "answer.query.options.savingsProtectedCategoryIds",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "unchanged-filter",
+              "path": "answer.query.filter.excludedCategoryIds",
+              "op": "absent"
+            },
+            {
+              "id": "no-suggestions",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-fixed-period-conversational",
+      "links": [
+        "A07-01",
+        "A07-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Где можно сэкономить за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "suggestion-count",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "label",
+              "path": "answer.analysis.savings.0.label",
+              "op": "eq",
+              "value": "Еда вне дома"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "soft",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "12000"
+            },
+            {
+              "id": "strict",
+              "path": "answer.analysis.savings.0.strictSavingMinor",
+              "op": "eq",
+              "value": "24000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-explicit-net-conversational",
+      "links": [
+        "A07-01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "За ноябрь 2026 посчитай экономию, если сократить расходы по категории «Продукты» на 30%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "reduction",
+              "path": "answer.query.options.reductionPercent",
+              "op": "eq",
+              "value": 30
+            },
+            {
+              "id": "suggestions",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "label",
+              "path": "answer.analysis.savings.0.label",
+              "op": "eq",
+              "value": "Продукты"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "saving",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "138000"
+            },
+            {
+              "id": "no-strict",
+              "path": "answer.analysis.savings.0.strictSavingMinor",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            12,
+            13
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-habits-conditional-structural",
+      "links": [
+        "A07-03"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Предложи варианты экономии без изменения основных привычек за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "suggestion-count",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        },
+        {
+          "text": "«Еда вне дома» не трогай: где ещё можно сэкономить?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "protected",
+              "path": "answer.query.options.savingsProtectedCategoryIds",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "unchanged-filter",
+              "path": "answer.query.filter.excludedCategoryIds",
+              "op": "absent"
+            },
+            {
+              "id": "no-suggestions",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-fixed-period-structural",
+      "links": [
+        "A07-01",
+        "A07-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Составь мягкий и строгий варианты сокращения расходов за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "suggestion-count",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-explicit-net-structural",
+      "links": [
+        "A07-01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "За декабрь 2026 посчитай экономию, если сократить расходы по категории «Продукты» на 100%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "80000"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "reduction",
+              "path": "answer.query.options.reductionPercent",
+              "op": "eq",
+              "value": 100
+            },
+            {
+              "id": "suggestions",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "label",
+              "path": "answer.analysis.savings.0.label",
+              "op": "eq",
+              "value": "Продукты"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "80000"
+            },
+            {
+              "id": "saving",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "80000"
+            },
+            {
+              "id": "no-strict",
+              "path": "answer.analysis.savings.0.strictSavingMinor",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-habits-conditional-boundary",
+      "links": [
+        "A07-03"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Как уменьшить расходы без изменения привычек за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "suggestion-count",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        },
+        {
+          "text": "«Еда вне дома» не трогай: где ещё можно сэкономить?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "protected",
+              "path": "answer.query.options.savingsProtectedCategoryIds",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "unchanged-filter",
+              "path": "answer.query.filter.excludedCategoryIds",
+              "op": "absent"
+            },
+            {
+              "id": "no-suggestions",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "savings-fixed-period-boundary",
+      "links": [
+        "A07-01",
+        "A07-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Как снизить расходы за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "suggestion-count",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "savings-explicit-net-boundary",
+      "links": [
+        "A07-01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "За январь 2025 посчитай экономию, если сократить расходы по категории «Продукты» на 20%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "reduction",
+              "path": "answer.query.options.reductionPercent",
+              "op": "eq",
+              "value": 20
+            },
+            {
+              "id": "suggestions",
+              "path": "answer.analysis.savings",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
         }
       ]
     },

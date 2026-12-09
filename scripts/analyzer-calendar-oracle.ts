@@ -47,7 +47,7 @@ export function calendarExpected(spec:CalendarOracle,anchor:string){
    comparison={from:baseFrom,through:baseThrough,value:String(entries.filter(row=>row[1]>=baseFrom&&row[1]<=baseThrough).reduce((n,row)=>n+BigInt(row[col])*100n,0n))};break;
   }
  }
- const col=spec.metric==='income'?3:2,rows=entries.filter(row=>row[1]>=from&&row[1]<=through&&row[col]!==0&&(spec.metric!=='gross_expenses'||row[col]>0)&&(spec.analysis!=='savings_without_cafe'||![4,16].includes(row[0])));
+ const col=spec.metric==='income'?3:2,rows=entries.filter(row=>row[1]>=from&&row[1]<=through&&row[col]!==0&&(spec.metric!=='gross_expenses'||row[col]>0));
  return {from,through,value:String(rows.reduce((n,row)=>n+BigInt(row[col])*100n,0n)),labels:rows.map(row=>row[0]),...(comparison?{comparison}:{})};
 }
 
@@ -61,7 +61,7 @@ export function calendarAnalysisChecks(spec:CalendarOracle,gold:ReturnType<typeo
  if(gold.comparison)return [eq('calendar-base-from','answer.result.comparisonFilter.from',gold.comparison.from),eq('calendar-base-through','answer.result.comparisonFilter.through',gold.comparison.through),eq('calendar-base-total','answer.analysis.comparison.previousValue',gold.comparison.value),eq('calendar-difference','answer.analysis.comparison.difference',String(BigInt(gold.value)-BigInt(gold.comparison.value)))];
  const selected=entries.filter(r=>gold.labels.includes(r[0]));
  if(spec.analysis==='savings'||spec.analysis==='savings_without_cafe'){
-  const cafe=selected.filter(r=>r[0]===4||r[0]===16),base=cafe.reduce((n,r)=>n+BigInt(r[2])*100n,0n);
+  const cafe=selected.filter(r=>r[0]===4||r[0]===16),base=spec.analysis==='savings_without_cafe'?0n:cafe.reduce((n,r)=>n+BigInt(r[2])*100n,0n);
   const p='answer.analysis.savings';
   return [len('calendar-savings-count',p,base>0n?1:0),...(base>0n?[
    eq('calendar-savings-label',p+'.0.label','Еда вне дома'),eq('calendar-savings-base',p+'.0.baseMinor',String(base)),

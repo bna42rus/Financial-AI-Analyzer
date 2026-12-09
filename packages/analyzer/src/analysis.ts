@@ -17,11 +17,12 @@ export const analysisOptionsSchema=closed({
  reductionPercent:{type:'integer',minimum:1,maximum:100},
  comparisonPeriod:closed({from:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'},through:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'}},['from','through']),
 });
-export type AnalysisOptions={weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';regularOnly?:boolean;topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
-const resolvedAnalysisOptionsSchema=closed({...analysisOptionsSchema.properties,regularOnly:{type:'boolean'}});
+export type AnalysisOptions={weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';regularOnly?:boolean;savingsProtectedCategoryIds?:string[];topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
+const resolvedAnalysisOptionsSchema=closed({...analysisOptionsSchema.properties,regularOnly:{type:'boolean'},savingsProtectedCategoryIds:{type:'array',maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}}});
 export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
  assertClosedSchema(raw,resolvedAnalysisOptionsSchema);const r=structuredClone(raw) as AnalysisOptions;
  if(r.regularOnly!==undefined&&r.purpose!=='recurring')throw new TypeError('ANALYSIS_RECURRING_REQUIRED');
+ if(r.savingsProtectedCategoryIds!==undefined&&r.purpose!=='savings')throw new TypeError('ANALYSIS_SAVINGS_REQUIRED');
  if(r.comparisonPeriod){for(const date of Object.values(r.comparisonPeriod))dateFact({precision:'day',date});if(r.comparisonPeriod.from>r.comparisonPeriod.through)throw new TypeError('ANALYSIS_PERIOD_INVALID');}
  return r;
 }
@@ -84,7 +85,12 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
   // Default suggestions use categories that can be reviewed, not assumptions
   // about a specific purchase. An explicitly chosen category may be simulated.
   const explicit=options.reductionPercent!==undefined&&!!(filter.categoryIds?.length||filter.subcategoryIds?.length);
-  answer.savings=points.filter(p=>BigInt(p.values.expenses??'0')>0n&&
+  // User protection changes recommendations only, never the ledger scope.
+  const protectedKeys=new Set(options.savingsProtectedCategoryIds??[]);
+  for(const o of selected)for(const p of o.parts){
+   if(operationPartMatches(p,o,filter)&&(p.included||filter.includeExcluded)&&metricMatches('loan_payments',p,o))protectedKeys.add(p.categoryId??'uncategorized');
+  }
+  answer.savings=points.filter(p=>BigInt(p.values.expenses??'0')>0n&&!protectedKeys.has(p.key)&&
    (explicit||reviewableExpenseCategory(p.label)))
    .sort((a,b)=>BigInt(a.values.expenses!)===BigInt(b.values.expenses!)?a.key.localeCompare(b.key):BigInt(a.values.expenses!)>BigInt(b.values.expenses!)?-1:1)
    .slice(0,5).map(p=>{
@@ -94,7 +100,9 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
      operationCount,...(options.reductionPercent===undefined?{strictSavingMinor:rounded(amount*20n,100n).toString()}:{})};
    });
   answer.notes.push('База расчёта'+(filter.from||filter.through?' — '+[filter.from,filter.through].filter(Boolean).join(' — '):' — выбранные операции')+'. Использованы загруженные операции с учётом возвратов. Наличие записей за период не подтверждает полноту выписки.');
-  answer.notes.push('Суммы показывают, сколько высвободится при заданном сокращении за такой же период. Проверьте состав категории: отдельные платежи могут быть обязательными. Сценарии и пересекающиеся меры нельзя складывать.');
+  answer.notes.push('Суммы показывают, сколько высвободится при заданном сокращении за такой же период. Какие привычки для вас важны, неизвестно; сокращения условны. Проверьте состав категории: отдельные платежи могут быть обязательными. Сценарии и пересекающиеся меры нельзя складывать.');
+  if(protectedKeys.size)answer.notes.push('Защищённые категории не участвуют в предложениях экономии, но сохраняются в фактических расходах в рамках выбранной выборки. Кредитные платежи не сокращаются.');
+  if(points.length<result.groupCount)answer.notes.push('Разбивка категорий неполная; не все варианты экономии проверены.');
  }
  if(options.purpose==='recurring'){
   const categoryTypes=new Map<string,'utilities'|'subscriptions'>();

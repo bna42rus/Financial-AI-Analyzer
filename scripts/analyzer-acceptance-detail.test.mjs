@@ -206,8 +206,8 @@ test('deep ledger fixtures are deterministic and preserve exact selected operati
  const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/standard-ledger-deep-analytics.json',import.meta.url),'utf8');
  assert.deepEqual(JSON.parse(bytes),buildLedgerAcceptance());
  const fixture=parseAcceptanceFixture(bytes);
- assert.equal(fixture.scenarios.length,59);
- assert.equal(fixture.scenarios.flatMap(s=>s.turns).length,87);
+ assert.equal(fixture.scenarios.length,71);
+ assert.equal(fixture.scenarios.flatMap(s=>s.turns).length,103);
  for(const scenario of fixture.scenarios)for(const turn of scenario.turns){
   if(turn.selection)assert.equal(new Set(turn.selection).size,turn.selection.length,scenario.id);
  }
@@ -223,7 +223,8 @@ test('relative savings and recurring oracles change at month boundaries without 
  assert.equal(validCalendarOracle({...recurring,period:'today'}),false);
  assert.deepEqual(calendarExpected(base,'2026-12-09'),{from:'2026-09-01',through:'2026-11-30',value:'1350000',labels:[1,2,3,4,8,10,11,12,13,15,16,17]});
  assert.equal(calendarExpected(base,'2027-01-01').value,'1460000');
- assert.equal(calendarExpected(protectedSpec,'2026-12-09').value,'1130000');
+ assert.deepEqual(calendarExpected(protectedSpec,'2026-12-09'),calendarExpected(base,'2026-12-09'));
+ assert.equal(calendarAnalysisChecks(protectedSpec,calendarExpected(protectedSpec,'2026-12-09')).find(c=>c.id==='calendar-savings-count').value,0);
  assert.equal(calendarExpected(recurring,'2026-12-09').value,'1390000');
  const gold=calendarExpected(recurring,'2026-12-09'),checks=calendarAnalysisChecks(recurring,gold);
  const expected={answer:{analysis:{recurring:[

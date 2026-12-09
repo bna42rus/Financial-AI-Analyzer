@@ -1122,13 +1122,24 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  if(!conditions.some(e=>e.field==='period'||e.field==='postedPeriod')&&(p.options.dateBasis??prior?.node.query.options?.dateBasis)!=='posted'){
   try{const edit=sourcePeriodEdit(env.question,env.date,node.query,yearReference);if(edit)conditions.push(edit);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  }
- const edits:ConditionEdit[]=conditions.map(edit=>{
-  if(edit.op==='set')return expressionEdit(edit.field,edit.expression,env,node.query,yearReference);
-  if(edit.op==='clear')return {field:edit.field,op:'clear'};
-  const value=pick(env.global.filter,edit.field);return Object.keys(value).length?{field:edit.field,op:'set',value}:{field:edit.field,op:'clear'};
+ const options={...(pending?.kind==='read'?pending.options:prior?.node.query.options),...p.options};
+ const protectedIds=new Set(options.savingsProtectedCategoryIds??[]);
+ const edits:ConditionEdit[]=conditions.flatMap((edit):ConditionEdit[]=>{
+  if(edit.op==='set'){
+   if(options.purpose==='savings'&&edit.field==='categories'&&/^.+?\s+не трогай$/iu.test(edit.expression.trim())){
+    const resolved=expressionEdit(edit.field,edit.expression,env,{...node.query,filter:{...node.query.filter,excludedCategoryIds:[]}},yearReference);
+    if(resolved.op!=='set'||resolved.value.excludedCategoryIds?.length!==1)fail('TASK_EVIDENCE_MISSING');
+    const category=env.catalog.categories.find(c=>c.id===resolved.value.excludedCategoryIds![0]);if(!category)fail('TASK_EVIDENCE_MISSING');
+    protectedIds.add(category.parentId??category.id);return [];
+   }
+   return [expressionEdit(edit.field,edit.expression,env,node.query,yearReference)];
+  }
+  if(edit.op==='clear')return [{field:edit.field,op:'clear'}];
+  const value=pick(env.global.filter,edit.field);return [Object.keys(value).length?{field:edit.field,op:'set',value}:{field:edit.field,op:'clear'}];
  });
  node=readBase(state,env,prior,pin,metric??'expenses',grouping,comparison,edits,initial);
- const options={...(pending?.kind==='read'?pending.options:prior?.node.query.options),...p.options};
+ if(options.purpose==='savings'&&protectedIds.size)options.savingsProtectedCategoryIds=[...protectedIds];
+ else delete options.savingsProtectedCategoryIds;
  if(options.purpose!=='recurring')delete options.regularOnly;
  node.query=parseTool({...node.query,options}) as Query;
  if(requestsMatchedMonths(env.question)){

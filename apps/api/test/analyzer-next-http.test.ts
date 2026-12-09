@@ -989,7 +989,10 @@ test('local savings uses real expense categories, preserves linked operations an
  const without=await run(exclusion);
  assert.equal(without.statusCode,200,without.body);
  assert.deepEqual(without.json().answer.analysis.savings,[]);
- assert.equal(without.json().answer.result.totals.expenses,'24690');
+ assert.equal(without.json().answer.result.totals.expenses,'61725');
+ assert.equal(without.json().answer.query.filter.excludedCategoryIds,undefined);
+ assert.equal(without.json().answer.query.options.savingsProtectedCategoryIds.length,1);
+ assert.equal(without.json().answer.actionOperationCount,5);
  const beforeRecurring=calls;
  const recurring=await run({...b,id:randomUUID(),text:'Покажи повторные платежи'});
  assert.equal(recurring.statusCode,200,recurring.body);

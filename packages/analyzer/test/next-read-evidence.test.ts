@@ -236,3 +236,29 @@ test('bounded transfer list retains its date and operation grouping, not a net-o
  for(const text of ['Покажи переводы за октябрь 2026 без переводов себе','Покажи переводы за октябрь 2026 и удали их','Покажи переводы за октябрь 2026 от Иванова','Покажи переводы за октябрь 2026 и ноябрь 2026'])
   assert.equal(localReportIntent(env(text),state),null,text);
 });
+
+test('savings keeps protected and loan categories in the exact historical expense basis',()=>{
+ const custom=structuredClone(catalog);custom.categories[0]!.name='Еда вне дома';
+ const filter={from:'2025-10-01',through:'2025-10-31'},w=parseWidget({id:id(975),name:'Тест',metrics:['expenses'],grouping:'category',filter,period:'fixed',comparison:{kind:'none'},chart:'table'});
+ const query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter,options:{purpose:'savings'}};
+ const original=calculateWidget(w,rows,custom,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true);
+ const a=decorateAnalysis(query,rows,custom,original);
+ assert.equal(a.value,'16800');assert.equal(a.savings?.[0]?.baseMinor,'15000');assert.equal(a.savings?.[0]?.savingMinor,'1500');
+ const protectedQuery:Query={...query,options:{purpose:'savings',savingsProtectedCategoryIds:[custom.categories[0]!.id]}};
+ const protectedResult=calculateWidget(w,rows,custom,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true);
+ const b=decorateAnalysis(protectedQuery,rows,custom,protectedResult);
+ assert.equal(b.value,a.value);assert.deepEqual(b.savings,[]);assert.deepEqual(protectedResult.totals,original.totals);
+ for(const role of ['expense','neutral'] as const){
+  const credit=structuredClone(rows[2]!);credit.id=id(991);credit.amountMinor='-5000';credit.analyticsRole=role;credit.classification.kind={...credit.classification.kind,value:'loan_payment'};
+  credit.parts[0]={...credit.parts[0]!,amountMinor:'-5000',role,componentId:id(992)};credit.componentTypes={[id(992)]:'principal'};
+  const ledger=[...rows,credit],before=structuredClone(ledger);
+  const result=calculateWidget(w,ledger,custom,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true);
+  const a=decorateAnalysis(query,ledger,custom,result);
+  assert.equal(a.value,role==='expense'?'21800':'16800');assert.deepEqual(a.savings,[]);
+  const selected:Query={...query,filter:{...filter,categoryIds:[custom.categories[0]!.id]},options:{purpose:'savings',reductionPercent:20}};
+  const widget=parseWidget({id:id(976),name:'Тест',metrics:['expenses'],grouping:'category',filter:selected.filter,period:'fixed',comparison:{kind:'none'},chart:'table'});
+  const selectedResult=calculateWidget(widget,ledger,custom,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true);
+  assert.deepEqual(decorateAnalysis(selected,ledger,custom,selectedResult).savings,[]);
+  assert.deepEqual(ledger,before);
+ }
+});

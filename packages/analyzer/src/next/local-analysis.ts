@@ -60,7 +60,10 @@ export function localAnalysisIntent(question:string,state:State,date:string):Sim
   return {...frame,binding:current?{mode:'continue',conditions:'pin'}:frame.binding,action:'read',
    parameters:{metric:'expenses',grouping:'category',comparison:'none',conditions:[{field:'categories',op:'set',expression:protectedCategory[1]!}],options:{purpose:'savings'}}};
  }
- if(/^(?:как (?:мне )?(?:снизить|сократить) расходы|где (?:я могу|можно) (?:сократить расходы|сэкономить)|составь мягкий и строгий варианты сокращения расходов)$/u.test(q)){
+ const savingsAdvice=/^(?:как (?:мне )?(?:снизить|сократить) расходы|где (?:я могу|можно) (?:сократить расходы|сэкономить)|составь мягкий и строгий варианты сокращения расходов|что можно сократить без изменения основных привычек|на чем можно сэкономить без изменения привычек|как уменьшить расходы без изменения привычек|предложи варианты экономии без изменения основных привычек)(?: (за .+|с .+|в .+))?$/u.exec(q);
+ if(savingsAdvice&&(!savingsAdvice[1]||isExactPeriodLiteral(savingsAdvice[1],date))){
+  const period=savingsAdvice[1];
+  if(period)return {...frame,action:'read',parameters:{metric:'expenses',grouping:'category',comparison:'none',conditions:[{field:'period',op:'set',expression:period}],options:{purpose:'savings'}}};
   return {...frame,action:'read',parameters:{metric:'expenses',grouping:'category',comparison:'none',conditions:[],options:{purpose:'savings'}}};
  }
  const datedRecurring=/^(?:покажи (?:повторные|регулярные) платежи|найди повторные списания|покажи кандидатов на регулярные платежи) (за .+|с .+|в .+)$/u.exec(q);
