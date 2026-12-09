@@ -538,6 +538,15 @@ function naturalBudgetScenario(phrase:string,quote:string):SimpleIntent|null{
  return null;
 }
 
+/** The API may prefer this complete explicit grammar to a broad goal hint.
+ * A caller must still check the pending-task boundary and normal authorization. */
+export function localNaturalBudgetScenario(question:string):SimpleIntent|null{
+ const quote=question.trim();
+ if(!quote||quote.length>1000)return null;
+ const phrase=foldSource(quote).replace(/[.!?]+$/u,'').trimEnd().replace(/^(?:посчитай|рассчитай) /u,'');
+ return naturalBudgetScenario(phrase,quote);
+}
+
 function naturalDeposit(phrase:string,quote:string):SimpleIntent|null{
  const match=/^вклад (.+?) под (.+?) на (.+?)(?: (с (?:ежемесячной )?капитализацией|без капитализации))?(?: и пополнением (.+?) в конце каждого месяца|(?:,| и)? (без (?:ежемесячных )?пополнений))?$/u.exec(phrase);
  if(!match)return null;
@@ -688,7 +697,7 @@ export function localCalculatorIntent(question:string,state:State):SimpleIntent|
   const fields=spec.fields.map(([field])=>field),edits=scalarClarificationEdits(heading![2]!,fields,fields,{},spec.kind);
   return edits?.length?calculation(spec.kind,Object.fromEntries(edits.map(e=>[e.field,e.value])),quote):null;
  }
- const naturalBudget=naturalBudgetScenario(phrase,quote);
+ const naturalBudget=!state.pending&&!state.running&&!state.failure?naturalBudgetScenario(phrase,quote):null;
  if(naturalBudget)return naturalBudget;
  const barePlanning:Record<string,CalculatorInput['kind']>={'сколько нужно откладывать с учетом разовых премий':'bonus_goal','если отказаться от одной доставки в неделю какой эффект за год':'delivery_savings','сколько я сэкономлю если заменю такси проездным':'transit_savings','разбей зарплату после обязательств по целям':'income_allocation','сколько денег останется после нового кредита и обычных трат':'loan_budget'};
  const planning=barePlanning[phrase.replace(/,/gu,'')];if(planning)return calculation(planning,phrase.startsWith('если отказаться')?{weeklyCount:1}: {},quote);

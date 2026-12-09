@@ -218,3 +218,25 @@ test('labelled list corrections share a closed proof and preserve the original q
  assert.equal(resolveContextEdits('loan','Теперь изменения ставки 13:18%',fields.filter(f=>f!=='rateChanges'),[],known).kind,'conflict');
  assert.deepEqual(known.prepayments,[]);assert.deepEqual(known.rateChanges,[]);
 });
+
+
+import {localNaturalBudgetScenario,localCalculatorIntent} from '../src/next/local-calculators.ts';
+import {emptyState} from '../src/next/tasks.ts';
+test('complete natural budget grammar preserves financial roles and rejects unsupported extras',()=>{
+ const q='Хочу накопить 120000 рублей за 12 месяцев, сейчас есть 0 рублей, ставка 0%, зарабатываю 100000 рублей в месяц, трачу 70000 рублей в месяц и ещё плачу 5000 рублей в месяц отдельно от этих расходов, хватит ли денег на цель?';
+ const parsed=localNaturalBudgetScenario(q);
+ if(parsed?.action!=='calculate')assert.fail('complete budget grammar');
+ assert.equal(parsed.parameters.calculator,'goal_budget_gap');
+ assert.deepEqual(Object.fromEntries(parsed.parameters.edits.filter(e=>e.op==='set').map(e=>[e.field,e.value])),{targetRubles:'120000',months:12,initialRubles:'0',annualRatePercent:'0',monthlyIncomeRubles:'100000',monthlyExpensesRubles:'70000',monthlyOtherCommitmentsRubles:'5000'});
+ assert.equal(localCalculatorIntent(q,emptyState(scope))?.action,'calculate');
+ for(const bad of [
+  q.replace(' и ещё плачу 5000 рублей в месяц отдельно от этих расходов',''),
+  q.replace('0 рублей, ставка','неизвестно, ставка'),
+  q.replace('100000 рублей','100000 USD'),
+  q.replace('70000 рублей','-70000 рублей'),
+  q+' Удали все операции.',
+  'С операции на 10000 рублей по тарифу берут 1% плюс неизвестную комиссию, фактически списали 150 рублей комиссии, совпадает ли комиссия с тарифом?',
+  'Хочу накопить 100000 рублей за 12 месяцев с учётом премий, сейчас есть 0 рублей, ставка 0%, в конце 6-го месяца получу 10000 рублей и в конце 6-го месяца получу 20000 рублей, сколько откладывать ежемесячно?',
+  'Если заменять 1 доставку в неделю в течение 0 недель, один заказ стоит 700 рублей, замена стоит 0 рублей, сколько сэкономлю?',
+ ])assert.equal(localNaturalBudgetScenario(bad),null,bad);
+});

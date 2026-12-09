@@ -20,7 +20,7 @@ import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-c
 import {purchaseAnalyticsRequest,localPurchaseContinuation,localSplitPurchaseSubject} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import {resolvePurchaseContext} from '../../../packages/analyzer/src/next/tasks.ts';
 import {eventExpenseDialogue} from '../../../packages/analyzer/src/next/event-expense-dialogue.ts';
-import {localCalculatorIntent,localCalculatorClarification,structuredEditSignal} from '../../../packages/analyzer/src/next/local-calculators.ts';
+import {localCalculatorIntent,localCalculatorClarification,localNaturalBudgetScenario,structuredEditSignal} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent,localComposedLoanClarification} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localLoanGroupIntent} from '../../../packages/analyzer/src/next/loan-group.ts';
 import {localReportIntent,localComposedReadClarification} from '../../../packages/analyzer/src/next/local-report.ts';
@@ -257,9 +257,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const code='TASK_COMPOSITION_BINDING_UNSUPPORTED';const result:TurnResult={status:'unsupported',preparation:{status:'unsupported',code},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    return {result,answer:presentNextResult(result,undefined)};
   }
-  const directLocal=fresh?scenarioLocal:scenarioLocal??goalLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localLedgerEvidenceIntent(localText)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
+  // A complete explicit budget scenario supplies all of its own financial
+  // roles; do not let the broad goal detector discard it. Pending tasks,
+  // saved model routes and explicit dependency/registry requests keep priority.
+  const budgetLocal=state&&!fresh&&!scenarioLocal&&!revisionTask&&!registryTask&&!dependent&&!explicitGraph&&!state.pending&&!state.running&&!state.failure?localNaturalBudgetScenario(localText):null;
+  const directLocal=fresh?scenarioLocal:scenarioLocal??budgetLocal??goalLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localLedgerEvidenceIntent(localText)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!fresh&&!revisionTask&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
-  const local=fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:!pendingGoal&&!goalRequestSignal(localText)||goalLocal?directLocal??localProof?.intent:undefined);
+  const local=fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:(!pendingGoal&&!goalRequestSignal(localText)||goalLocal||budgetLocal)?directLocal??localProof?.intent:undefined);
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();
