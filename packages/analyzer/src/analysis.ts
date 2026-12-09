@@ -18,9 +18,9 @@ export const analysisOptionsSchema=closed({
  reductionPercent:{type:'integer',minimum:1,maximum:100},
  comparisonPeriod:closed({from:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'},through:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'}},['from','through']),
 });
-export type AnalysisMode='calendar_daily_mean'|'category_declines'|'expense_month_ranking';
+export type AnalysisMode='calendar_daily_mean'|'category_declines'|'expense_month_ranking'|'top_category_share';
 export type AnalysisOptions={analysisMode?:AnalysisMode;weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';regularOnly?:boolean;savingsProtectedCategoryIds?:string[];topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
-const resolvedAnalysisOptionsSchema=closed({...analysisOptionsSchema.properties,analysisMode:enumeration(['calendar_daily_mean','category_declines','expense_month_ranking']),regularOnly:{type:'boolean'},savingsProtectedCategoryIds:{type:'array',maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}}});
+const resolvedAnalysisOptionsSchema=closed({...analysisOptionsSchema.properties,analysisMode:enumeration(['calendar_daily_mean','category_declines','expense_month_ranking','top_category_share']),regularOnly:{type:'boolean'},savingsProtectedCategoryIds:{type:'array',maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}}});
 export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
  assertClosedSchema(raw,resolvedAnalysisOptionsSchema);const r=structuredClone(raw) as AnalysisOptions;
  if(r.regularOnly!==undefined&&r.purpose!=='recurring')throw new TypeError('ANALYSIS_RECURRING_REQUIRED');
@@ -32,7 +32,7 @@ export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
 export type GroupChange={label:string;difference:string;filter:Query['filter']};
 type RecurringEstimate={monthlyMinor:string;yearlyMinor:string};
 type RecurringPayment={merchant:string;count:number;totalMinor:string;typicalMinor:string;firstDate:string;lastDate:string;intervalDays:number|null;regular:boolean;filter:Query['filter'];estimate?:RecurringEstimate;nextDate?:string;increase?:{previousMinor:string;lastMinor:string};sameAmountCloseDates?:[string,string];category?:'utilities'|'subscriptions'};
-export type AnalysisResult={analysisMode?:AnalysisMode;calendarDays?:number;previousCalendarDays?:number;version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;percentageChange?:string|null;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter'];operationCount?:number;strictSavingMinor?:string}[];recurring?:RecurringPayment[];recurringEstimate?:RecurringEstimate&{count:number};recurringFlows?:RecurringFlowEvidence};
+export type AnalysisResult={analysisMode?:AnalysisMode;categoryShare?:{topMinor:string;totalMinor:string;percentageBps:string|null;count:number};calendarDays?:number;previousCalendarDays?:number;version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;percentageChange?:string|null;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter'];operationCount?:number;strictSavingMinor?:string}[];recurring?:RecurringPayment[];recurringEstimate?:RecurringEstimate&{count:number};recurringFlows?:RecurringFlowEvidence};
 const rounded=(n:bigint,d:bigint)=>n<0n?-((-n+d/2n)/d):(n+d/2n)/d;
 const median=(a:bigint[])=>a.length%2?a[(a.length-1)/2]!:rounded(a[a.length/2-1]!+a[a.length/2]!,2n);
 const calendarMonthIndex=(date:string)=>Number(date.slice(0,4))*12+Number(date.slice(5,7));
@@ -277,6 +277,16 @@ export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:Operati
   if(analysis.comparison&&ranked[0])analysis.comparison.largestDecrease={label:ranked[0].label,difference:delta(ranked[0]).toString(),filter:ranked[0].filter};
   result.analysis=ranked.length?'Категории отсортированы по уменьшению чистых расходов относительно базового периода. Общий итог учитывает все категории.':'По сохранённым операциям категорий со снижением расходов не найдено. Общий итог учитывает все категории.';
   analysis.notes.push(result.analysis+' Сопоставляются выбранные даты, будущие дни не включаются. Неполный месяц не означает завершённый месяц. Равные изменения упорядочены по названию и идентификатору. Полнота выписок не подтверждена.');
+ }else if(mode==='top_category_share'){
+  if(query.metric!=='expenses'||query.grouping!=='category'||query.comparison!=='none'||!result.tablePoints||query.options?.topN!==3)throw new TypeError('ANALYSIS_CATEGORY_SHARE_SCOPE_REQUIRED');
+  const amount=(p:typeof result.points[number])=>BigInt(p.values.expenses??'0');
+  const ranked=result.tablePoints.filter(p=>p.key!=='uncategorized'&&amount(p)>0n).sort((a,b)=>amount(a)>amount(b)?-1:amount(a)<amount(b)?1:a.label.localeCompare(b.label,'ru')||a.key.localeCompare(b.key));
+  const top=ranked.slice(0,3),total=BigInt(analysis.sum),subtotal=top.reduce((s,p)=>s+amount(p),0n);
+  const percentage=total>0n&&subtotal<=total&&result.tablePoints.every(p=>amount(p)>=0n)?rounded(subtotal*10000n,total):null;
+  analysis.categoryShare={topMinor:String(subtotal),totalMinor:String(total),percentageBps:percentage===null?null:String(percentage),count:top.length};
+  result.points=top;result.tablePoints=top;result.groupCount=top.length;result.chart='table';
+  result.analysis=percentage===null?'Доля не определяется: нулевой, отрицательный итог или отрицательные чистые расходы в отдельных группах.':'Доля '+top.length+' крупнейших категорий: '+String(percentage/100n)+','+String(percentage%100n).padStart(2,'0')+'%.';
+  analysis.notes.push(result.analysis+' Знаменатель — все чистые расходы выбранного периода, включая операции без категории. Возвраты и компенсации уменьшают чистые расходы. Полнота выписок не подтверждена.');
  }else if(mode==='expense_month_ranking'){
   if(query.metric!=='expenses'||query.grouping!=='time'||query.comparison!=='none'||result.granularity!=='month'||!result.tablePoints)throw new TypeError('ANALYSIS_MONTH_RANK_SCOPE_REQUIRED');
   const amount=(p:typeof result.points[number])=>BigInt(p.values.expenses??'0');

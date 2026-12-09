@@ -1,0 +1,376 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-top-category-share",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "n57-top-category-share-baseline",
+      "links": [
+        "N57"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какая доля расходов приходится на три крупнейшие категории за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "share-0",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "share-1",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "share-2",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "share-3",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "share-4",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "share-5",
+              "path": "answer.analysis.categoryShare.totalMinor",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "share-6",
+              "path": "answer.analysis.categoryShare.topMinor",
+              "op": "eq",
+              "value": "560000"
+            },
+            {
+              "id": "share-7",
+              "path": "answer.analysis.categoryShare.percentageBps",
+              "op": "eq",
+              "value": "9180"
+            },
+            {
+              "id": "share-8",
+              "path": "answer.analysis.categoryShare.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "groups",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "400000",
+                  "100000",
+                  "60000"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n57-top-category-share-conversational",
+      "links": [
+        "N57"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай долю трех крупнейших категорий в общих расходах за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "share-0",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "share-1",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "share-2",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "share-3",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "share-4",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "share-5",
+              "path": "answer.analysis.categoryShare.totalMinor",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "share-6",
+              "path": "answer.analysis.categoryShare.topMinor",
+              "op": "eq",
+              "value": "670000"
+            },
+            {
+              "id": "share-7",
+              "path": "answer.analysis.categoryShare.percentageBps",
+              "op": "eq",
+              "value": "9054"
+            },
+            {
+              "id": "share-8",
+              "path": "answer.analysis.categoryShare.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "groups",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "460000",
+                  "120000",
+                  "90000"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n57-top-category-share-structural",
+      "links": [
+        "N57"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи долю 3 крупнейших категорий во всех расходах с 1 по 3 декабря 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "share-0",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "share-1",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "share-2",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "share-3",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-03"
+            },
+            {
+              "id": "share-4",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "share-5",
+              "path": "answer.analysis.categoryShare.totalMinor",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "share-6",
+              "path": "answer.analysis.categoryShare.topMinor",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "share-7",
+              "path": "answer.analysis.categoryShare.percentageBps",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "share-8",
+              "path": "answer.analysis.categoryShare.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "groups",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": [
+                  "80000",
+                  "30000"
+                ]
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n57-top-category-share-boundary",
+      "links": [
+        "N57"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Какая доля всех расходов приходится на 3 крупнейшие категории за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "share-0",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "share-1",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "share-2",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "share-3",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "share-4",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "share-5",
+              "path": "answer.analysis.categoryShare.totalMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "share-6",
+              "path": "answer.analysis.categoryShare.topMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "share-7",
+              "path": "answer.analysis.categoryShare.percentageBps",
+              "op": "eq",
+              "value": null
+            },
+            {
+              "id": "share-8",
+              "path": "answer.analysis.categoryShare.count",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "groups",
+              "path": "answer.result.points",
+              "op": "point_values",
+              "value": {
+                "metric": "expenses",
+                "values": []
+              }
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    }
+  ]
+}

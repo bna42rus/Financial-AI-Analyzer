@@ -4145,3 +4145,5 @@ test('R11 N13 actual future-only rule confirmations preserve historical operatio
  }
  assert.equal(calls,0);
 });
+
+test('R11 top-three category share uses the complete expense denominator and does not invent a zero-base ratio',async t=>runLocalLedgerFixture(t,'standard-ledger-top-category-share'));

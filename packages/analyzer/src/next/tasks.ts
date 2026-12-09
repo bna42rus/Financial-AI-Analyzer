@@ -840,7 +840,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     fail('TASK_CONTEXT_INCOMPATIBLE');
    const queries=previous.parts.filter(part=>!follow.only||part.query.metric===follow.only).map(part=>{
     const {query}=part,grouping=follow.grouping??query.grouping,mode=query.options?.analysisMode;
-    if(mode==='calendar_daily_mean'&&grouping==='operation'||mode==='category_declines'&&grouping!=='category'||mode==='expense_month_ranking'&&(grouping!=='time'||follow.granularity&&follow.granularity!=='month'))fail('TASK_ANALYSIS_SCOPE_CONFLICT');
+    if(mode==='calendar_daily_mean'&&grouping==='operation'||(mode==='category_declines'||mode==='top_category_share')&&grouping!=='category'||mode==='expense_month_ranking'&&(grouping!=='time'||follow.granularity&&follow.granularity!=='month'))fail('TASK_ANALYSIS_SCOPE_CONFLICT');
     return {query:parseTool({...query,grouping,options:{...query.options,...(follow.granularity?{granularity:follow.granularity}:{})}}) as Query,presentation:intent.presentation};
    });
    if(!queries.length)fail('TASK_REPORT_READ_INCOMPLETE');
@@ -997,7 +997,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
    const a=reads[order[0]]!,b=reads[order[1]]!,base=clone(a.node.query),target=clone(b.node.query);
    if(readScopeWithoutPeriod(a,false)!==readScopeWithoutPeriod(b,false)||!base.filter.from||!base.filter.through||!target.filter.from||!target.filter.through)fail('TASK_COMPARISON_SCOPE_MISMATCH');
-   if(target.options?.analysisMode==='expense_month_ranking'||target.options?.analysisMode==='category_declines')fail('TASK_COMPARISON_SCOPE_MISMATCH');
+   if(target.options?.analysisMode==='expense_month_ranking'||target.options?.analysisMode==='category_declines'||target.options?.analysisMode==='top_category_share')fail('TASK_COMPARISON_SCOPE_MISMATCH');
    const node=readBase(state,env,b!,true,target.metric,target.grouping,'custom',[]);
    node.query={...node.query,options:{...target.options,comparisonPeriod:{from:base.filter.from,through:base.filter.through}}};
    return start(state,env,{kind:'read',node},intent.presentation,b!.handle);
@@ -1160,6 +1160,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   options.analysisMode='calendar_daily_mean';
  }else if(options.analysisMode){
   const compatible=options.analysisMode==='calendar_daily_mean'?node.query.metric==='expenses'&&node.query.grouping!=='operation'&&options.statistic==='mean'&&options.dateBasis!=='posted':
+   options.analysisMode==='top_category_share'?node.query.metric==='expenses'&&node.query.grouping==='category'&&node.query.comparison==='none'&&options.topN===3&&(!options.statistic||options.statistic==='sum'):
    options.analysisMode==='category_declines'?node.query.metric==='expenses'&&node.query.grouping==='category'&&node.query.comparison!=='none'&&(!options.statistic||options.statistic==='sum'):
    node.query.metric==='expenses'&&node.query.grouping==='time'&&node.query.comparison==='none'&&options.granularity==='month'&&(!options.statistic||options.statistic==='sum');
   if(!compatible)delete options.analysisMode;

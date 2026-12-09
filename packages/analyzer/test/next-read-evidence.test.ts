@@ -441,3 +441,13 @@ test('debit reconciliation builds explicit all/included scopes and rejects an un
  assert.equal(prepareTask(state,env(own),request).status,'ready');
  for(const suffix of [' и поменяй категории',' кроме такси',' по неизвестному счету'])assert.equal(localReportIntent(env(q+suffix),state),null,q+suffix);
 });
+
+test('N57 top category share preserves the full denominator and rejects additional unsupported clauses',()=>{
+ const q='Какая доля расходов приходится на три крупнейшие категории за октябрь 2026';
+ const e=env(q),intent=localReportIntent(e,emptyState(scope));assert.ok(intent);
+ const p=prepareTask(emptyState(scope),e,intent);assert.equal(p.status,'ready');
+ if(p.status!=='ready'||p.task.kind!=='read')throw Error('read');
+ assert.equal(p.task.node.query.options?.analysisMode,'top_category_share');
+ assert.equal(p.task.node.query.options?.topN,3);
+ assert.equal(localReportIntent(env(q+' и удали операции'),emptyState(scope)),null);
+});
