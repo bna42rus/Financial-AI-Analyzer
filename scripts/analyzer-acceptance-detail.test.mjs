@@ -240,3 +240,14 @@ test('relative savings and recurring oracles change at month boundaries without 
  assert.deepEqual(calendarExpected(base,'2025-01-01').labels,[]);
  assert.equal(calendarAnalysisChecks(base,calendarExpected(base,'2025-01-01'))[0].value,0);
 });
+
+test('dialogue vectors reproduce independently checked schedules, baseline amounts and previous-year boundaries',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildDialogueFixtures}=await import('./analyzer-dialogue-vectors.mjs');
+ for(const f of buildDialogueFixtures()){
+  const raw=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');
+  assert.deepEqual(JSON.parse(raw),f);parseAcceptanceFixture(raw);
+ }
+ assert.deepEqual(calendarExpected({period:'previous_year',metric:'expenses'},'2027-01-01'),{from:'2026-01-01',through:'2026-12-31',value:'1460000',labels:[1,2,3,4,8,10,11,12,13,15,16,17,18,19]});
+ assert.equal(calendarExpected({period:'previous_year',metric:'income'},'2026-12-09').value,'0');
+});

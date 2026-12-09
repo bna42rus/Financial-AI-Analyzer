@@ -2,7 +2,7 @@
  * finance calculators; the table below is transcribed from the agreed
  * standard-baseline specification. User timezone for the sealed fixture
  * is Europe/Moscow. Modern Moscow has a fixed UTC+3 offset. */
-export const acceptanceCalendarKinds=['today','yesterday','current_week','previous_month','last_three_complete_months','last_three_months','last_90_days'] as const;
+export const acceptanceCalendarKinds=['today','yesterday','current_week','previous_month','previous_year','last_three_complete_months','last_three_months','last_90_days'] as const;
 export type CalendarOracle={period:typeof acceptanceCalendarKinds[number];metric:'expenses'|'income'|'gross_expenses';analysis?:'savings'|'savings_without_cafe'|'recurring'};
 export function validCalendarOracle(spec:Record<string,unknown>):boolean{
  if(!acceptanceCalendarKinds.includes(spec.period as CalendarOracle['period']))return false;
@@ -32,6 +32,7 @@ export function calendarExpected(spec:CalendarOracle,anchor:string){
   case 'yesterday':from=through=shift(-1);break;
   case 'current_week':from=shift(-((today.getUTCDay()+6)%7));break;
   case 'previous_month':from=iso(new Date(Date.UTC(y,m-1,1)));through=iso(new Date(Date.UTC(y,m,0)));break;
+  case 'previous_year':from=iso(new Date(Date.UTC(y-1,0,1)));through=iso(new Date(Date.UTC(y-1,11,31)));break;
   case 'last_three_complete_months':from=iso(new Date(Date.UTC(y,m-3,1)));through=iso(new Date(Date.UTC(y,m,0)));break;
   case 'last_three_months':{
    const end=new Date(Date.UTC(y,m-2,0)).getUTCDate();
