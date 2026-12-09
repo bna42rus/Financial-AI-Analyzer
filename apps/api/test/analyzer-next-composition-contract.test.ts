@@ -307,7 +307,7 @@ test('whole labelled proof takes priority over broad loan comparison, and no mod
   const local=localExplicitCalculatorIntent(question);assert.ok(local,question);
   const e={...env,requestId:id(2590+index),question};
   const compiled=compileTask(emptyState(scope),e,local);
-  assert.equal(compiled.preparation.status,'ready',JSON.stringify(compiled.preparation.status==='ready'?{}:{status:compiled.preparation.status,code:compiled.preparation.code,question}));
+  assert.equal(compiled.preparation.status,'ready',JSON.stringify(compiled.preparation.status==='ready'?{}:{status:compiled.preparation.status,code:'code' in compiled.preparation?compiled.preparation.code:null,question}));
   const session=new PrototypeSession(scope);
   const journal:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){assert.fail('model reserve');},async settle(){assert.fail('model settle');}};
   const reply=await executeNextTurn(session,e,()=>assert.fail('model selection'),journal,async()=>{},async()=>assert.fail('ledger read'));

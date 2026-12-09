@@ -20,3 +20,33 @@ test('format characters and compatibility glyphs cannot bypass local or server f
 test('ordinary financial explanations, dates, short aliases and amounts remain usable',()=>{
  for(const value of ['Алексей И. — аренда','Аренда за 2026-10-10 — 50 000 ₽','Договор аренды','Карта для поездок','Комиссия 123,45 ₽','Банк example.test','Кредит 2500000 ₽'])assert.equal(safeText(value),value);
 });
+
+
+test('explicit card payment amounts remain monetary evidence in mixed financial scenarios',()=>{
+ for(const value of [
+  'Платёж карты 10000 рублей',
+  'ежемесячный платеж карты 10 000,50 ₽',
+  'Долг карты 250000 руб.',
+  'Рассчитай Кредитка или кредит: срок 1 месяцев, платеж кредита 10000 рублей, ставка кредита 0%, долг по кредиту 40000 рублей, платеж карты 10000 рублей, ставка карты 0%, долг по карте 40000 рублей, доступно 10000 рублей'
+ ]){
+  assert.equal(sanitizeText(value),value);
+  assert.equal(safeText(value),value);
+ }
+});
+test('a monetary context does not expose a card identifier, phone, labelled opaque ID or unqualified digits',()=>{
+ for(const [raw,secret] of [
+  ['Платёж карты 1234 5678 9012 3456 рублей','1234'],
+  ['Платёж карты 1234567890123456 ₽','1234567890123456'],
+  ['Платёж карты № 123456 рублей','123456'],
+  ['Платёж карты 123456','123456'],
+  ['Платёж карты 123456 789 рублей','123456'],
+  ['Платёж карты ABC-123456 рублей','ABC-123456'],
+  ['Платёж карты 10000 рублей; телефон +7 999 123 45 67','999'],
+  ['Платёж карты 10000 рублей; договор TEST-123456','TEST-123456'],
+ ]){
+  const clean=sanitizeText(raw!);
+  assert.ok(clean.includes('[реквизиты скрыты]'),raw);
+  assert.ok(!clean.includes(secret!),raw);
+  assert.equal(safeText(clean),clean);
+ }
+});

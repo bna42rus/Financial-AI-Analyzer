@@ -48,3 +48,55 @@ test('semantic descriptors agree with independent calculator acceptance vectors'
   }
  }
 });
+
+
+import {readFileSync} from 'node:fs';
+import {registeredScenarioMetrics} from '../src/financial-metrics.ts';
+import {registeredScenarioFacts,calculatorCompositionFacts,compositionFactAccepts,explicitFactKey} from '../src/next/composition-fact-registry.ts';
+import {localCalculatorIntent} from '../src/next/local-calculators.ts';
+import {emptyState} from '../src/next/tasks.ts';
+import {scope} from './fixtures/next-finances.ts';
+test('every tagged output from both registered scenario families has a matching semantic descriptor, independently of position',()=>{
+ const seen=new Set<string>();
+ for(const name of ['empty-budget-scenario-adapters','empty-decision-scenario-adapters']){
+  const fixture=JSON.parse(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+name+'.json',import.meta.url),'utf8'));
+  for(const scenario of fixture.scenarios){
+   const turn=scenario.turns[0],local=localCalculatorIntent(turn.text,emptyState(scope));
+   if(local?.action!=='calculate'||!registeredScenarioMetrics[local.parameters.calculator])continue;
+   const kind=local.parameters.calculator;
+   const input={kind,...Object.fromEntries(local.parameters.edits.flatMap(e=>e.op==='set'?[[e.field,e.value]]:[]))};
+   const result=calculateFinancial(input);
+   if(!('metrics'in result))assert.fail(kind);
+   const definitions=registeredScenarioMetrics[kind]!;
+   assert.deepEqual(result.metrics.map(m=>m.metricId).sort(),Object.keys(definitions).sort(),scenario.id);
+   for(const m of result.metrics){
+    const definition=definitions[m.metricId!]!;
+    assert.equal(m.label,definition.labels[0],scenario.id);assert.equal(m.unit,definition.unit,scenario.id);
+    assert.equal(financialMetric(result,m.metricId!),m.value,scenario.id);
+   }
+   result.metrics.reverse();
+   for(const m of result.metrics)assert.equal(financialMetric(result,m.metricId!),m.value,scenario.id);
+   const duplicate=structuredClone(result),m=duplicate.metrics[0]!;
+   duplicate.metrics.push({...m});assert.equal(financialMetric(duplicate,m.metricId!),null);
+   const untagged=structuredClone(result);for(const row of untagged.metrics)delete row.metricId;
+   assert.equal(financialMetric(untagged,result.metrics[0]!.metricId!),null);
+   seen.add(kind);
+  }
+ }
+ assert.deepEqual([...seen].sort(),Object.keys(registeredScenarioMetrics).sort());
+});
+test('registered composition roles prevent time-basis and financial-role substitutions',()=>{
+ const gap=registeredScenarioFacts.goal_budget_gap!.shortfall!;
+ assert.equal(compositionFactAccepts(gap,'principalRubles'),false);
+ assert.equal(compositionFactAccepts(gap,'targetRubles'),false);
+ const addition=registeredScenarioFacts.credit_or_save!.savings_addition!;
+ assert.equal(compositionFactAccepts(addition,'monthlyAdditionRubles'),true);
+ assert.equal(compositionFactAccepts(addition,'principalRubles'),false);
+ assert.equal(compositionFactAccepts(registeredScenarioFacts.minimum_down_payment!.payment!,'monthlyPaymentRubles'),false);
+ assert.equal(registeredScenarioFacts.daily_allowance?.daily,undefined);
+ assert.equal(registeredScenarioFacts.payoff_deadline?.payments,undefined);
+ assert.equal(registeredScenarioFacts.delivery_savings?.weekly_saving,undefined);
+ assert.equal(explicitFactKey('daily_allowance','Лимит в день'),null);
+ assert.equal(explicitFactKey('minimum_down_payment','Минимальный взнос'),'down_payment');
+ assert.equal(calculatorCompositionFacts('credit_or_save'),registeredScenarioFacts.credit_or_save);
+});

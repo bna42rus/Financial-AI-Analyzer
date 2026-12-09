@@ -303,3 +303,32 @@ test('each registered calculation accepts one missing field at a time through th
 test('registered input grammar never treats days as months or resolves competing amounts or a mixed write request',()=>{
  for(const q of ['Минимальный первоначальный взнос: срок 10 дней','Минимальный первоначальный взнос: цена 100000 рублей или 200000 рублей','Минимальный первоначальный взнос: цена 100000 рублей; удали операции','Дневной лимит до зарплаты: основа __proto__'])assert.equal(localRegisteredCalculatorIntent(q),null,q);
 });
+
+
+import {financialMetric} from '../src/financial-metrics.ts';
+test('registered result facts execute through the same dependency graph, survive checkpoints and recompute descendants',async()=>{
+ const q='Минимальный первоначальный взнос: цена 100000 рублей, ежемесячный платеж 10000 рублей, ставка 0%, срок 5 месяцев, ежемесячная страховка 0 рублей, разовые комиссии 0 рублей. Процент от суммы: сумма из раздела 1 (Минимальный взнос), процент 10%.';
+ let session=new PrototypeSession(scope);
+ const graph=explicitDependencyIntent(session.snapshot(),env(9700,q));assert.ok(graph);
+ const r=await run(session,9700,q,graph);
+ if(r.status!=='completed'||r.outcome.kind!=='composed_report')assert.fail(JSON.stringify(r));
+ const metricAt=(sections:CompositionResult[],index:number,key:string)=>{
+  const s=sections[index];if(s?.kind!=='calculation'&&s?.kind!=='bound_calculation')assert.fail('expected calculation');
+  return financialMetric(s.result,key);
+ };
+ assert.equal(metricAt(r.outcome.sections,0,'down_payment'),'5000000');
+ assert.equal(metricAt(r.outcome.sections,1,'share'),'500000');
+ session=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(session.snapshot())));
+ const correction='Измени раздел 1: цена 120000 рублей.';
+ const revision=localReportRevision(session.snapshot(),correction);assert.ok(revision);
+ const next=await run(session,9701,correction,revision);
+ if(next.status!=='completed'||next.outcome.kind!=='composed_report')assert.fail(JSON.stringify(next));
+ assert.equal(metricAt(next.outcome.sections,0,'down_payment'),'7000000');
+ assert.equal(metricAt(next.outcome.sections,1,'share'),'700000');
+});
+test('registered monthly results retain periodic dimension through derived percentages',()=>{
+ const src=calculatedSection('flow',{kind:'goal_budget_gap',targetRubles:'120000',initialRubles:'0',annualRatePercent:'0',months:12,monthlyIncomeRubles:'20000',monthlyExpensesRubles:'5000',monthlyOtherCommitmentsRubles:'0'});
+ const r=calculatedResult(src),first=boundPercentage('part','flow','cashflow','50'),a=runBound(first,[src],[r]);
+ assert.deepEqual(a.facts.map(f=>[f.value,f.flow,f.periodMonths]),[['1500000',true,1]]);
+ assert.throws(()=>resolveBoundLoanInput(principalLoan('part','share'),[src,first],[r,a]),/TASK_COMPOSITION_FACT_UNAVAILABLE|TASK_COMPOSITION_BINDING_UNSUPPORTED/);
+});

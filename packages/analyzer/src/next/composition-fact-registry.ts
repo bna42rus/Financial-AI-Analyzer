@@ -3,7 +3,9 @@
  * destination roles are deliberately narrower than the set of money fields. */
 import type {GeneralCalculatorKind} from './calculation.ts';
 import type {Fact} from '../report.ts';
-export type CompositionFactDescriptor={key:string;label:string;unit:Exclude<Fact['unit'],'text'>;role:'money'|'goal'|'reserve'|'monthly_income'|'monthly_expenses'|'monthly_payment'|'monthly_addition'|'monthly_money'|'duration'|'percent';monthly?:true};
+import {registeredScenarioMetrics} from '../financial-metrics.ts';
+import type {FinancialFactRole} from '../financial-metrics.ts';
+export type CompositionFactDescriptor={key:string;label:string;unit:Exclude<Fact['unit'],'text'>;role:FinancialFactRole;monthly?:true};
 type D=CompositionFactDescriptor;
 const money=(key:string,label:string,role:D['role']='money'):D=>({key,label,role,unit:'money'});
 const duration=(key:string,label='Срок, месяцев'):D=>({key,label,role:'duration',unit:'count'});
@@ -82,6 +84,17 @@ export const cashflowCalendarFacts:Partial<Record<GeneralCalculatorKind,Record<s
 export const cashflowCalendarFactKeys=['ending','shortfall','reserve'];
 
 
+/** Current registered fact inventory, derived from stable output IDs and
+ * explicit dimensional roles. Non-bindable outputs (e.g. daily money and
+ * event counts) remain inspectable but never become monthly rates/capital. */
+export const registeredScenarioFacts:Partial<Record<GeneralCalculatorKind,Record<string,D>>>=Object.fromEntries(
+ Object.entries(registeredScenarioMetrics).map(([kind,metrics])=>[kind,Object.fromEntries(Object.entries(metrics).flatMap(([key,definition])=>
+ definition.bindRole?[[key,{key:'semantic:'+key,label:definition.labels[0]!,unit:definition.unit,role:definition.bindRole}]]:[]))])
+);
+export const registeredScenarioFactKeys=[...new Set(Object.values(registeredScenarioFacts).flatMap(f=>Object.keys(f??{})))];
+export function calculatorCompositionFacts(kind:GeneralCalculatorKind):Record<string,D>|undefined{
+ return compositionCalculatorFacts[kind]??standaloneInvestmentFacts[kind]??investmentDiagnosticFacts[kind]??cashflowCalendarFacts[kind]??registeredScenarioFacts[kind];
+}
 /** Explicitly selected capital is a hypothetical next scenario input, not
  * a confirmed account balance. The new destination roles are deliberately
  * not added to legacy model-facing enum/prompt inventories. */
@@ -128,7 +141,7 @@ export function explicitFactKey(kind:string,phrase:string,metric?:string|null){
  const facts=kind==='read'?{
   total:{label:'Сумма по выбранным операциям'},
   ...(['income','expenses','gross_expenses'].includes(metric??'')?{monthly_average:{label:metric==='income'?'Среднемесячные доходы':'Среднемесячные расходы'}}:{})
- }:kind==='loan'?compositionLoanFacts:compositionCalculatorFacts[kind as GeneralCalculatorKind]??standaloneInvestmentFacts[kind as GeneralCalculatorKind]??investmentDiagnosticFacts[kind as GeneralCalculatorKind]??cashflowCalendarFacts[kind as GeneralCalculatorKind];
+ }:kind==='loan'?compositionLoanFacts:calculatorCompositionFacts(kind as GeneralCalculatorKind);
  if(!facts)return null;
  const matches=Object.entries(facts).filter(([key,d])=>{
   // A named income average must not read an expense average and vice versa.

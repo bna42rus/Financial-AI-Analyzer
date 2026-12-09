@@ -16,7 +16,7 @@ import type {LoanInput} from '../calculators.ts';
 import type {GeneralCalculatorInput,GeneralCalculatorKind} from './calculation.ts';
 import type {CompositionSection,CompositionDraftSection,CompositionResult} from './tasks.ts';
 import type {Presentation,ReportStep} from './intent.ts';
-import {compositionCalculatorFacts,compositionLoanFacts,compositionFactAccepts,isMonthlyCompositionFact,compositionExtraFactKeys,compositionExtraBindingFields,standaloneInvestmentFacts,standaloneInvestmentFactKeys,investmentDiagnosticFacts,investmentDiagnosticFactKeys,cashflowCalendarFacts,cashflowCalendarFactKeys,explicitCapitalFields,explicitCapitalFact} from './composition-fact-registry.ts';
+import {calculatorCompositionFacts,registeredScenarioFactKeys,compositionLoanFacts,compositionFactAccepts,isMonthlyCompositionFact,compositionExtraFactKeys,compositionExtraBindingFields,standaloneInvestmentFactKeys,investmentDiagnosticFactKeys,cashflowCalendarFactKeys,explicitCapitalFields,explicitCapitalFact} from './composition-fact-registry.ts';
 import type {CompositionFactDescriptor as Descriptor} from './composition-fact-registry.ts';
 export {compositionExtraFactKeys,compositionExtraBindingFields} from './composition-fact-registry.ts';
 
@@ -43,7 +43,7 @@ function completedMonths(query:Query,asOf:string):number|null{
 function descriptor(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):Descriptor|null{
  const {field,fact}=binding;
  if(![...compositionBindingFields,...compositionLoanBindingFields,...compositionExtraBindingFields,...explicitCapitalFields].includes(field as never)||
-    ![...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys].includes(fact))return null;
+    ![...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys,...registeredScenarioFactKeys].includes(fact))return null;
  if(section.kind==='pending_read'||section.kind==='explanation')return null;
  if(section.kind==='read'){
   const q=section.query;
@@ -67,7 +67,7 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
   return d&&compositionFactAccepts(d,field)?d:null;
  }
  const kind=section.kind==='bound_calculation'?section.calculator:section.input.kind;
- const supported=compositionCalculatorFacts[kind]??standaloneInvestmentFacts[kind]??investmentDiagnosticFacts[kind]??cashflowCalendarFacts[kind];
+ const supported=calculatorCompositionFacts(kind);
  const result=supported&&Object.hasOwn(supported,fact)?supported[fact]!:null;
  if(result&&explicitCapitalFact(kind,fact,field))return binding.explicitCapital===true&&!section.obligationSource?result:null;
  return result&&compositionFactAccepts(result,field)?result:null;
@@ -126,7 +126,7 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
   // Existing exact minor-unit arithmetic and monthly period propagation.
   fact=deriveReportFact({kind:'derive',label:d.label,operation:'divide',left:total.ref,right:{ref:months.ref}},index,facts);
   if(fact.periodMonths!==1)return unavailable();
- }else if(d.key.startsWith('metric')&&report.calculation){
+ }else if((d.key.startsWith('metric')||d.key.startsWith('semantic:'))&&report.calculation){
   const value=financialMetric(report.calculation,binding.fact,d.unit);
   if(value!==null)fact={ref:prefix+d.key,label:d.label,value,unit:d.unit,display:factDisplay(value,d.unit)};
  }else fact=facts.find(f=>f.ref===prefix+d.key);
