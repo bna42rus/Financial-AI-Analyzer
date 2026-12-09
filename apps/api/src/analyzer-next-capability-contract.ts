@@ -197,6 +197,6 @@ export function registeredGraphContract(call:CompletionInput,input:ProviderInput
   if(!meta)throw Error('ANALYZER_CAPABILITY_METADATA_MISSING:'+k);
   return k+' — '+meta.names[0]+'. '+meta.guidance;
  }).join('\n'):'';
- const bindings=inventories.size?'\nЗарегистрированные типизированные результаты составных расчётов (роль=ключи): '+[...inventories].map(([k,v])=>k+': '+v).join('; ')+'. Наличие ключа не разрешает произвольную связь: используй только объявленное поле назначения, совместимую единицу и роль, явную связь с более ранним разделом. Сценарный итог не является подтверждённым балансом. Не превращай недельные, дневные, разовые суммы или число событий в ежемесячный поток.':'';
- return {...call,schema,prompt:call.prompt+'\nВ новом report доступны зарегистрированные расчёты; используй только подходящий calculator и его поля. В каждом разделе сохраняй исходную цель, дословные условия и разрешённые связи. Не добавляй вычисление в раздел чтения. При неподдерживаемой связи уточняй вместо подмены.'+catalog+bindings};
+ const bindings=inventories.size?'\nФакты report (роль=ключи): '+[...inventories].map(([k,v])=>k+': '+v).join('; ')+'. Связи: только совместимые роль, единица и поле. Сценарий ≠ баланс; день, неделя, разовая сумма и число событий ≠ месячный поток.':'';
+ return {...call,schema,prompt:call.prompt+'\nНовые calculator в report: только поля выбранного вида и дословные условия.'+catalog+bindings};
 }
