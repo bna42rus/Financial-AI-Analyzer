@@ -1,3 +1,4 @@
+import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
 import {financialMetric} from '../../../packages/analyzer/src/financial-metrics.ts';
 import {compareScenarioResults,compareScenarioObjectives} from '../../../packages/analyzer/src/next/scenario-comparability.ts';
 import {ledgerReportDerivation,ledgerDebitReconciliation} from '../../../packages/analyzer/src/next/local-report.ts';
@@ -312,7 +313,10 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   const {composition,missing,code,goalMessage}=result.preparation;
   if(goalMessage)return unavailable(goalMessage,code,true);
   if(code==='TASK_LOAN_INTEREST_TREATMENT_REQUIRED')return unavailable(interestTreatmentMessage+' Остальные условия сохранены.',code,true);
-  const label=missing.map(f=>fields[f]??'условие расчёта').join(', ');
+  const draft=result.preparation.state.pending?.draft;
+  const calculator=composition&&'calculator' in composition?composition.calculator:draft?.kind==='calculation'?draft.calculator:undefined;
+  const metadata=calculator?decisionMetadata(calculator):undefined;
+  const label=missing.map(f=>metadata?.fields[f]?.[0]??fields[f]??'условие расчёта').join(', ');
   return unavailable(composition?'Для раздела '+composition.step+' из '+composition.count+' уточните: '+label+'. Остальные условия и связи сохранены. Расчёт начнётся после заполнения недостающих данных.':'Для расчёта уточните: '+label+'.',code,true);
  }
  if(result.status==='explanation'&&result.preparation.status==='explanation'){

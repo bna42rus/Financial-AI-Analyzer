@@ -1,0 +1,146 @@
+/** Registered pure calculators are exposed from their executable registry.
+ * The legacy wire remains immutable. No case-ID or question-template routing.
+ * Provider affordances never replace the closed runtime parser or review. */
+import {registeredExtensionCapabilities} from '../../../packages/analyzer/src/calculators.ts';
+import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
+import {runtimeCalculationIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
+import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {localLoanTerms} from '../../../packages/analyzer/src/local-plan.ts';
+import {explicitNewTaskBody} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {registryReferenceSignal} from '../../../packages/analyzer/src/obligations.ts';
+import {scalarCorrectionSignal} from '../../../packages/analyzer/src/next/clarification-scalars.ts';
+import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
+import type {CompletionInput} from './assistant-workflow.ts';
+
+type Schema={type?:string;enum?:unknown[];properties?:Record<string,Schema>;required?:string[];additionalProperties?:boolean;
+ anyOf?:Schema[];items?:Schema;minItems?:number;maxItems?:number;[key:string]:unknown};
+const action=(s:Schema)=>s.properties?.action?.enum?.[0];
+const kind=(s:Schema)=>s.properties?.calculator?.enum?.[0];
+const registeredKinds=new Set(registeredExtensionCapabilities.map(c=>c.kind));
+const actionTemplate=runtimeCalculationIntentSchema as unknown as Schema;
+const runtimeBranches=actionTemplate.properties!.parameters!.anyOf!;
+function groupEdits(branch:Schema):Schema{
+ const result=structuredClone(branch),items=result.properties!.edits!.items!;
+ const grouped=new Map<string,Schema>();
+ for(const e of items.anyOf??[]){
+  const field=e.properties?.field;
+  if(!field?.enum)continue;
+  const key=JSON.stringify({...e,properties:{...e.properties,field:{...field,enum:[]}}});
+  const old=grouped.get(key);
+  if(old)old.properties!.field!.enum!.push(...field.enum);
+  else grouped.set(key,e);
+ }
+ items.anyOf=[...grouped.values()];return result;
+}
+export function registeredCalculatorBranches(kinds:readonly string[]=[...registeredKinds]){
+ return runtimeBranches.filter(b=>typeof kind(b)==='string'&&kinds.includes(String(kind(b)))&&registeredKinds.has(String(kind(b)))).map(groupEdits);
+}
+/** Model-only compact union: field types are grouped across registrations.
+ * The server's runtimeCalculationIntentSchema still rejects any field or
+ * value not declared for the selected calculator. No execution widening. */
+export function compactRegisteredCalculatorBranch(kinds:readonly string[]=[...registeredKinds]):Schema|null{
+ const branches=registeredCalculatorBranches(kinds);
+ if(!branches.length)return null;
+ const template=structuredClone(branches[0]!);
+ template.properties!.calculator!.enum=branches.flatMap(b=>b.properties!.calculator!.enum??[]);
+ const edits=template.properties!.edits!,groups=new Map<string,Schema>();
+ for(const branch of branches)for(const e of branch.properties!.edits!.items!.anyOf??[]){
+  const field=e.properties!.field!;
+  const key=JSON.stringify({...e,properties:{...e.properties,field:{...field,enum:[]}}});
+  const old=groups.get(key);
+  if(old)old.properties!.field!.enum=[...new Set([...(old.properties!.field!.enum??[]),...(field.enum??[])])];
+  else groups.set(key,structuredClone(e));
+ }
+ edits.items!.anyOf=[...groups.values()];return template;
+}
+export function registeredCalculatorCatalog(kinds:readonly string[]=[...registeredKinds]){
+ return kinds.map(k=>{
+  const meta=decisionMetadata(k);
+  if(!meta)throw Error('ANALYZER_CAPABILITY_METADATA_MISSING:'+k);
+  return k+' — '+meta.names.slice(0,2).join(' / ')+'. '+meta.guidance+' Поля: '+Object.entries(meta.fields).map(([field,labels])=>field+'='+labels[0]).join(', ')+'.';
+ }).join('\n');
+}
+function financialIntent(schema:Schema){
+ return schema.anyOf?.find(e=>e.properties?.relevance?.enum?.includes('financial'))?.properties?.intent;
+}
+function newBinding():Schema{return {type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}};}
+function exactPendingBinding(handle:string):Schema{return {type:'object',additionalProperties:false,required:['mode','clarification','option'],properties:{mode:{type:'string',enum:['answer']},clarification:{type:'string',enum:[handle]},option:{type:'null'}}};}
+/** Full-field branch is retained for explicit corrections; otherwise only
+ * missing required inputs are writable. Compiler independently rechecks it. */
+function pendingBranch(kindName:string,input:ProviderInput){
+ const pending=input.context.pending!,branch=registeredCalculatorBranches([kindName])[0];
+ if(!branch)return null;
+ const edits=branch.properties!.edits!;
+ const correction=scalarCorrectionSignal(input.question);
+ const missing=new Set(pending.missing);
+ if(!correction&&!missing.has('calculation_conditions')){
+  edits.items!.anyOf=edits.items!.anyOf!.flatMap(e=>{
+   if(e.properties?.op?.enum?.[0]!=='set')return [];
+   const fields=e.properties.field?.enum?.filter(f=>typeof f==='string'&&missing.has(f))??[];
+   return fields.length?[{...e,properties:{...e.properties,field:{...e.properties.field,enum:fields}}}]:[];
+  });
+  if(!edits.items!.anyOf.length)return null;
+  edits.minItems=1;edits.maxItems=Math.min(edits.maxItems??32,missing.size);
+ }
+ return branch;
+}
+/** Apply before the legacy composition projection so new pending sections
+ * receive the exact same context-aware narrowing as existing ones. */
+export function registeredPendingContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ const pending=input.context.pending,k=pending?.calculator;
+ if(!k||!registeredKinds.has(k)||explicitNewTaskBody(input.question)!==null)return call;
+ const schema=structuredClone(call.schema) as Schema,financial=financialIntent(schema),actions=financial?.anyOf;
+ if(!actions)return call;
+ const calculate=actions.find(a=>action(a)==='calculate')??structuredClone(actionTemplate);
+ const branch=pendingBranch(k,input);if(!branch)return call;
+ if(pending.kind==='composed_report'){
+  // Keep the legacy composition logic's exact bound-field checks.
+  const parameters=calculate.properties!.parameters!;
+  parameters.anyOf=[...(parameters.anyOf??[]).filter(b=>kind(b)!==k),...registeredCalculatorBranches([k])];
+  if(!actions.includes(calculate))actions.push(calculate);
+ }else{
+  calculate.properties!.parameters={anyOf:[branch]};
+  calculate.properties!.binding={anyOf:[exactPendingBinding(pending.handle)]};
+  financial!.anyOf=[calculate,...actions.filter(a=>['explain','clarify'].includes(String(action(a))))];
+ }
+ return {...call,schema,prompt:call.prompt+'\nОткрыто уточнение зарегистрированного расчёта '+k+'. Только известный handle и новые дословно подтверждённые условия; не меняй сохранённые значения и связанные поля. Неизвестные оставь незаданными. '+registeredCalculatorCatalog([k])};
+}
+function mentionsCapability(question:string){
+ const q=foldSource(question);
+ return [...registeredKinds].some(k=>decisionMetadata(k)?.names.some(name=>q.includes(foldSource(name))));
+}
+/** Add registry-driven alternatives only to the current model contract.
+ * In a complete literal loan request there is already independent server
+ * proof, so the historical wire is enough. Never drop another action. */
+export function registeredCalculatorContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending)return call;
+ const question=explicitNewTaskBody(input.question)??input.question;
+ // Registry materialization has its own typed source and privacy contract.
+ // Do not widen its already-specialized request with unrelated calculators.
+ if(registryReferenceSignal(question))return call;
+ const active=input.context.tasks.find(t=>t.handle===input.context.active);
+ const activeKind=active?.kind==='calculation'&&registeredKinds.has(active.calculator)?active.calculator:null;
+ const mentioned=mentionsCapability(question);
+ if(!activeKind&&!mentioned&&localLoanTerms(question))return call;
+ const schema=structuredClone(call.schema) as Schema,financial=financialIntent(schema),actions=financial?.anyOf;
+ if(!actions)return call;
+ const calculate=actions.find(a=>action(a)==='calculate');
+ const goal=actions.some(a=>action(a)==='goal');
+ // A clear existing read, source, write or concept-only projection is not
+ // a reason to expose calculations. Broad and calculation projections are
+ // semantic: every registered candidate is offered, without matching a case.
+ if(!calculate&&!mentioned&&!activeKind&&!goal)return call;
+ const selected=[...registeredKinds];
+ const branch=compactRegisteredCalculatorBranch(selected);
+ if(!branch)return call;
+ const target=calculate??structuredClone(actionTemplate);
+ const params=target.properties!.parameters!;
+ params.anyOf=[...(calculate?params.anyOf??[]:[]).filter(b=>!registeredKinds.has(String(kind(b)))),branch];
+ if(!calculate){
+  // A new task may use a registered calculator instead of a broad goal
+  // detector; prior context can be used only via ordinary checked bindings.
+  if(!activeKind)target.properties!.binding={anyOf:[newBinding()]};
+  actions.push(target);
+ }
+ return {...call,schema,prompt:call.prompt+'\nРеестр дополнительных чистых расчётов. Определи требуемый результат по смыслу, не по шаблону фразы. Выбирай только один подходящий calculator либо предусмотренный составной отчёт. В компактной ветке типы полей объединены; допустимы только поля, перечисленные для выбранного calculator в реестре. Сервер проверит точную комбинацию. edits: только дословно подтверждённые значения; отсутствующие обязательные поля запросит сервер. Суммы в рублях и годовые проценты — строки, длительности — целые месяцы, даты — ISO. Не подменяй реальные остатки денежным потоком, не выдумывай тариф, договор, комиссии, штрафы, страховку или ставку. Правила применения и округления проверяет сервер.\n'+registeredCalculatorCatalog(selected)};
+}

@@ -1,5 +1,6 @@
 /** Versioned domain lexicon. Only typed terms are resolved, never relevance,
  * monetary values, years, IDs or user-created names. No network or model calls. */
+import {decisionScenarioMetadata} from './decision-scenario-calculators.ts';
 export const analyzerLexiconVersion='cashneuro-analyzer-lexicon/1';
 export type Lexeme={family:string;key:string;label:string;forms:readonly string[];canonical:string};
 export const analyzerLexicon:readonly Lexeme[]=Object.freeze((
@@ -166,6 +167,7 @@ export const analyzerLexicon:readonly Lexeme[]=Object.freeze((
  {"family":"negation","key":"without","label":"Без","forms":["без"],"canonical":"без"},
  {"family":"negation","key":"except","label":"Кроме","forms":["кроме","исключая"],"canonical":"кроме"},
  {"family":"negation","key":"inclusive","label":"Включая границу","forms":["включительно"],"canonical":"включительно"}
+ ,...Object.entries(decisionScenarioMetadata).map(([key,meta])=>({family:'calculator',key,label:meta.names[0]![0]!.toUpperCase()+meta.names[0]!.slice(1),forms:meta.names,canonical:meta.names[0]!}))
 ] as Lexeme[]).map(entry=>Object.freeze({...entry,forms:Object.freeze(entry.forms)})));
 const fold=(s:string)=>s.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
 function distance(a:string,b:string){

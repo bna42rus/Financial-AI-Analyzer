@@ -225,3 +225,59 @@ test('composed correction retains one calculator, preserves missing fields and r
  const rejected=compileTask(pending.state,{...e,question:invalid},boundEdit).preparation;
  assert.equal(rejected.status,'unsupported');
 });
+
+
+import {registeredExtensionCapabilities,baseWireCalculatorCapabilities} from '../../../packages/analyzer/src/calculators.ts';
+import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
+import {compactRegisteredCalculatorBranch,registeredCalculatorCatalog} from '../src/analyzer-next-capability-contract.ts';
+
+test('registration-driven semantic wire offers every current extension without a task-specific phrase and preserves strict runtime validation',async t=>{
+ const q='Хочу сравнить возможные денежные решения на заданных условиях, но сначала проверь каких данных не хватает.';
+ const i=input(q),kinds=registeredExtensionCapabilities.map(c=>c.kind).sort();
+ assert.ok(kinds.length>=9);assert.ok(kinds.every(k=>!baseWireCalculatorCapabilities.some(c=>c.kind===k)));
+ const branch=compactRegisteredCalculatorBranch()!;
+ assert.deepEqual(branch.properties!.calculator!.enum!.slice().sort(),kinds);
+ for(const k of kinds)assert.ok(registeredCalculatorCatalog().includes(k+' — '));
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(i),calc=actions(c).find(a=>a.properties.action.enum[0]==='calculate');
+  assert.ok(calc);
+  const advertised=calc.properties.parameters.anyOf.flatMap((b:any)=>b.properties.calculator.enum);
+  assert.ok(kinds.every(k=>advertised.includes(k)));
+  for(const k of kinds){
+   const value={relevance:'financial',intent:envelope('calculate',{calculator:k,edits:[]})};
+   assert.doesNotThrow(()=>assertClosedSchema(value,c.schema),k);
+   assert.doesNotThrow(()=>parseIntent(value.intent),k);
+  }
+  assert.deepEqual(build(i,{phase:'understand',state:'received',fingerprint:nextCallFingerprint(c)}),c);
+  if(build===nextUnderstandingCall)assert.ok(weakBytes(c)<98304);
+  else t.diagnostic('REGISTERED_STRONG_WIRE '+await strongBytes(c)+' bytes');
+ }
+ // The broad model-only union is not permission to mix fields between kinds.
+ assert.throws(()=>parseIntent(envelope('calculate',{calculator:'daily_allowance',edits:[{field:'cardBalanceRubles',op:'set',value:'100',quote:'100 рублей'}]})));
+ assert.throws(()=>parseIntent(envelope('calculate',{calculator:'credit_holiday',edits:[{field:'holidayMonths',op:'set',value:'2',quote:'2 месяца'}]})));
+ assert.throws(()=>parseIntent(envelope('calculate',{calculator:'unknown_formula',edits:[]})));
+});
+
+test('each registered pending draft advertises only the authenticated calculator and missing inputs, including arbitrary follow-up wording',()=>{
+ for(const cap of registeredExtensionCapabilities){
+  const k=cap.kind,meta=decisionMetadata(k)!;
+  const e={...env,requestId:id(2510),question:'Рассчитай '+meta.names[0]};
+  const prepared=compileTask(emptyState(scope),e,envelope('calculate',{calculator:k,edits:[]})).preparation;
+  assert.equal(prepared.status,'waiting',k);
+  if(prepared.status!=='waiting')assert.fail(k);
+  assert.deepEqual([...prepared.missing].sort(),[...cap.requiredFields].sort(),k);
+  const i=input('Уточняю условия по этому расчёту.',prepared.state);
+  for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+   const c=build(i),calculate=actions(c).find(a=>a.properties.action.enum[0]==='calculate');
+   assert.ok(calculate,k);
+   const branches=calculate.properties.parameters.anyOf;
+   assert.deepEqual(branches.flatMap((b:any)=>b.properties.calculator.enum),[k]);
+   const binding=calculate.properties.binding.anyOf[0];
+   assert.deepEqual(binding.properties.mode.enum,['answer']);assert.deepEqual(binding.properties.clarification.enum,[prepared.state.pending!.handle]);
+   const fields=branches[0].properties.edits.items.anyOf.flatMap((e:any)=>e.properties.field.enum);
+   assert.deepEqual([...new Set(fields)].sort(),[...cap.requiredFields].sort());
+   assert.ok(branches[0].properties.edits.items.anyOf.every((e:any)=>e.properties.op.enum[0]==='set'));
+   assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(c)}),c);
+  }
+ }
+});

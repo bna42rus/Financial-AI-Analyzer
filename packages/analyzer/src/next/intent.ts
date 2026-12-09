@@ -5,7 +5,7 @@ import {maxCompositionSections} from './independent-composition.ts';
 import {budgetViews,budgetReadSchema} from '../budget-read.ts';
 import type {BudgetTaskRequest} from '../budget-read.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
-import {legacyCalculatorCapabilities,standaloneInvestmentCapabilities,standaloneInvestmentRuntimeCapabilities,cashflowCalendarCapabilities,cashflowCalendarRuntimeCapabilities} from '../calculators.ts';
+import {legacyCalculatorCapabilities,baseWireCalculatorCapabilities,standaloneInvestmentCapabilities,standaloneInvestmentRuntimeCapabilities,cashflowCalendarCapabilities,cashflowCalendarRuntimeCapabilities} from '../calculators.ts';
 import type {CalculatorInput} from '../calculators.ts';
 import {assistantChangeSchema} from '../assistant-changes.ts';
 import {localChangeSchema} from './change.ts';
@@ -64,7 +64,8 @@ const calculatorEdits=(capabilities:typeof legacyCalculatorCapabilities)=>({anyO
     closed({field:en([field]), op:en(['clear'])}),
   ])},32)});
 })});
-const calculationSchema=calculatorEdits(legacyCalculatorCapabilities);
+const calculationSchema=calculatorEdits(baseWireCalculatorCapabilities);
+const runtimeCalculationSchema=calculatorEdits(legacyCalculatorCapabilities);
 const standaloneInvestmentCalculationSchema=calculatorEdits(standaloneInvestmentCapabilities);
 type Envelope<A extends string,P> = {version:typeof intentVersion; action:A; binding:Binding; parameters:P; presentation:Presentation};
 export type SimpleIntent =
@@ -83,6 +84,8 @@ export type SimpleIntent =
 export type ReportStep = {key:string; sourceQuote?:string; after:string[]; intent:SimpleIntent; bindings:{field:string; step:string; fact:string}[]};
 export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[];revision?:'edit'|'retry'}>;
 const envelope = (action:string, parameters:unknown) => closed({version:en([intentVersion]), action:en([action]), binding:bindingSchema, parameters, presentation:presentationSchema});
+const legacyCalculationIntentSchema=envelope('calculate',calculationSchema);
+export const runtimeCalculationIntentSchema=envelope('calculate',runtimeCalculationSchema);
 export const goalIntentSchema=envelope('goal',goalParametersSchema);
 export const standaloneInvestmentIntentSchema=envelope('calculate',standaloneInvestmentCalculationSchema);
 export const standaloneInvestmentRuntimeIntentSchema=envelope('calculate',calculatorEdits(standaloneInvestmentRuntimeCapabilities));
@@ -106,7 +109,7 @@ export const ledgerSubjectSchemas=[
 const simpleSchemas = [
   readSchema,
   budgetIntentSchema,
-  envelope('calculate',calculationSchema),
+  legacyCalculationIntentSchema,
   envelope('compare',closed({scenarios:list(alias,6,2), criterion:en(['interest','total_paid','payment','net_return','value']), objective:en(['min','max'])})),
   envelope('explain',closed({subject:{anyOf:[closed({kind:en(['concept']),question:text}),closed({kind:en(['result']),handle:alias}),...ledgerSubjectSchemas]}})),
   envelope('advise',closed({goal:text, constraints:list(text,20), evidence:list(alias,20)})),
@@ -118,6 +121,7 @@ const simpleSchemas = [
   envelope('clarify',closed({question:text, missing:list(text,20,1)})),
   envelope('unrelated',closed({message:text})),
 ];
+const runtimeSimpleSchemas=simpleSchemas.map(schema=>schema===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:schema);
 const reportSchema = (stepIntent:unknown,quoted=false) => envelope('report',closed({steps:list(closed({
   key:alias, after:list(alias,12), intent:stepIntent, bindings:list(closed({field:fieldName,step:alias,fact:fieldName}),20),...(quoted?{sourceQuote:text}:{}) ,
 }),12,1)}));
@@ -129,7 +133,7 @@ export function reportRevisionSchema(stepIntent:unknown,mode:'edit'|'retry',limi
  const frame=envelope('report',closed({revision:en([mode]),steps:list(step,mode==='retry'?0:limit,mode==='retry'?0:1)}));
  return {...frame,properties:{...frame.properties,binding,presentation:closed({format:en(['auto']),detail:en(['normal'])})}};
 }
-export const reportRevisionChildSchemas=[readSchema,envelope('calculate',calculationSchema),standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema];
+export const reportRevisionChildSchemas=[readSchema,legacyCalculationIntentSchema,standaloneInvestmentRuntimeIntentSchema,registryCalendarIntentSchema];
 const independent={type:'array',maxItems:0,items:{type:'null'}};
 const newBinding=closed({mode:en(['new'])});
 export const independentReadReportSchema=closed({
@@ -162,8 +166,8 @@ export function parseIntent(raw:unknown):Intent {
        assertClosedSchema(frame,reportRevisionSchema({type:'null'},params.revision,maxCompositionSections));
       }else assertClosedSchema(frame,reportSchema({type:'null'},quoted));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
-        assertClosedSchema(step.intent,{anyOf:params?.revision?reportRevisionChildSchemas.map(s=>s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s):[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema]});
-    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,registryReadIntentSchema,purchaseIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
+        assertClosedSchema(step.intent,{anyOf:params?.revision?reportRevisionChildSchemas.map(s=>s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:s):[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema]});
+    } else assertClosedSchema(raw,{anyOf:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,registryReadIntentSchema,purchaseIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
   if(intent.action!=='report') {checkSimple(intent); return intent;}

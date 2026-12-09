@@ -20,7 +20,7 @@ import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-c
 import {purchaseAnalyticsRequest,localPurchaseContinuation,localSplitPurchaseSubject} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import {resolvePurchaseContext} from '../../../packages/analyzer/src/next/tasks.ts';
 import {eventExpenseDialogue} from '../../../packages/analyzer/src/next/event-expense-dialogue.ts';
-import {localCalculatorIntent,localCalculatorClarification,localNaturalBudgetScenario,structuredEditSignal} from '../../../packages/analyzer/src/next/local-calculators.ts';
+import {localCalculatorIntent,localCalculatorClarification,localNaturalBudgetScenario,localRegisteredCalculatorIntent,structuredEditSignal} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent,localComposedLoanClarification} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localLoanGroupIntent} from '../../../packages/analyzer/src/next/loan-group.ts';
 import {localReportIntent,localComposedReadClarification} from '../../../packages/analyzer/src/next/local-report.ts';
@@ -104,13 +104,15 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const localOnly=localOnlyQuestion(env.question);
   const localText=localOnly??env.question;
   // A source-span affordance must not suppress a complete existing local grammar.
-  const dependent=runtimeDependencySignal(localText);
-  const extended=longReportClauses(localText);
-  const registryTask=registryReferenceSignal(localText);
-  const explicitGraph=runtimeExplicitGraphSignal(localText);
-  const revisionTask=!explicitGraph&&(reportRevisionSignal(env.question)||reportRevisionSignal(env.question,true)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question)));
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
-  const obligationRequest=!hasRoute&&!revisionTask&&!needsSourceComposition(localText)&&additional?.obligations?obligationDialogRequest(localText):null;
+  const initialState=hasRoute?null:session.snapshot();
+  const registeredLocal=initialState&&!initialState.running&&!initialState.failure&&(!initialState.pending||explicitNewCompositionTask(localText))?localRegisteredCalculatorIntent(localText):null;
+  const dependent=!registeredLocal&&runtimeDependencySignal(localText);
+  const extended=registeredLocal?null:longReportClauses(localText);
+  const registryTask=!registeredLocal&&registryReferenceSignal(localText);
+  const explicitGraph=!registeredLocal&&runtimeExplicitGraphSignal(localText);
+  const revisionTask=!explicitGraph&&(reportRevisionSignal(env.question)||reportRevisionSignal(env.question,true)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question)));
+  const obligationRequest=!hasRoute&&!registeredLocal&&!revisionTask&&!needsSourceComposition(localText)&&additional?.obligations?obligationDialogRequest(localText):null;
   const savedObligations=obligationRequest?await additional!.obligations!(obligationRequest):null;
   if(savedObligations?.kind==='information'){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
@@ -126,11 +128,11 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const answer:Answer={registryVersion,mode:'clarification',notice:{kind:'clarification',code},text:'Для точного расчёта нужны даты открытия и закрытия, даты пополнений и правила банка для ежедневного начисления, капитализации и округления. Укажите эти условия. По месячной модели можно дать только отдельную оценку.'};
    return {result,answer};
   }
-  const snapshot=hasRoute?null:session.snapshot();
-  const educational=snapshot&&!dependent&&!registryTask&&!revisionTask?conceptDialogue(localText,snapshot.education):null;
-  const independent=educational?.text??(hasRoute||dependent||registryTask||revisionTask?null:nextInformationText(localText));
+  const snapshot=initialState;
+  const educational=snapshot&&!registeredLocal&&!dependent&&!registryTask&&!revisionTask?conceptDialogue(localText,snapshot.education):null;
+  const independent=educational?.text??(hasRoute||registeredLocal||dependent||registryTask||revisionTask?null:nextInformationText(localText));
   const state=independent||hasRoute?null:snapshot;
-  const information=independent??(state&&!dependent&&!revisionTask?localContextInformation(localText,state):null);
+  const information=independent??(state&&!registeredLocal&&!dependent&&!revisionTask?localContextInformation(localText,state):null);
   if(information){
    recordRoutingTime();
    await authorize();
@@ -157,7 +159,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    return {result,answer:presentNextResult(result,undefined)};
   }
-  const purchaseReady=state&&!dependent&&!revisionTask&&!explicitGraph&&!state.pending&&!state.running&&additional?.inspect;
+  const purchaseReady=state&&!registeredLocal&&!dependent&&!revisionTask&&!explicitGraph&&!state.pending&&!state.running&&additional?.inspect;
   const eventDraft=state?.eventExpenseDraft;
   const event= purchaseReady?eventExpenseDialogue(localText,env.date,eventDraft):null;
   if(event&&eventDraft&&(eventDraft.generation!==env.scope.generation||eventDraft.accessRevision!==env.accessRevision||eventDraft.globalRevision!==env.global.revision)){
@@ -190,7 +192,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:{registryVersion,mode:'clarification' as const,text}};
    }
   }
-  const inspection=state&&!dependent&&additional?.inspect?changeInspection(localText):null;
+  const inspection=state&&!registeredLocal&&!dependent&&additional?.inspect?changeInspection(localText):null;
   if(inspection){
    recordRoutingTime();
    await authorize();
@@ -208,7 +210,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:presentNextResult(result,undefined)};
    }
   }
-  const fresh=!!state&&freshScenarioSignal(env.question);
+  const fresh=!!state&&!registeredLocal&&freshScenarioSignal(env.question);
   const freshLocal=state&&fresh?localFreshScenarioIntent(state,env.question):null;
   const scenario=state&&!fresh?scenarioPlan(state,env.question):null;
   if(scenario?.kind==='conflict'||fresh&&(!freshScenarioRequest(env.question)&&!unlabelledScenarioFrame(env.question)||state?.pending||state?.running)){
@@ -262,7 +264,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A complete explicit budget scenario supplies all of its own financial
   // roles; do not let the broad goal detector discard it. Pending tasks,
   // saved model routes and explicit dependency/registry requests keep priority.
-  const budgetLocal=state&&!fresh&&!scenarioLocal&&!revisionTask&&!registryTask&&!dependent&&!explicitGraph&&!state.pending&&!state.running&&!state.failure?localNaturalBudgetScenario(localText):null;
+  const budgetLocal=registeredLocal??(state&&!fresh&&!scenarioLocal&&!revisionTask&&!registryTask&&!dependent&&!explicitGraph&&!state.pending&&!state.running&&!state.failure?localNaturalBudgetScenario(localText):null);
   const directLocal=fresh?scenarioLocal:scenarioLocal??budgetLocal??goalLocal??scopedLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localLedgerEvidenceIntent(localText)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!fresh&&!revisionTask&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
   const local=fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:(!pendingGoal&&!goalRequestSignal(localText)||goalLocal||budgetLocal||scopedLocal)?directLocal??localProof?.intent:undefined);

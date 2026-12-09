@@ -240,3 +240,66 @@ test('complete natural budget grammar preserves financial roles and rejects unsu
   'Если заменять 1 доставку в неделю в течение 0 недель, один заказ стоит 700 рублей, замена стоит 0 рублей, сколько сэкономлю?',
  ])assert.equal(localNaturalBudgetScenario(bad),null,bad);
 });
+
+
+import {readFileSync} from 'node:fs';
+import {registeredExtensionCapabilities,baseWireCalculatorCapabilities} from '../src/calculators.ts';
+import {decisionMetadata,decisionScenarioMetadata} from '../src/next/decision-scenario-calculators.ts';
+import {localRegisteredCalculatorIntent,localCalculatorClarification} from '../src/next/local-calculators.ts';
+import {scalarContextIntent} from '../src/next/scalar-context.ts';
+import {resolveLexeme} from '../src/next/lexicon.ts';
+import {parseIntent} from '../src/next/intent.ts';
+
+type RegisteredFixture={id:string;turns:{text:string;checks:{path:string;op:string;value?:unknown}[]}[]};
+const registeredFixture=(JSON.parse(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/empty-decision-scenario-adapters.json',import.meta.url),'utf8')) as {scenarios:RegisteredFixture[]}).scenarios;
+test('all executable extensions have a single semantic registration, complete field roles and lexicon coverage',()=>{
+ const keys=registeredExtensionCapabilities.map(c=>c.kind).sort();
+ assert.deepEqual(keys,Object.keys(decisionScenarioMetadata).sort());
+ for(const capability of registeredExtensionCapabilities){
+  const meta=decisionMetadata(capability.kind)!;
+  assert.ok(meta.guidance.length>0&&meta.names.length>0);
+  assert.deepEqual(Object.keys(meta.fields).sort(),Object.keys(capability.schema.properties).filter(k=>k!=='kind').sort());
+  assert.ok(Object.values(meta.fields).every(labels=>labels.length&&labels.every(Boolean)));
+  const term=resolveLexeme('calculator',meta.names[0]!);
+  assert.equal(term.status,'known');if(term.status==='known')assert.equal(term.key,capability.kind);
+  assert.ok(!baseWireCalculatorCapabilities.some(c=>c.kind===capability.kind));
+ }
+});
+test('existing independent decision fixtures all parse with the same registered field grammar in either order',()=>{
+ for(const scenario of registeredFixture){
+  const turn=scenario.turns[0]!,parsed=localRegisteredCalculatorIntent(turn.text);
+  assert.ok(parsed?.action==='calculate',scenario.id);
+  assert.doesNotThrow(()=>parseIntent(parsed),scenario.id);
+  const expected=turn.checks.filter(c=>c.path.startsWith('answer.calculation.input.'));
+  assert.deepEqual(Object.fromEntries(parsed.parameters.edits.flatMap(e=>e.op==='set'?[[e.field,e.value]]:[])),Object.fromEntries(expected.map(c=>[c.path.slice('answer.calculation.input.'.length),c.value])),scenario.id);
+ }
+});
+test('each registered calculation accepts one missing field at a time through the ordinary continuation workflow',async()=>{
+ let seq=9000;
+ for(const scenario of registeredFixture.filter(s=>s.id.endsWith('-baseline'))){
+  const turn=scenario.turns[0]!,full=localRegisteredCalculatorIntent(turn.text);
+  if(full?.action!=='calculate')assert.fail(scenario.id);
+  const k=full.parameters.calculator,meta=decisionMetadata(k)!;
+  const session=new PrototypeSession(scope),q='Рассчитай '+meta.names[0];
+  const initial=localRegisteredCalculatorIntent(q);assert.ok(initial,scenario.id);
+  let result=await run(session,seq++,q,initial);
+  assert.equal(result.status,'waiting',scenario.id);
+  // Fill each field in reverse order, independently of schema field order.
+  const clauses=turn.text.slice(turn.text.indexOf(':')+1).trim().split(/;\s*/u).reverse();
+  for(let n=0;n<clauses.length;n++){
+   const text=clauses[n]!,local=localCalculatorClarification(text,session.snapshot());
+   assert.ok(local?.action==='calculate',scenario.id+': '+text);
+   result=await run(session,seq++,text,local);
+   assert.equal(result.status,n===clauses.length-1?'completed':'waiting',scenario.id+': '+text);
+  }
+  if(result.status!=='completed'||result.outcome.kind!=='calculation')assert.fail(scenario.id);
+  assert.equal(result.outcome.result.kind,k);
+  const expected=turn.checks.filter(c=>c.path.startsWith('answer.calculation.input.'));
+  for(const check of expected)assert.deepEqual((result.outcome.result.input as unknown as Record<string,unknown>)[check.path.slice('answer.calculation.input.'.length)],check.value,scenario.id);
+  const restored=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(session.snapshot())));
+  assert.deepEqual(restored.snapshot(),session.snapshot());
+ }
+});
+test('registered input grammar never treats days as months or resolves competing amounts or a mixed write request',()=>{
+ for(const q of ['Минимальный первоначальный взнос: срок 10 дней','Минимальный первоначальный взнос: цена 100000 рублей или 200000 рублей','Минимальный первоначальный взнос: цена 100000 рублей; удали операции','Дневной лимит до зарплаты: основа __proto__'])assert.equal(localRegisteredCalculatorIntent(q),null,q);
+});

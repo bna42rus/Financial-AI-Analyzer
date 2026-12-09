@@ -7,7 +7,7 @@ import {resolveStructuredEdits,matchesContextEdits} from './local-calculators.ts
 export function preservesClarification(input:Record<string,unknown>,missing:readonly string[],edits:CalculationParameters['edits'],question?:string,fields:readonly string[]=[...Object.keys(input),...missing],calculator?:string){
  const structured=question&&calculator?resolveStructuredEdits(calculator,question,input,fields,missing):null;
  if(structured&&structured.kind!=='unrecognized')return structured.kind==='resolved'&&matchesContextEdits(structured.edits,edits);
- const resolution=question?resolveScalarClarification(question,[...new Set(fields)],missing,input):null;
+ const resolution=question?resolveScalarClarification(question,[...new Set(fields)],missing,input,calculator):null;
  if(resolution?.kind==='conflict')return false;
  const explicit=resolution?.kind==='resolved'?resolution.edits:null;
  const allowed=new Set(missing);
@@ -33,7 +33,7 @@ export function preservesCompositionClarification(input:Record<string,unknown>,m
  const structured=calculator?resolveStructuredEdits(calculator,question,input,fields.filter(f=>!bound.includes(f)),missing):null;
  if(structured&&structured.kind!=='unrecognized')return structured.kind==='resolved'&&matchesContextEdits(structured.edits,edits);
  if(edits.every(edit=>missing.includes(edit.field)))return preservesClarification(input,missing,edits,question,fields,calculator);
- const explicit=scalarClarificationEdits(question,fields,missing,input);
+ const explicit=scalarClarificationEdits(question,fields,missing,input,calculator);
  if(!explicit||explicit.length!==edits.length)return false;
  return edits.every(edit=>edit.op==='set'&&fields.includes(edit.field)&&explicit.some(actual=>actual.field===edit.field&&same(edit.field,actual.value,edit.value)))&&
  edits.some(edit=>edit.op==='set'&&(missing.includes(edit.field)||!same(edit.field,input[edit.field],edit.value)));

@@ -30,6 +30,11 @@ const capabilitiesFor=(schemas:typeof calculatorSchema.anyOf)=>schemas.map(schem
  requiredFields:schema.required.filter(field=>field!=='kind'),
 }));
 export const legacyCalculatorCapabilities=capabilitiesFor(calculatorSchema.anyOf);
+// Frozen pre-extension wire inventory. The executable registry remains open to
+// registered calculators; adding one must never silently rewrite an old wire.
+const baseWireKinds=new Set(["investment_change","tax_by_rules","insurance_case","savings_schedule","loan_capacity","loan_term","savings_goal","goal_term","refinance","affordability","reserve","percentage","goal_budget_gap","loan_budget","delivery_savings","transit_savings","savings_alternatives","bonus_goal","income_allocation","fee_tariff","secured_loan","card_grace","income_stress","debt_strategies","cash_schedule","deposit_net","deposit_early_close","savings_rate_change","deposit_or_prepay","deposit_bond","cash_runway","rent_increase","loan","deposit","real_return"]);
+export const baseWireCalculatorCapabilities=legacyCalculatorCapabilities.filter(c=>baseWireKinds.has(c.kind));
+export const registeredExtensionCapabilities=legacyCalculatorCapabilities.filter(c=>!baseWireKinds.has(c.kind));
 export const standaloneInvestmentCapabilities=capabilitiesFor(standaloneInvestmentSchemas);
 export const standaloneInvestmentRuntimeCapabilities=capabilitiesFor(standaloneInvestmentRuntimeSchemas);
 export const cashflowCalendarCapabilities=capabilitiesFor([cashflowCalendarSchema]);

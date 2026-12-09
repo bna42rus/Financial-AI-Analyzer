@@ -8,7 +8,7 @@ import {analysisOptionsSchema,parseAnalysisOptions} from './analysis.ts';
 import type {AnalysisOptions} from './analysis.ts';
 import {assistantChangeSchema,parseAssistantChange} from './assistant-changes.ts';
 import type {AssistantChange} from './assistant-changes.ts';
-import {calculatorSchema,parseCalculatorInput} from './calculators.ts';
+import {baseWireCalculatorCapabilities,parseCalculatorInput} from './calculators.ts';
 import {depositAndCashCalculatorKinds} from './next/scenario-tools.ts';
 import {budgetScenarioKinds} from './next/budget-scenario-calculators.ts';
 import type {CalculatorInput} from './calculators.ts';
@@ -46,7 +46,7 @@ const sets = oldEdits.filter(s => s.properties.op.enum[0] === 'set').map(s => {
 });
 // A continuation carries only explicit edits. The authenticated server supplies
 // omitted fields from its validated snapshot, never from model-generated text.
-const legacyCalculators=calculatorSchema.anyOf.filter(schema=>![...depositAndCashCalculatorKinds,...budgetScenarioKinds].includes((schema.properties.kind as {enum:string[]}).enum[0]!));
+const legacyCalculators=baseWireCalculatorCapabilities.map(c=>c.schema).filter(schema=>![...depositAndCashCalculatorKinds,...budgetScenarioKinds].includes((schema.properties.kind as {enum:string[]}).enum[0]!));
 const calculationSchema={anyOf:[...legacyCalculators,...legacyCalculators.map(s=>closed({...s.properties,from:{type:'string',pattern:'^(active|h(?:[1-9][0-9]?|100))$'},variant:{type:'integer',minimum:1,maximum:5}},['kind','from']))]};
 export const assistantPlanSchema = closed({
   version: enumeration([assistantVersion]),

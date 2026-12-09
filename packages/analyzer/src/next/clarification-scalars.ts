@@ -1,5 +1,7 @@
+import {assertClosedSchema} from '../closed-schema.ts';
 /** Shared scalar role resolver. Complete utterances only; a bare value must
  * have exactly one compatible missing role. Never infer a missing unit. */
+import {decisionMetadata,decisionFieldSchema} from './decision-scenario-calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {localLoanRate} from '../loan-rate-literal.ts';
 import {calculatorRublesMinor} from '../calculators.ts';
@@ -57,6 +59,7 @@ function aliasForms(label:string){
 }
 function aliasAllowed(calculator:string|undefined,field:string,label:string){
  if(!calculator)return true;
+ if(decisionMetadata(calculator)?.fields[field]?.includes(label))return true;
  if(['сумма кредита','сумма займа','срок кредита','ставка кредита','основной долг'].includes(label))return loanRoles.includes(calculator);
  if(['сумма вклада','сумма депозита','срок вклада','ставка вклада'].includes(label))
   return depositRoles.includes(calculator)||calculator==='deposit_or_prepay'&&field==='depositRatePercent';
@@ -142,10 +145,27 @@ function scalarClauses(body:string):string[]|null{
  }
  return append(body.slice(start))&&parts.length<=8?parts:null;
 }
-function scalarContrast(field:string,literal:string,explicit:boolean){
+/** Registered fields use exactly the same typed parser as clarification,
+ * corrections and initial labelled inputs. Special enum meanings are explicit. */
+export function registeredScalarValue(calculator:string|undefined,field:string,literal:string,explicit:boolean):ScalarEdit['value']|null{
+ const meta=calculator?decisionMetadata(calculator):undefined;
+ if(!meta||!calculator)return scalarValue(field,literal,explicit);
+ const schema=decisionFieldSchema(calculator,field) as {type?:string;enum?:unknown[]}|undefined;
+ if(!schema)return null;
+ const labels=meta.enumLabels?.[field];
+ let value:ScalarEdit['value']|null=labels&&Object.hasOwn(labels,literal)?labels[literal]!:scalarValue(field,literal,explicit);
+ if(value===null&&schema.type==='integer'&&field!=='months'&&!field.endsWith('Months')){
+  const m=/^(\d{1,4})\s*(?:день|дня|дней)$/u.exec(literal);
+  if(m)value=Number(m[1]);
+  else if(explicit&&/^\d{1,4}$/u.test(literal))value=Number(literal);
+ }
+ if(value===null)return null;
+ try{assertClosedSchema(value,schema);return value;}catch{return null;}
+}
+function scalarContrast(field:string,literal:string,explicit:boolean,calculator?:string){
  const m=/^не\s+(.+?),\s*а\s+(.+)$/u.exec(literal);
  if(!m)return null;
- const old=scalarValue(field,m[1]!,explicit),value=scalarValue(field,m[2]!,explicit);
+ const old=registeredScalarValue(calculator,field,m[1]!,explicit),value=registeredScalarValue(calculator,field,m[2]!,explicit);
  return old===null||value===null||sameScalar(field,old,value)?null:{old,value};
 }
 /** A bounded unique matching of clauses to fields. Named fields can resolve
@@ -185,7 +205,7 @@ export function resolveScalarClarification(question:string,fields:readonly strin
   let clause=raw.replace(/^(?:а|и)\s+/u,'').trim();
   const localCorrection=correction.exec(clause);
   if(localCorrection)clause=clause.slice(localCorrection[0].length);
-  const labels=[...new Set(fields)].flatMap(field=>(aliases[field]??[]).flatMap(role=>aliasForms(role).map(label=>({field,label,role})))).filter(({label})=>clause.startsWith(label+' ')||clause.startsWith(label+':')||clause.startsWith(label+'=')).sort((a,b)=>b.label.length-a.label.length);
+  const labels=[...new Set(fields)].flatMap(field=>((calculator?decisionMetadata(calculator)?.fields[field]:undefined)??aliases[field]??[]).flatMap(role=>aliasForms(role).map(label=>({field,label,role})))).filter(({label})=>clause.startsWith(label+' ')||clause.startsWith(label+':')||clause.startsWith(label+'=')).sort((a,b)=>b.label.length-a.label.length);
   const names=labels.filter(l=>l.label.length===labels[0]?.label.length);
   let options:Candidate[]=[],recognized=false;
   if(names.length)for(const {field,label,role} of names){
@@ -193,12 +213,12 @@ export function resolveScalarClarification(question:string,fields:readonly strin
    const inlineCorrection=correction.exec(literal);
    if(inlineCorrection)literal=literal.slice(inlineCorrection[0].length);
    literal=literal.replace(/^(?:будет|составит|составляет|равен|равна|равно)\s+/u,'').replace(/^на\s+/u,'');
-   const contrast=scalarContrast(field,literal,true),value=contrast?.value??scalarValue(field,literal,true);
+   const contrast=scalarContrast(field,literal,true,calculator),value=contrast?.value??registeredScalarValue(calculator,field,literal,true);
    if(value===null){
     // A negated alternative with two valid literals is understood even
     // when the proposed replacement equals the negated value.
     const pair=/^не\s+(.+?),\s*а\s+(.+)$/u.exec(literal);
-    if(pair&&scalarValue(field,pair[1]!,true)!==null&&scalarValue(field,pair[2]!,true)!==null)recognized=true;
+    if(pair&&registeredScalarValue(calculator,field,pair[1]!,true)!==null&&registeredScalarValue(calculator,field,pair[2]!,true)!==null)recognized=true;
     continue;
    }
    recognized=true;
@@ -209,7 +229,7 @@ export function resolveScalarClarification(question:string,fields:readonly strin
    options.push({field,value});
   }
   else for(const field of [...new Set(fields)]){
-   const contrast=scalarContrast(field,clause,false);
+   const contrast=scalarContrast(field,clause,false,calculator);
    if(contrast){
     if(missing.includes(field)||known&&known[field]!==undefined&&sameScalar(field,known[field],contrast.old)){
      recognized=true;
@@ -217,7 +237,7 @@ export function resolveScalarClarification(question:string,fields:readonly strin
     }
     continue;
    }
-   const value=scalarValue(field,clause,false);
+   const value=registeredScalarValue(calculator,field,clause,false);
    if(value===null)continue;
    if(missing.includes(field)){recognized=true;options.push({field,value});}
    // A bare repeated value in a reply must never be treated as an

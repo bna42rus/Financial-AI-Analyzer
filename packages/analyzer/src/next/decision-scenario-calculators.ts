@@ -28,6 +28,360 @@ export type DecisionScenarioInput=
  |{kind:'missed_payment_budget';monthlyPaymentRubles:string;monthlyIncomeRubles:string;monthlyExpensesRubles:string;penaltyBaseRubles:string;penaltyRatePercent:string;daysLate:number;yearDays:365|366;feesRubles:string;additionalInterestRubles:string}
  |{kind:'daily_allowance';availableRubles:string;commitmentsRubles:string;reserveRubles:string;asOf:string;through:string;availabilityBasis:'cash'|'budget'};
 export const decisionCalculatorKinds=decisionScenarioSchemas.map(s=>s.properties.kind.enum[0]!);
+// A single semantic registration for this family. All consumers derive names,
+// field roles, clarification text and model guidance from the same descriptor.
+export type RegisteredScenarioMetadata={names:readonly string[];fields:Readonly<Record<string,readonly string[]>>;guidance:string;enumLabels?:Readonly<Record<string,Readonly<Record<string,string>>>>};
+export const decisionScenarioMetadata:Readonly<Record<string,RegisteredScenarioMetadata>>=Object.freeze({
+ "reserve_vacation_split": {
+  "names": [
+   "резерв и отпуск",
+   "подушка и отпуск",
+   "распределить деньги между подушкой и отпуском"
+  ],
+  "fields": {
+   "availableRubles": [
+    "доступно",
+    "свободные деньги"
+   ],
+   "reserveCurrentRubles": [
+    "уже в резерве",
+    "накоплено в подушке"
+   ],
+   "reserveTargetRubles": [
+    "цель резерва",
+    "размер подушки"
+   ],
+   "vacationCurrentRubles": [
+    "уже на отпуск",
+    "накоплено на отпуск"
+   ],
+   "vacationTargetRubles": [
+    "цель отпуска",
+    "стоимость отпуска"
+   ],
+   "months": [
+    "срок",
+    "срок до отпуска"
+   ]
+  },
+  "guidance": "Доступные деньги сверх уже отложенных; сначала довести резерв до цели, затем отпуск."
+ },
+ "reserve_debt_compare": {
+  "names": [
+   "резерв или долг",
+   "подушка или досрочное погашение",
+   "сохранить подушку или погасить долг"
+  ],
+  "fields": {
+   "availableRubles": [
+    "доступно",
+    "свободные деньги"
+   ],
+   "reserveRubles": [
+    "целевой резерв",
+    "размер подушки"
+   ],
+   "principalRubles": [
+    "сумма",
+    "остаток долга"
+   ],
+   "annualRatePercent": [
+    "ставка",
+    "ставка долга"
+   ],
+   "monthlyPaymentRubles": [
+    "ежемесячный платеж",
+    "платеж в месяц"
+   ],
+   "months": [
+    "срок",
+    "горизонт сравнения"
+   ]
+  },
+  "guidance": "Сравни две очередности при одинаковых обычных платежах из отдельного бюджета."
+ },
+ "minimum_down_payment": {
+  "names": [
+   "минимальный первоначальный взнос",
+   "взнос под лимит платежа",
+   "какой первоначальный взнос нужен",
+   "сколько нужно на первоначальный взнос"
+  ],
+  "fields": {
+   "priceRubles": [
+    "цена",
+    "стоимость квартиры",
+    "стоимость покупки"
+   ],
+   "monthlyPaymentRubles": [
+    "ежемесячный платеж",
+    "максимальный платеж",
+    "лимит платежа"
+   ],
+   "annualRatePercent": [
+    "ставка",
+    "ставка кредита"
+   ],
+   "months": [
+    "срок",
+    "срок кредита"
+   ],
+   "monthlyInsuranceRubles": [
+    "ежемесячная страховка",
+    "страховка в месяц"
+   ],
+   "upfrontFeesRubles": [
+    "разовые комиссии",
+    "разовые расходы"
+   ]
+  },
+  "guidance": "Аннуитет, лимит включает ежемесячную страховку, разовые комиссии отдельно."
+ },
+ "credit_or_save": {
+  "names": [
+   "кредит или накопление",
+   "купить в кредит или накопить",
+   "копить или брать кредит"
+  ],
+  "fields": {
+   "priceRubles": [
+    "цена",
+    "стоимость покупки"
+   ],
+   "initialRubles": [
+    "начальная сумма",
+    "уже накоплено"
+   ],
+   "annualRatePercent": [
+    "ставка",
+    "ставка кредита"
+   ],
+   "savingsRatePercent": [
+    "ставка накоплений",
+    "ставка вклада"
+   ],
+   "months": [
+    "срок",
+    "горизонт сравнения"
+   ],
+   "monthlyInsuranceRubles": [
+    "ежемесячная страховка",
+    "страховка в месяц"
+   ],
+   "upfrontFeesRubles": [
+    "разовые комиссии",
+    "разовые расходы"
+   ]
+  },
+  "guidance": "Одинаковая цена и горизонт; накопление с ежемесячной капитализацией; страхование и комиссии явно."
+ },
+ "credit_holiday": {
+  "names": [
+   "кредитные каникулы",
+   "стоимость кредитных каникул",
+   "сколько стоят кредитные каникулы"
+  ],
+  "fields": {
+   "principalRubles": [
+    "сумма",
+    "остаток долга"
+   ],
+   "annualRatePercent": [
+    "ставка",
+    "ставка кредита"
+   ],
+   "months": [
+    "срок",
+    "оставшийся срок"
+   ],
+   "holidayMonths": [
+    "каникулы",
+    "срок каникул"
+   ],
+   "newMonths": [
+    "срок после каникул"
+   ],
+   "interestTreatment": [
+    "проценты",
+    "начисление процентов"
+   ],
+   "feesRubles": [
+    "комиссии",
+    "комиссия"
+   ]
+  },
+  "guidance": "Сравнение с исходным аннуитетом. interestTreatment только по договору: capitalized, accrued_once или interest_paid.",
+  "enumLabels": {
+   "interestTreatment": {
+    "капитализируются ежемесячно": "capitalized",
+    "прибавляются в конце": "accrued_once",
+    "плачу ежемесячно": "interest_paid"
+   }
+  }
+ },
+ "payoff_deadline": {
+  "names": [
+   "закрыть долг к дате",
+   "досрочный взнос к сроку",
+   "погасить кредит к дате"
+  ],
+  "fields": {
+   "principalRubles": [
+    "сумма",
+    "остаток долга"
+   ],
+   "annualRatePercent": [
+    "ставка",
+    "ставка кредита"
+   ],
+   "monthlyPaymentRubles": [
+    "ежемесячный платеж",
+    "платеж в месяц"
+   ],
+   "asOf": [
+    "первый платеж",
+    "дата первого платежа"
+   ],
+   "through": [
+    "закрыть до",
+    "погасить до"
+   ]
+  },
+  "guidance": "Досрочный взнос до первого начисления. asOf — дата первого обычного платежа, through — последний допустимый день."
+ },
+ "card_loan_compare": {
+  "names": [
+   "кредитка или кредит",
+   "очередность погашения карты и кредита",
+   "что погасить сначала кредитку или кредит"
+  ],
+  "fields": {
+   "availableRubles": [
+    "доступно",
+    "свободные деньги"
+   ],
+   "cardBalanceRubles": [
+    "долг по карте",
+    "остаток по кредитке"
+   ],
+   "cardRatePercent": [
+    "ставка карты",
+    "ставка кредитки"
+   ],
+   "cardPaymentRubles": [
+    "платеж карты",
+    "платеж по кредитке"
+   ],
+   "loanBalanceRubles": [
+    "долг по кредиту",
+    "остаток кредита"
+   ],
+   "loanRatePercent": [
+    "ставка кредита"
+   ],
+   "loanPaymentRubles": [
+    "платеж кредита",
+    "платеж по кредиту"
+   ],
+   "months": [
+    "срок",
+    "горизонт сравнения"
+   ]
+  },
+  "guidance": "Одинаковый доступный взнос, обычные платежи отдельно. Без новых покупок и льготного периода."
+ },
+ "missed_payment_budget": {
+  "names": [
+   "пропуск платежа",
+   "пропуск платежа и бюджет",
+   "что будет если пропустить платеж"
+  ],
+  "fields": {
+   "monthlyPaymentRubles": [
+    "ежемесячный платеж",
+    "платеж в месяц"
+   ],
+   "monthlyIncomeRubles": [
+    "ежемесячные доходы",
+    "доход в месяц"
+   ],
+   "monthlyExpensesRubles": [
+    "ежемесячные расходы",
+    "расходы без этого платежа"
+   ],
+   "penaltyBaseRubles": [
+    "база неустойки",
+    "сумма для неустойки"
+   ],
+   "penaltyRatePercent": [
+    "годовая неустойка",
+    "ставка неустойки"
+   ],
+   "daysLate": [
+    "дней просрочки",
+    "просрочка"
+   ],
+   "yearDays": [
+    "база года",
+    "дней в году"
+   ],
+   "feesRubles": [
+    "комиссии",
+    "фиксированный штраф"
+   ],
+   "additionalInterestRubles": [
+    "дополнительные проценты"
+   ]
+  },
+  "guidance": "Расходы не включают данный кредитный платеж; просрочка и договорная неустойка заданы явно, платеж переносится на следующий месяц."
+ },
+ "daily_allowance": {
+  "names": [
+   "дневной лимит до зарплаты",
+   "сколько тратить до зарплаты",
+   "сколько могу тратить в день до зарплаты"
+  ],
+  "fields": {
+   "availableRubles": [
+    "доступно",
+    "оставшаяся сумма"
+   ],
+   "commitmentsRubles": [
+    "обязательства",
+    "предстоящие платежи"
+   ],
+   "reserveRubles": [
+    "резерв",
+    "неприкосновенный остаток"
+   ],
+   "asOf": [
+    "сегодня",
+    "дата начала"
+   ],
+   "through": [
+    "зарплата",
+    "дата зарплаты"
+   ],
+   "availabilityBasis": [
+    "основа",
+    "тип доступной суммы"
+   ]
+  },
+  "guidance": "availabilityBasis: cash — остаток средств, budget — остаток бюджета; не подменять одно другим. День зарплаты исключен.",
+  "enumLabels": {
+   "availabilityBasis": {
+    "остаток средств": "cash",
+    "остаток бюджета": "budget"
+   }
+  }
+ }
+});
+export function decisionFieldSchema(kind:string,field:string):unknown{
+ return (decisionScenarioSchemas.find(schema=>schema.properties.kind.enum[0]===kind)?.properties as Record<string,unknown>|undefined)?.[field];
+}
+export function decisionMetadata(kind:string):RegisteredScenarioMetadata|undefined{
+ return Object.hasOwn(decisionScenarioMetadata,kind)?decisionScenarioMetadata[kind]:undefined;
+}
 const min=(a:bigint,b:bigint)=>a<b?a:b,max=(a:bigint,b:bigint)=>a>b?a:b;
 const round=(a:bigint,b:bigint)=>(a+b/2n)/b;
 const interest=(b:bigint,r:bigint)=>round(b*r,120000n);
@@ -126,11 +480,11 @@ export function calculateDecisionScenario(input:DecisionScenarioInput,tools:{mon
   const p=a(input.monthlyPaymentRubles),income=a(input.monthlyIncomeRubles),expense=a(input.monthlyExpensesRubles),penalty=round(a(input.penaltyBaseRubles)*a(input.penaltyRatePercent)*BigInt(input.daysLate),BigInt(input.yearDays)*10000n),cost=penalty+a(input.feesRubles)+a(input.additionalInterestRubles),flow=income-expense;
   r.title='Пропуск платежа и бюджет двух месяцев';m('normal','Обычный остаток месяца',flow-p);m('first','Остаток первого месяца при пропуске',flow);m('penalty','Расчётная неустойка',penalty);m('cost','Дополнительные расходы',cost);m('next','Остаток следующего месяца',flow-2n*p-cost);m('deficit','Дефицит следующего месяца',max(0n,2n*p+cost-flow));m('total','Остаток за два месяца',2n*flow-2n*p-cost);
   r.rows=[{month:1,amountMinor:String(flow),closingMinor:String(flow)},{month:2,amountMinor:String(flow-2n*p-cost),closingMinor:String(2n*flow-2n*p-cost)}];
-  r.assumptions.push('Пропущенный платёж переносится на следующий месяц сверх обычного. Неустойка — простая годовая ставка на явно заданную базу и число дней, база года указана. Дополнительные обычные проценты и фиксированный штраф заданы отдельно, не придуманы. Остатки — денежный поток, а не баланс. Не совет пропускать платёж.');
- }else{
+  r.assumptions.push('Пропущенный платёж переносится на следующий месяц сверх обычного. Неустойка — простая годовая ставка на явно заданную базу и число дней, база года указана. Ежемесячные расходы заданы без этого кредитного платежа. Дополнительные обычные проценты и фиксированный штраф заданы отдельно, не придуманы. Остатки — денежный поток, а не баланс. Не совет пропускать платёж.');
+ }else if(input.kind==='daily_allowance'){
   const start=day(input.asOf),end=day(input.through),days=BigInt(Math.max(0,Math.round((end.valueOf()-start.valueOf())/86400000))),available=a(input.availableRubles),required=a(input.commitmentsRubles)+a(input.reserveRubles),free=max(0n,available-required);
   r.title='Дневной лимит до зарплаты';m('days','Дней до зарплаты',days,'count');m('available','Остаток после обязательств и резерва',free);m('deficit','Дефицит',max(0n,required-available));m('daily','Лимит в день',days?free/days:0n);
   r.assumptions.push((input.availabilityBasis==='cash'?'Исходная сумма — подтверждённые доступные средства.':'Исходная сумма — оставшийся лимит бюджета, не банковский остаток.')+' Включён текущий день, день зарплаты исключён. Округление дневного лимита вниз до копейки. При нуле дней или прошедшей дате дневной лимит не применяется. Обязательства и резерв не должны дублироваться.');
- }
+ }else fail('CALCULATOR_KIND_UNREGISTERED');
  return r;
 }

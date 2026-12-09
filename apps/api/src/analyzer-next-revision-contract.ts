@@ -1,3 +1,4 @@
+import {runtimeCalculationIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import {maxCompositionSections} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import type {CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -12,7 +13,7 @@ export function compositionRevisionContract(call:CompletionInput,input:ProviderI
  if(!financial?.anyOf)return call;
  const frame=reportRevisionSchema({type:'null'},'edit') as any,step=frame.properties.parameters.properties.steps.items;
  const binding={type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['new']}}};
- const actions=reportRevisionChildSchemas as any[],variants:any[]=[];
+ const actions=[...reportRevisionChildSchemas,runtimeCalculationIntentSchema] as any[],variants:any[]=[];
  for(const s of graph){
   const child=structuredClone(step);child.properties.key.enum=[s.key];
   let intent:any;
