@@ -349,3 +349,26 @@ test('registered report projection exposes all new calculations and typed facts 
  const pendingInput=input('Уточняю сумму.',pending.state),before=nextUnderstandingCall(pendingInput);
  assert.equal(registeredGraphContract(before,pendingInput),before);
 });
+
+test('single-sentence dependent registry graph fits both actual model transports and refuses a truncated standalone calculation',async t=>{
+ const first='Рассчитай аннуитетный кредит 3000 рублей под 0% на 3 месяца';
+ const second='используя рассчитанный график кредита, составь план денежных потоков вместе с моими обязательствами «Аренда» с 2026-10-01 по 2026-12-31, остаток 10000 рублей, резерв 500 рублей, платежи по кредиту с 10 октября 2026 ежемесячно в тот же день';
+ const q=first+', а затем '+second+'.',i=input(q);
+ const edit=(field:string,value:unknown,quote:string)=>({field,op:'set',value,quote});
+ const loan=envelope('calculate',{calculator:'loan',edits:[edit('principalRubles','3000',first),edit('annualRatePercent','0',first),edit('months',3,first),edit('payment','annuity',first)]});
+ const calendar=envelope('calculate',{calculator:'cashflow_calendar',edits:[edit('registrySelection',{scope:'include',names:['Аренда'],settlementMode:'planned'},second),edit('asOf','2026-10-01',second),edit('through','2026-12-31',second),edit('initialRubles','10000',second),edit('reserveRubles','500',second),edit('scheduleAnchors',[{step:'credit',fact:'payment_schedule',label:'Новый кредит',firstDate:'2026-10-10',dayRule:'anchor'}],second)]});
+ const value={relevance:'financial',intent:envelope('report',{steps:[{key:'credit',sourceQuote:first,after:[],bindings:[],intent:loan},{key:'calendar',sourceQuote:second,after:['credit'],bindings:[{field:'entries',step:'credit',fact:'payment_schedule'}],intent:calendar}]})};
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(i),offered=actions(c).map(a=>a.properties.action.enum[0]);
+  assert.ok(offered.includes('report')&&offered.every(a=>a==='report'||a==='clarify'));
+  assert.doesNotThrow(()=>assertClosedSchema(value,c.schema));
+  assert.doesNotThrow(()=>parseIntent(value.intent));
+  assert.throws(()=>assertClosedSchema({relevance:'financial',intent:loan},c.schema));
+  assert.deepEqual(build(i,{phase:'understand',state:'received',fingerprint:nextCallFingerprint(c)}),c);
+  const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
+  t.diagnostic('REGISTRY_SOURCE_GRAPH_WIRE '+bytes);
+  assert.ok(bytes<98304,'transport limit: '+bytes);
+ }
+ const rejected=compileTask(emptyState(scope),{...env,question:q},loan).preparation;
+ assert.equal(rejected.status,'unsupported');
+});

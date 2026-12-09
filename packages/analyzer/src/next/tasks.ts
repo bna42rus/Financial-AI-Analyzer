@@ -1,5 +1,5 @@
 import {explicitDependencyIntent} from './explicit-dependencies.ts';
-import {runtimeExplicitGraphSignal,runtimeDependencySignal,maxCompositionSections,longReportClauses,runtimeReportClauses,independentActionClauses} from './independent-composition.ts';
+import {runtimeExplicitGraphSignal,runtimeDependencySignal,maxCompositionSections,longReportClauses,runtimeReportClauses,independentActionClauses,sourceDependentCompositionSignal} from './independent-composition.ts';
 import {explicitCapitalFields} from './composition-fact-registry.ts';
 import {sameScalar} from './clarification-scalars.ts';
 import {resolveContextEdits,structuredEditSignal,matchesContextEdits} from './local-calculators.ts';
@@ -913,7 +913,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
  if(educationCompositionClauses(env.question,maxCompositionSections)&&intent.action!=='report'&&intent.action!=='clarify')
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
- if(runtimeDependencySignal(env.question)&&intent.action!=='report'&&intent.action!=='clarify')
+ if((runtimeDependencySignal(env.question)||sourceDependentCompositionSignal(env.question))&&intent.action!=='report'&&intent.action!=='clarify')
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
  if(intent.action==='explain'){
   const subject=intent.parameters.subject;

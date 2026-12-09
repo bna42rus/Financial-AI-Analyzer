@@ -84,3 +84,8 @@ test('registry source proof cannot omit named exclusions, change inclusion to ex
  // Quoted names are data, not commands or evidence of settlement mode.
  assert.deepEqual(checkRegistrySelection({scope:'include',names:['Фактические платежи'],settlementMode:'planned'},prefix+' «Фактические платежи»'),{scope:'include',names:['Фактические платежи'],settlementMode:'planned'});
 });
+
+test('named registry selection does not absorb separately named manual schedules or confirmed plan conditions',()=>{
+ const source='По моим обязательствам «Аренда» и новый график «Кредит», подтвержденные платежи по плану';
+ assert.deepEqual(checkRegistrySelection({scope:'include',names:['Аренда'],settlementMode:'planned'},source),{scope:'include',names:['Аренда'],settlementMode:'planned'});
+});

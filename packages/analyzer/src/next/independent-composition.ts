@@ -169,3 +169,20 @@ export function independentActionClauses(question:string):string[]|null{
 }
 export function runtimeDependencySignal(question:string){return runtimeReportClauses(question)?.slice(1).some(compositionReference)??false;}
 export function runtimeExplicitGraphSignal(question:string){return runtimeReportClauses(question)?.slice(1).some(explicitDependencyReference)??false;}
+
+/** Narrow high-confidence source-span signal. Historical routing unchanged. */
+export function sourceDependentCompositionSignal(question:string):boolean{
+ const source=explicitNewTaskBody(question)??question;
+ if(!sourceCompositionSignal(source))return false;
+ const boundaries=topLevelBoundaries(source);
+ if(!boundaries)return false;
+ const text=source.toLocaleLowerCase('ru-RU').replace(/ё/g,'е');
+ const join=/(?:,\s*|\s+)(?:и\s+затем|а\s+затем|а\s+также|затем|потом|после\s+этого)\s+/gu;
+ for(const match of text.matchAll(join)){
+  const start=match.index!,end=start+match[0].length;
+  if(!boundaries.has(start)||!boundaries.has(end)||!explicitFinancialAction(source.slice(0,start)))continue;
+  const tail=source.slice(end);
+  if(compositionReference(tail)&&/(?:^|[^\p{L}])(?:рассчитай|посчитай|покажи|выведи|построй|составь|найди|определи|оцени|сверь)(?!\p{L})/iu.test(tail))return true;
+ }
+ return false;
+}

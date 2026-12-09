@@ -8,7 +8,7 @@ import {runtimeCalculationIntentSchema} from '../../../packages/analyzer/src/nex
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {understandingFamily} from './analyzer-next-contract.ts';
 import {localLoanTerms} from '../../../packages/analyzer/src/local-plan.ts';
-import {explicitNewTaskBody} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {explicitNewTaskBody,sourceDependentCompositionSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {registryReferenceSignal} from '../../../packages/analyzer/src/obligations.ts';
 import {scalarCorrectionSignal} from '../../../packages/analyzer/src/next/clarification-scalars.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -199,4 +199,15 @@ export function registeredGraphContract(call:CompletionInput,input:ProviderInput
  }).join('\n'):'';
  const bindings=inventories.size?'\nФакты report (роль=ключи): '+[...inventories].map(([k,v])=>k+': '+v).join('; ')+'. Связи: только совместимые роль, единица и поле. Сценарий ≠ баланс; день, неделя, разовая сумма и число событий ≠ месячный поток.':'';
  return {...call,schema,prompt:call.prompt+'\nНовые calculator в report: только поля выбранного вида и дословные условия.'+catalog+bindings};
+}
+
+/** Avoid duplicating the standalone catalogue for an explicit source graph. */
+export function scopedSourceGraphContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending||!sourceDependentCompositionSignal(input.question))return call;
+ const schema=structuredClone(call.schema) as Schema,financial=financialIntent(schema),actions=financial?.anyOf;
+ if(!actions)return call;
+ const report=actions.find(a=>action(a)==='report'&&a.properties?.parameters?.properties?.steps?.items?.required?.includes('sourceQuote'));
+ if(!report)return call;
+ financial!.anyOf=actions.filter(a=>a===report||action(a)==='clarify');
+ return {...call,schema,prompt:call.prompt+'\nЯвная зависимость внутри одного предложения: только полный report с sourceQuote, либо уточнение. Одиночный расчёт не покрывает запрос.'};
 }
