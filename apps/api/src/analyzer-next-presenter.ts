@@ -82,12 +82,12 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     return isDeepStrictEqual(left,right);
    }
    if(operation&&sections.length===2&&reportAnswers.every(a=>a.query?.metric==='expenses'&&a.query.comparison==='none'&&a.analysis?.statistic==='sum')&&
-      (operation==='ratio'&&!!reportAnswers[0]?.query?.filter.categoryIds&&!reportAnswers[1]?.query?.filter.categoryIds&&commonScope('categoryIds')||
-       operation==='difference'&&reportAnswers.every(a=>a.query?.filter.accountIds?.length===1)&&commonScope('accountIds'))){
+      (operation==='ratio'&&!!reportAnswers[0]?.query?.filter.categoryIds&&!reportAnswers[1]?.query?.filter.categoryIds&&!reportAnswers[1]?.query?.filter.subcategoryIds&&!reportAnswers[1]?.query?.filter.excludedCategoryIds&&reportAnswers[1]?.query?.filter.uncategorized===undefined&&reportAnswers[1]?.query?.filter.noSubcategory===undefined&&commonScope('categoryIds')||
+       operation==='difference'&&reportAnswers.every(a=>a.query?.filter.accountIds?.length===1)&&reportAnswers[0]?.query?.filter.accountIds?.[0]!==reportAnswers[1]?.query?.filter.accountIds?.[0]&&commonScope('accountIds'))){
     const left='s1.total',right='s2.total',label=operation==='ratio'?'Доля в общих расходах':'Разница между счётами';
     const denominator=facts.find(fact=>fact.ref===right)?.value;
-    if(operation==='ratio'&&denominator==='0')
-     return {registryVersion,mode:'ai',text:'Доля не определяется, когда общие расходы равны нулю.',report:{version:'cashneuro-report/1',sections,facts,narrative:[]}};
+    if(operation==='ratio'&&denominator!==undefined&&BigInt(denominator)<=0n)
+     return {registryVersion,mode:'ai',text:denominator==='0'?'Доля не определяется, когда общие расходы равны нулю.':'Доля обычной структуры расходов не определяется при отрицательном чистом итоге. Проверьте возвраты и компенсации.',report:{version:'cashneuro-report/1',sections,facts,narrative:[]}};
     const derived=deriveReportFact({kind:'derive',label,operation,left,right:{ref:right}},3,facts);
     return {registryVersion,mode:'ai',text:'Расчёты по запросу.',report:{version:'cashneuro-report/1',facts:[...facts,derived],narrative:[],
      sections:[...sections,{index:3,label,derived,derivation:{operation,left,right}}]}};

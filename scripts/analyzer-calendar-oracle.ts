@@ -2,7 +2,7 @@
  * finance calculators; the table below is transcribed from the agreed
  * standard-baseline specification. User timezone for the sealed fixture
  * is Europe/Moscow. Modern Moscow has a fixed UTC+3 offset. */
-export const acceptanceCalendarKinds=['today','yesterday','current_week','previous_month','previous_year','last_three_complete_months','last_three_months','last_90_days'] as const;
+export const acceptanceCalendarKinds=['today','yesterday','current_week','previous_month','previous_year','last_three_complete_months','last_three_months','last_90_days','matched_current_month'] as const;
 export type CalendarOracle={period:typeof acceptanceCalendarKinds[number];metric:'expenses'|'income'|'gross_expenses';analysis?:'savings'|'savings_without_cafe'|'recurring'};
 export function validCalendarOracle(spec:Record<string,unknown>):boolean{
  if(!acceptanceCalendarKinds.includes(spec.period as CalendarOracle['period']))return false;
@@ -25,7 +25,7 @@ const iso=(d:Date)=>d.toISOString().slice(0,10),DAY=86400000;
 export function calendarExpected(spec:CalendarOracle,anchor:string){
  if(!validOracleDay(anchor)||!validCalendarOracle(spec))throw Error('ACCEPTANCE_CALENDAR_ORACLE_INVALID');
  const today=new Date(anchor+'T00:00:00Z'),y=today.getUTCFullYear(),m=today.getUTCMonth(),d=today.getUTCDate();
- let from=anchor,through=anchor;
+ let from=anchor,through=anchor,comparison:{from:string;through:string;value:string}|undefined;
  const shift=(days:number)=>iso(new Date(today.getTime()+days*DAY));
  switch(spec.period){
   case 'today':break;
@@ -39,9 +39,16 @@ export function calendarExpected(spec:CalendarOracle,anchor:string){
    from=iso(new Date(Date.UTC(y,m-3,Math.min(d,end))));break;
   }
   case 'last_90_days':from=shift(-89);break;
+  case 'matched_current_month':{
+   const last=new Date(Date.UTC(y,m,0)),days=Math.min(d,last.getUTCDate());
+   from=iso(new Date(Date.UTC(y,m,1)));through=iso(new Date(Date.UTC(y,m,days)));
+   const baseFrom=iso(new Date(Date.UTC(y,m-1,1))),baseThrough=iso(new Date(Date.UTC(y,m-1,days)));
+   const col=spec.metric==='income'?3:2;
+   comparison={from:baseFrom,through:baseThrough,value:String(entries.filter(row=>row[1]>=baseFrom&&row[1]<=baseThrough).reduce((n,row)=>n+BigInt(row[col])*100n,0n))};break;
+  }
  }
  const col=spec.metric==='income'?3:2,rows=entries.filter(row=>row[1]>=from&&row[1]<=through&&row[col]!==0&&(spec.metric!=='gross_expenses'||row[col]>0)&&(spec.analysis!=='savings_without_cafe'||![4,16].includes(row[0])));
- return {from,through,value:String(rows.reduce((n,row)=>n+BigInt(row[col])*100n,0n)),labels:rows.map(row=>row[0])};
+ return {from,through,value:String(rows.reduce((n,row)=>n+BigInt(row[col])*100n,0n)),labels:rows.map(row=>row[0]),...(comparison?{comparison}:{})};
 }
 
 /** Exact values are derived from the dated public ledger, never from the
@@ -51,6 +58,7 @@ export function calendarAnalysisChecks(spec:CalendarOracle,gold:ReturnType<typeo
  const eq=(id:string,path:string,value:unknown)=>({id,path,op:'eq' as const,value});
  const len=(id:string,path:string,value:number)=>({id,path,op:'length' as const,value});
  const absent=(id:string,path:string)=>({id,path,op:'absent' as const});
+ if(gold.comparison)return [eq('calendar-base-from','answer.result.comparisonFilter.from',gold.comparison.from),eq('calendar-base-through','answer.result.comparisonFilter.through',gold.comparison.through),eq('calendar-base-total','answer.analysis.comparison.previousValue',gold.comparison.value),eq('calendar-difference','answer.analysis.comparison.difference',String(BigInt(gold.value)-BigInt(gold.comparison.value)))];
  const selected=entries.filter(r=>gold.labels.includes(r[0]));
  if(spec.analysis==='savings'||spec.analysis==='savings_without_cafe'){
   const cafe=selected.filter(r=>r[0]===4||r[0]===16),base=cafe.reduce((n,r)=>n+BigInt(r[2])*100n,0n);

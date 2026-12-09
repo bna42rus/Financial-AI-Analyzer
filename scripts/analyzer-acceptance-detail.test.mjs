@@ -285,3 +285,17 @@ test('financial decision fixture reproduces independently computed schedules, si
  assert.equal(v('tax-rule-change-baseline',0,'metric-3'),'13000');
  assert.equal(v('tax-rule-change-baseline',3,'metric-3'),'13700');
 });
+
+
+test('analytical comparison fixture independently verifies exact selections and ratio, mean and date oracles',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildAnalyticalComparisonAcceptance}=await import('./analyzer-analytical-comparison-vectors.mjs');
+ const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/standard-ledger-analytical-comparison.json',import.meta.url),'utf8');
+ const f=buildAnalyticalComparisonAcceptance();assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
+ assert.equal(f.scenarios.length,40);
+ const by=id=>f.scenarios.find(s=>s.id===id).turns[0];
+ assert.equal(by('expense-category-share-baseline').checks.find(c=>c.id==='share-bps').value,'984');
+ assert.deepEqual(by('expense-category-share-baseline').sectionSelections[0].labels,[2]);
+ assert.equal(by('expense-category-share-boundary').checks.find(c=>c.id==='sections').value,2);
+ assert.equal(by('mean-purchase-comparison-baseline').checks.find(c=>c.id==='previous').value,'122000');
+});

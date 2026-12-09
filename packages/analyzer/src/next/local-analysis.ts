@@ -19,10 +19,10 @@ export function localAnalysisIntent(question:string,state:State,date:string):Sim
  if(/^(?:сравни|покажи) план бюджета с фактом и объясни отклонения$/u.test(q))view='actual';
  if(/^(?:какие бюджеты (?:я )?рискую превысить|покажи прогноз по бюджетам)$/u.test(q))view='forecast';
  if(/^(?:покажи )?недельный ориентир по (?:всем бюджетам|бюджетам)$/u.test(q))view='weekly';
- const named=/^(сколько осталось по|покажи прогноз по|покажи недельный ориентир по) бюджету ["«“]([^"«»“”]+)["»”](?: на (\d{4}-\d{2}-\d{2}))?$/iu.exec(plain);
+ const named=/^(сколько осталось по|покажи прогноз по|покажи недельный ориентир по|покажи план и факт по|покажи превышение по) бюджету ["«“]([^"«»“”]+)["»”](?: на (\d{4}-\d{2}-\d{2}))?$/iu.exec(plain);
  if(named&&named[2]!.trim()&&named[2]!.length<=160&&(!named[3]||isExactPeriodLiteral(named[3],date))){
   const instruction=foldSource(named[1]!);
-  const view=instruction==='сколько осталось по'?'actual':instruction==='покажи прогноз по'?'forecast':'weekly';
+  const view=instruction==='покажи превышение по'?'exceeded':instruction==='покажи прогноз по'?'forecast':instruction==='покажи недельный ориентир по'?'weekly':'actual';
   return {...frame,action:'budgets',parameters:{view,names:[named[2]!.trim()],...(named[3]?{date:named[3]}:{})}};
  }
  const pace=/^какой получится итог расходов по бюджету ["«“]([^"«»“”]{1,160})["»”] к концу (?:его )?периода,? если темп на (\d{4}-\d{2}-\d{2}) сохранится$/iu.exec(plain);
@@ -63,6 +63,9 @@ export function localAnalysisIntent(question:string,state:State,date:string):Sim
  if(/^(?:как (?:мне )?(?:снизить|сократить) расходы|где (?:я могу|можно) (?:сократить расходы|сэкономить)|составь мягкий и строгий варианты сокращения расходов)$/u.test(q)){
   return {...frame,action:'read',parameters:{metric:'expenses',grouping:'category',comparison:'none',conditions:[],options:{purpose:'savings'}}};
  }
+ const datedRecurring=/^(?:покажи (?:повторные|регулярные) платежи|найди повторные списания|покажи кандидатов на регулярные платежи) (за .+|с .+|в .+)$/u.exec(q);
+ if(datedRecurring&&isExactPeriodLiteral(datedRecurring[1]!,date))
+  return {...frame,action:'read',parameters:{metric:'gross_expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:datedRecurring[1]!}],options:{purpose:'recurring'}}};
  if(/^(?:какие подписки можно найти в моей истории|покажи (?:повторные|регулярные) платежи|сколько стоят регулярные платежи в месяц и в год)$/u.test(q)||asksForRecentRecurringPayments(question)){
   return {...frame,action:'read',parameters:{metric:'gross_expenses',grouping:'none',comparison:'none',conditions:[],options:{purpose:'recurring'}}};
  }

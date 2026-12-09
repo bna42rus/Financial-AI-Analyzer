@@ -151,6 +151,49 @@ function qualifiedExpenseRead(phrase:string,env:Environment):ReadIntent|null{
  return null;
 }
 
+
+/** Each operand has its own literal entity and calendar proof. Never
+ * interpret unrecognized trailing conditions as part of a known period. */
+function scopedComparison(phrase:string,env:Environment):ReadIntent|Extract<Intent,{action:'report'}>|null{
+ const category=(name:string)=>{try{
+  const c=env.catalog.categories;
+  const item=c[sourceNameIndex('categories',name,env.question,c.map(x=>x.name))];
+  return item&&(!('hidden'in item)||item.hidden!==true)&&['expense','both'].includes(item.role)?item:null;
+ }catch(error){if(error instanceof TypeError)return null;throw error;}};
+ const account=(name:string)=>{try{return env.catalog.accounts[sourceNameIndex('accounts',name,env.question,env.catalog.accounts.map(x=>x.name))]??null;}
+  catch(error){if(error instanceof TypeError)return null;throw error;}};
+ const share=/^(?:какую долю (?:всех|общих) расходов занимает|покажи долю (?:всех|общих) расходов по категории|какая доля (?:всех|общих) расходов приходится на) ("[^"]{1,160}"|[\p{L}\p{N} -]{1,160}?) ((?:за|с|в) .+)$/u.exec(phrase);
+ if(share&&category(share[1]!)&&isExactPeriodLiteral(share[2]!,env.date)){
+  const period=setPeriod(share[2]!);
+  return report([baseRead('expenses',[period,{field:'categories',op:'set',expression:share[1]!}]),
+   baseRead('expenses',[period,{field:'categories',op:'clear'}])]);
+ }
+ const children=/^(?:разбей|покажи) расходы по подкатегориям категории ("[^"]{1,160}"|[\p{L}\p{N} -]{1,160}?) ((?:за|с|в) .+)$/u.exec(phrase);
+ if(children&&category(children[1]!)?.parentId===null&&isExactPeriodLiteral(children[2]!,env.date))
+  return baseRead('expenses',[setPeriod(children[2]!),{field:'categories',op:'set',expression:children[1]!}],{},'subcategory');
+ const pair=/^(?:сравни|сопоставь) расходы по (категориям|счетам) ("[^"]{1,160}") и ("[^"]{1,160}") ((?:за|с|в) .+?)(?:[.;] (?:покажи|нужна) разниц(?:у|а) в рублях)?$/u.exec(phrase);
+ if(pair&&isExactPeriodLiteral(pair[4]!,env.date)){
+  const field=pair[1]==='категориям'?'categories':'accounts',resolve=field==='categories'?category:account;
+  const a=resolve(pair[2]!),b=resolve(pair[3]!);
+  if(!a||!b||a.id===b.id||field==='categories'&&/[.;] (?:покажи|нужна) разниц/u.test(phrase))return null;
+  return report([pair[2]!,pair[3]!].map(expression=>baseRead('expenses',[setPeriod(pair[4]!),{field,op:'set',expression}])));
+ }
+ const slices=/^(?:сравни|сопоставь) расходы по категории ("[^"]{1,160}") ((?:за|с|в) .+?) и (?:по категории )?("[^"]{1,160}") ((?:за|с|в) .+)$/u.exec(phrase);
+ if(slices&&category(slices[1]!)&&category(slices[3]!)&&isExactPeriodLiteral(slices[2]!,env.date)&&isExactPeriodLiteral(slices[4]!,env.date))
+  return report([[slices[1]!,slices[2]!],[slices[3]!,slices[4]!]].map(([expression,period])=>baseRead('expenses',[setPeriod(period!),{field:'categories',op:'set',expression:expression!}])));
+ const mean=/^(?:сравни|сопоставь) среднюю сумму покупки (.+?) и (.+)$/u.exec(phrase);
+ if(mean&&isExactPeriodLiteral(mean[1]!,env.date)&&isExactPeriodLiteral(mean[2]!,env.date)){
+  try{
+   const periods=[mean[1]!,mean[2]!] as const,ranges=[periodExpression(periods[0],env.question,env.date),periodExpression(periods[1],env.question,env.date)] as const;
+   const [base,target]=comparisonPeriodOrder(ranges,env.question,env.date),{from,through}=ranges[base];
+   if(!from||!through)return null;
+   return read({...empty,metric:'gross_expenses',grouping:'none',comparison:'custom',
+    conditions:[setPeriod(periods[target]!),{field:'kind',op:'set',expression:'покупки'}],options:{statistic:'mean',comparisonPeriod:{from,through}}},newReport);
+  }catch(error){if(error instanceof TypeError)return null;throw error;}
+ }
+ return null;
+}
+
 function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Intent,{action:'report'}>|null{
  // Physical credits/debits are the signed halves of turnover, not
  // income/expenses. The source must state the physical movement explicitly.
@@ -361,7 +404,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
  if(purchasesByAmount&&isExactPeriodLiteral(purchasesByAmount[2]!,env.date))
   return baseRead('expenses',[setPeriod(purchasesByAmount[2]!),{field:'kind',op:'set',expression:purchasesByAmount[1]!},
    {field:'amount',op:'set',expression:purchasesByAmount[3]!}],{},'operation');
- const extra=qualifiedExpenseRead(phrase,env)??additionalLocalReport(phrase,env.date)??quotedRead(phrase,env);
+ const extra=qualifiedExpenseRead(phrase,env)??scopedComparison(phrase,env)??additionalLocalReport(phrase,env.date)??quotedRead(phrase,env);
  if(extra)return extra;
  const excludeBank=/^(?:посчитай|покажи)(?: расходы)? по всем банкам,? (кроме [\p{L} -]+?)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  if(excludeBank&&literalReadFilter('bank',excludeBank[1]!)&&(!excludeBank[2]||isExactPeriodLiteral(excludeBank[2],env.date)))
