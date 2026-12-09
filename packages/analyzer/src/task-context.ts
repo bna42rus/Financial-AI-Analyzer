@@ -15,7 +15,7 @@ export const conditionFields = {
   kind: ['kind'], role: ['role'], inclusion: ['inclusion', 'includeExcluded'], attention: ['attention'],
   reviewReason: ['reason'], reviewStatus: ['status'], classificationFacet: ['facet'],
   confidence: ['confidenceFrom', 'confidenceThrough'], classificationSource: ['source'],
-  refund: ['refund'], transfer: ['transfer'], linked: ['linked'], comment: ['comment'],
+  refund: ['refund'], transfer: ['transfer'], linked: ['linked','refundRemainder'], comment: ['comment'],
   rule: ['ruleId'], import: ['batchId', 'fileId'], possibleDuplicate: ['possibleDuplicate'], search: ['search'],
 } as const satisfies Record<string, readonly (keyof OperationsFilter)[]>;
 export type Condition = keyof typeof conditionFields;

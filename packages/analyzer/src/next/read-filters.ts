@@ -21,7 +21,9 @@ export function literalReadFilter(field:Condition,expression:string):OperationsF
  if(field==='counterparties'&&/^(?:без (?:(?:привязанного|выбранного|указанного|назначенного) )?контрагента|нет контрагента|без привязки к контрагенту|контрагент (?:еще )?не (?:указан|привязан|назначен)|без карточки контрагента)$/u.test(text))return {noCounterparty:true};
  if(field==='refund'&&/^(?:возврат|возвраты|возвраты покупок)$/u.test(text))return {refund:true};
  if(field==='transfer'&&/^(?:перевод|переводы)$/u.test(text))return {transfer:true};
- if(field==='linked'&&/^(?:без связи|еще не связаны с покупками|не привязанные к покупкам)$/u.test(text))return {linked:false};
+ if(field==='linked'&&/^(?:возвраты,? )?(?:еще не связаны с покупками|не привязанные к покупкам|не полностью связанные с покупками|не полностью привязанные к покупкам)$/u.test(text))return {refundRemainder:true};
+ if(field==='linked'&&/^(?:возвраты без связи|непривязанных частей возвратов)$/u.test(text))return {refundRemainder:true};
+ if(field==='linked'&&text==='без связи')return {linked:false};
  if(field==='possibleDuplicate'&&/^(?:возможные дубли|подозрительные дубли|возможные дубликаты)$/u.test(text))return {possibleDuplicate:true};
  if(field==='role'&&/^(?:не определен[аыо]? как доход или расход|с неопределенным финансовым смыслом|финансовый смысл которых (?:мы )?(?:еще )?не определили|неразобранные (?:операции|движения))$/u.test(text))return {role:'unresolved'};
  if(field==='inclusion'&&/^(?:исключен(?:о|ные|ных) из аналитики|по отключенному(?: от аналитики)?(?: счету)?|отключенный от аналитики счет)$/u.test(text))return {inclusion:'excluded',includeExcluded:true};

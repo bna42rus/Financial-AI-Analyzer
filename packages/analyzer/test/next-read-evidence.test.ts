@@ -197,3 +197,23 @@ test('category exclusions preserve normalized whole source evidence, never inven
  for(const [text,expression] of [['Расходы на Такси','без такси'],['Расходы без Продуктов','без такси'],['Расходы без ТаксиПлюс','без такси']] as const)
   assert.throws(()=>prepareTask(emptyState(scope),env(text),make(expression)),/TASK_EVIDENCE_MISSING/);
 });
+
+
+test('refund remainder is a part-level filter, not an inverse of the generic linked flag',async()=>{
+ const {parseOperationsFilter,operationPartMatches}=await import('../../finance-core/src/operations.ts');
+ const {facet}=await import('../../finance-core/src/model.ts');
+ const filter=parseOperationsFilter({refundRemainder:true,metric:'turnover'});
+ assert.throws(()=>parseOperationsFilter({refundRemainder:false}),/INVALID_REFUND_REMAINDER/);
+ const source=structuredClone(rows[0]!);
+ const linked={...source,classification:{...source.classification,kind:facet('refund' as const)},linked:true,amountMinor:'30000'};
+ const part={...source.parts[0]!,amountMinor:'20000',role:'unresolved' as const,allocationId:null,basis:[]};
+ const allocated={...part,amountMinor:'10000',allocationId:id(999),role:'expense' as const,basis:[id(999)]};
+ const row={...linked,parts:[part,allocated]};
+ assert.equal(operationPartMatches(part,row,filter),true);
+ assert.equal(operationPartMatches(allocated,row,filter),false);
+ assert.equal(operationPartMatches({...part,amountMinor:'-20000'},row,filter),false);
+ assert.equal(operationPartMatches(part,source,filter),false);
+ const selected=queryOperations([row],{...catalog,counterparties:[]},{filter,sort:'date',direction:'asc',group:'none'});
+ assert.equal(selected.summary.metricMinor,'20000');
+ assert.equal(queryOperations([row],{...catalog,counterparties:[]},{filter:{linked:false},sort:'date',direction:'asc',group:'none'}).total,0);
+});

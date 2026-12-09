@@ -190,10 +190,10 @@
               "value": "refund"
             },
             {
-              "id": "not-linked",
-              "path": "answer.query.filter.linked",
+              "id": "refund-remainder",
+              "path": "answer.query.filter.refundRemainder",
               "op": "eq",
-              "value": false
+              "value": true
             },
             {
               "id": "no-write",
@@ -454,10 +454,10 @@
               "value": "refund"
             },
             {
-              "id": "not-linked",
-              "path": "answer.query.filter.linked",
+              "id": "refund-remainder",
+              "path": "answer.query.filter.refundRemainder",
               "op": "eq",
-              "value": false
+              "value": true
             },
             {
               "id": "no-write",
@@ -719,10 +719,10 @@
               "value": "refund"
             },
             {
-              "id": "not-linked",
-              "path": "answer.query.filter.linked",
+              "id": "refund-remainder",
+              "path": "answer.query.filter.refundRemainder",
               "op": "eq",
-              "value": false
+              "value": true
             },
             {
               "id": "no-write",
@@ -981,10 +981,10 @@
               "value": "refund"
             },
             {
-              "id": "not-linked",
-              "path": "answer.query.filter.linked",
+              "id": "refund-remainder",
+              "path": "answer.query.filter.refundRemainder",
               "op": "eq",
-              "value": false
+              "value": true
             },
             {
               "id": "no-write",

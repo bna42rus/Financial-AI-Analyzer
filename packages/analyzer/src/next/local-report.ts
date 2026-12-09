@@ -207,9 +207,12 @@ function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Int
  if(/^сколько осталось от доходов после расходов$/u.test(phrase))return baseRead('difference');
  if(/^сколько (?:я )?переводил[а]? себе между своими счетами$/u.test(phrase))return baseRead('own_transfers');
  if(/^покажи десять магазинов с самыми большими расходами$/u.test(phrase))return baseRead('expenses',[],{topN:10},'merchant');
- const unlinked=/^(?:какие|покажи|найди) возвраты,? (еще не связаны с покупками|не привязанные к покупкам|без связи)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ const unlinked=/^(?:какие|покажи|найди) (возвраты,? (?:еще не связаны с покупками|не привязанные к покупкам|не полностью связанные с покупками|не полностью привязанные к покупкам|без связи))(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  if(unlinked&&(!unlinked[2]||isExactPeriodLiteral(unlinked[2],date)))
   return baseRead('operation_count',[{field:'kind',op:'set',expression:'возвраты'},{field:'linked',op:'set',expression:unlinked[1]!},...(unlinked[2]?[setPeriod(unlinked[2])]:[])],{},'operation');
+ const refundResidual=/^(?:покажи|посчитай) сумму (непривязанных частей возвратов)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ if(refundResidual&&(!refundResidual[2]||isExactPeriodLiteral(refundResidual[2],date)))
+  return baseRead('turnover',[{field:'kind',op:'set',expression:'возвратов'},{field:'linked',op:'set',expression:refundResidual[1]!},...(refundResidual[2]?[setPeriod(refundResidual[2])]:[])],{},'operation');
  const operationList=/^покажи операции (за .+)$/u.exec(phrase);
  if(operationList&&isExactPeriodLiteral(operationList[1]!,date))return baseRead('operation_count',[setPeriod(operationList[1]!)],{},'operation');
  const duplicates=/^(?:найди|покажи) (возможные дубли|подозрительные дубли|возможные дубликаты)$/u.exec(phrase);

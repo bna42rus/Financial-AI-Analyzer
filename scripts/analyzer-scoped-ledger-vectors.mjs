@@ -40,7 +40,7 @@ export function buildScopedLedgerAcceptance(){
   ][i]+p,s,'expenses','none',0,[],[eq('inclusion',filter+'inclusion','excluded'),eq('include-excluded',filter+'includeExcluded',true)])]);
   add('unlinked-refund-period','A06-05',i,[read([
    'Какие возвраты ещё не связаны с покупками ','Покажи возвраты, не привязанные к покупкам ','Найди возвраты без связи ','Какие возвраты ещё не связаны с покупками '
-  ][i]+p,s,'operation_count','operation',0,[],[eq('refund-kind',filter+'kind','refund'),eq('not-linked',filter+'linked',false)])]);
+  ][i]+p,s,'operation_count','operation',0,[],[eq('refund-kind',filter+'kind','refund'),eq('refund-remainder',filter+'refundRemainder',true)])]);
   add('category-without-child-period','A03-09',i,[read([
    'Найди расходы, у которых есть категория, но нет подкатегории ','Покажи расходы, у которых есть категория, но нет подкатегории ','Какие расходы, у которых есть категория, но нет подкатегории ','Покажи расходы, есть категория, но нет подкатегории '
   ][i]+p,s,'expenses','operation',0,[],[eq('no-subcategory',filter+'noSubcategory',true),eq('has-category',filter+'uncategorized',false)])]);

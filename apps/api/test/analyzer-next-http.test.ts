@@ -3545,6 +3545,18 @@ test('R11 scoped ledger conditions preserve date, bank, category, strict amount 
 test('R11 scoped exception searches find actual excluded expenses, missing subcategories and unlinked refund candidates',async()=>{
  const labels=await within(db=>seedAnalyzerStandardLedger(db,'first',['2026-11-12','T','refund',125,'Учебный возврат без связи']));
  await within(async db=>{
+  const {previewFinance,commitFinance}=await import('../src/finance.ts');
+  const current=await financeView(db,'first'),date={precision:'day' as const,date:'2026-11-13'};
+  const partial=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{
+   accountId:account,operationDate:date,postedDate:date,amountMinor:'30000',currency:'RUB',merchantText:'Частичный возврат',description:'Частичный возврат',bankCategory:'Учебная категория',bankRefHmac:null,
+   versions:{parser:'synthetic-refund-1',normalizer:'1',sanitizer:'1'},
+  },'refund');
+  labels.set(22,partial.transactionId);
+  const state=await financeView(db,'first'),actionId=randomUUID();
+  await previewFinance(db,'first',{actionId,generation:state.generation,revision:state.revision,intent:{kind:'link',link:{kind:'refund',status:'confirmed',sourceId:partial.transactionId,targetId:labels.get(10)!,amountMinor:'10000'}}});
+  await commitFinance(db,'first',{actionId});
+ });
+ await within(async db=>{
   const state=await financeView(db,'first'),category=state.categories.find(c=>c.name==='Транспорт'&&c.parentId===null);
   assert.ok(category);
   await editFinance(db,'first',{actionId:randomUUID(),generation:state.generation,revision:state.revision,intent:{kind:'operation',id:labels.get(2)!,patch:{role:'expense',categoryId:category.id,subcategoryId:null}}});
@@ -3558,7 +3570,10 @@ test('R11 scoped exception searches find actual excluded expenses, missing subca
   ['Найди расходы, у которых есть категория, но нет подкатегории за октябрь 2026','expenses','60000',[2]],
   ['Покажи расходы, у которых есть категория, но нет подкатегории за ноябрь 2026','expenses','0',[]],
   ['Какие возвраты ещё не связаны с покупками за октябрь 2026','operation_count','0',[]],
-  ['Покажи возвраты, не привязанные к покупкам за ноябрь 2026','operation_count','1',[21]],
+  ['Покажи возвраты, не привязанные к покупкам за ноябрь 2026','operation_count','2',[21,22]],
+  ['Покажи возвраты, не полностью связанные с покупками за ноябрь 2026','operation_count','2',[21,22]],
+  ['Посчитай сумму непривязанных частей возвратов за ноябрь 2026','turnover','32500',[21,22]],
+  ['Покажи сумму непривязанных частей возвратов за октябрь 2026','turnover','0',[]],
  ] as const;
  for(const [text,metric,value,expected] of examples){
   await pg.owner.query('DELETE FROM identity.rate_limit');
