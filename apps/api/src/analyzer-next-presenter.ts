@@ -1,6 +1,6 @@
 import {financialMetric} from '../../../packages/analyzer/src/financial-metrics.ts';
 import {compareScenarioResults,compareScenarioObjectives} from '../../../packages/analyzer/src/next/scenario-comparability.ts';
-import {ledgerReportDerivation} from '../../../packages/analyzer/src/next/local-report.ts';
+import {ledgerReportDerivation,ledgerDebitReconciliation} from '../../../packages/analyzer/src/next/local-report.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {registryVersion} from '../../../packages/analyzer/src/registry.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
@@ -77,6 +77,36 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    const operation=sourceQuestion&&ledgerReportDerivation(sourceQuestion),facts=sections.flatMap(sectionFacts);
    if(failures.size)return {registryVersion,mode:'ai',text:'Выполнена часть задачи: '+out.results.length+' из '+prepared.queries.length+' разделов. Недоступные результаты не подставлены в производные расчёты; ниже указаны причины.',
     report:{version:'cashneuro-report/1',sections,facts,narrative:operation?[{kind:'limitation',text:'Связанный показатель по неполному набору выборок не рассчитан.'}]:[]}};
+   const debitBridge=sourceQuestion&&ledgerDebitReconciliation(sourceQuestion);
+   if(debitBridge){
+    const metrics=debitBridge.kind==='without_own'?['turnover','own_transfers']:['turnover','gross_expenses','expenses','own_transfers','unresolved','turnover'];
+    const normalized=reportAnswers.map(a=>{
+     if(!a.query)return null;
+     const f={...a.query.filter};delete f.inclusion;delete f.includeExcluded;delete f.amountFrom;delete f.amountThrough;delete f.amountBasis;
+     return f;
+    });
+    const good=reportAnswers.length===metrics.length&&reportAnswers.every((a,i)=>{
+     const q=a.query,f=q?.filter,all=debitBridge.kind==='without_own'||i===0,net=debitBridge.kind==='expense_bridge'&&i===2;
+     return q?.metric===metrics[i]&&q.grouping==='none'&&q.comparison==='none'&&a.analysis?.statistic==='sum'&&
+      f?.inclusion===(all?'any':'included')&&(all?f.includeExcluded===true:!f.includeExcluded)&&
+      (net?f.amountFrom===undefined&&f.amountThrough===undefined&&f.amountBasis===undefined:f.amountFrom===undefined&&f.amountThrough==='-1'&&f.amountBasis==='signed_operation')&&
+      a.analysis.value!==null&&isDeepStrictEqual(normalized[i],normalized[0]);
+    });
+    if(good){
+     const values=reportAnswers.map(a=>BigInt(a.analysis!.value!)),d=values[0]!,g=values[1]!;
+     const safe=debitBridge.kind==='without_own'?d>=g&&g>=0n:d>=values[5]!&&values[5]!>=g+values[3]!+values[4]!&&g>=0n&&values[3]!>=0n&&values[4]!>=0n&&g>=values[2]!;
+     if(safe){
+      const label=debitBridge.kind==='without_own'?'Списания без собственных переводов':'Списания, не входящие в валовые расходы';
+      const left='s1.total',right='s2.total',index=sections.length+1;
+      const derived=deriveReportFact({kind:'derive',label,operation:'difference',left,right:{ref:right}},index,facts);
+      const money=(n:bigint)=>factDisplay(n.toString(),'money');
+      const detail=debitBridge.kind==='without_own'?'Вычтены только подтверждённые собственные части переводов. Исключённые из аналитики записи включены в физический оборот.':
+       'Из нерасходных списаний: собственные переводы '+money(values[3]!)+', неразобранные части '+money(values[4]!)+', исключено из аналитики '+money(d-values[5]!)+', прочие нерасходные части '+money(values[5]!-g-values[3]!-values[4]!)+'. Валовые расходы '+money(g)+', уменьшения расходов '+money(g-values[2]!)+', чистые расходы '+money(values[2]!)+'. Возвраты и компенсации уменьшают чистые расходы, а не физические списания. Прочие части могут включать погашение тела кредита и другие нейтральные движения.';
+      return {registryVersion,mode:'ai',text:label+' — '+derived.display+'. '+detail+' Полнота выписок не подтверждена; это сверка сохранённых операций, а не банковского остатка.',report:{version:'cashneuro-report/1',sections:[...sections,{index,label,derived,derivation:{operation:'difference',left,right}}],facts:[...facts,derived],narrative:[]}};
+     }
+    }
+    return {registryVersion,mode:'ai',text:'Не удалось доказать одинаковую область и непересекающиеся вклады для сверки списаний. Разницу не рассчитываю.',report:{version:'cashneuro-report/1',sections,facts,narrative:[{kind:'limitation',text:'Нужны сопоставимые подтверждённые суммы.'}]}};
+   }
    function commonScope(key:'categoryIds'|'accountIds'){
     const [left,right]=reportAnswers!.map(a=>{const filter={...a.query!.filter};delete filter[key];if(key==='categoryIds')delete filter.subcategoryIds;return filter;});
     return isDeepStrictEqual(left,right);

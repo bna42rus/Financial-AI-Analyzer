@@ -1,0 +1,2045 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-debit-bridge",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "n17-debits-without-own-baseline",
+      "links": [
+        "N17"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи все списания с переводами, но без своих переводов за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "difference",
+              "path": "answer.report.sections.2.derived.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "derived-unit",
+              "path": "answer.report.sections.2.derived.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "explanation-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждённые собственные части"
+            },
+            {
+              "id": "explanation-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "1110000"
+            },
+            {
+              "id": "s0-inclusion",
+              "path": "answer.report.sections.0.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "any"
+            },
+            {
+              "id": "s0-excluded",
+              "path": "answer.report.sections.0.answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s0-sign",
+              "path": "answer.report.sections.0.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s0-basis",
+              "path": "answer.report.sections.0.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "own_transfers"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "s1-inclusion",
+              "path": "answer.report.sections.1.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "any"
+            },
+            {
+              "id": "s1-excluded",
+              "path": "answer.report.sections.1.answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s1-sign",
+              "path": "answer.report.sections.1.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s1-basis",
+              "path": "answer.report.sections.1.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                4,
+                6,
+                8
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                6
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n24-debit-bridge-baseline",
+      "links": [
+        "N24",
+        "A06-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сверь все списания и учтенные расходы, объясни разницу за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 7
+            },
+            {
+              "id": "difference",
+              "path": "answer.report.sections.6.derived.value",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "derived-unit",
+              "path": "answer.report.sections.6.derived.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "explanation-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Возвраты и компенсации уменьшают чистые расходы"
+            },
+            {
+              "id": "explanation-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "1110000"
+            },
+            {
+              "id": "s0-inclusion",
+              "path": "answer.report.sections.0.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "any"
+            },
+            {
+              "id": "s0-excluded",
+              "path": "answer.report.sections.0.answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s0-sign",
+              "path": "answer.report.sections.0.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s0-basis",
+              "path": "answer.report.sections.0.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "s1-inclusion",
+              "path": "answer.report.sections.1.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s1-sign",
+              "path": "answer.report.sections.1.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s1-basis",
+              "path": "answer.report.sections.1.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s2-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s2-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s2-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s2-value",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "s2-inclusion",
+              "path": "answer.report.sections.2.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s2-sign",
+              "path": "answer.report.sections.2.answer.query.filter.amountThrough",
+              "op": "absent"
+            },
+            {
+              "id": "s3-metric",
+              "path": "answer.report.sections.3.answer.query.metric",
+              "op": "eq",
+              "value": "own_transfers"
+            },
+            {
+              "id": "s3-from",
+              "path": "answer.report.sections.3.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s3-through",
+              "path": "answer.report.sections.3.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s3-value",
+              "path": "answer.report.sections.3.answer.analysis.value",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "s3-inclusion",
+              "path": "answer.report.sections.3.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s3-sign",
+              "path": "answer.report.sections.3.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s3-basis",
+              "path": "answer.report.sections.3.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s4-metric",
+              "path": "answer.report.sections.4.answer.query.metric",
+              "op": "eq",
+              "value": "unresolved"
+            },
+            {
+              "id": "s4-from",
+              "path": "answer.report.sections.4.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s4-through",
+              "path": "answer.report.sections.4.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s4-value",
+              "path": "answer.report.sections.4.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s4-inclusion",
+              "path": "answer.report.sections.4.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s4-sign",
+              "path": "answer.report.sections.4.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s4-basis",
+              "path": "answer.report.sections.4.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s5-metric",
+              "path": "answer.report.sections.5.answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "s5-from",
+              "path": "answer.report.sections.5.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s5-through",
+              "path": "answer.report.sections.5.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s5-value",
+              "path": "answer.report.sections.5.answer.analysis.value",
+              "op": "eq",
+              "value": "1110000"
+            },
+            {
+              "id": "s5-inclusion",
+              "path": "answer.report.sections.5.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s5-sign",
+              "path": "answer.report.sections.5.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s5-basis",
+              "path": "answer.report.sections.5.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                4,
+                6,
+                8
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                4,
+                8
+              ]
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                4,
+                8
+              ]
+            },
+            {
+              "path": "answer.report.sections.3.answer.query",
+              "labels": [
+                6
+              ]
+            },
+            {
+              "path": "answer.report.sections.4.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.5.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                4,
+                6,
+                8
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n17-debits-without-own-conversational",
+      "links": [
+        "N17"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай сумму всех списаний с переводами, кроме собственных переводов за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "difference",
+              "path": "answer.report.sections.2.derived.value",
+              "op": "eq",
+              "value": "780000"
+            },
+            {
+              "id": "derived-unit",
+              "path": "answer.report.sections.2.derived.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "explanation-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждённые собственные части"
+            },
+            {
+              "id": "explanation-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "780000"
+            },
+            {
+              "id": "s0-inclusion",
+              "path": "answer.report.sections.0.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "any"
+            },
+            {
+              "id": "s0-excluded",
+              "path": "answer.report.sections.0.answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s0-sign",
+              "path": "answer.report.sections.0.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s0-basis",
+              "path": "answer.report.sections.0.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "own_transfers"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s1-inclusion",
+              "path": "answer.report.sections.1.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "any"
+            },
+            {
+              "id": "s1-excluded",
+              "path": "answer.report.sections.1.answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s1-sign",
+              "path": "answer.report.sections.1.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s1-basis",
+              "path": "answer.report.sections.1.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                15,
+                16,
+                17
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n24-debit-bridge-conversational",
+      "links": [
+        "N24",
+        "A06-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Почему мои расходы отличаются от общей суммы списаний банка за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 7
+            },
+            {
+              "id": "difference",
+              "path": "answer.report.sections.6.derived.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "derived-unit",
+              "path": "answer.report.sections.6.derived.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "explanation-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Возвраты и компенсации уменьшают чистые расходы"
+            },
+            {
+              "id": "explanation-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "780000"
+            },
+            {
+              "id": "s0-inclusion",
+              "path": "answer.report.sections.0.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "any"
+            },
+            {
+              "id": "s0-excluded",
+              "path": "answer.report.sections.0.answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s0-sign",
+              "path": "answer.report.sections.0.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s0-basis",
+              "path": "answer.report.sections.0.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "780000"
+            },
+            {
+              "id": "s1-inclusion",
+              "path": "answer.report.sections.1.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s1-sign",
+              "path": "answer.report.sections.1.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s1-basis",
+              "path": "answer.report.sections.1.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s2-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s2-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s2-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s2-value",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "s2-inclusion",
+              "path": "answer.report.sections.2.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s2-sign",
+              "path": "answer.report.sections.2.answer.query.filter.amountThrough",
+              "op": "absent"
+            },
+            {
+              "id": "s3-metric",
+              "path": "answer.report.sections.3.answer.query.metric",
+              "op": "eq",
+              "value": "own_transfers"
+            },
+            {
+              "id": "s3-from",
+              "path": "answer.report.sections.3.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s3-through",
+              "path": "answer.report.sections.3.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s3-value",
+              "path": "answer.report.sections.3.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s3-inclusion",
+              "path": "answer.report.sections.3.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s3-sign",
+              "path": "answer.report.sections.3.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s3-basis",
+              "path": "answer.report.sections.3.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s4-metric",
+              "path": "answer.report.sections.4.answer.query.metric",
+              "op": "eq",
+              "value": "unresolved"
+            },
+            {
+              "id": "s4-from",
+              "path": "answer.report.sections.4.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s4-through",
+              "path": "answer.report.sections.4.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s4-value",
+              "path": "answer.report.sections.4.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s4-inclusion",
+              "path": "answer.report.sections.4.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s4-sign",
+              "path": "answer.report.sections.4.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s4-basis",
+              "path": "answer.report.sections.4.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s5-metric",
+              "path": "answer.report.sections.5.answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "s5-from",
+              "path": "answer.report.sections.5.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s5-through",
+              "path": "answer.report.sections.5.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s5-value",
+              "path": "answer.report.sections.5.answer.analysis.value",
+              "op": "eq",
+              "value": "780000"
+            },
+            {
+              "id": "s5-inclusion",
+              "path": "answer.report.sections.5.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s5-sign",
+              "path": "answer.report.sections.5.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s5-basis",
+              "path": "answer.report.sections.5.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                15,
+                16,
+                17
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                15,
+                16,
+                17
+              ]
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                13,
+                15,
+                16,
+                17
+              ]
+            },
+            {
+              "path": "answer.report.sections.3.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.4.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.5.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                15,
+                16,
+                17
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n17-debits-without-own-structural",
+      "links": [
+        "N17"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Рассчитай все списания, включая исключенные операции, исключая свои переводы за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "difference",
+              "path": "answer.report.sections.2.derived.value",
+              "op": "eq",
+              "value": "180000"
+            },
+            {
+              "id": "derived-unit",
+              "path": "answer.report.sections.2.derived.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "explanation-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждённые собственные части"
+            },
+            {
+              "id": "explanation-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "180000"
+            },
+            {
+              "id": "s0-inclusion",
+              "path": "answer.report.sections.0.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "any"
+            },
+            {
+              "id": "s0-excluded",
+              "path": "answer.report.sections.0.answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s0-sign",
+              "path": "answer.report.sections.0.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s0-basis",
+              "path": "answer.report.sections.0.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "own_transfers"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s1-inclusion",
+              "path": "answer.report.sections.1.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "any"
+            },
+            {
+              "id": "s1-excluded",
+              "path": "answer.report.sections.1.answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s1-sign",
+              "path": "answer.report.sections.1.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s1-basis",
+              "path": "answer.report.sections.1.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                18,
+                19,
+                20
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n24-debit-bridge-structural",
+      "links": [
+        "N24",
+        "A06-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сопоставь все списания, включая исключенные операции, с учтенными расходами и объясни разницу за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 7
+            },
+            {
+              "id": "difference",
+              "path": "answer.report.sections.6.derived.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "derived-unit",
+              "path": "answer.report.sections.6.derived.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "explanation-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Возвраты и компенсации уменьшают чистые расходы"
+            },
+            {
+              "id": "explanation-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "180000"
+            },
+            {
+              "id": "s0-inclusion",
+              "path": "answer.report.sections.0.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "any"
+            },
+            {
+              "id": "s0-excluded",
+              "path": "answer.report.sections.0.answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s0-sign",
+              "path": "answer.report.sections.0.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s0-basis",
+              "path": "answer.report.sections.0.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "s1-inclusion",
+              "path": "answer.report.sections.1.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s1-sign",
+              "path": "answer.report.sections.1.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s1-basis",
+              "path": "answer.report.sections.1.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s2-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s2-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "s2-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "s2-value",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "s2-inclusion",
+              "path": "answer.report.sections.2.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s2-sign",
+              "path": "answer.report.sections.2.answer.query.filter.amountThrough",
+              "op": "absent"
+            },
+            {
+              "id": "s3-metric",
+              "path": "answer.report.sections.3.answer.query.metric",
+              "op": "eq",
+              "value": "own_transfers"
+            },
+            {
+              "id": "s3-from",
+              "path": "answer.report.sections.3.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "s3-through",
+              "path": "answer.report.sections.3.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "s3-value",
+              "path": "answer.report.sections.3.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s3-inclusion",
+              "path": "answer.report.sections.3.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s3-sign",
+              "path": "answer.report.sections.3.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s3-basis",
+              "path": "answer.report.sections.3.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s4-metric",
+              "path": "answer.report.sections.4.answer.query.metric",
+              "op": "eq",
+              "value": "unresolved"
+            },
+            {
+              "id": "s4-from",
+              "path": "answer.report.sections.4.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "s4-through",
+              "path": "answer.report.sections.4.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "s4-value",
+              "path": "answer.report.sections.4.answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "s4-inclusion",
+              "path": "answer.report.sections.4.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s4-sign",
+              "path": "answer.report.sections.4.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s4-basis",
+              "path": "answer.report.sections.4.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s5-metric",
+              "path": "answer.report.sections.5.answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "s5-from",
+              "path": "answer.report.sections.5.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "s5-through",
+              "path": "answer.report.sections.5.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "s5-value",
+              "path": "answer.report.sections.5.answer.analysis.value",
+              "op": "eq",
+              "value": "180000"
+            },
+            {
+              "id": "s5-inclusion",
+              "path": "answer.report.sections.5.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s5-sign",
+              "path": "answer.report.sections.5.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s5-basis",
+              "path": "answer.report.sections.5.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                18,
+                19,
+                20
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                18,
+                19
+              ]
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": [
+                18,
+                19
+              ]
+            },
+            {
+              "path": "answer.report.sections.3.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.4.answer.query",
+              "labels": [
+                20
+              ]
+            },
+            {
+              "path": "answer.report.sections.5.answer.query",
+              "labels": [
+                18,
+                19,
+                20
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n17-debits-without-own-boundary",
+      "links": [
+        "N17"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Посчитай сумму всех списаний, но без собственных переводов за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "difference",
+              "path": "answer.report.sections.2.derived.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "derived-unit",
+              "path": "answer.report.sections.2.derived.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "explanation-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждённые собственные части"
+            },
+            {
+              "id": "explanation-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s0-inclusion",
+              "path": "answer.report.sections.0.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "any"
+            },
+            {
+              "id": "s0-excluded",
+              "path": "answer.report.sections.0.answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s0-sign",
+              "path": "answer.report.sections.0.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s0-basis",
+              "path": "answer.report.sections.0.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "own_transfers"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s1-inclusion",
+              "path": "answer.report.sections.1.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "any"
+            },
+            {
+              "id": "s1-excluded",
+              "path": "answer.report.sections.1.answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s1-sign",
+              "path": "answer.report.sections.1.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s1-basis",
+              "path": "answer.report.sections.1.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n24-debit-bridge-boundary",
+      "links": [
+        "N24",
+        "A06-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи сумму всех списаний и учтенные в аналитике расходы, объясни разницу за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 7
+            },
+            {
+              "id": "difference",
+              "path": "answer.report.sections.6.derived.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "derived-unit",
+              "path": "answer.report.sections.6.derived.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "explanation-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Возвраты и компенсации уменьшают чистые расходы"
+            },
+            {
+              "id": "explanation-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s0-inclusion",
+              "path": "answer.report.sections.0.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "any"
+            },
+            {
+              "id": "s0-excluded",
+              "path": "answer.report.sections.0.answer.query.filter.includeExcluded",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "s0-sign",
+              "path": "answer.report.sections.0.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s0-basis",
+              "path": "answer.report.sections.0.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s1-inclusion",
+              "path": "answer.report.sections.1.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s1-sign",
+              "path": "answer.report.sections.1.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s1-basis",
+              "path": "answer.report.sections.1.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s2-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s2-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "s2-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "s2-value",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s2-inclusion",
+              "path": "answer.report.sections.2.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s2-sign",
+              "path": "answer.report.sections.2.answer.query.filter.amountThrough",
+              "op": "absent"
+            },
+            {
+              "id": "s3-metric",
+              "path": "answer.report.sections.3.answer.query.metric",
+              "op": "eq",
+              "value": "own_transfers"
+            },
+            {
+              "id": "s3-from",
+              "path": "answer.report.sections.3.answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "s3-through",
+              "path": "answer.report.sections.3.answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "s3-value",
+              "path": "answer.report.sections.3.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s3-inclusion",
+              "path": "answer.report.sections.3.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s3-sign",
+              "path": "answer.report.sections.3.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s3-basis",
+              "path": "answer.report.sections.3.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s4-metric",
+              "path": "answer.report.sections.4.answer.query.metric",
+              "op": "eq",
+              "value": "unresolved"
+            },
+            {
+              "id": "s4-from",
+              "path": "answer.report.sections.4.answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "s4-through",
+              "path": "answer.report.sections.4.answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "s4-value",
+              "path": "answer.report.sections.4.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s4-inclusion",
+              "path": "answer.report.sections.4.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s4-sign",
+              "path": "answer.report.sections.4.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s4-basis",
+              "path": "answer.report.sections.4.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            },
+            {
+              "id": "s5-metric",
+              "path": "answer.report.sections.5.answer.query.metric",
+              "op": "eq",
+              "value": "turnover"
+            },
+            {
+              "id": "s5-from",
+              "path": "answer.report.sections.5.answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "s5-through",
+              "path": "answer.report.sections.5.answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "s5-value",
+              "path": "answer.report.sections.5.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s5-inclusion",
+              "path": "answer.report.sections.5.answer.query.filter.inclusion",
+              "op": "eq",
+              "value": "included"
+            },
+            {
+              "id": "s5-sign",
+              "path": "answer.report.sections.5.answer.query.filter.amountThrough",
+              "op": "eq",
+              "value": "-1"
+            },
+            {
+              "id": "s5-basis",
+              "path": "answer.report.sections.5.answer.query.filter.amountBasis",
+              "op": "eq",
+              "value": "signed_operation"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.3.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.4.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.5.answer.query",
+              "labels": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

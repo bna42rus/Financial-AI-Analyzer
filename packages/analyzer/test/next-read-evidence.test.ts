@@ -426,3 +426,18 @@ test('unresolved transfer sums exclude confirmed neutral parts and count each pa
  assert.equal(incoming.value,'4000');assert.equal(incoming.count,1);
  assert.equal(BigInt(total.value!),BigInt(out.value!)+BigInt(incoming.value!));
 });
+
+test('debit reconciliation builds explicit all/included scopes and rejects an unproved extra clause',()=>{
+ const state=emptyState(scope);
+ const q='Сверь все списания и учтенные расходы, объясни разницу за октябрь 2026';
+ const intent=localReportIntent(env(q),state);
+ assert.equal(intent?.action,'report');
+ if(intent?.action!=='report')throw Error('report');
+ assert.deepEqual(intent.parameters.steps.map(s=>s.intent.action==='read'?s.intent.parameters.metric:null),['turnover','gross_expenses','expenses','own_transfers','unresolved','turnover']);
+ assert.equal(prepareTask(state,env(q),intent).status,'ready');
+ const own='Посчитай сумму всех списаний с переводами, но без своих переводов за ноябрь 2026';
+ const request=localReportIntent(env(own),state);
+ assert.equal(request?.action,'report');
+ assert.equal(prepareTask(state,env(own),request).status,'ready');
+ for(const suffix of [' и поменяй категории',' кроме такси',' по неизвестному счету'])assert.equal(localReportIntent(env(q+suffix),state),null,q+suffix);
+});
