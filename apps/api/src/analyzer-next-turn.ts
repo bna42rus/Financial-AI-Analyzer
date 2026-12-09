@@ -17,8 +17,9 @@ import {sharedReportEvidence,sharedReportVerified} from './analyzer-next-report-
 import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
-import {purchaseAnalyticsRequest,localPurchaseContinuation} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
+import {purchaseAnalyticsRequest,localPurchaseContinuation,localSplitPurchaseSubject} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import {resolvePurchaseContext} from '../../../packages/analyzer/src/next/tasks.ts';
+import {eventExpenseDialogue} from '../../../packages/analyzer/src/next/event-expense-dialogue.ts';
 import {localCalculatorIntent,localCalculatorClarification,structuredEditSignal} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent,localComposedLoanClarification} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localLoanGroupIntent} from '../../../packages/analyzer/src/next/loan-group.ts';
@@ -73,7 +74,7 @@ function localOnlyQuestion(question:string):string|null{
 /** A bare quantitative reference has no subject in a fresh conversation.
  * Never intercept a contextual continuation, pending field or source result. */
 function missingQuantitativeSubject(state:State,question:string){
- if(state.history.length||state.active||state.pending||state.running||state.failure||state.lastSource||state.purchaseContext)return false;
+ if(state.history.length||state.active||state.pending||state.running||state.failure||state.lastSource||state.purchaseContext||state.eventExpenseDraft)return false;
  const phrase=foldSource(question).replace(/[.!?…]+$/u,'').trimEnd();
  return /^(?:(?:а |и )?сколько(?: всего| в итоге| получилось| получится)?|на сколько|каков итог|какой итог|какая сумма)$/u.test(phrase);
 }
@@ -156,7 +157,20 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    return {result,answer:presentNextResult(result,undefined)};
   }
   const purchaseReady=state&&!dependent&&!revisionTask&&!explicitGraph&&!state.pending&&!state.running&&additional?.inspect;
-  const purchaseInitial=purchaseReady?purchaseAnalyticsRequest(localText,env.date):null;
+  const eventDraft=state?.eventExpenseDraft;
+  const event= purchaseReady?eventExpenseDialogue(localText,env.date,eventDraft):null;
+  if(event&&eventDraft&&(eventDraft.generation!==env.scope.generation||eventDraft.accessRevision!==env.accessRevision||eventDraft.globalRevision!==env.global.revision)){
+   recordRoutingTime();await authorize();session.clearPurchaseContext();additional?.reviewDecision?.('local_grammar');
+   const result:TurnResult={status:'ambiguous',code:'TASK_PURCHASE_CONTEXT_CLARIFICATION',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
+   return {result,answer:{registryVersion,mode:'clarification',text:'После уточнения изменилась область финансовых данных. Повторите запрос сравнения с датой события и длительностью; прежняя выборка не расширена.'}};
+  }
+  if(event?.kind==='waiting'){
+   recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
+   session.rememberEventExpenseDraft({...event.fields,generation:env.scope.generation,accessRevision:env.accessRevision,globalRevision:env.global.revision});
+   const result:TurnResult={status:'ambiguous',code:'TASK_PURCHASE_CONTEXT_CLARIFICATION',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
+   return {result,answer:{registryVersion,mode:'clarification',text:event.text}};
+  }
+  const purchaseInitial=purchaseReady?(event?.kind==='ready'?event.request:purchaseAnalyticsRequest(localText,env.date)??localSplitPurchaseSubject(localText,env.date)):null;
   const purchaseFollow=purchaseReady&&!purchaseInitial&&state?.purchaseContext?localPurchaseContinuation(localText,state.purchaseContext,env.date):null;
   if(purchaseReady&&(purchaseInitial||purchaseFollow)){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');

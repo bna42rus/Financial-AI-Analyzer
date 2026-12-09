@@ -1,0 +1,567 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-extended-analytics",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "native-currency-baseline",
+      "links": [
+        "N43"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Раздели мои покупки на валюты и покажи рублёвый эквивалент с 1 по 3 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "purchases",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 3."
+            },
+            {
+              "id": "booked",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма учтённых покупок в рублях: 3 300,00 ₽"
+            },
+            {
+              "id": "no-rate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не текущие курсы"
+            },
+            {
+              "id": "usd",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "USD: покупок 1, учтено в расходах до возвратов 1 000,00 ₽. Исходная сумма по 1 из 1: 10,00 USD."
+            },
+            {
+              "id": "eur",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "EUR: покупок 1, учтено в расходах до возвратов 2 000,00 ₽. Исходная сумма по 1 из 1: 20,00 EUR."
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не указана: покупок 1, учтено в расходах до возвратов 300,00 ₽. Исходная сумма не подтверждена."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "native-currency-conversational",
+      "links": [
+        "N43"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи покупки по исходным валютам и суммам в рублях с 4 по 4 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "purchases",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 1."
+            },
+            {
+              "id": "booked",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма учтённых покупок в рублях: 1 200,00 ₽"
+            },
+            {
+              "id": "no-rate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не текущие курсы"
+            },
+            {
+              "id": "native",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходная сумма по 1 из 1: 12,00 USD."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по продуктам",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "purchases",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 1."
+            },
+            {
+              "id": "booked",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма учтённых покупок в рублях: 400,00 ₽"
+            },
+            {
+              "id": "no-rate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не текущие курсы"
+            },
+            {
+              "id": "partial",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходная сумма не подтверждена."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "native-currency-structural",
+      "links": [
+        "N43"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сгруппируй покупки по валюте операции и сумме в рублях за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "purchases",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 7."
+            },
+            {
+              "id": "booked",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма учтённых покупок в рублях: 6 500,00 ₽"
+            },
+            {
+              "id": "no-rate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не текущие курсы"
+            },
+            {
+              "id": "usd",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "USD: покупок 3, учтено в расходах до возвратов 2 800,00 ₽. Исходная сумма по 2 из 3: 22,00 USD."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "native-currency-boundary",
+      "links": [
+        "N43"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи исходную валюту покупок и списания в рублях с 15 по 18 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "purchases",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 0."
+            },
+            {
+              "id": "booked",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма учтённых покупок в рублях: 0,00 ₽"
+            },
+            {
+              "id": "no-rate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не текущие курсы"
+            },
+            {
+              "id": "empty",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нет покупок в выбранной области."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mixed-parts-baseline",
+      "links": [
+        "N61"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи отдельно части смешанных покупок, которые относятся к продуктам за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "parents",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Смешанных покупок с выбранными частями: 2."
+            },
+            {
+              "id": "parts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Выбранных частей: 3."
+            },
+            {
+              "id": "selected",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма выбранных частей: 700,00 ₽"
+            },
+            {
+              "id": "full",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полные списания по этим покупкам: 2 100,00 ₽"
+            },
+            {
+              "id": "not-double",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не добавляются к выбранным частям"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебная смешанная A: банковское списание 1 200,00 ₽, выбранные части 400,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mixed-parts-conversational",
+      "links": [
+        "N61"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи только части смешанных покупок по категории «Продукты» с 4 по 4 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "parents",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Смешанных покупок с выбранными частями: 1."
+            },
+            {
+              "id": "parts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Выбранных частей: 1."
+            },
+            {
+              "id": "selected",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма выбранных частей: 400,00 ₽"
+            },
+            {
+              "id": "full",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полные списания по этим покупкам: 1 200,00 ₽"
+            },
+            {
+              "id": "not-double",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не добавляются к выбранным частям"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по категории «Транспорт»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "parents",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Смешанных покупок с выбранными частями: 1."
+            },
+            {
+              "id": "parts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Выбранных частей: 1."
+            },
+            {
+              "id": "selected",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма выбранных частей: 800,00 ₽"
+            },
+            {
+              "id": "full",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полные списания по этим покупкам: 1 200,00 ₽"
+            },
+            {
+              "id": "not-double",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не добавляются к выбранным частям"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mixed-parts-structural",
+      "links": [
+        "N61"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Выдели из смешанных покупок части категории «Продукты» с 6 по 6 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "parents",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Смешанных покупок с выбранными частями: 1."
+            },
+            {
+              "id": "parts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Выбранных частей: 2."
+            },
+            {
+              "id": "selected",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма выбранных частей: 300,00 ₽"
+            },
+            {
+              "id": "full",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полные списания по этим покупкам: 900,00 ₽"
+            },
+            {
+              "id": "not-double",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не добавляются к выбранным частям"
+            },
+            {
+              "id": "part-one",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Продукты 100,00 ₽"
+            },
+            {
+              "id": "part-two",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Продукты 200,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mixed-parts-boundary",
+      "links": [
+        "N61"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи вклад частей смешанных покупок в категорию «Продукты» с 7 по 7 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "parents",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Смешанных покупок с выбранными частями: 0."
+            },
+            {
+              "id": "parts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Выбранных частей: 0."
+            },
+            {
+              "id": "selected",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма выбранных частей: 0,00 ₽"
+            },
+            {
+              "id": "full",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полные списания по этим покупкам: 0,00 ₽"
+            },
+            {
+              "id": "not-double",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не добавляются к выбранным частям"
+            },
+            {
+              "id": "not-mixed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Размеченные смешанные покупки не найдены."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

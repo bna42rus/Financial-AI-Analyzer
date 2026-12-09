@@ -3639,6 +3639,33 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    for(const [name,merchant,enabled] of [['Новая история','Учебная неразмеченная A',true],['Другая новая история','Учебная неразмеченная B',true],['Нет истории','Нет такого магазина',true],['Выключенная история','Учебная неразмеченная A',false]] as const)
     await db.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES('first',$1,$2,$3,0,$4,$5)",[randomUUID(),name,enabled,JSON.stringify({merchantEquals:merchant,kind:'purchase'}),JSON.stringify({categoryId:category.id})]);
   }
+  if(fixture.id==='standard-ledger-isolated-extended-analytics'){
+   const accountId=(await financeView(db,'first')).accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id;
+   const transport=(await financeView(db,'first')).categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
+   const {previewFinance,commitFinance}=await import('../src/finance.ts');
+   const command=async(intent:unknown)=>{
+    const current=await financeView(db,'first'),actionId=randomUUID();
+    await previewFinance(db,'first',{actionId,generation:current.generation,revision:current.revision,intent});
+    await commitFinance(db,'first',{actionId});
+   };
+   const rows=[
+    ['2026-03-01',-100000,'Учебный USD','USD',-1000],
+    ['2026-03-02',-200000,'Учебный EUR','EUR',-2000],
+    ['2026-03-03',-30000,'Учебная без валюты',null,null],
+    ['2026-03-04',-120000,'Учебная смешанная A','USD',-1200],
+    ['2026-03-05',-50000,'Учебная исправленная','USD',-500],
+    ['2026-03-06',-90000,'Учебная смешанная B',null,null],
+    ['2026-03-07',-50000,'Учебная однотипная',null,null]
+   ] as const;
+   for(const [index,[day,minor,merchant,currency,native]] of rows.entries()){
+    const current=await financeView(db,'first'),date={precision:'day' as const,date:day};
+    const row=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:String(minor),currency:'RUB',...(currency&&native!==null?{operationCurrency:currency,operationAmountMinor:String(native)}:{}),merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-extended-ledger',normalizer:'1',sanitizer:'1'}},'purchase');
+    transactions.set(index+21,row.transactionId);
+    await command({kind:'operation',id:row.transactionId,patch:{role:'expense',categoryId:category.id,subcategoryId:null,...(index===4?{corrections:{amountMinor:'-60000'}}:{})}});
+    const parts=index===3?[[-40000,category.id],[-80000,transport.id]]:index===5?[[-10000,category.id],[-20000,category.id],[-60000,transport.id]]:index===6?[[-20000,category.id],[-30000,category.id]]:null;
+    if(parts)await command({kind:'components',id:row.transactionId,parts:parts.map(([amount,categoryId])=>({type:'other',amountMinor:String(amount),role:'expense',categoryId}))});
+   }
+  }
   if(fixture.id==='standard-ledger-isolated-purchase-analysis'){
    const accountId=(await financeView(db,'first')).accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id;
    const observations=[
@@ -4263,3 +4290,6 @@ test('R11 specialized context supports reviewed weak interpretation and independ
   assert.equal((await pg.owner.query('SELECT model FROM commerce.analyzer_usage WHERE request_id=$1',[id])).rows[0].model,'deepseek-ai/DeepSeek-V4-Pro');
  }finally{await target.close();}
 });
+
+test('R11 extended ledger analytics verifies event windows, income statistics, statement gaps and refund capacity',async t=>runLocalLedgerFixture(t,'standard-ledger-extended-analytics'));
+test('R11 isolated extended ledger analytics verifies native currency evidence and mixed terminal parts without writes',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-extended-analytics'));

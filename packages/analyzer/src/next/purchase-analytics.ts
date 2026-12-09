@@ -5,9 +5,14 @@ import {foldSource} from './source-literals.ts';
 import {literalReadFilter} from './read-filters.ts';
 
 export type PurchasePeriod={from:string;through:string};
+export const singleLedgerModes=['above_median','without_top_three','income_stability','native_currency','refund_remaining','split_parts','statement_gaps'] as const;
+export const pairLedgerModes=['frequency_change','merchant_increase','expense_period_change'] as const;
+export type SingleLedgerMode=typeof singleLedgerModes[number];
+export type PairLedgerMode=typeof pairLedgerModes[number];
 export type PurchaseAnalyticsRequest=
- |{kind:'purchase_analysis';analysis:'above_median'|'without_top_three';period:PurchasePeriod;comparison?:PurchasePeriod}
- |{kind:'purchase_analysis';analysis:'frequency_change'|'merchant_increase';before:PurchasePeriod;after:PurchasePeriod};
+ |{kind:'purchase_analysis';analysis:SingleLedgerMode;period:PurchasePeriod;comparison?:PurchasePeriod}
+ |{kind:'purchase_analysis';analysis:PairLedgerMode;before:PurchasePeriod;after:PurchasePeriod;eventDate?:string};
+export function ledgerPairMode(mode:string):mode is PairLedgerMode{return (pairLedgerModes as readonly string[]).includes(mode);}
 
 /** Whole-question local grammar. Neither an unqualified "ordinary check"
  * nor arbitrary additional clauses get silently translated to this route. */
@@ -22,6 +27,15 @@ export function purchaseAnalyticsRequest(question:string,date:string):PurchaseAn
   try{const p=periodExpression(quote,quote,date);return p.from&&p.through?{from:p.from,through:p.through}:null;}catch{return null;}
  };
  if(median||top){const p=period((median??top)![1]!);return p?{kind:'purchase_analysis',analysis:median?'above_median':'without_top_three',period:p}:null;}
+ const single:readonly [SingleLedgerMode,RegExp][]=[
+  ['income_stability',/^(?:насколько стабилен мой доход по месяцам|оцени стабильность доходов по месяцам|покажи помесячную статистику доходов|сравни стабильность моих ежемесячных доходов) ((?:за|с|в) .+)$/iu],
+  ['native_currency',/^(?:раздели (?:мои )?покупки по валютам и покажи рублевый эквивалент|раздели (?:мои )?покупки на валюты и покажи рублёвый эквивалент|покажи покупки по исходным валютам и суммам в рублях|сгруппируй покупки по валюте операции и сумме в рублях|покажи исходную валюту покупок и списания в рублях) ((?:за|с|в) .+)$/iu],
+  ['refund_remaining',/^(?:по каким покупкам возврат еще не покрывает всю сумму|по каким покупкам возврат ещё не покрывает всю сумму|покажи покупки с частичным подтвержденным возвратом|найди покупки с частичным подтверждённым возвратом|покажи неполные возвраты по покупкам|по каким покупкам подтвержден только частичный возврат) ((?:за|с|в) .+)$/iu],
+  ['statement_gaps',/^(?:посмотри каких выписок не хватает|посмотри, каких выписок не хватает|проверь полноту выписок|покажи непроверенные интервалы выписок|покажи покрытие выписками по счетам) ((?:за|с|в) .+)$/iu],
+ ];
+ for(const [analysis,pattern] of single){const m=pattern.exec(text);if(m){const p=period(m[1]!);return p?{kind:'purchase_analysis',analysis,period:p}:null;}}
+ const expensePair=/^(?:сравни расходы до и после события|сопоставь траты до и после события|сравни чистые расходы до и после смены работы) ((?:за|с|в) .+?) и ((?:за|с|в) .+)$/iu.exec(text);
+ if(expensePair){const a=period(expensePair[1]!),b=period(expensePair[2]!);if(!a||!b)return null;const [before,after]=a.from<b.from?[a,b]:[b,a];return before.through<after.from?{kind:'purchase_analysis',analysis:'expense_period_change',before,after}:null;}
  const pair=frequency??merchant;
  if(!pair)return null;
  const a=period(pair[1]!),b=period(pair[2]!);
@@ -34,7 +48,7 @@ export function purchaseAnalyticsRequest(question:string,date:string):PurchaseAn
 }
 
 
-export const purchaseModes=['above_median','without_top_three','frequency_change','merchant_increase'] as const;
+export const purchaseModes=[...singleLedgerModes,...pairLedgerModes] as const;
 export type PurchaseMode=typeof purchaseModes[number];
 export const purchaseFilterFields=['categories','accounts','bank','merchant','amount'] as const;
 export type PurchaseScopeEdit={field:typeof purchaseFilterFields[number];op:'set'|'clear';quote:string};
@@ -54,9 +68,17 @@ export function purchaseContextProjection(context:PurchaseContext){
   scopeFields:purchaseFilterFields.filter(f=>f==='categories'?!!(filter.categoryIds||filter.subcategoryIds||filter.excludedCategoryIds):f==='accounts'?!!filter.accountIds:f==='bank'?!!(filter.bankId||filter.excludedBank):f==='merchant'?!!filter.merchant:filter.amountFrom!==undefined||filter.amountThrough!==undefined),
   fixedSelection:context.fixedOperationIds!==null};
 }
+/** The mixed-purchase request carries actual category evidence. Reuse the
+ * same category resolution and UI merge as every analytics continuation. */
+export function localSplitPurchaseSubject(question:string,date:string):PurchaseSubject|null{
+ const q=foldSource(question).replace(/[.!?]+$/u,'');
+ const match=/^(?:покажи отдельно части смешанных покупок,? которые относятся к|покажи только части смешанных покупок по категории|выдели из смешанных покупок части категории|покажи вклад частей смешанных покупок в категорию) ("[^"]{1,160}"|[\p{L} -]{1,160}?) ((?:за|с|в) .+)$/u.exec(q);
+ if(!match||!isExactPeriodLiteral(match[2]!,date))return null;
+ return {kind:'purchase_analysis',mode:'new',analysis:'split_parts',periods:[match[2]!],target:'auto',conditions:[{field:'categories',op:'set',quote:match[1]!}]};
+}
 export function purchaseModelSignal(question:string){
  const q=foldSource(question);
- return /медиан.{0,30}(?:чек|покуп)|покуп.{0,30}медиан|(?:тр[её]х|три|3).{0,30}(?:крупн|дорог).{0,25}покуп|частот.{0,40}средн.{0,15}чек|(?:реже|меньше покупок).{0,40}(?:больше|вырос)|(?:вырос|больше).{0,40}(?:реже|меньше покупок)/u.test(q);
+ return /медиан.{0,30}(?:чек|покуп)|покуп.{0,30}медиан|(?:тр[её]х|три|3).{0,30}(?:крупн|дорог).{0,25}покуп|частот.{0,40}средн.{0,15}чек|(?:реже|меньше покупок).{0,40}(?:больше|вырос)|(?:вырос|больше).{0,40}(?:реже|меньше покупок)|стабил.{0,25}доход|доход.{0,30}стабил|помесячн.{0,20}статистик.{0,20}доход|(?:покуп|исходн).{0,45}валют|валют.{0,30}(?:покуп|рубл)|непол.{0,15}возврат|возврат.{0,25}не покрыва|частич.{0,25}возврат|покрыти.{0,20}выпис|(?:полнот|интервал|не хватает).{0,25}выпис|выпис.{0,20}(?:не хватает|покрыти)|части смешан.{0,20}покуп|расход.{0,30}до и после/u.test(q);
 }
 /** Only complete local edits. Unknown or compound edits go through the
  * reviewed semantic contract. No per-financial-function filter parser. */

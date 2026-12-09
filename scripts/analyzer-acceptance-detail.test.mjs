@@ -469,3 +469,22 @@ test('purchase context dialogue gold is reproducible and asserts numeric changes
  assert.equal(f.scenarios.length,6);assert.equal(f.scenarios.flatMap(s=>s.turns).length,31);
  assert.ok(f.scenarios.every(s=>s.turns.length>=4&&s.turns.every(t=>t.checks.some(c=>c.id==='no-write'))));
 });
+
+
+test('extended ledger gold registers six independently computed financial obligations with four distinct cases each',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildExtendedFixtures}=await import('./analyzer-extended-ledger-vectors.mjs');
+ const all=buildExtendedFixtures(),scenarios=all.flatMap(f=>f.scenarios);
+ assert.equal(scenarios.length,24);
+ for(const f of all){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
+ const groups=new Map();
+ for(const s of scenarios){const list=groups.get(s.links[0])??[];list.push(s);groups.set(s.links[0],list);}
+ assert.equal(groups.size,6);
+ for(const group of groups.values())assert.deepEqual(group.map(s=>s.variant),['baseline','conversational','structural','boundary']);
+ const check=(id,key)=>scenarios.find(s=>s.id===id).turns[0].checks.find(c=>c.id===key).value;
+ assert.equal(check('income-stability-baseline','median'),'Медиана: 46\u00a0150,00 ₽');
+ assert.equal(check('partial-refund-baseline','remaining'),'Невозвращённая часть: 2\u00a0000,00 ₽');
+ assert.equal(check('mixed-parts-baseline','selected'),'Сумма выбранных частей: 700,00 ₽');
+ assert.equal(check('native-currency-structural','booked'),'Сумма учтённых покупок в рублях: 6\u00a0500,00 ₽');
+ assert.ok(scenarios.every(s=>s.turns.every(t=>t.route==='server'&&t.checks.some(c=>c.id==='no-write'))));
+});

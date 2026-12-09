@@ -16,8 +16,8 @@ import {materializeRegistryCalendar,registryProjection} from '../obligations.ts'
 import type {RegistrySnapshot,RegistrySource} from '../obligations.ts';
 import {calculationMissing} from './calculation.ts';
 import {resolveLedgerEvidence} from './ledger-evidence.ts';
-import {purchaseContextProjection,purchaseClearEvidence} from './purchase-analytics.ts';
-import type {PurchaseAnalyticsRequest,PurchaseContext,PurchasePeriod,PurchaseSubject} from './purchase-analytics.ts';
+import {purchaseContextProjection,purchaseClearEvidence,ledgerPairMode} from './purchase-analytics.ts';
+import type {PurchaseAnalyticsRequest,PurchaseContext,PurchasePeriod,PurchaseSubject,SingleLedgerMode} from './purchase-analytics.ts';
 /** Isolated deterministic prototype. No provider, persistence, mutations or API route.
  * State/env are server-owned values, not a deserialization or authorization API.
  */
@@ -99,7 +99,7 @@ export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';r
  (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][];graph?:SavedCompositionGraph;partial?:true;calendar?:{section:number;input:CashflowCalendarInput;obligationSource?:ObligationSourceSnapshot}});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
-  failedComposition?:{graph:SavedCompositionGraph;dataRevision:string};lastSource?:{requestId:string;request:FinancialSourceRequest};education?:import('./concept-dialogue.ts').EducationContext;purchaseContext?:PurchaseContext};
+  failedComposition?:{graph:SavedCompositionGraph;dataRevision:string};lastSource?:{requestId:string;request:FinancialSourceRequest};education?:import('./concept-dialogue.ts').EducationContext;purchaseContext?:PurchaseContext;eventExpenseDraft?:import('./event-expense-dialogue.ts').EventExpenseDraft};
 export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string;registrySnapshot?:RegistrySnapshot};
 type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null;recovery?:{pending:State['pending'];active:string|null;globalRevision:number;date:string;timezone:string|null}};
 type Work=
@@ -591,11 +591,11 @@ export function resolvePurchaseContext(state:State,env:Environment,input:Purchas
    else pair=periods;
   }
   if(!pair.length)fail('TASK_PURCHASE_PERIOD_CHOICE');
-  const multi=analysis==='frequency_change'||analysis==='merchant_increase';
+  const multi=ledgerPairMode(analysis);
   if(multi&&pair.length!==2)fail('TASK_PURCHASE_PERIOD_CHOICE');
   if(pair.length===2&&!(pair[0]!.through<pair[1]!.from||pair[1]!.through<pair[0]!.from))fail('TASK_PURCHASE_PERIOD_CHOICE');
-  if(multi){const [before,after]=[...pair].sort((a,b)=>a.from.localeCompare(b.from));request={kind:'purchase_analysis',analysis:analysis as 'frequency_change'|'merchant_increase',before:before!,after:after!};}
-  else request={kind:'purchase_analysis',analysis:analysis as 'above_median'|'without_top_three',period:pair[0]!,...(pair[1]?{comparison:pair[1]}:{})};
+  if(multi){const [before,after]=[...pair].sort((a,b)=>a.from.localeCompare(b.from));request={kind:'purchase_analysis',analysis,before:before!,after:after!,...(analysis==='expense_period_change'&&!periods.length&&!dateChanged&&old&&'before'in old&&old.eventDate?{eventDate:old.eventDate}:{})};}
+  else request={kind:'purchase_analysis',analysis:analysis as SingleLedgerMode,period:pair[0]!,...(pair[1]?{comparison:pair[1]}:{})};
   for(const e of s.conditions){
    if(!sourceOccurrences(e.quote,env.question).length)fail('TASK_EVIDENCE_MISSING');
    let replacement:OperationsFilter={};
@@ -615,11 +615,11 @@ export function resolvePurchaseContext(state:State,env:Environment,input:Purchas
      if(candidates.length!==1||!(error instanceof TypeError)||error.message!=='TASK_ENTITY_MISSING')throw error;
      selected=candidates[0];
     }
-    if(!selected||!['expense','both'].includes(selected.role)||('hidden'in selected&&selected.hidden===true))fail('TASK_ENTITY_MISSING');
+    if(!selected||![analysis==='income_stability'?'income':'expense','both'].includes(selected.role)||('hidden'in selected&&selected.hidden===true))fail('TASK_ENTITY_MISSING');
     if(excluded)replacement={...pick(filter,'categories'),excludedCategoryIds:[...new Set([...(filter.excludedCategoryIds??[]),selected.id])]};
     else replacement={...(selected.parentId?{categoryIds:[selected.parentId],subcategoryIds:[selected.id]}:{categoryIds:[selected.id]}),...(filter.excludedCategoryIds?{excludedCategoryIds:filter.excludedCategoryIds}:{})};
    }else{
-    const edit=expressionEdit(e.field,e.quote,env,{name:'query_finances',metric:'expenses',grouping:'none',comparison:'none',filter});
+    const edit=expressionEdit(e.field,e.quote,env,{name:'query_finances',metric:analysis==='income_stability'?'income':'expenses',grouping:'none',comparison:'none',filter});
     if(edit.op!=='set')fail('TASK_CONDITION_ADAPTER_MISSING');replacement=edit.value;
    }
    for(const key of conditionFields[e.field])delete filter[key];
@@ -708,7 +708,7 @@ export function compileTask(state:State,env:Environment,raw:unknown):CompiledTas
   // Drop only the implicit selection, not the historical archive. Commit
   // abandonment only when the replacement actually compiles.
   const isolated={...state,active:null,pending:null,failure:null};
-  delete isolated.failedComposition;delete isolated.lastSource;delete isolated.education;delete isolated.purchaseContext;
+  delete isolated.failedComposition;delete isolated.lastSource;delete isolated.education;delete isolated.purchaseContext;delete isolated.eventExpenseDraft;
   const preparation=prepareResolvedTask(isolated,env,intent);
   return {intent,preparation:preparation.status==='ready'||preparation.status==='waiting'?preparation:{...preparation,state:clone(state)}};
  }
@@ -1605,7 +1605,7 @@ export function taskProjection(state:State,question?:string){
  const missing=composition?composition.missing:pending?.draft.kind==='goal'?(pending.draft.questionFields??goalMissing(pending.draft)):pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...calculationMissing(pending.draft.calculator,pending.draft.input),...pending.draft.unresolvedFields??[]])]:['metric'];
  const pendingProjection:{handle:string;kind:Draft['kind'];missing:string[];calculator?:CalculationDraft['calculator']|'loan';composition?:CompositionQuestion;goal?:ReturnType<typeof goalProjection>}|null=
   pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='goal'?{goal:goalProjection(pending.draft)}:pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:composition?{...(composition.section.kind==='pending_read'?{}:{calculator:composition.section.calculator}),composition:compositionQuestion(composition)}:{})}:null;
- return {active:state.active,pending:pendingProjection,...(state.purchaseContext&&state.purchaseContext.generation===state.scope.generation?{purchaseAnalytics:purchaseContextProjection(state.purchaseContext)}:{}),...(revision&&state.failedComposition?{failedComposition:savedGraphProjection(state.failedComposition.graph,selectedGraph?.handle===null?targets:[])}:{}),tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
+ return {active:state.active,pending:pendingProjection,...(state.purchaseContext&&state.purchaseContext.generation===state.scope.generation?{purchaseAnalytics:purchaseContextProjection(state.purchaseContext)}:{}),...(state.eventExpenseDraft?{eventExpenseDraft:{eventDate:state.eventExpenseDraft.eventDate??null,days:state.eventExpenseDraft.days??null}}:{}),...(revision&&state.failedComposition?{failedComposition:savedGraphProjection(state.failedComposition.graph,selectedGraph?.handle===null?targets:[])}:{}),tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
   task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count,...(task.graph?.alternatives?{alternatives:true,...(task.graph.scenarioCriterion?{scenarioCriterion:task.graph.scenarioCriterion}:{}),variants:scenarioVariantProjection(task,state.active,question)}:{}),...(revision&&task.graph?{graph:savedGraphProjection(task.graph,selectedGraph?.handle===task.handle?targets:[])}:{}),...(task.partial?{partial:true as const}:{}),...(task.calendar?{calendar:{section:task.calendar.section,...(task.handle===state.active?{input:clone(task.calendar.obligationSource?.selectedCount!==undefined?registryProjection(task.calendar.input,task.calendar.obligationSource):task.calendar.input)}:{})}}:{})}:
   task.kind==='read_report'?{handle:task.handle,kind:task.kind,...(task.partial?{partial:true as const}:{})}:
   task.kind==='proposal'?{handle:task.handle,kind:task.kind}:

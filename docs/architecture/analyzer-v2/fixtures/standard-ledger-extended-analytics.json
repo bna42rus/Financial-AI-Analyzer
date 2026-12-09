@@ -1,0 +1,1268 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-extended-analytics",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "income-stability-baseline",
+      "links": [
+        "N56"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Насколько стабилен мой доход по месяцам с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "months",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полных календарных месяцев: 2."
+            },
+            {
+              "id": "min",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Минимум: 45 300,00 ₽"
+            },
+            {
+              "id": "max",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Максимум: 47 000,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медиана: 46 150,00 ₽"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Размах: 1 700,00 ₽"
+            },
+            {
+              "id": "values",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10: 45 300,00 ₽; 2026-11: 47 000,00 ₽"
+            },
+            {
+              "id": "no-promise",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "История не гарантирует будущий доход."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "income-stability-conversational",
+      "links": [
+        "N56"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Оцени стабильность доходов по месяцам с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "months",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полных календарных месяцев: 2."
+            },
+            {
+              "id": "min",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Минимум: 45 300,00 ₽"
+            },
+            {
+              "id": "max",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Максимум: 47 000,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медиана: 46 150,00 ₽"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Размах: 1 700,00 ₽"
+            },
+            {
+              "id": "values",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10: 45 300,00 ₽; 2026-11: 47 000,00 ₽"
+            },
+            {
+              "id": "no-promise",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "История не гарантирует будущий доход."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "months",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полных календарных месяцев: 2."
+            },
+            {
+              "id": "min",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Минимум: 45 000,00 ₽"
+            },
+            {
+              "id": "max",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Максимум: 47 000,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медиана: 46 000,00 ₽"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Размах: 2 000,00 ₽"
+            },
+            {
+              "id": "values",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10: 45 000,00 ₽; 2026-11: 47 000,00 ₽"
+            },
+            {
+              "id": "no-promise",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "История не гарантирует будущий доход."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "income-stability-structural",
+      "links": [
+        "N56"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи помесячную статистику доходов с 15 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "months",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полных календарных месяцев: 1."
+            },
+            {
+              "id": "min",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Минимум: 47 000,00 ₽"
+            },
+            {
+              "id": "max",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Максимум: 47 000,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медиана: 47 000,00 ₽"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Размах: 0,00 ₽"
+            },
+            {
+              "id": "values",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10: 45 300,00 ₽ (неполный месяц); 2026-11: 47 000,00 ₽"
+            },
+            {
+              "id": "no-promise",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "История не гарантирует будущий доход."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за октябрь",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "one-month",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Для оценки устойчивости необходимо минимум два полных месяца."
+            },
+            {
+              "id": "recorded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10: 45 300,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "income-stability-boundary",
+      "links": [
+        "N56"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сравни стабильность моих ежемесячных доходов за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "months",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полных календарных месяцев: 1."
+            },
+            {
+              "id": "min",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Минимум: 0,00 ₽"
+            },
+            {
+              "id": "max",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Максимум: 0,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медиана: 0,00 ₽"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Размах: 0,00 ₽"
+            },
+            {
+              "id": "values",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2025-01: 0,00 ₽"
+            },
+            {
+              "id": "no-promise",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "История не гарантирует будущий доход."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "partial-refund-baseline",
+      "links": [
+        "N59"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "По каким покупкам возврат ещё не покрывает всю сумму с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Частично возвращённых покупок: 1."
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Невозвращённая часть: 2 000,00 ₽"
+            },
+            {
+              "id": "not-debt",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не означает, что продавец обязан её вернуть"
+            },
+            {
+              "id": "exact-purchase",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10-02 Магазин A: покупка 2 400,00 ₽, подтверждённый возврат 400,00 ₽, невозвращённая часть 2 000,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "partial-refund-conversational",
+      "links": [
+        "N59"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи неполные возвраты по покупкам с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Частично возвращённых покупок: 1."
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Невозвращённая часть: 2 000,00 ₽"
+            },
+            {
+              "id": "not-debt",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не означает, что продавец обязан её вернуть"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за октябрь",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Частично возвращённых покупок: 0."
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Невозвращённая часть: 0,00 ₽"
+            },
+            {
+              "id": "not-debt",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не означает, что продавец обязан её вернуть"
+            },
+            {
+              "id": "cutoff",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по состоянию на 2026-10-31"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "partial-refund-structural",
+      "links": [
+        "N59"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди покупки с частичным подтверждённым возвратом с 2 октября по 10 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Частично возвращённых покупок: 1."
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Невозвращённая часть: 2 000,00 ₽"
+            },
+            {
+              "id": "not-debt",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не означает, что продавец обязан её вернуть"
+            },
+            {
+              "id": "cutoff",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по состоянию на 2026-11-10"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Частично возвращённых покупок: 1."
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Невозвращённая часть: 2 000,00 ₽"
+            },
+            {
+              "id": "not-debt",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не означает, что продавец обязан её вернуть"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "partial-refund-boundary",
+      "links": [
+        "N59"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи покупки с частичным подтвержденным возвратом за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Частично возвращённых покупок: 0."
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Невозвращённая часть: 0,00 ₽"
+            },
+            {
+              "id": "not-debt",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не означает, что продавец обязан её вернуть"
+            },
+            {
+              "id": "cohort",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "отбор периода относится к покупкам"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "event-expenses-baseline",
+      "links": [
+        "N23"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы за время до и после смены работы",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "clarification",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Укажите точную дату события"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "2026-11-04",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "clarification",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сколько календарных дней сравнить с каждой стороны"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "По 3 дня",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "before",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "): 3 000,00 ₽."
+            },
+            {
+              "id": "after",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "): 2 900,00 ₽. Разница чистых расходов"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница чистых расходов: −100,00 ₽"
+            },
+            {
+              "id": "not-causal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение не доказывает влияние события."
+            },
+            {
+              "id": "date",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дата события 2026-11-04 включена"
+            },
+            {
+              "id": "windows",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-11-01 — 2026-11-03"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "event-expenses-conversational",
+      "links": [
+        "N23"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сравни расходы до и после переезда 2026-10-10, по 7 дней",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "before",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "): 2 200,00 ₽."
+            },
+            {
+              "id": "after",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "): 1 000,00 ₽. Разница чистых расходов"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница чистых расходов: −1 200,00 ₽"
+            },
+            {
+              "id": "not-causal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение не доказывает влияние события."
+            },
+            {
+              "id": "date",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дата события 2026-10-10 включена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по продуктам",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "before",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "): 1 600,00 ₽."
+            },
+            {
+              "id": "after",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "): 0,00 ₽. Разница чистых расходов"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница чистых расходов: −1 600,00 ₽"
+            },
+            {
+              "id": "not-causal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение не доказывает влияние события."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "event-expenses-structural",
+      "links": [
+        "N23"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сравни чистые расходы до и после смены работы за октябрь 2026 и с 1 по 29 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "before",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "): 6 100,00 ₽."
+            },
+            {
+              "id": "after",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "): 7 400,00 ₽. Разница чистых расходов"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница чистых расходов: 1 300,00 ₽"
+            },
+            {
+              "id": "not-causal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение не доказывает влияние события."
+            },
+            {
+              "id": "unequal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Длительность интервалов различается"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "event-expenses-boundary",
+      "links": [
+        "N23"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сравни расходы до и после события 2026-11-04, по 0 дней",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "clarification",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Укажите от 1 до 366"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "По 1 дню",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "before",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "): 0,00 ₽."
+            },
+            {
+              "id": "after",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "): 900,00 ₽. Разница чистых расходов"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница чистых расходов: 900,00 ₽"
+            },
+            {
+              "id": "not-causal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение не доказывает влияние события."
+            },
+            {
+              "id": "date",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дата события 2026-11-04 включена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "statement-gaps-baseline",
+      "links": [
+        "N46"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Посмотри, каких выписок не хватает за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждено дней 0 из 31."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные интервалы: 2026-10-01 — 2026-10-31"
+            },
+            {
+              "id": "not-missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пропуски не означают отсутствие операций или потерянные файлы."
+            },
+            {
+              "id": "account",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебный счёт Т-Банка"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "statement-gaps-conversational",
+      "links": [
+        "N46"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Проверь полноту выписок за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждено дней 0 из 30."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные интервалы: 2026-11-01 — 2026-11-30"
+            },
+            {
+              "id": "not-missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пропуски не означают отсутствие операций или потерянные файлы."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждено дней 0 из 30."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные интервалы: 2026-11-01 — 2026-11-30"
+            },
+            {
+              "id": "not-missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пропуски не означают отсутствие операций или потерянные файлы."
+            },
+            {
+              "id": "account",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебный счёт Т-Банка"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "statement-gaps-structural",
+      "links": [
+        "N46"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи непроверенные интервалы выписок с 1 по 10 октября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждено дней 0 из 10."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные интервалы: 2026-10-01 — 2026-10-10"
+            },
+            {
+              "id": "not-missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пропуски не означают отсутствие операций или потерянные файлы."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за ноябрь",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждено дней 0 из 30."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные интервалы: 2026-11-01 — 2026-11-30"
+            },
+            {
+              "id": "not-missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пропуски не означают отсутствие операций или потерянные файлы."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "statement-gaps-boundary",
+      "links": [
+        "N46"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи покрытие выписками по счетам за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждено дней 0 из 31."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные интервалы: 2025-01-01 — 2025-01-31"
+            },
+            {
+              "id": "not-missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Пропуски не означают отсутствие операций или потерянные файлы."
+            },
+            {
+              "id": "unverified",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покрытие заявленными сверенными интервалами не подтверждено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

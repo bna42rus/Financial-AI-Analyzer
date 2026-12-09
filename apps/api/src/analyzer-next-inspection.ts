@@ -16,6 +16,9 @@ import {calculateAnalyzerQuery} from './analyzer.ts';
 import {historicalRuleCandidates} from './finance-rules.ts';
 import {operationsDataset} from './operations.ts';
 import {purchaseAnalytics} from './analyzer-next-purchase-analysis.ts';
+import {readStatementCoverage} from './import-statement-coverage.ts';
+import {maxStatementCoverageDays} from '../../../packages/finance-core/src/statement-coverage.ts';
+import type {LedgerAdditionalEvidence,NativePurchaseFact} from './analyzer-next-extended-ledger.ts';
 import type {OperationsFilter} from '../../../packages/finance-core/src/operations.ts';
 
 const labels:Record<keyof Rule['conditions'],string>={merchantEquals:'магазин',merchantContains:'фрагмент названия магазина',descriptionContains:'описание платежа',accountId:'счёт',bankId:'банк',counterpartyId:'контрагент',bankCounterpartyId:'банковская привязка',counterpartyBankIdentity:'банковское соответствие',direction:'направление платежа',kind:'тип операции',amountFromMinor:'нижняя граница суммы',amountThroughMinor:'верхняя граница суммы',currency:'валюта'};
@@ -34,7 +37,22 @@ function operationSample(ids:string[],{graph,categoryOperations}:Awaited<ReturnT
 export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspection:ChangeInspection,sourceAnswerId:string|null,calendar:{now:Date;timezone:string;currentDate:string},global:OperationsFilter={}){
  if(inspection.kind==='purchase_analysis'){
   const dataset=await operationsDataset(db,userId);
-  return purchaseAnalytics(inspection,'scopeFilter'in inspection?inspection.scopeFilter:global,{catalog:dataset.state,rows:dataset.operations,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id))});
+  const scope='scopeFilter'in inspection?inspection.scopeFilter:global;
+  const evidence:LedgerAdditionalEvidence={asOf:calendar.currentDate};
+  if(inspection.analysis==='native_currency'){
+   // Only the canonical operation's currently selected bank observation.
+   // No text, account details, original identifiers or currency conversion.
+   const rows=(await db.query<NativePurchaseFact & {id:string}>('SELECT t.id,s.operation_amount_minor::text AS minor,s.operation_currency AS currency,s.amount_minor::text AS booked FROM finance.transaction t JOIN finance.source_observation s ON s.user_id=t.user_id AND s.id=t.source_observation_id WHERE t.user_id=$1 AND t.merged_into_id IS NULL AND s.operation_currency IS NOT NULL AND s.operation_amount_minor IS NOT NULL',[userId])).rows;
+   evidence.native=new Map(rows.map(row=>[row.id,{minor:row.minor,currency:row.currency,booked:row.booked}]));
+  }
+  if((inspection.analysis==='statement_gaps'||inspection.analysis==='income_stability')&&'period'in inspection){
+   const periods=[inspection.period,...(inspection.comparison?[inspection.comparison]:[])];
+   const from=periods.map(p=>p.from).sort()[0]!,through=periods.map(p=>p.through).sort().at(-1)!;
+   const end=through>calendar.currentDate?calendar.currentDate:through;
+   const days=(Date.parse(end)-Date.parse(from))/86400000+1;
+   if(days>=1&&days<=maxStatementCoverageDays)evidence.coverage=await readStatementCoverage(db,userId,dataset,{from,through:end},scope.calendarBasis??'operation');
+  }
+  return purchaseAnalytics(inspection,scope,{catalog:dataset.state,rows:dataset.operations,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id)),evidence});
  }
  const state=await prepareFinance(db,userId);
  if(inspection.kind==='recurring_selection'){
