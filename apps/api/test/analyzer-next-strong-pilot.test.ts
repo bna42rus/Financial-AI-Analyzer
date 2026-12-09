@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {admitStrongPilot,strongPilotCatalogInspector,strongPilotUnderstanding} from '../src/analyzer-next-strong-pilot.ts';
+import {admitStrongPilot,strongPilotCatalogInspector,strongPilotUnderstanding,previousStrongPilotUnderstanding} from '../src/analyzer-next-strong-pilot.ts';
 import {createPilotSuite,screenReadPeriodMatches,screenReadReferenceMatches} from '../src/analyzer-next-pilot-suite.ts';
 import type {PairedScreenCase} from '../src/analyzer-next-pilot-suite.ts';
 import {candidates,checkedTransportDiagnostic,deepSeekStrongPilotProfile as profile} from '../src/benchmark-transport.ts';
 import {nextCallFingerprint,nextModelCall} from '../src/analyzer-next-model-call.ts';
-import {nextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
+import {registeredCalculatorContract,registeredGraphContract} from '../src/analyzer-next-capability-contract.ts';
+import {nextUnderstandingCall,previousNextUnderstandingCall} from '../src/analyzer-next-understanding.ts';
 import {compactUnderstandingWireSchema} from '../src/assistant-transport.ts';
 import type {AssistantJournal} from '../src/assistant-workflow.ts';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
@@ -126,7 +127,10 @@ test('model prompts distinguish inherited read options and retain the original f
       assert.throws(()=>assertClosedSchema(reply(options),fresh.schema));
       assert.throws(()=>parseIntent(reply(options).intent),/INTENT_PROTOTYPE_INVALID/);
     }
-    const previous={...fresh,prompt:fresh.prompt.split('\nВнешний объект')[0]!
+    const preProjection=build===nextUnderstandingCall?previousNextUnderstandingCall(input):previousStrongPilotUnderstanding(input);
+    const prior=registeredGraphContract(registeredCalculatorContract(preProjection,input),input);
+    assert.deepEqual(build(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(prior)}),prior);
+    const previous={...prior,prompt:prior.prompt.split('\nВнешний объект')[0]!
       .replace('текущая задача — continue/pin, обновлённые условия экрана — continue/merge_ui, возврат к другой задаче — reference с её handle и conditions=pin.',
         'прежняя выборка — continue/pin, обновлённые условия экрана — continue/merge_ui.')
       .replace('Для двух периодов, явно заданных в вопросе, — read/custom; в options.comparisonPeriod укажи обе границы базы.',

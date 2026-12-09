@@ -125,9 +125,9 @@ test('parameter sentences and contextual comparisons do not open independent com
  ]){
   const input:ProviderInput={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(emptyState(scope))};
   const base=expandedUnderstandingCall(input);
-  assert.deepEqual(nextUnderstandingCall(input).schema,registeredCalculatorContract(base,input).schema,question);
+  assert.deepEqual(nextUnderstandingCall(input).schema,registeredProposalContract(registeredCalculatorContract(base,input),input).schema,question);
   assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(base)}),base,question);
  }
 });
 
-import {registeredCalculatorContract} from '../src/analyzer-next-capability-contract.ts';
+import {registeredCalculatorContract,registeredProposalContract} from '../src/analyzer-next-capability-contract.ts';

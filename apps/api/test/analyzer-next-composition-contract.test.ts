@@ -402,7 +402,7 @@ test('local proposal registration is complete in both real model transports and 
  for(const change of Object.values(examples)){
   assert.deepEqual(parseNextChange(change),change);
   assert.equal(changeNeedsSelection(change.kind),localChangeCapabilities[change.kind].needsSelection);
-  assert.throws(()=>parseNextChange({...change,unexpected:true} as LocalChange));
+  assert.throws(()=>parseNextChange({...change,unexpected:true} as unknown as LocalChange));
   if(changeNeedsSelection(change.kind)){
    assert.throws(()=>compileTask(emptyState(scope),{...env,question:i.question},envelope('propose',change)),/TASK_CHANGE_SCOPE_REQUIRED/);
   }
