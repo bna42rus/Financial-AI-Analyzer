@@ -14,7 +14,7 @@ export function ledgerEvidence(input:LedgerEvidence,env:Environment,dataset:{cat
  const say=(text:string,dependencyIds:string[]=[])=>({text,dependencyIds});
  if(input.kind==='category_children'){
   const children=catalog.categories.filter(c=>c.parentId===input.categoryId).map(c=>c.name+(c.hidden?' (скрыта)':''));
-  return say(children.length?'Дочерние категории: '+children.join(', ')+'.':'У выбранной категории нет видимых подкатегорий.');
+  return say(children.length?'Дочерние категории: '+children.join(', ')+'.':'У выбранной категории нет подкатегорий.');
  }
  if(input.kind==='refund_origin'){
   const base={...env.global.filter,calendarBasis:'operation' as const};

@@ -20,6 +20,8 @@ export function literalReadFilter(field:Condition,expression:string):OperationsF
   return {noSubcategory:true,...(text.startsWith('есть')?{uncategorized:false}:{})};
  if(field==='counterparties'&&/^(?:без (?:(?:привязанного|выбранного|указанного|назначенного) )?контрагента|нет контрагента|без привязки к контрагенту|контрагент (?:еще )?не (?:указан|привязан|назначен)|без карточки контрагента)$/u.test(text))return {noCounterparty:true};
  if(field==='refund'&&/^(?:возврат|возвраты|возвраты покупок)$/u.test(text))return {refund:true};
+ if(field==='inclusion'&&/^(?:включая исключенные операции|вместе с исключенными операциями)$/u.test(text))return {inclusion:'any',includeExcluded:true};
+ if(field==='inclusion'&&/^(?:учтенные расходы|учтенные в аналитике расходы)$/u.test(text))return {inclusion:'included'};
  if(field==='transfer'&&/^(?:перевод|переводы|переводов)$/u.test(text))return {transfer:true};
  if(field==='linked'&&/^(?:возвраты,? )?(?:еще не связаны с покупками|не привязанные к покупкам|не полностью связанные с покупками|не полностью привязанные к покупкам)$/u.test(text))return {refundRemainder:true};
  if(field==='linked'&&/^(?:возвраты без связи|непривязанных частей возвратов)$/u.test(text))return {refundRemainder:true};

@@ -1,0 +1,708 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-evidence-and-transfer-scope",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "a02-dates-baseline",
+      "links": [
+        "A02-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи даты операции и проводки по покупке от 2026-10-02 на сумму 2400 рублей",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "text-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дата операции — 2026-10-02"
+            },
+            {
+              "id": "text-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дата проводки — 2026-10-02"
+            },
+            {
+              "id": "text-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по дате операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a02-dates-conversational",
+      "links": [
+        "A02-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Уточни даты операции и проводки для покупки от 2026-11-06, на 2000 рублей",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "text-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дата операции — 2026-11-06"
+            },
+            {
+              "id": "text-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дата проводки — 2026-11-06"
+            },
+            {
+              "id": "text-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "при явном выборе"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a02-dates-structural",
+      "links": [
+        "A02-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сравни даты операции и проводки покупки за 2026-12-01 на сумму 800 рублей",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "text-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дата операции — 2026-12-01"
+            },
+            {
+              "id": "text-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дата проводки — 2026-12-01"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a02-dates-boundary",
+      "links": [
+        "A02-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Объясни даты операции и проводки по покупке от 2026-10-02 на сумму 2401 рубль",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "text-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не удалось однозначно найти покупку"
+            },
+            {
+              "id": "text-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по дате операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a03-children-baseline",
+      "links": [
+        "A03-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи все подкатегории внутри моей категории «Продукты»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "text-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дочерние категории:"
+            },
+            {
+              "id": "text-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Магазины"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a03-children-conversational",
+      "links": [
+        "A03-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Назови подкатегории у категории «Транспорт»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "text-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дочерние категории:"
+            },
+            {
+              "id": "text-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Такси"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a03-children-structural",
+      "links": [
+        "A03-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Перечисли дочерние категории категории «Еда вне дома»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "text-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дочерние категории:"
+            },
+            {
+              "id": "text-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рестораны и кафе"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a03-children-boundary",
+      "links": [
+        "A03-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи все подкатегории внутри категории «Мобильная связь»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "text-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нет подкатегорий"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a03-category-origin-baseline",
+      "links": [
+        "A03-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему покупка в магазине «Магазин A» отнесена к категории «Продукты» за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "text-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10-02"
+            },
+            {
+              "id": "text-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "категория «Продукты» назначена вручную"
+            },
+            {
+              "id": "text-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сохранённый источник"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a03-category-origin-conversational",
+      "links": [
+        "A03-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Объясни, почему платёж у получателя «Связь E» относится к категории «Мобильная связь» за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "text-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-11-20"
+            },
+            {
+              "id": "text-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "категория «Мобильная связь» назначена вручную"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a03-category-origin-structural",
+      "links": [
+        "A03-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Почему списание в магазине «Такси C» отнесено к категории «Такси» с 1 по 5 октября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "text-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10-05"
+            },
+            {
+              "id": "text-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "категория «Такси» назначена вручную"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a03-category-origin-boundary",
+      "links": [
+        "A03-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Почему покупка в магазине «Магазин A» относится к категории «Транспорт» за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "text-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не нашёл однозначного списания"
+            },
+            {
+              "id": "text-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "причину назначения установить нельзя"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a04-no-counterparty-baseline",
+      "links": [
+        "A04-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Найди переводы другим людям без контрагента за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "other_transfers_out"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "no-party",
+              "path": "answer.query.filter.noCounterparty",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "count",
+              "path": "answer.analysis.count",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            20
+          ],
+          "rowSelections": [
+            {
+              "path": "answer.result.points",
+              "labels": [
+                20
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a04-no-counterparty-conversational",
+      "links": [
+        "A04-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы третьим лицам без карточки контрагента с 1 по 3 декабря 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "other_transfers_out"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-03"
+            },
+            {
+              "id": "no-party",
+              "path": "answer.query.filter.noCounterparty",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "count",
+              "path": "answer.analysis.count",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            20
+          ],
+          "rowSelections": [
+            {
+              "path": "answer.result.points",
+              "labels": [
+                20
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a04-no-counterparty-structural",
+      "links": [
+        "A04-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Выведи переводы другим людям без назначенного контрагента, без своих переводов с 1 октября по 3 декабря 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "other_transfers_out"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-03"
+            },
+            {
+              "id": "no-party",
+              "path": "answer.query.filter.noCounterparty",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "count",
+              "path": "answer.analysis.count",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            20
+          ],
+          "rowSelections": [
+            {
+              "path": "answer.result.points",
+              "labels": [
+                20
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a04-no-counterparty-boundary",
+      "links": [
+        "A04-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Посчитай переводы третьим лицам без контрагента, исключая собственные переводы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "other_transfers_out"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "no-party",
+              "path": "answer.query.filter.noCounterparty",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "count",
+              "path": "answer.analysis.count",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [],
+          "rowSelections": [
+            {
+              "path": "answer.result.points",
+              "labels": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

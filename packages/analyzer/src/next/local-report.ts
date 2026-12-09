@@ -257,6 +257,11 @@ export function analyticalReadSpec(question:string,date:string):{mode:'calendar_
 }
 
 function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Intent,{action:'report'}>|null{
+ // Missing counterparty is not proof of the recipient's identity. The
+ // metric excludes confirmed own-transfer portions, not merely labels.
+ const other=/^(?:найди|покажи|выведи|посчитай) (?:исходящие )?переводы (?:другим людям|третьим лицам) (без контрагента|без назначенного контрагента|без карточки контрагента)(?:,? (?:без своих переводов|исключая собственные переводы))?(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ if(other&&(!other[2]||isExactPeriodLiteral(other[2],date)))
+  return baseRead('other_transfers_out',[{field:'counterparties',op:'set',expression:other[1]!},...(other[2]?[setPeriod(other[2])]:[])],{},'operation');
  // An unresolved transfer query measures only unresolved terminal
  // contributions, not the whole transfer or its already confirmed own part.
  const unresolvedTransfer=/^(?:(?:покажи|найди|посчитай) (?:еще )?неразобранные (переводы)|(?:покажи|посчитай) (переводы) с неопределенным финансовым смыслом|сколько из (переводов) (?:я )?(?:еще )?не разобрал[а]?)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
