@@ -361,3 +361,15 @@ test('bank-information corpus preserves complete evidence and rejects action/cur
    assert.equal(nextInformationText(stem+suffix),null,s.id+' '+suffix);
  }
 });
+
+test('credit reconciliation freezes independent principal, costs and mixed accounting totals',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildCreditReconciliationScenarios}=await import('./analyzer-credit-reconciliation-vectors.mjs');
+ const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/credit-ledger-variants.json',import.meta.url),'utf8');
+ const fixture=parseAcceptanceFixture(bytes);
+ assert.deepEqual(JSON.parse(bytes).scenarios.slice(6),buildCreditReconciliationScenarios());
+ assert.equal(fixture.scenarios.length,10);
+ const values=scenario=>scenario.turns.map(t=>t.checks.find(c=>c.id==='total').value);
+ assert.deepEqual(values(fixture.scenarios[6]),['4000000','3000000','1000000','200000','2500000']);
+ assert.deepEqual(values(fixture.scenarios[9]),['0','0','0','0','0']);
+});

@@ -217,3 +217,22 @@ test('refund remainder is a part-level filter, not an inverse of the generic lin
  assert.equal(selected.summary.metricMinor,'20000');
  assert.equal(queryOperations([row],{...catalog,counterparties:[]},{filter:{linked:false},sort:'date',direction:'asc',group:'none'}).total,0);
 });
+
+test('bounded transfer list retains its date and operation grouping, not a net-only answer',()=>{
+ const state=emptyState(scope);
+ for(const [text,grouping] of [
+  ['Покажи переводы с 5 по 6 марта 2026','operation'],
+  ['Найди мои переводы списком с 5 по 6 марта 2026','operation'],
+  ['Покажи сальдо переводов с 5 по 6 марта 2026','none'],
+ ] as const){
+  const e=env(text),intent=localReportIntent(e,state);
+  assert.equal(intent?.action,'read',text);
+  const p=prepareTask(state,e,intent);
+  if(p.status!=='ready'||p.task.kind!=='read')assert.fail(text);
+  assert.equal(p.task.node.query.metric,'transfers');
+  assert.equal(p.task.node.query.grouping,grouping);
+  assert.deepEqual(p.task.node.query.filter,{accountIds:[account],from:'2026-03-05',through:'2026-03-06'});
+ }
+ for(const text of ['Покажи переводы за октябрь 2026 без переводов себе','Покажи переводы за октябрь 2026 и удали их','Покажи переводы за октябрь 2026 от Иванова','Покажи переводы за октябрь 2026 и ноябрь 2026'])
+  assert.equal(localReportIntent(env(text),state),null,text);
+});
