@@ -28,10 +28,11 @@ export function savedLoanExplanation(question:string,state:State):string|null{
  const q=foldSource(question).replace(/[.!?]+$/u,'');
  // Whole utterance: no additional calculation, payment instruction,
  // implicit date, or arbitrary arithmetic expression is swallowed.
- const month=/^(?:а |теперь )?(?:(?:подробнее )?проценты|(?:подробнее )?про проценты|(?:объясни|покажи|расскажи) (?:подробнее )?(?:про )?(?:проценты|начисление процентов|платеж|график платежа)) (?:в|за) (?:месяц )?(\d{1,4}(?:-м|-й)?|[а-я]+)(?: месяце| месяц)?(?: по (?:сохраненному )?графику)?$/u.exec(q);
+ const month=/^(?:а |теперь )?(?:(?:подробнее )?проценты|(?:подробнее )?про проценты|(?:объясни|покажи|расскажи) (?:подробнее )?(?:про )?(?:проценты|начисление процентов|платеж|график платежа)) (?:в|во|за) (?:(\d{1,4}(?:-м|-й)?|[а-я]+) (?:месяце|месяц)|месяц (\d{1,4}))(?: по (?:сохраненному )?графику)?$/u.exec(q);
  const formula=/^(?:а |теперь )?покажи формулу и (?:первый|1-й) месяц$/u.test(q);
  if(month||formula){
-  const literal=month?.[1]??'1',n=/^\d/u.test(literal)?Number.parseInt(literal,10):ordinals.indexOf(literal)+1;
+  const literal=month?.[1]??month?.[2]??'1',n=/^\d/u.test(literal)?Number.parseInt(literal,10):ordinals.indexOf(literal)+1;
+  if(month&&!/^\d/u.test(literal)&&n<1)return null;
   if(!Number.isSafeInteger(n)||n<1||n>600)return 'Укажите номер месяца сохранённого графика от 1 до 600.';
   const lines=active.results.map((r,i)=>{
    const row=r.rows.find(x=>x.month===n),prefix=active.results.length===1?'':'Вариант '+(i+1)+' ('+label(r)+'). ';
