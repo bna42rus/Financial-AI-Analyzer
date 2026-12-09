@@ -1907,11 +1907,83 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "5000000"
             }
           ]
         },
         {
-          "text": "График накоплений: начальная сумма 10000 рублей; срок 4 месяца; цель 50000 рублей; ставка 0%; пополнения в конце месяца 1:10000 рублей / 2:0 рублей / 3:0 рублей / 4:10000 рублей.",
+          "text": "Замени список пополнения в конце месяца: 1:10000 рублей / 2:0 рублей / 3:0 рублей / 4:10000 рублей",
           "status": "completed",
           "route": "server",
           "checks": [
@@ -1979,6 +2051,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "3000000"
             }
           ]
         }
@@ -2060,6 +2204,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "5000000"
             }
           ]
         }
@@ -2141,6 +2357,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "5000000"
             }
           ]
         },
@@ -2213,6 +2501,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "5000000"
             }
           ]
         }
@@ -2226,7 +2586,7 @@
       "variant": "conversational",
       "turns": [
         {
-          "text": "График накоплений: начальная сумма 25000 рублей; срок 4 месяца; цель 85000 рублей; ставка 0%; пополнения в конце месяца 1:15000 рублей / 2:15000 рублей / 3:15000 рублей / 4:15000 рублей.",
+          "text": "Посчитай График накоплений: начальная сумма 25000 рублей; срок 4 месяца; цель 85000 рублей; ставка 0%; пополнения в конце месяца 1:15000 рублей / 2:15000 рублей / 3:15000 рублей / 4:15000 рублей.",
           "status": "completed",
           "route": "server",
           "checks": [
@@ -2294,11 +2654,83 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "5500000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "7000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "8500000"
             }
           ]
         },
         {
-          "text": "График накоплений: начальная сумма 25000 рублей; срок 4 месяца; цель 85000 рублей; ставка 0%; пополнения в конце месяца 1:15000 рублей / 2:0 рублей / 3:0 рублей / 4:15000 рублей.",
+          "text": "Замени список пополнения в конце месяца: 1:15000 рублей / 2:0 рублей / 3:0 рублей / 4:15000 рублей",
           "status": "completed",
           "route": "server",
           "checks": [
@@ -2366,6 +2798,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "5500000"
             }
           ]
         }
@@ -2379,7 +2883,7 @@
       "variant": "conversational",
       "turns": [
         {
-          "text": "График накоплений: начальная сумма 25000 рублей; срок 4 месяца; цель 100000 рублей; ставка 0%; пополнения в конце месяца 1:15000 рублей / 2:15000 рублей / 3:15000 рублей / 4:15000 рублей.",
+          "text": "Посчитай График накоплений: начальная сумма 25000 рублей; срок 4 месяца; цель 100000 рублей; ставка 0%; пополнения в конце месяца 1:15000 рублей / 2:15000 рублей / 3:15000 рублей / 4:15000 рублей.",
           "status": "completed",
           "route": "server",
           "checks": [
@@ -2447,6 +2951,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "5500000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "7000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "8500000"
             }
           ]
         }
@@ -2460,7 +3036,7 @@
       "variant": "conversational",
       "turns": [
         {
-          "text": "График накоплений: начальная сумма 25000 рублей; срок 4 месяца; цель 85000 рублей; ставка 0%; пополнения в конце месяца 1:15000 рублей / 2:15000 рублей / 3:15000 рублей / 4:15000 рублей.",
+          "text": "Посчитай График накоплений: начальная сумма 25000 рублей; срок 4 месяца; цель 85000 рублей; ставка 0%; пополнения в конце месяца 1:15000 рублей / 2:15000 рублей / 3:15000 рублей / 4:15000 рублей.",
           "status": "completed",
           "route": "server",
           "checks": [
@@ -2528,6 +3104,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "5500000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "7000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "8500000"
             }
           ]
         },
@@ -2600,6 +3248,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "5500000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "7000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "8500000"
             }
           ]
         }
@@ -2681,11 +3401,83 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "4500000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "5500000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "7500000"
             }
           ]
         },
         {
-          "text": "График накоплений: пополнения в конце месяца 1:10000 рублей / 2:0 рублей / 3:0 рублей / 4:20000 рублей; ставка 0%; цель 75000 рублей; срок 4 месяца; начальная сумма 15000 рублей.",
+          "text": "Замени список пополнения в конце месяца: 1:10000 рублей / 2:0 рублей / 3:0 рублей / 4:20000 рублей",
           "status": "completed",
           "route": "server",
           "checks": [
@@ -2753,6 +3545,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "4500000"
             }
           ]
         }
@@ -2834,6 +3698,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "4500000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "5500000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "7500000"
             }
           ]
         }
@@ -2915,6 +3851,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "4500000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "5500000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "7500000"
             }
           ]
         },
@@ -2987,6 +3995,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "2500000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "4500000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "5500000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "2000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "7500000"
             }
           ]
         }
@@ -3000,7 +4080,7 @@
       "variant": "boundary",
       "turns": [
         {
-          "text": "График накоплений: начальная сумма 40000 рублей; срок 4 месяца; цель 80000 рублей; ставка 0%; пополнения в конце месяца 1:10000 рублей / 2:10000 рублей / 3:10000 рублей / 4:10000 рублей.",
+          "text": "График накоплений: начальная сумма 40000 рублей; срок 4 месяца; цель 60000 рублей; ставка 0%; пополнения в конце месяца 1:10000 рублей / 2:10000 рублей / 3:10000 рублей / 4:10000 рублей.",
           "status": "completed",
           "route": "server",
           "checks": [
@@ -3020,7 +4100,7 @@
               "id": "target",
               "path": "answer.calculation.input.targetRubles",
               "op": "eq",
-              "value": "80000"
+              "value": "60000"
             },
             {
               "id": "rate",
@@ -3068,11 +4148,83 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "7000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "8000000"
             }
           ]
         },
         {
-          "text": "График накоплений: начальная сумма 40000 рублей; срок 4 месяца; цель 80000 рублей; ставка 0%; пополнения в конце месяца 1:10000 рублей / 2:0 рублей / 3:0 рублей / 4:10000 рублей.",
+          "text": "Замени список пополнения в конце месяца: 1:10000 рублей / 2:0 рублей / 3:0 рублей / 4:10000 рублей",
           "status": "completed",
           "route": "server",
           "checks": [
@@ -3092,7 +4244,7 @@
               "id": "target",
               "path": "answer.calculation.input.targetRubles",
               "op": "eq",
-              "value": "80000"
+              "value": "60000"
             },
             {
               "id": "rate",
@@ -3128,7 +4280,7 @@
               "id": "gap",
               "path": "answer.calculation.metrics.3.value",
               "op": "eq",
-              "value": "2000000"
+              "value": "0"
             },
             {
               "id": "schedule-length",
@@ -3140,6 +4292,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "6000000"
             }
           ]
         }
@@ -3221,6 +4445,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "7000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "8000000"
             }
           ]
         }
@@ -3302,6 +4598,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "7000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "8000000"
             }
           ]
         },
@@ -3374,6 +4742,78 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.calculation.rows.0.month",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.calculation.rows.0.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-1",
+              "path": "answer.calculation.rows.0.closingMinor",
+              "op": "eq",
+              "value": "5000000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.calculation.rows.1.month",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.calculation.rows.1.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-2",
+              "path": "answer.calculation.rows.1.closingMinor",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "month-3",
+              "path": "answer.calculation.rows.2.month",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "amount-3",
+              "path": "answer.calculation.rows.2.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-3",
+              "path": "answer.calculation.rows.2.closingMinor",
+              "op": "eq",
+              "value": "7000000"
+            },
+            {
+              "id": "month-4",
+              "path": "answer.calculation.rows.3.month",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "amount-4",
+              "path": "answer.calculation.rows.3.amountMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "balance-4",
+              "path": "answer.calculation.rows.3.closingMinor",
+              "op": "eq",
+              "value": "8000000"
             }
           ]
         }
