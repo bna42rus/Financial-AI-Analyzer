@@ -1,6 +1,7 @@
 /** Registered pure calculators are exposed from their executable registry.
  * The legacy wire remains immutable. No case-ID or question-template routing.
  * Provider affordances never replace the closed runtime parser or review. */
+import {registeredScenarioFacts} from '../../../packages/analyzer/src/next/composition-fact-registry.ts';
 import {registeredExtensionCapabilities} from '../../../packages/analyzer/src/calculators.ts';
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
 import {runtimeCalculationIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
@@ -146,4 +147,48 @@ export function registeredCalculatorContract(call:CompletionInput,input:Provider
   actions.push(target);
  }
  return {...call,schema,prompt:call.prompt+'\nРеестр дополнительных чистых расчётов. Определи требуемый результат по смыслу, не по шаблону фразы. Выбирай только один подходящий calculator либо предусмотренный составной отчёт. В компактной ветке типы полей объединены; допустимы только поля, перечисленные для выбранного calculator в реестре. Сервер проверит точную комбинацию. edits: только дословно подтверждённые значения; отсутствующие обязательные поля запросит сервер. Суммы в рублях и годовые проценты — строки, длительности — целые месяцы, даты — ISO. Не подменяй реальные остатки денежным потоком, не выдумывай тариф, договор, комиссии, штрафы, страховку или ставку. Правила применения и округления проверяет сервер.\n'+registeredCalculatorCatalog(selected)};
+}
+
+/** Versioned projection of the executable registration into NEW report graphs.
+ * Existing read-only, revision and pending frames keep their narrower shape.
+ * The union is an affordance, not execution permission: parseIntent, the
+ * compiler, source evidence and the typed binding registry remain authoritative. */
+export function registeredGraphContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending)return call;
+ const schema=structuredClone(call.schema) as Schema,actions=financialIntent(schema)?.anyOf;
+ if(!actions)return call;
+ let changed=false,needsCatalog=false;
+ const inventories=new Map<string,string>();
+ for(const report of actions.filter(a=>action(a)==='report')){
+  const parameters=report.properties?.parameters?.properties;
+  if(!parameters||parameters.revision)continue;
+  const step=parameters.steps?.items?.properties,child=step?.intent;
+  if(!child)continue;
+  const variants=child.anyOf??[child];
+  const calculate=variants.find(a=>action(a)==='calculate');
+  const calc=calculate?.properties?.parameters;
+  // Do not turn a read-only or separately restricted frame into a calculation.
+  if(!calc?.anyOf)continue;
+  const advertised=new Set(calc.anyOf.flatMap(b=>(b.properties?.calculator?.enum??[]).map(String)));
+  const missing=[...registeredKinds].filter(k=>!advertised.has(k));
+  if(missing.length){
+   const extension=compactRegisteredCalculatorBranch(missing);
+   if(extension){calc.anyOf=[...calc.anyOf,extension];missing.forEach(k=>advertised.add(k));changed=true;needsCatalog=true;}
+  }
+  const fact=step?.bindings?.items?.properties?.fact;
+  if(!fact?.enum||!step?.bindings?.maxItems)continue;
+  for(const [k,descriptors] of Object.entries(registeredScenarioFacts)){
+   if(!advertised.has(k)||!descriptors)continue;
+   const entries=Object.entries(descriptors);
+   if(!entries.length)continue;
+   inventories.set(k,entries.map(([key,d])=>key+'='+d.role).join(', '));
+   const previous=fact.enum.length;
+   fact.enum=[...new Set([...fact.enum,...entries.map(([key])=>key)])];
+   if(previous!==fact.enum.length)changed=true;
+  }
+ }
+ if(!changed&&!inventories.size)return call;
+ const catalog=needsCatalog&&!call.prompt.includes('Реестр дополнительных чистых расчётов.')?'\n'+registeredCalculatorCatalog():'';
+ const bindings=inventories.size?'\nЗарегистрированные типизированные результаты составных расчётов (ключ=роль): '+[...inventories].map(([k,v])=>k+': '+v).join('; ')+'. Наличие ключа не разрешает произвольную связь: используй только объявленное поле назначения, совместимую единицу и роль, явную связь с более ранним разделом. Сценарный итог не является подтверждённым балансом. Не превращай недельные, дневные, разовые суммы или число событий в ежемесячный поток.':'';
+ return {...call,schema,prompt:call.prompt+'\nВ новом report доступны зарегистрированные расчёты; используй только подходящий calculator и его поля. В каждом разделе сохраняй исходную цель, дословные условия и разрешённые связи. Не добавляй вычисление в раздел чтения. При неподдерживаемой связи уточняй вместо подмены.'+catalog+bindings};
 }

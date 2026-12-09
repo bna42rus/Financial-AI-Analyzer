@@ -1,4 +1,4 @@
-import {registeredPendingContract,registeredCalculatorContract} from './analyzer-next-capability-contract.ts';
+import {registeredPendingContract,registeredCalculatorContract,registeredGraphContract} from './analyzer-next-capability-contract.ts';
 import {freshScenarioContract,unlabelledScenarioContract} from './analyzer-next-fresh-scenario-contract.ts';
 import {scalarContinuationContract} from './analyzer-next-scalar-contract.ts';
 import {compositionRevisionContract,expandedRevisionContract} from './analyzer-next-revision-contract.ts';
@@ -86,16 +86,21 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
   return calendarFundingContract({...expanded,prompt:expanded.prompt+'\nДопустимо до 8 самостоятельных разделов. Не обрезай список; каждый раздел должен сохранять все свои условия и зависимости.'});
  })();
  if(matches(current))return current;
- if(input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return registeredCalculatorContract(current,input);
+ const registered=(call:CompletionInput)=>{
+  const prior=registeredCalculatorContract(call,input);
+  if(matches(prior))return prior;
+  return registeredGraphContract(prior,input);
+ };
+ if(input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return registered(current);
  const schema=structuredClone(current.schema) as any;
  const actions=schema.anyOf?.[0]?.properties?.intent?.anyOf;
- if(!Array.isArray(actions))return registeredCalculatorContract(current,input);
+ if(!Array.isArray(actions))return registered(current);
  const explain=actions.find((a:any)=>a.properties?.action?.enum?.[0]==='explain');
  if(explain?.properties?.parameters?.properties?.subject?.anyOf)explain.properties.parameters.properties.subject.anyOf.push(purchaseSubjectSchema);
  else actions.push(purchaseIntentSchema);
  const purchase={...current,schema,prompt:current.prompt+'\nДля специальной аналитики покупок используй explain, binding=new, subject.kind=purchase_analysis. analysis: '+ledgerAnalysisGuide+'. mode=new требует analysis и буквальных periods; mode=continue только при context.purchaseAnalytics, analysis=null сохраняет функцию, periods=[] сохраняет даты. target=compare для сравнения с новым периодом, before/after для явной замены одной стороны, auto для обычной смены единственного периода. conditions — только явно заданные изменения: field, op, дословная quote. Не подменяй специальную аналитику обычной суммой и не додумывай период, категорию, фильтры, данные или результат. При неоднозначности — уточнение.'};
  if(matches(purchase))return purchase;
- return registeredCalculatorContract(purchase,input);
+ return registered(purchase);
 }
 
 /** The complete pre-scope-optimization wire, also needed by historical probes. */

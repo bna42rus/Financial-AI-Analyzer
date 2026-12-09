@@ -89,6 +89,12 @@ test('dependent graph retains all prior child capabilities and omits impossible 
  for(const fact of ['months','return_percent','monthly_addition','tax','payout','net_result'])assert.ok(facts.enum.includes(fact));
  fields.enum=fields.enum.filter((field:string)=>oldFields.includes(field));
  facts.enum=facts.enum.filter((fact:string)=>oldFacts.includes(fact));
+ const child=graphWithoutLoan.properties.steps.items.properties.intent;
+ const registeredKinds=new Set<string>(registeredExtensionCapabilities.map(c=>c.kind));
+ for(const action of child.anyOf??[child]){
+  const branches=action.properties?.parameters?.anyOf;
+  if(Array.isArray(branches))action.properties.parameters.anyOf=branches.filter((b:any)=>!(b.properties?.calculator?.enum??[]).some((k:string)=>registeredKinds.has(k)));
+ }
  assert.deepEqual(graphWithoutLoan,oldGraph.properties.parameters);
  assert.match(fresh.prompt,/reserve\.shortfall, savings_goal\.target/);
  assert.match(strongPilotUnderstanding(i).prompt,/reserve\.shortfall, savings_goal\.target/);
@@ -115,7 +121,7 @@ test('both model roles reconstruct exact pre-optimization and new fingerprints',
   for(const [old,build] of [[previousNextUnderstandingCall,nextUnderstandingCall],[previousStrongPilotUnderstanding,strongPilotUnderstanding]] as const){
    const legacy=old(i);
    assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(legacy)}),legacy);
-   assert.deepEqual(build(i),registeredCalculatorContract(legacy,i));
+   assert.deepEqual(build(i),registeredGraphContract(registeredCalculatorContract(legacy,i),i));
   }
  }
 });
@@ -232,7 +238,7 @@ test('composed correction retains one calculator, preserves missing fields and r
 
 import {registeredExtensionCapabilities,baseWireCalculatorCapabilities} from '../../../packages/analyzer/src/calculators.ts';
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
-import {compactRegisteredCalculatorBranch,registeredCalculatorCatalog,registeredCalculatorContract} from '../src/analyzer-next-capability-contract.ts';
+import {compactRegisteredCalculatorBranch,registeredCalculatorCatalog,registeredCalculatorContract,registeredGraphContract} from '../src/analyzer-next-capability-contract.ts';
 
 test('registration-driven semantic wire offers every current extension without a task-specific phrase and preserves strict runtime validation',async t=>{
  const q='Хочу сравнить возможные денежные решения на заданных условиях, но сначала проверь каких данных не хватает.';
@@ -317,4 +323,29 @@ test('whole labelled proof takes priority over broad loan comparison, and no mod
  }
  assert.equal(localExplicitCalculatorIntent(questions[0]+'; удали операции'),null);
  assert.equal(localExplicitCalculatorIntent('Процент от суммы: сумма 1000 рублей; сумма 2000 рублей; процент 10%'),null);
+});
+
+test('registered report projection exposes all new calculations and typed facts to both models without widening runtime acceptance',()=>{
+ const i=input(question);
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(i),graph=actions(c).find(a=>a.properties.action.enum[0]==='report');
+  const step=graph.properties.parameters.properties.steps.items.properties;
+  const calculation=step.intent.anyOf.find((a:any)=>a.properties.action.enum[0]==='calculate');
+  const offered=calculation.properties.parameters.anyOf.flatMap((b:any)=>b.properties.calculator.enum);
+  for(const cap of registeredExtensionCapabilities){
+   assert.ok(offered.includes(cap.kind),cap.kind);
+   const child=envelope('calculate',{calculator:cap.kind,edits:[]});
+   assert.doesNotThrow(()=>assertClosedSchema(child,calculation),cap.kind);
+   assert.doesNotThrow(()=>parseIntent(child),cap.kind);
+  }
+  const facts=step.bindings.items.properties.fact.enum;
+  for(const k of ['daily_allowance','minimum_down_payment','credit_holiday'])assert.ok(c.prompt.includes(k));
+  assert.ok(c.prompt.includes('ключ=роль'));
+  assert.ok(!facts.includes('metric1'));
+  const invalid=envelope('report',{steps:[{key:'a',after:[],bindings:[],intent:envelope('calculate',{calculator:'daily_allowance',edits:[{field:'cardBalanceRubles',op:'set',value:'100',quote:'100 рублей'}]})}]});
+  assert.throws(()=>parseIntent(invalid));
+  assert.deepEqual(build(i,{phase:'understand',state:'received',fingerprint:nextCallFingerprint(c)}),c);
+ }
+ const pendingInput=input('Уточняю сумму.',pending.state),before=nextUnderstandingCall(pendingInput);
+ assert.equal(registeredGraphContract(before,pendingInput),before);
 });
