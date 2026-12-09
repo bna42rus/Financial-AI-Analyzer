@@ -216,7 +216,7 @@ export function weekdayDailyMeanSpec(question:string,date:string){
 }
 export function analyticalReadSpec(question:string,date:string):{mode:'calendar_daily_mean'|'category_declines'|'expense_month_ranking'|'top_category_share';parameters:Parameters;combined?:true;purchaseQuote?:string;weekdayGroups?:number[][];defaultPeriod?:'previous_month'|'last_twelve_complete'}|null{
  const phrase=foldSource(question).replace(/[?!.]+$/u,'').trim();
- const share=/^(?:какая доля (?:всех |общих )?расходов приходится на (?:три|3) крупнейшие категории|(?:покажи|посчитай|рассчитай) долю (?:трех|3) крупнейших категорий в (?:общих|всех) расходах)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ const share=/^(?:какая доля (?:всех |общих )?расходов приходится на (?:три|3) крупнейшие категории|(?:покажи|посчитай|рассчитай) долю (?:трех|3) крупнейших категорий (?:в общих|во всех|в всех) расходах)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  if(share&&(!share[1]||isExactPeriodLiteral(share[1],date)))return {mode:'top_category_share',parameters:{...empty,metric:'expenses',grouping:'category',comparison:'none',conditions:share[1]?[setPeriod(share[1])]:[],options:{statistic:'sum',topN:3,chart:'table'}},...(!share[1]?{defaultPeriod:'previous_month' as const}:{})};
  const weekdaySpec=weekdayDailyMeanSpec(question,date);
  if(weekdaySpec)return {mode:'calendar_daily_mean',weekdayGroups:weekdaySpec.groups,parameters:{...empty,metric:'expenses',grouping:'none',comparison:'none',conditions:weekdaySpec.period?[setPeriod(weekdaySpec.period)]:[],options:{statistic:'mean'}},...(!weekdaySpec.period?{defaultPeriod:'previous_month' as const}:{})};
