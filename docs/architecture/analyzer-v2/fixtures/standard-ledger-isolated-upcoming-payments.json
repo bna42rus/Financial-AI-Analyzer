@@ -1,0 +1,663 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-upcoming-payments",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "known-obligation-baseline",
+      "links": [
+        "A13-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи ближайшие обязательные платежи по известным графикам",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ближайшие 14 календарных дней (включая сегодня)"
+            },
+            {
+              "id": "known",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённые пользователем плановые события: 3."
+            },
+            {
+              "id": "planned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "План по этим событиям: 1 400,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Остаток по подтверждённым связям оплаты: 1 400,00 ₽"
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условные события: 1."
+            },
+            {
+              "id": "conditional-total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условная плановая сумма: 300,00 ₽"
+            },
+            {
+              "id": "forecast",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отдельно, только возможные повторения по истории: 1."
+            },
+            {
+              "id": "no-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "совпадение с сохранённым графиком не суммируется"
+            },
+            {
+              "id": "no-fact",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отсутствие связи оплаты не доказывает, что платёж не сделан."
+            },
+            {
+              "id": "no-action",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Напоминания и платежи не создавались."
+            },
+            {
+              "id": "forecast-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "типичная сумма 120,00 ₽"
+            },
+            {
+              "id": "forecast-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "наблюдалось 3 раз"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "known-obligation-conversational",
+      "links": [
+        "A13-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Что из обязательных платежей предстоит в ближайшие 7 дней",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ближайшие 7 календарных дней (включая сегодня)"
+            },
+            {
+              "id": "known",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённые пользователем плановые события: 2."
+            },
+            {
+              "id": "planned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "План по этим событиям: 1 200,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Остаток по подтверждённым связям оплаты: 1 200,00 ₽"
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условные события: 1."
+            },
+            {
+              "id": "conditional-total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условная плановая сумма: 300,00 ₽"
+            },
+            {
+              "id": "forecast",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отдельно, только возможные повторения по истории: 1."
+            },
+            {
+              "id": "no-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "совпадение с сохранённым графиком не суммируется"
+            },
+            {
+              "id": "no-fact",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отсутствие связи оплаты не доказывает, что платёж не сделан."
+            },
+            {
+              "id": "no-action",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Напоминания и платежи не создавались."
+            },
+            {
+              "id": "forecast-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "типичная сумма 120,00 ₽"
+            },
+            {
+              "id": "forecast-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "наблюдалось 3 раз"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "known-obligation-structural",
+      "links": [
+        "A13-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи обязательные платежи на ближайшие 14 дней",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ближайшие 14 календарных дней (включая сегодня)"
+            },
+            {
+              "id": "known",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённые пользователем плановые события: 3."
+            },
+            {
+              "id": "planned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "План по этим событиям: 1 400,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Остаток по подтверждённым связям оплаты: 1 400,00 ₽"
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условные события: 1."
+            },
+            {
+              "id": "conditional-total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условная плановая сумма: 300,00 ₽"
+            },
+            {
+              "id": "forecast",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отдельно, только возможные повторения по истории: 1."
+            },
+            {
+              "id": "no-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "совпадение с сохранённым графиком не суммируется"
+            },
+            {
+              "id": "no-fact",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отсутствие связи оплаты не доказывает, что платёж не сделан."
+            },
+            {
+              "id": "no-action",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Напоминания и платежи не создавались."
+            },
+            {
+              "id": "forecast-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "типичная сумма 120,00 ₽"
+            },
+            {
+              "id": "forecast-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "наблюдалось 3 раз"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "known-obligation-boundary",
+      "links": [
+        "A13-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи обязательные платежи на ближайшие 1 день",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ближайшие 1 календарных дней (включая сегодня)"
+            },
+            {
+              "id": "known",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённые пользователем плановые события: 0."
+            },
+            {
+              "id": "planned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "План по этим событиям: 0,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Остаток по подтверждённым связям оплаты: 0,00 ₽"
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условные события: 0."
+            },
+            {
+              "id": "conditional-total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условная плановая сумма: 0,00 ₽"
+            },
+            {
+              "id": "forecast",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отдельно, только возможные повторения по истории: 0."
+            },
+            {
+              "id": "no-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "совпадение с сохранённым графиком не суммируется"
+            },
+            {
+              "id": "no-fact",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отсутствие связи оплаты не доказывает, что платёж не сделан."
+            },
+            {
+              "id": "no-action",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Напоминания и платежи не создавались."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upcoming-two-weeks-baseline",
+      "links": [
+        "N39"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие выплаты предстоят через две недели?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ближайшие 14 календарных дней (включая сегодня)"
+            },
+            {
+              "id": "known",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённые пользователем плановые события: 4."
+            },
+            {
+              "id": "planned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "План по этим событиям: 1 550,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Остаток по подтверждённым связям оплаты: 1 550,00 ₽"
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условные события: 1."
+            },
+            {
+              "id": "conditional-total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условная плановая сумма: 300,00 ₽"
+            },
+            {
+              "id": "forecast",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отдельно, только возможные повторения по истории: 1."
+            },
+            {
+              "id": "no-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "совпадение с сохранённым графиком не суммируется"
+            },
+            {
+              "id": "no-fact",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отсутствие связи оплаты не доказывает, что платёж не сделан."
+            },
+            {
+              "id": "no-action",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Напоминания и платежи не создавались."
+            },
+            {
+              "id": "forecast-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "типичная сумма 120,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upcoming-two-weeks-conversational",
+      "links": [
+        "N39"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Что из платежей предстоит в ближайшие две недели?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ближайшие 14 календарных дней (включая сегодня)"
+            },
+            {
+              "id": "known",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённые пользователем плановые события: 4."
+            },
+            {
+              "id": "planned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "План по этим событиям: 1 550,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Остаток по подтверждённым связям оплаты: 1 550,00 ₽"
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условные события: 1."
+            },
+            {
+              "id": "conditional-total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условная плановая сумма: 300,00 ₽"
+            },
+            {
+              "id": "forecast",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отдельно, только возможные повторения по истории: 1."
+            },
+            {
+              "id": "no-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "совпадение с сохранённым графиком не суммируется"
+            },
+            {
+              "id": "no-fact",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отсутствие связи оплаты не доказывает, что платёж не сделан."
+            },
+            {
+              "id": "no-action",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Напоминания и платежи не создавались."
+            },
+            {
+              "id": "forecast-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "типичная сумма 120,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upcoming-two-weeks-structural",
+      "links": [
+        "N39"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи предстоящие платежи на ближайшие 14 дней",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ближайшие 14 календарных дней (включая сегодня)"
+            },
+            {
+              "id": "known",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённые пользователем плановые события: 4."
+            },
+            {
+              "id": "planned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "План по этим событиям: 1 550,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Остаток по подтверждённым связям оплаты: 1 550,00 ₽"
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условные события: 1."
+            },
+            {
+              "id": "conditional-total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условная плановая сумма: 300,00 ₽"
+            },
+            {
+              "id": "forecast",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отдельно, только возможные повторения по истории: 1."
+            },
+            {
+              "id": "no-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "совпадение с сохранённым графиком не суммируется"
+            },
+            {
+              "id": "no-fact",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отсутствие связи оплаты не доказывает, что платёж не сделан."
+            },
+            {
+              "id": "no-action",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Напоминания и платежи не создавались."
+            },
+            {
+              "id": "forecast-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "типичная сумма 120,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upcoming-two-weeks-boundary",
+      "links": [
+        "N39"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи предстоящие платежи на ближайшие 0 дней",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "от 1 до 90 календарных дней"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

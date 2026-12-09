@@ -10,6 +10,7 @@ import {prepareFinance} from './finance.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {HttpError} from './types.ts';
 import {calculatorRublesMinor} from '../../../packages/analyzer/src/calculators.ts';
+import {upcomingPaymentRequest,upcomingPayments} from './analyzer-next-upcoming.ts';
 
 export type ObligationDialogResult={kind:'information';text:string;dependencyIds:string[];clarification?:boolean}|{kind:'calculation';intent:Intent;text:string;dependencyIds:string[]};
 const info=(text:string,dependencyIds:string[]=[],clarification=false):ObligationDialogResult=>({kind:'information',text,dependencyIds,clarification});
@@ -24,6 +25,7 @@ const planPattern=new RegExp('^(?:рассчитай|посчитай|постр
 const reconcilePattern=new RegExp('^(?:сверь|сравни|проверь) '+scope+' с факт(?:ом|ическими платежами) '+dates+'$','u');
 export function obligationDialogRequest(question:string){
  const q=foldSource(question).replace(/[.!?]+$/u,'').trim();
+ const upcoming=upcomingPaymentRequest(q);if(upcoming)return upcoming;
  if(/^(?:покажи|выведи|перечисли|какие у меня) (?:мои )?сохраненные обязательства$/u.test(q))return {kind:'list' as const};
  if(!/сохраненн(?:ые|ым) обязательств/u.test(q))return null;
  const plan=planPattern.exec(q),reconcile=reconcilePattern.exec(q);
@@ -33,6 +35,7 @@ export function obligationDialogRequest(question:string){
  return null;
 }
 export async function obligationDialog(db:PoolClient,userId:string,env:Environment,request:NonNullable<ReturnType<typeof obligationDialogRequest>>):Promise<ObligationDialogResult>{
+ if(request.kind==='upcoming')return upcomingPayments(db,userId,env,request);
  if(request.kind==='clarify')return info('Для расчёта укажите сохранённые потоки, период, начальные ликвидные средства и резерв. Изменение реестра требует подтверждения в панели «Обязательства». '+example,[],true);
  const w=await prepareFinance(db,userId),book=await obligationBook(db,userId,w.generation);
  if(request.kind==='list'){

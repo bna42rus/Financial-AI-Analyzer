@@ -524,3 +524,15 @@ test('review quality independent fixture has four variants per obligation, corre
  assert.equal(value('review-amounts-baseline','total'),'Сумма на проверку: 2\u00a0700,00 ₽');assert.equal(value('reliability-baseline','unknown'),'Неопределённые части в расчётной области: 1\u00a0400,00 ₽');
  assert.ok(cases.every(s=>s.turns.every(t=>t.route==='server'&&t.checks.some(c=>c.id==='no-write'))));
 });
+
+
+test('upcoming payment fixtures distinguish saved schedules, conditional amounts and historical candidates',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildUpcomingFixtures}=await import('./analyzer-upcoming-vectors.mjs');
+ const fixtures=buildUpcomingFixtures();
+ for(const f of fixtures){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
+ const cases=fixtures.flatMap(f=>f.scenarios);assert.equal(cases.length,8);
+ for(const id of ['A13-08','N39'])assert.deepEqual(cases.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
+ const value=(id,key)=>cases.find(s=>s.id===id).turns[0].checks.find(c=>c.id===key).value;
+ assert.equal(value('known-obligation-baseline','planned'),'План по этим событиям: 1\u00a0400,00 ₽');
+ assert.equal(value('upcoming-two-weeks-baseline','planned'),'План по этим событиям: 1\u00a0550,00 ₽');
+});

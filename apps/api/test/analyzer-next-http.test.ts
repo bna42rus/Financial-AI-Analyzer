@@ -3639,6 +3639,30 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    for(const [name,merchant,enabled] of [['Новая история','Учебная неразмеченная A',true],['Другая новая история','Учебная неразмеченная B',true],['Нет истории','Нет такого магазина',true],['Выключенная история','Учебная неразмеченная A',false]] as const)
     await db.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES('first',$1,$2,$3,0,$4,$5)",[randomUUID(),name,enabled,JSON.stringify({merchantEquals:merchant,kind:'purchase'}),JSON.stringify({categoryId:category.id})]);
   }
+  if(fixture.id==='standard-ledger-isolated-upcoming-payments'){
+   const {obligationChange}=await import('../src/obligations.ts');
+   const anchor=acceptanceClockDay(),shift=(n:number)=>new Date(Date.parse(anchor+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+   const one=(label:string,kind:'mandatory'|'discretionary'|'income'|'savings',certainty:'confirmed'|'conditional',amountRubles:string,offset:number)=>({label,kind,certainty,amountRubles,firstDate:shift(offset),repeat:'once'});
+   const entries=[
+    [one('Учебная аренда','mandatory','confirmed','1000',2),true],
+    [{...one('Учебный еженедельный график','mandatory','confirmed','200',3),repeat:'days',interval:7,endDate:shift(30)},true],
+    [one('Учебное условное обязательство','mandatory','conditional','300',5),true],
+    [one('Учебная граница после горизонта','mandatory','confirmed','900',14),true],
+    [one('Учебная пауза','mandatory','confirmed','700',1),false],
+    [one('Учебное поступление','income','confirmed','5000',2),true],
+    [one('Учебный необязательный расход','discretionary','confirmed','150',4),true],
+    [one('Учебное накопление','savings','confirmed','100',6),true],
+   ] as const;
+   for(const [entry,enabled]of entries){const w=await financeView(db,'first');await obligationChange(db,'first',{kind:'save',generation:w.generation,id:randomUUID(),revision:null,enabled,entry});}
+   const w=await financeView(db,'first'),accountId=w.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id;
+   const historical=[[-18,'Учебный прогноз'],[-11,'Учебный прогноз'],[-4,'Учебный прогноз'],[-40,'Учебный устаревший'],[-33,'Учебный устаревший'],[-26,'Учебный устаревший'],[-2,'Учебный разовый']] as const;
+   for(const [offset,merchant]of historical){
+    const state=await financeView(db,'first'),date={precision:'day' as const,date:shift(offset)};
+    const row=await acceptObservation(db,'first',importEpoch(state),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:'-12000',currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-upcoming',normalizer:'1',sanitizer:'1'}},'purchase');
+    const next=await financeView(db,'first');await editFinance(db,'first',{actionId:randomUUID(),generation:next.generation,revision:next.revision,intent:{kind:'operation',id:row.transactionId,patch:{role:'expense',categoryId:category.id,subcategoryId:null}}});
+    await db.query("UPDATE finance.transaction SET review_reasons='[]'::jsonb WHERE user_id='first' AND id=$1",[row.transactionId]);
+   }
+  }
   if(fixture.id==='standard-ledger-isolated-review-quality'){
    const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
    const observations=[
@@ -4345,6 +4369,7 @@ test('R11 isolated extended ledger analytics verifies native currency evidence a
 
 test('R11 standard-ledger-advanced-history independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'standard-ledger-advanced-history'));
 test('R11 overlapping review reasons, uncertainty, duplicates and statement quality',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-review-quality'));
+test('R11 upcoming confirmed obligations and separate historical candidates',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-upcoming-payments'));
 test('R11 standard-ledger-isolated-advanced-history independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-advanced-history'));
 test('R11 credit-ledger-accounting-modes independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'credit-ledger-accounting-modes'));
 
