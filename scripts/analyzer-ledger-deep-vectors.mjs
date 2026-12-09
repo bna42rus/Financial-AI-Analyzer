@@ -76,6 +76,6 @@ export function buildLedgerAcceptance(){
  // an unclassified transfer is not an expense and excluded amounts remain zero.
  const excluded=[eq('metric','answer.query.metric','expenses'),eq('inclusion','answer.query.filter.inclusion','excluded'),eq('total','answer.analysis.value','0')];
  add('excluded-empty',['A01-09'],3,[finish('Сколько расходов исключено из аналитики?',excluded,{selection:[]})]);
- add('unlinked-refunds-empty',['A06-05'],3,[finish('Какие возвраты ещё не связаны с покупками?',[eq('metric','answer.query.metric','refunds'),eq('total','answer.analysis.value','0'),eq('group','answer.query.grouping','operation')],{selection:[]})]);
+ add('unlinked-refunds-empty',['A06-05'],3,[finish('Какие возвраты ещё не связаны с покупками?',[eq('metric','answer.query.metric','operation_count'),eq('total','answer.analysis.value','0'),eq('group','answer.query.grouping','operation'),eq('refund-kind','answer.query.filter.kind','refund'),eq('not-linked','answer.query.filter.linked',false)],{selection:[]})]);
  return {version:'cashneuro-acceptance-fixture/1',id:'standard-ledger-deep-analytics',dataSet:'standard_ledger',corpus:'public_dev',scenarios};
 }

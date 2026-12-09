@@ -3542,6 +3542,42 @@ test('R11 frozen public acceptance fixture verifies financial grouping, amount a
 test('R11 deep standard ledger analytics verifies time series, category changes, budget and recurring evidence',async t=>runLocalLedgerFixture(t,'standard-ledger-deep-analytics'));
 test('R11 scoped ledger conditions preserve date, bank, category, strict amount and exception filters',async t=>runLocalLedgerFixture(t,'standard-ledger-scoped-conditions'));
 
+test('R11 scoped exception searches find actual excluded expenses, missing subcategories and unlinked refund candidates',async()=>{
+ const labels=await within(db=>seedAnalyzerStandardLedger(db,'first',['2026-11-12','T','refund',125,'Учебный возврат без связи']));
+ await within(async db=>{
+  const state=await financeView(db,'first'),category=state.categories.find(c=>c.name==='Транспорт'&&c.parentId===null);
+  assert.ok(category);
+  await editFinance(db,'first',{actionId:randomUUID(),generation:state.generation,revision:state.revision,intent:{kind:'operation',id:labels.get(2)!,patch:{role:'expense',categoryId:category.id,subcategoryId:null}}});
+  for(const n of [8,15])await db.query("UPDATE finance.transaction SET analytics_override='exclude' WHERE user_id='first' AND id=$1",[labels.get(n)]);
+  await db.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
+ });
+ const revision=await within(async db=>(await financeView(db,'first')).revision);
+ const examples=[
+  ['Покажи расходы, исключенные из аналитики за октябрь 2026','expenses','50000',[8]],
+  ['Найди расходы, исключенные из аналитики за ноябрь 2026','expenses','50000',[15]],
+  ['Найди расходы, у которых есть категория, но нет подкатегории за октябрь 2026','expenses','60000',[2]],
+  ['Покажи расходы, у которых есть категория, но нет подкатегории за ноябрь 2026','expenses','0',[]],
+  ['Какие возвраты ещё не связаны с покупками за октябрь 2026','operation_count','0',[]],
+  ['Покажи возвраты, не привязанные к покупкам за ноябрь 2026','operation_count','1',[21]],
+ ] as const;
+ for(const [text,metric,value,expected] of examples){
+  await pg.owner.query('DELETE FROM identity.rate_limit');
+  const b={...await body(),id:randomUUID(),text},response=await run(b);
+  assert.equal(response.statusCode,200,response.body);
+  const payload=response.json(),query=payload.answer?.query;
+  assert.equal(payload.result?.status,'completed',response.body);
+  assert.equal(query?.metric,metric,text);
+  assert.equal(payload.answer.analysis.value,value,text);
+  assert.equal(payload.answer.proposal,undefined,text);
+  const selection=await request('/finance/operations-selection',{generation:b.generation,revision,query:{filter:{...query.filter,metric:query.metric}}});
+  assert.equal(selection.statusCode,200,selection.body);
+  assert.deepEqual(selection.json().operationIds.sort(),expected.map(n=>labels.get(n)!).sort(),text);
+ }
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+ assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
+});
+
 async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,emptyFixtureName:string,generatedBytes?:string){
  const {readFileSync}=await import('node:fs');
  const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');

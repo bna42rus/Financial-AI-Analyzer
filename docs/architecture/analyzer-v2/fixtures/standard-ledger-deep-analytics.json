@@ -4977,7 +4977,7 @@
               "id": "metric",
               "path": "answer.query.metric",
               "op": "eq",
-              "value": "refunds"
+              "value": "operation_count"
             },
             {
               "id": "total",
@@ -4990,6 +4990,18 @@
               "path": "answer.query.grouping",
               "op": "eq",
               "value": "operation"
+            },
+            {
+              "id": "refund-kind",
+              "path": "answer.query.filter.kind",
+              "op": "eq",
+              "value": "refund"
+            },
+            {
+              "id": "not-linked",
+              "path": "answer.query.filter.linked",
+              "op": "eq",
+              "value": false
             },
             {
               "id": "no-write",
