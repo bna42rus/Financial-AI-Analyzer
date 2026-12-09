@@ -3639,6 +3639,33 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    for(const [name,merchant,enabled] of [['Новая история','Учебная неразмеченная A',true],['Другая новая история','Учебная неразмеченная B',true],['Нет истории','Нет такого магазина',true],['Выключенная история','Учебная неразмеченная A',false]] as const)
     await db.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES('first',$1,$2,$3,0,$4,$5)",[randomUUID(),name,enabled,JSON.stringify({merchantEquals:merchant,kind:'purchase'}),JSON.stringify({categoryId:category.id})]);
   }
+  if(fixture.id==='standard-ledger-isolated-advanced-history'){
+   const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
+   const transport=current.categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
+   const rows=[
+    ['2026-03-01',tbank,-100,'Учебный еженедельный',category.id,'purchase'],
+    ['2026-03-08',tbank,-100,'Учебный еженедельный',category.id,'purchase'],
+    ['2026-03-15',tbank,-100,'Учебный еженедельный',category.id,'purchase'],
+    ['2026-03-02',sber,-250,'Учебный единственный',category.id,'purchase'],
+    ['2026-03-03',tbank,-200,'Учебный непредсказуемый',category.id,'purchase'],
+    ['2026-03-05',tbank,-400,'Учебный непредсказуемый',category.id,'purchase'],
+    ['2026-03-10',tbank,50,'Учебный еженедельный',category.id,'refund'],
+    ['2026-07-02',tbank,-1000,'Учебный продуктовый',category.id,'purchase'],
+    ['2026-08-02',tbank,-2000,'Учебный продуктовый',category.id,'purchase'],
+    ['2026-09-02',tbank,-3000,'Учебный продуктовый',category.id,'purchase'],
+    ['2026-07-02',tbank,-400,'Учебный транспорт',transport.id,'purchase'],
+    ['2026-08-02',tbank,-400,'Учебный транспорт',transport.id,'purchase'],
+    ['2026-09-02',tbank,-400,'Учебный транспорт',transport.id,'purchase'],
+   ] as const;
+   for(const [index,[day,accountId,rubles,merchant,categoryId,kind]] of rows.entries()){
+    const w=await financeView(db,'first'),date={precision:'day' as const,date:day};
+    const row=await acceptObservation(db,'first',importEpoch(w),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:String(rubles*100),currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-advanced-history',normalizer:'1',sanitizer:'1'}},kind);
+    transactions.set(index+21,row.transactionId);
+    if(kind==='purchase'){const state=await financeView(db,'first');await editFinance(db,'first',{actionId:randomUUID(),generation:state.generation,revision:state.revision,intent:{kind:'operation',id:row.transactionId,patch:{role:'expense',categoryId,subcategoryId:null}}});}
+   }
+   const {previewFinance,commitFinance}=await import('../src/finance.ts'),w=await financeView(db,'first'),actionId=randomUUID();
+   await previewFinance(db,'first',{actionId,generation:w.generation,revision:w.revision,intent:{kind:'link',link:{sourceId:transactions.get(27),targetId:transactions.get(21),kind:'refund',amountMinor:'5000',status:'confirmed'}}});await commitFinance(db,'first',{actionId});
+  }
   if(fixture.id==='standard-ledger-isolated-extended-analytics'){
    const accountId=(await financeView(db,'first')).accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id;
    const transport=(await financeView(db,'first')).categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
@@ -4293,3 +4320,7 @@ test('R11 specialized context supports reviewed weak interpretation and independ
 
 test('R11 extended ledger analytics verifies event windows, income statistics, statement gaps and refund capacity',async t=>runLocalLedgerFixture(t,'standard-ledger-extended-analytics'));
 test('R11 isolated extended ledger analytics verifies native currency evidence and mixed terminal parts without writes',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-extended-analytics'));
+
+test('R11 standard-ledger-advanced-history independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'standard-ledger-advanced-history'));
+test('R11 standard-ledger-isolated-advanced-history independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-advanced-history'));
+test('R11 credit-ledger-accounting-modes independent coverage and accounting acceptance',async t=>runLocalLedgerFixture(t,'credit-ledger-accounting-modes'));

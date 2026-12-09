@@ -48,6 +48,8 @@ function cadenceFor(dates:string[]){
  if(gaps.length>=2&&gaps[0]!>=7&&gaps[0]!<=366&&gaps.every(g=>g===gaps[0]))return {cadence:gaps[0]===7?'weekly' as const:'fixed_days' as const,interval:gaps[0]!};
  return {cadence:'irregular' as const};
 }
+/** Shared cadence rule for historical partitions. It does not imply a contract or future payment. */
+export function observedRecurringCadence(dates:readonly string[]){const result=cadenceFor([...dates].sort());return result.cadence==='irregular'||result.cadence==='annual_candidate'?null:result.cadence;}
 /** All money is in integer minor units. No imputed missing dates/amounts. */
 export function detectRecurringFlows(observations:readonly FlowObservation[],asOf:string,diagnostics:{unidentifiedCount:number;ambiguousCount:number;unusableDateCount:number}):RecurringFlowEvidence{
  index(asOf);

@@ -1,0 +1,530 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-advanced-history",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "quarter-coverage-baseline",
+      "links": [
+        "N22"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по кварталам с покрытием выписками с 2025-01-01 по 2026-11-30",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кварталов: 8."
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённые расходы 13 500,00 ₽; полный квартальный итог неизвестен"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нулевой сохранённый итог не означает нулевые расходы."
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2025 Q1 (2025-01-01 — 2025-03-31): Сохранённые расходы 0,00 ₽"
+            },
+            {
+              "id": "last",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026 Q4 (2026-10-01 — 2026-11-30): Сохранённые расходы 13 500,00 ₽"
+            },
+            {
+              "id": "partial",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "неполный календарный квартал"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "quarter-coverage-conversational",
+      "links": [
+        "N22"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Разбей расходы по кварталам и укажи пробелы с 2026-07-01 по 2026-11-30",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кварталов: 2."
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённые расходы 13 500,00 ₽; полный квартальный итог неизвестен"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нулевой сохранённый итог не означает нулевые расходы."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кварталов: 2."
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённые расходы 7 300,00 ₽; полный квартальный итог неизвестен"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нулевой сохранённый итог не означает нулевые расходы."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "quarter-coverage-structural",
+      "links": [
+        "N22"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сравни квартальные расходы с проверкой покрытия с 2026-10-01 по 2026-10-31",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кварталов: 1."
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённые расходы 6 100,00 ₽; полный квартальный итог неизвестен"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нулевой сохранённый итог не означает нулевые расходы."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь только по продуктам",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кварталов: 1."
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённые расходы 4 000,00 ₽; полный квартальный итог неизвестен"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нулевой сохранённый итог не означает нулевые расходы."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "quarter-coverage-boundary",
+      "links": [
+        "N22"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы по кварталам с учётом полноты данных с 2025-01-01 по 2025-12-31",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кварталов: 4."
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённые расходы 0,00 ₽; полный квартальный итог неизвестен"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нулевой сохранённый итог не означает нулевые расходы."
+            },
+            {
+              "id": "missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "покрытие не подтверждено"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "income-floor-baseline",
+      "links": [
+        "N35"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "На какой минимальный подтверждённый доход ориентировать бюджет с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полных месяцев со сверенными интервалами: 0 из 2."
+            },
+            {
+              "id": "floor",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённый минимум не определён."
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10: 45 300,00 ₽ (покрытие не подтверждено); 2026-11: 47 000,00 ₽"
+            },
+            {
+              "id": "no-impute",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные месяцы не заменены нулями."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "income-floor-conversational",
+      "links": [
+        "N35"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи минимум дохода по сверенным месяцам с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полных месяцев со сверенными интервалами: 0 из 2."
+            },
+            {
+              "id": "floor",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённый минимум не определён."
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-11: 47 000,00 ₽"
+            },
+            {
+              "id": "no-impute",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные месяцы не заменены нулями."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полных месяцев со сверенными интервалами: 0 из 2."
+            },
+            {
+              "id": "floor",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённый минимум не определён."
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10: 45 000,00 ₽"
+            },
+            {
+              "id": "no-impute",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные месяцы не заменены нулями."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "income-floor-structural",
+      "links": [
+        "N35"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Рассчитай консервативную базу бюджета по полным выпискам с 15 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полных месяцев со сверенными интервалами: 0 из 2."
+            },
+            {
+              "id": "floor",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённый минимум не определён."
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10: 45 300,00 ₽ (неполный месяц)"
+            },
+            {
+              "id": "no-impute",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные месяцы не заменены нулями."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "income-floor-boundary",
+      "links": [
+        "N35"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Какой минимальный доход подтвержден полными выписками за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полных месяцев со сверенными интервалами: 0 из 1."
+            },
+            {
+              "id": "floor",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённый минимум не определён."
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2025-01: 0,00 ₽"
+            },
+            {
+              "id": "no-impute",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Непроверенные месяцы не заменены нулями."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

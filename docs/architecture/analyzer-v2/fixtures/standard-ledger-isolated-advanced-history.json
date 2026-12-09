@@ -1,0 +1,657 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-advanced-history",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "category-anomaly-baseline",
+      "links": [
+        "N58"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие категории превысили медиану предыдущих трёх месяцев больше чем на 50% за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "threshold",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Порог: строго больше 50%."
+            },
+            {
+              "id": "high",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост выше порога: 1."
+            },
+            {
+              "id": "zero",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нулевая историческая база: 1."
+            },
+            {
+              "id": "unverified",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не подтверждённые аномалии"
+            },
+            {
+              "id": "not-prices",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост суммы трат не доказывает рост цен"
+            },
+            {
+              "id": "food",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Продукты: 4 000,00 ₽, медиана 2 000,00 ₽, изменение 2 000,00 ₽ (100,00%)"
+            },
+            {
+              "id": "cafe",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Еда вне дома: 1 000,00 ₽, медиана 0,00 ₽, изменение 1 000,00 ₽; процент не определён"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-anomaly-conversational",
+      "links": [
+        "N58"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Какие категории необычно подорожали за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "threshold",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Порог: строго больше 50%."
+            },
+            {
+              "id": "high",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост выше порога: 1."
+            },
+            {
+              "id": "zero",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нулевая историческая база: 1."
+            },
+            {
+              "id": "unverified",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не подтверждённые аномалии"
+            },
+            {
+              "id": "not-prices",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост суммы трат не доказывает рост цен"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за ноябрь",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "threshold",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Порог: строго больше 50%."
+            },
+            {
+              "id": "high",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост выше порога: 2."
+            },
+            {
+              "id": "zero",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нулевая историческая база: 2."
+            },
+            {
+              "id": "unverified",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не подтверждённые аномалии"
+            },
+            {
+              "id": "not-prices",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост суммы трат не доказывает рост цен"
+            },
+            {
+              "id": "food-nov",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Продукты: 4 600,00 ₽, медиана 3 000,00 ₽, изменение 1 600,00 ₽ (53,33%)"
+            },
+            {
+              "id": "transport",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Транспорт: 900,00 ₽, медиана 400,00 ₽, изменение 500,00 ₽ (125,00%)"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-anomaly-structural",
+      "links": [
+        "N58"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди необычный рост расходов по категориям с 1 по 5 октября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "threshold",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Порог: строго больше 50%."
+            },
+            {
+              "id": "high",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост выше порога: 0."
+            },
+            {
+              "id": "zero",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нулевая историческая база: 0."
+            },
+            {
+              "id": "unverified",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не подтверждённые аномалии"
+            },
+            {
+              "id": "not-prices",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост суммы трат не доказывает рост цен"
+            },
+            {
+              "id": "equal-days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "равных календарных отрезков (2026-07-01 — 2026-07-05; 2026-08-01 — 2026-08-05; 2026-09-01 — 2026-09-05)"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-anomaly-boundary",
+      "links": [
+        "N58"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сравни категории с медианой предыдущих трёх месяцев, порог 50% за июль 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "threshold",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Порог: строго больше 50%."
+            },
+            {
+              "id": "high",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост выше порога: 0."
+            },
+            {
+              "id": "zero",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нулевая историческая база: 2."
+            },
+            {
+              "id": "unverified",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не подтверждённые аномалии"
+            },
+            {
+              "id": "not-prices",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рост суммы трат не доказывает рост цен"
+            },
+            {
+              "id": "zero-food",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Продукты: 1 000,00 ₽, медиана 0,00 ₽, изменение 1 000,00 ₽; процент не определён"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-partition-baseline",
+      "links": [
+        "N55"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Раздели расходы на регулярные и разовые, отдельно покажи неопределённые за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "regular",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Наблюдаемая регулярность: 300,00 ₽"
+            },
+            {
+              "id": "single",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Однократно наблюдаемые: 250,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 600,00 ₽"
+            },
+            {
+              "id": "gross",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Валовые расходы: 1 150,00 ₽"
+            },
+            {
+              "id": "reductions",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уменьшения расходов: 50,00 ₽"
+            },
+            {
+              "id": "net",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы: 1 100,00 ₽"
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Однократное наблюдение не доказывает разовый платёж"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-partition-conversational",
+      "links": [
+        "N55"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Раздели расходы на регулярные, разовые и неопределённые за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "regular",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Наблюдаемая регулярность: 300,00 ₽"
+            },
+            {
+              "id": "single",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Однократно наблюдаемые: 250,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 600,00 ₽"
+            },
+            {
+              "id": "gross",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Валовые расходы: 1 150,00 ₽"
+            },
+            {
+              "id": "reductions",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уменьшения расходов: 50,00 ₽"
+            },
+            {
+              "id": "net",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы: 1 100,00 ₽"
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Однократное наблюдение не доказывает разовый платёж"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "regular",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Наблюдаемая регулярность: 300,00 ₽"
+            },
+            {
+              "id": "single",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Однократно наблюдаемые: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 600,00 ₽"
+            },
+            {
+              "id": "gross",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Валовые расходы: 900,00 ₽"
+            },
+            {
+              "id": "reductions",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уменьшения расходов: 50,00 ₽"
+            },
+            {
+              "id": "net",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы: 850,00 ₽"
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Однократное наблюдение не доказывает разовый платёж"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-partition-structural",
+      "links": [
+        "N55"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи повторяющиеся, однократные и неопределённые расходы с 1 по 9 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "regular",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Наблюдаемая регулярность: 0,00 ₽"
+            },
+            {
+              "id": "single",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Однократно наблюдаемые: 250,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 800,00 ₽"
+            },
+            {
+              "id": "gross",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Валовые расходы: 1 050,00 ₽"
+            },
+            {
+              "id": "reductions",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уменьшения расходов: 0,00 ₽"
+            },
+            {
+              "id": "net",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы: 1 050,00 ₽"
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Однократное наблюдение не доказывает разовый платёж"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recurring-partition-boundary",
+      "links": [
+        "N55"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сгруппируй расходы по наблюдаемой регулярности за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "regular",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Наблюдаемая регулярность: 0,00 ₽"
+            },
+            {
+              "id": "single",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Однократно наблюдаемые: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 0,00 ₽"
+            },
+            {
+              "id": "gross",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Валовые расходы: 0,00 ₽"
+            },
+            {
+              "id": "reductions",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уменьшения расходов: 0,00 ₽"
+            },
+            {
+              "id": "net",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы: 0,00 ₽"
+            },
+            {
+              "id": "not-contract",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Однократное наблюдение не доказывает разовый платёж"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

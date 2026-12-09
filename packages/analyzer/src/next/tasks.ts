@@ -615,11 +615,11 @@ export function resolvePurchaseContext(state:State,env:Environment,input:Purchas
      if(candidates.length!==1||!(error instanceof TypeError)||error.message!=='TASK_ENTITY_MISSING')throw error;
      selected=candidates[0];
     }
-    if(!selected||![analysis==='income_stability'?'income':'expense','both'].includes(selected.role)||('hidden'in selected&&selected.hidden===true))fail('TASK_ENTITY_MISSING');
+    if(!selected||![(analysis==='income_stability'||analysis==='income_floor')?'income':'expense','both'].includes(selected.role)||('hidden'in selected&&selected.hidden===true))fail('TASK_ENTITY_MISSING');
     if(excluded)replacement={...pick(filter,'categories'),excludedCategoryIds:[...new Set([...(filter.excludedCategoryIds??[]),selected.id])]};
     else replacement={...(selected.parentId?{categoryIds:[selected.parentId],subcategoryIds:[selected.id]}:{categoryIds:[selected.id]}),...(filter.excludedCategoryIds?{excludedCategoryIds:filter.excludedCategoryIds}:{})};
    }else{
-    const edit=expressionEdit(e.field,e.quote,env,{name:'query_finances',metric:analysis==='income_stability'?'income':'expenses',grouping:'none',comparison:'none',filter});
+    const edit=expressionEdit(e.field,e.quote,env,{name:'query_finances',metric:(analysis==='income_stability'||analysis==='income_floor')?'income':'expenses',grouping:'none',comparison:'none',filter});
     if(edit.op!=='set')fail('TASK_CONDITION_ADAPTER_MISSING');replacement=edit.value;
    }
    for(const key of conditionFields[e.field])delete filter[key];

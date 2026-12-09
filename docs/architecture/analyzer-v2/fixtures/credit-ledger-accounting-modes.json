@@ -1,0 +1,404 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "credit-ledger-accounting-modes",
+  "dataSet": "credit_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "loan-modes-baseline",
+      "links": [
+        "N26"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи разные результаты в двух режимах учёта кредита за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "payment",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кредитные платежи в выбранной области: 40 000,00 ₽"
+            },
+            {
+              "id": "cash",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Расходы в денежном режиме: 40 000,00 ₽"
+            },
+            {
+              "id": "economic",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Расходы в экономическом режиме: 10 000,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница расходов: 30 000,00 ₽"
+            },
+            {
+              "id": "principal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Размеченное тело кредита: 30 000,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в экономическом режиме: 0,00 ₽"
+            },
+            {
+              "id": "no-mutation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Настройки и операции не изменены."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "loan-modes-conversational",
+      "links": [
+        "N26"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сравни расходы по кредиту при двух режимах учёта за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "payment",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кредитные платежи в выбранной области: 40 000,00 ₽"
+            },
+            {
+              "id": "cash",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Расходы в денежном режиме: 40 000,00 ₽"
+            },
+            {
+              "id": "economic",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Расходы в экономическом режиме: 10 000,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница расходов: 30 000,00 ₽"
+            },
+            {
+              "id": "principal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Размеченное тело кредита: 30 000,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в экономическом режиме: 0,00 ₽"
+            },
+            {
+              "id": "no-mutation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Настройки и операции не изменены."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "payment",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кредитные платежи в выбранной области: 20 000,00 ₽"
+            },
+            {
+              "id": "cash",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Расходы в денежном режиме: 20 000,00 ₽"
+            },
+            {
+              "id": "economic",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Расходы в экономическом режиме: 5 000,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница расходов: 15 000,00 ₽"
+            },
+            {
+              "id": "principal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Размеченное тело кредита: 15 000,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в экономическом режиме: 0,00 ₽"
+            },
+            {
+              "id": "no-mutation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Настройки и операции не изменены."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "По всем банкам",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "payment",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кредитные платежи в выбранной области: 40 000,00 ₽"
+            },
+            {
+              "id": "cash",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Расходы в денежном режиме: 40 000,00 ₽"
+            },
+            {
+              "id": "economic",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Расходы в экономическом режиме: 10 000,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница расходов: 30 000,00 ₽"
+            },
+            {
+              "id": "principal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Размеченное тело кредита: 30 000,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в экономическом режиме: 0,00 ₽"
+            },
+            {
+              "id": "no-mutation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Настройки и операции не изменены."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "loan-modes-structural",
+      "links": [
+        "N26"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сравни денежный и экономический режимы учёта кредита с 10 по 10 октября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "payment",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кредитные платежи в выбранной области: 40 000,00 ₽"
+            },
+            {
+              "id": "cash",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Расходы в денежном режиме: 40 000,00 ₽"
+            },
+            {
+              "id": "economic",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Расходы в экономическом режиме: 10 000,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница расходов: 30 000,00 ₽"
+            },
+            {
+              "id": "principal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Размеченное тело кредита: 30 000,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в экономическом режиме: 0,00 ₽"
+            },
+            {
+              "id": "no-mutation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Настройки и операции не изменены."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "loan-modes-boundary",
+      "links": [
+        "N26"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сравни кредитные платежи в кассовом и экономическом режимах за сентябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "payment",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Кредитные платежи в выбранной области: 0,00 ₽"
+            },
+            {
+              "id": "cash",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Расходы в денежном режиме: 0,00 ₽"
+            },
+            {
+              "id": "economic",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Расходы в экономическом режиме: 0,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница расходов: 0,00 ₽"
+            },
+            {
+              "id": "principal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Размеченное тело кредита: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые части в экономическом режиме: 0,00 ₽"
+            },
+            {
+              "id": "no-mutation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Настройки и операции не изменены."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

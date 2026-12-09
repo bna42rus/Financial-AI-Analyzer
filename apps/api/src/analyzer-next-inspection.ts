@@ -1,5 +1,6 @@
 import type {PoolClient} from 'pg';
 import {randomUUID} from 'node:crypto';
+import {reconcile} from '../../../packages/finance-core/src/graph.ts';
 import {effective,operationDay} from '../../../packages/finance-core/src/model.ts';
 import {applyRules,ruleMatches} from '../../../packages/finance-core/src/rules.ts';
 import type {Rule} from '../../../packages/finance-core/src/rules.ts';
@@ -41,9 +42,23 @@ export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspecti
   const scope='scopeFilter'in inspection?inspection.scopeFilter:global;
   const evidence:LedgerAdditionalEvidence={asOf:calendar.currentDate};
   if(inspection.analysis==='native_currency')evidence.native=await readNativePurchaseEvidence(db,userId);
-  if((inspection.analysis==='statement_gaps'||inspection.analysis==='income_stability')&&'period'in inspection){
+  if(inspection.analysis==='loan_modes'){
+   const {graph}=await loadFinance(db,userId);
+   const projection=(mode:'cashflow'|'economic')=>{
+    const hypothetical={...graph,loanMode:mode,accounts:graph.accounts.map(a=>({...a,loanMode:mode}))};
+    const projected=reconcile(hypothetical),byId=new Map(projected.operations.map(p=>[p.id,p]));
+    const active=new Set(projected.links.filter(l=>l.active).map(l=>l.id)),activeLinks=graph.links.filter(l=>active.has(l.id)),kinds=new Map(activeLinks.map(l=>[l.id,l.kind])),linked=new Set(activeLinks.flatMap(l=>[l.sourceId,l.targetId]));
+    const types=new Map(graph.components.map(c=>[c.id,c.type]));
+    return dataset.operations.map(row=>{const p=byId.get(row.id)!;return {...row,...p,componentTypes:Object.fromEntries(p.parts.flatMap(part=>part.componentId?[[part.componentId,types.get(part.componentId)!]]:[])),allocationKinds:Object.fromEntries(p.parts.flatMap(part=>part.basis).filter(id=>kinds.has(id)).map(id=>[id,kinds.get(id)!])),linked:linked.has(row.id)};});
+   };
+   evidence.loanModes={cashflow:projection('cashflow'),economic:projection('economic')};
+  }
+  if(['statement_gaps','income_stability','income_floor','quarter_coverage','abnormal_categories'].includes(inspection.analysis)&&'period'in inspection){
    const periods=[inspection.period,...(inspection.comparison?[inspection.comparison]:[])];
-   const from=periods.map(p=>p.from).sort()[0]!,through=periods.map(p=>p.through).sort().at(-1)!;
+   let from=periods.map(p=>p.from).sort()[0]!;const through=periods.map(p=>p.through).sort().at(-1)!;
+   if(inspection.analysis==='abnormal_categories'){
+    const d=new Date(from.slice(0,7)+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()-3);from=d.toISOString().slice(0,10);
+   }
    const end=through>calendar.currentDate?calendar.currentDate:through;
    const days=(Date.parse(end)-Date.parse(from))/86400000+1;
    if(days>=1&&days<=maxStatementCoverageDays)evidence.coverage=await readStatementCoverage(db,userId,dataset,{from,through:end},scope.calendarBasis??'operation');

@@ -799,3 +799,32 @@ test('native denomination survives actual table import, canonical duplicate matc
  assert.equal((await within('second',db=>readNativePurchaseEvidence(db,'second'))).size,0);
  await command({kind:'cancel_import',batchId:missing});await command({kind:'cancel_import',batchId:first});assert.equal((await native()).size,0);
 });
+
+
+test('coverage-aware conservative income floor and quarter total use actual reconciled imported intervals and revoke on cancellation',async()=>{
+ const monthEnds=['2026-01-31','2026-02-28','2026-03-31'];
+ const batches:string[]=[];
+ for(const [i,[income,expense]] of [[100000,3000],[80000,4000],[120000,5000]].entries()){
+  const m='2026-0'+(i+1),start=m+'-01',end=monthEnds[i]!;
+  const csv='Банк;Т-Банк\nНомер счета;'+account+'\nПериод выписки (по дате операции);с '+start+' по '+end+'\nКоличество операций;2\nДата операции;Сумма в рублях;Валюта;Описание\n'+m+'-05;'+income+';RUB;Зарплата\n'+m+'-15;-'+expense+';RUB;Покупка OZON';
+  const session=await createLocalPreparation(await context(),undefined,localBankAdapter,merchantSourceSanitizer);
+  let b:PreparedBatch;try{
+   const extracted=parseBankTable(randomUUID(),new TextEncoder().encode(csv),csvTable(csv));
+   // These synthetic fixtures explicitly supply the bank's declared range;
+   // local preparation and server ingestion still validate the row count.
+   extracted.statementPeriod={version:'statement-period/2',from:start,through:end,basis:'operation',declaredRows:2};
+   b=await session.prepare(randomUUID(),[extracted]);
+  }finally{session.dispose();}
+  await accept(b);await drain(b.batchId);batches.push(b.batchId);
+ }
+ const rows=(await pg.owner.query("SELECT t.id,s.amount_minor::text AS amount FROM finance.transaction t JOIN finance.source_observation s ON s.user_id=t.user_id AND s.id=t.source_observation_id WHERE t.user_id='first'")).rows;
+ assert.equal(rows.length,6);
+ for(const row of rows)await command({kind:'operation',id:row.id,patch:{role:BigInt(row.amount)>0n?'income':'expense'}});
+ const period={from:'2026-01-01',through:'2026-03-31'},calendar={now:new Date('2026-04-15T12:00:00Z'),timezone:'Europe/Moscow',currentDate:'2026-04-15'};
+ const inspect=(analysis:'income_floor'|'quarter_coverage')=>within('first',db=>inspectAnalyzerChange(db,'first',{kind:'purchase_analysis',analysis,period},null,calendar));
+ const floor=await inspect('income_floor');assert.match(floor.text,/Полных месяцев со сверенными интервалами: 3 из 3/);assert.match(floor.text,/Минимум наблюдаемого сверенного дохода: 80\u00a0000,00 ₽/);assert.match(floor.text,/Базовый сценарий \(медиана\): 100\u00a0000,00 ₽/);
+ assert.match((await inspect('quarter_coverage')).text,/Расходы по сверенным выпискам 12\u00a0000,00 ₽/);
+ await command({kind:'cancel_import',batchId:batches[1]});
+ const changed=await inspect('income_floor');assert.match(changed.text,/Полных месяцев со сверенными интервалами: 2 из 3/);assert.match(changed.text,/Минимум наблюдаемого сверенного дохода: 100\u00a0000,00 ₽/);
+ assert.match((await inspect('quarter_coverage')).text,/Сохранённые расходы 8\u00a0000,00 ₽; полный квартальный итог неизвестен/);
+});
