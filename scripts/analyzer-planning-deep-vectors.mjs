@@ -107,7 +107,10 @@ export function buildPlanningAcceptance(){
   const q=i===0?'Вклад 100000 рублей под 12% годовых на 2 месяца с капитализацией.':fmt('Вклад',[field('сумма',money(p)),field('ставка',rate(r)),field('срок',term(n)),field('капитализация','да'),field('ежемесячное пополнение',money(0))],i);
   const a=deposit(p,r,n,true,0),b=deposit(p,r,n,false,0);
   if(i===0&&(a.ending!==10201000n||b.ending!==10200000n))throw Error('capitalization public control');
-  add('open-deposit-capitalization',['X36','A14-01'],i,[completed(q,depositChecks(p,r,n,true,0)),completed('Без капитализации',depositChecks(p,r,n,false,0))]);
+  // Omitted optional top-ups remain absent in the input; the full schedule
+  // independently proves that the effective addition is zero each month.
+  const oracle=cap=>depositChecks(p,r,n,cap,0).map(c=>i===0&&c.id==='input-monthlyadditionrubles'?abs(c.id,c.path):c);
+  add('open-deposit-capitalization',['X36','A14-01'],i,[completed(q,oracle(true)),completed('Без капитализации',oracle(false))]);
  }
  const fixture={version:'cashneuro-acceptance-fixture/1',id:'empty-planning-deep-variants',dataSet:'empty_workspace',corpus:'public_dev',scenarios};
  const turns=scenarios.flatMap(s=>s.turns);if(scenarios.length>80||turns.length>128||new Set(scenarios.map(s=>s.id)).size!==scenarios.length)throw Error('fixture bounds');

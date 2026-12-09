@@ -3570,8 +3570,16 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     ['2026-03-07','transfer_out','-80000','Учебный получатель']
    ] as const;
    for(const [index,[day,kind,amountMinor,merchant]] of seed.entries()){
+    // Only the disposable test fixture may insert imported identity metadata
+    // directly; the closed generic import primitive must not accept it.
+    if(kind==='transfer_out'||kind==='transfer_in'){
+     const [id]=await syntheticOperations(db,'first',1,account,category.id,merchant,{
+      kind,date:day,amountMinor,description:merchant,versions:{parser:'synthetic-proposal-1',normalizer:'1',sanitizer:'1',...([6,7,8].includes(index)?{counterpartyEvidence:'counterparty-identity/1'}:{})},
+     });
+     assert.ok(id);transactions.set(index+21,id);continue;
+    }
     const current=await financeView(db,'first'),date={precision:'day' as const,date:day};
-    const created=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{accountId:account,operationDate:date,postedDate:date,amountMinor,currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-proposal-1',normalizer:'1',sanitizer:'1',...([6,7,8].includes(index)?{counterpartyEvidence:'counterparty-identity/1'}:{})}},kind);
+    const created=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{accountId:account,operationDate:date,postedDate:date,amountMinor,currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-proposal-1',normalizer:'1',sanitizer:'1'}},kind);
     transactions.set(index+21,created.transactionId);
     if(kind==='purchase'){
      const state=await financeView(db,'first');
@@ -3595,7 +3603,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
   }
   await db.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
  });
- const snapshot=async()=>Object.fromEntries(await Promise.all(['transaction','category','counterparty','rule','account','budget','component','link'].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY id")).rows])));
+ const snapshot=async()=>Object.fromEntries(await Promise.all(['transaction','category','counterparty','rule','account','budget','component','link','category_binding','source_observation','observation_account','observation_counterparty','observation_peer_account','counterparty_alias','account_alias'].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY to_jsonb(t)::text")).rows])));
  const original=isolated?await snapshot():undefined,previousRead=new Map<string,string>();
  const revision=await within(async db=>(await financeView(db,'first')).revision);
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();

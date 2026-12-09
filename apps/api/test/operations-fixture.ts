@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
-export async function syntheticOperations(db:PoolClient,user:string,count:number,accountId:string,categoryId:string,merchant='Synthetic paged shop',source?:{description?:string;versions?:Record<string,string>;date?:string;amountMinor?:string;kind?:'purchase'|'refund'|'transfer_out'}){
+export async function syntheticOperations(db:PoolClient,user:string,count:number,accountId:string,categoryId:string,merchant='Synthetic paged shop',source?:{description?:string;versions?:Record<string,string>;date?:string;amountMinor?:string;kind?:'purchase'|'refund'|'transfer_out'|'transfer_in'}){
  const large=count>1000,started=performance.now();
  if(large){await db.query("SET LOCAL statement_timeout='120s'");console.log(JSON.stringify({syntheticSeed:count,phase:'start'}));}
  const kind=source?.kind??'purchase';

@@ -8775,8 +8775,7 @@
             {
               "id": "input-monthlyadditionrubles",
               "path": "answer.calculation.input.monthlyAdditionRubles",
-              "op": "eq",
-              "value": "0"
+              "op": "absent"
             },
             {
               "id": "contributed",
@@ -8862,8 +8861,7 @@
             {
               "id": "input-monthlyadditionrubles",
               "path": "answer.calculation.input.monthlyAdditionRubles",
-              "op": "eq",
-              "value": "0"
+              "op": "absent"
             },
             {
               "id": "contributed",
