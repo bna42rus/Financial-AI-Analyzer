@@ -376,7 +376,7 @@ test('single-sentence dependent registry graph fits both actual model transports
   assert.deepEqual(build(i,{phase:'understand',state:'received',fingerprint:nextCallFingerprint(c)}),c);
   const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
   t.diagnostic('REGISTRY_SOURCE_GRAPH_WIRE '+bytes);
-  assert.ok(bytes<98304,'transport limit: '+bytes);
+  assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536),'transport limit: '+bytes);
  }
  const rejected=compileTask(emptyState(scope),{...env,question:q},loan).preparation;
  assert.equal(rejected.status,'unsupported');

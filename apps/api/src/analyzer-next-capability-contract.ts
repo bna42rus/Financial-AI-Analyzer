@@ -211,3 +211,56 @@ export function scopedSourceGraphContract(call:CompletionInput,input:ProviderInp
  financial!.anyOf=actions.filter(a=>a===report||action(a)==='clarify');
  return {...call,schema,prompt:call.prompt+'\nЯвная зависимость внутри одного предложения: только полный report с sourceQuote, либо уточнение. Одиночный расчёт не покрывает запрос.'};
 }
+
+/** Model-only field/type projection for source-dependent graphs. Keep every
+ * calculator and all edit value schemas; the runtime parser still enforces
+ * the exact kind/field combination. Registry/calendar branches remain exact. */
+export function compactScopedSourceGraphContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending||!sourceDependentCompositionSignal(input.question))return call;
+ const schema=structuredClone(call.schema) as Schema,actions=financialIntent(schema)?.anyOf;
+ if(!actions)return call;
+ const report=actions.find(a=>action(a)==='report'&&a.properties?.parameters?.properties?.steps?.items?.required?.includes('sourceQuote'));
+ if(!report)return call;
+ const step=report.properties?.parameters?.properties?.steps?.items?.properties;
+ const calculate=step?.intent?.anyOf?.find(a=>action(a)==='calculate');
+ const params=calculate?.properties?.parameters;
+ if(!params?.anyOf)return call;
+ const inventory=new Map<string,Set<string>>();
+ const groups=new Map<string,{template:Schema;edits:Map<string,Schema>}>();
+ const exact:Schema[]=[];
+ for(const raw of params.anyOf){
+  const kinds=raw.properties?.calculator?.enum,items=raw.properties?.edits?.items;
+  if(!kinds?.length||!items?.anyOf?.length||kinds.includes('cashflow_calendar')||
+   items.anyOf.some(e=>!e.properties?.field?.enum?.length)){
+   exact.push(raw);continue;
+  }
+  for(const name of kinds.map(String)){
+   const fields=registeredKinds.has(name)?registeredCalculatorBranches([name])[0]?.properties?.edits?.items?.anyOf:items.anyOf;
+   if(!fields)throw Error('ANALYZER_CAPABILITY_METADATA_MISSING:'+name);
+   const names=inventory.get(name)??new Set<string>();
+   for(const e of fields)for(const field of e.properties?.field?.enum??[])names.add(String(field));
+   inventory.set(name,names);
+  }
+  const template=structuredClone(raw);
+  template.properties!.calculator!.enum=[];
+  template.properties!.edits!.items!.anyOf=[];
+  const key=JSON.stringify(template);
+  let group=groups.get(key);
+  if(!group){group={template,edits:new Map()};groups.set(key,group);}
+  const offered=group.template.properties!.calculator!;
+  offered.enum=[...new Set([...(offered.enum??[]),...kinds])];
+  for(const e of items.anyOf){
+   const field=e.properties!.field!;
+   const editKey=JSON.stringify({...e,properties:{...e.properties,field:{...field,enum:[]}}});
+   const prior=group.edits.get(editKey);
+   if(prior)prior.properties!.field!.enum=[...new Set([...(prior.properties!.field!.enum??[]),...field.enum!])];
+   else group.edits.set(editKey,structuredClone(e));
+  }
+ }
+ if(!groups.size)return call;
+ const compact=[...groups.values()].map(({template,edits})=>{
+  template.properties!.edits!.items!.anyOf=[...edits.values()];return template;
+ });
+ params.anyOf=[...exact,...compact];
+ return {...call,schema,prompt:call.prompt+'\nКомпактная схема объединяет типы edits для нескольких calculator; допустимые поля по выбранному calculator: '+[...inventory].map(([k,fields])=>k+':'+[...fields].join(',')).join('; ')+'. Не смешивай поля разных формул. Сервер проверяет исходную точную схему каждого расчёта.'};
+}
