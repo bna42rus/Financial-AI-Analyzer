@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {financialConceptText,financialConcepts} from '../src/financial-concepts.ts';
 import {conceptDialogue} from '../src/next/concept-dialogue.ts';
 import {emptyState} from '../src/next/tasks.ts';
+import {scope} from './fixtures/next-finances.ts';
 import type {LoanTask} from '../src/next/tasks.ts';
 import {calculateFinancial} from '../src/calculators.ts';
 import {savedLoanExplanation} from '../src/next/loan-explanation.ts';
@@ -53,12 +54,11 @@ test('complete multistep education keeps every named concept and never consumes 
 });
 
 test('saved loan explanations use exact rows and reject unrelated, combined and calendar-relative requests',()=>{
- const scope={userId:'owner',chatId:'chat',generation:'generation'};
  const result=calculateFinancial({kind:'loan',principalRubles:'12000',annualRatePercent:'12',months:12,payment:'annuity'});
  assert.equal(result.kind,'loan');if(result.kind!=='loan')throw Error('loan result');
  // Only immutable loan fields and state discriminants are used by the
  // explanation adapter; no account or operation identifiers are needed.
- const state=emptyState(scope as Parameters<typeof emptyState>[0]);
+ const state=emptyState(scope);
  const task:LoanTask={handle:'t1',requestId:'loan',dataRevision:'r1',kind:'loan',input:result.input,results:[result]};
  state.history.push(task);state.active=task.handle;
  const before=structuredClone(state);

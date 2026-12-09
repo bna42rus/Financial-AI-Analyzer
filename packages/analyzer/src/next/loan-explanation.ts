@@ -4,6 +4,7 @@ import type {State,LoanTask} from './tasks.ts';
 import {calculatorRublesMinor,uniformPrepaymentStrategy} from '../calculators.ts';
 import {foldSource} from './source-literals.ts';
 const ordinals='первом втором третьем четвертом пятом шестом седьмом восьмом девятом десятом одиннадцатом двенадцатом тринадцатом четырнадцатом пятнадцатом шестнадцатом семнадцатом восемнадцатом девятнадцатом двадцатом'.split(' ');
+const nominatives='первый второй третий четвертый пятый шестой седьмой восьмой девятый десятый одиннадцатый двенадцатый тринадцатый четырнадцатый пятнадцатый шестнадцатый семнадцатый восемнадцатый девятнадцатый двадцатый'.split(' ');
 const money=(value:string)=>{
  const v=BigInt(value),a=v<0n?-v:v;
  return (v<0n?'−':'')+(a/100n).toLocaleString('ru-RU').replace(/\s/gu,' ')+','+String(a%100n).padStart(2,'0')+' ₽';
@@ -31,7 +32,7 @@ export function savedLoanExplanation(question:string,state:State):string|null{
  const month=/^(?:а |теперь )?(?:(?:подробнее )?проценты|(?:подробнее )?про проценты|(?:объясни|покажи|расскажи) (?:подробнее )?(?:про )?(?:проценты|начисление процентов|платеж|график платежа)) (?:в|во|за) (?:(\d{1,4}(?:-м|-й)?|[а-я]+) (?:месяце|месяц)|месяц (\d{1,4}))(?: по (?:сохраненному )?графику)?$/u.exec(q);
  const formula=/^(?:а |теперь )?покажи формулу и (?:первый|1-й) месяц$/u.test(q);
  if(month||formula){
-  const literal=month?.[1]??month?.[2]??'1',n=/^\d/u.test(literal)?Number.parseInt(literal,10):ordinals.indexOf(literal)+1;
+  const literal=month?.[1]??month?.[2]??'1',n=/^\d/u.test(literal)?Number.parseInt(literal,10):Math.max(ordinals.indexOf(literal),nominatives.indexOf(literal))+1;
   if(month&&!/^\d/u.test(literal)&&n<1)return null;
   if(!Number.isSafeInteger(n)||n<1||n>600)return 'Укажите номер месяца сохранённого графика от 1 до 600.';
   const lines=active.results.map((r,i)=>{
