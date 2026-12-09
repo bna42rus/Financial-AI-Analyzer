@@ -181,14 +181,22 @@ export function registeredGraphContract(call:CompletionInput,input:ProviderInput
    if(!advertised.has(k)||!descriptors)continue;
    const entries=Object.entries(descriptors);
    if(!entries.length)continue;
-   inventories.set(k,entries.map(([key,d])=>key+'='+d.role).join(', '));
+   const roles=new Map<string,string[]>();
+   for(const [key,d] of entries){const keys=roles.get(d.role)??[];keys.push(key);roles.set(d.role,keys);}
+   inventories.set(k,[...roles].map(([role,keys])=>role+'='+keys.join(',')).join(' '));
    const previous=fact.enum.length;
    fact.enum=[...new Set([...fact.enum,...entries.map(([key])=>key)])];
    if(previous!==fact.enum.length)changed=true;
   }
  }
  if(!changed&&!inventories.size)return call;
- const catalog=needsCatalog&&!call.prompt.includes('Реестр дополнительных чистых расчётов.')?'\n'+registeredCalculatorCatalog():'';
- const bindings=inventories.size?'\nЗарегистрированные типизированные результаты составных расчётов (ключ=роль): '+[...inventories].map(([k,v])=>k+': '+v).join('; ')+'. Наличие ключа не разрешает произвольную связь: используй только объявленное поле назначения, совместимую единицу и роль, явную связь с более ранним разделом. Сценарный итог не является подтверждённым балансом. Не превращай недельные, дневные, разовые суммы или число событий в ежемесячный поток.':'';
+ // Field names and value types are already present in the compact graph
+ // schema. Repeat only the semantic goal and domain constraints here.
+ const catalog=needsCatalog&&!call.prompt.includes('Реестр дополнительных чистых расчётов.')?'\n'+[...registeredKinds].map(k=>{
+  const meta=decisionMetadata(k);
+  if(!meta)throw Error('ANALYZER_CAPABILITY_METADATA_MISSING:'+k);
+  return k+' — '+meta.names[0]+'. '+meta.guidance;
+ }).join('\n'):'';
+ const bindings=inventories.size?'\nЗарегистрированные типизированные результаты составных расчётов (роль=ключи): '+[...inventories].map(([k,v])=>k+': '+v).join('; ')+'. Наличие ключа не разрешает произвольную связь: используй только объявленное поле назначения, совместимую единицу и роль, явную связь с более ранним разделом. Сценарный итог не является подтверждённым балансом. Не превращай недельные, дневные, разовые суммы или число событий в ежемесячный поток.':'';
  return {...call,schema,prompt:call.prompt+'\nВ новом report доступны зарегистрированные расчёты; используй только подходящий calculator и его поля. В каждом разделе сохраняй исходную цель, дословные условия и разрешённые связи. Не добавляй вычисление в раздел чтения. При неподдерживаемой связи уточняй вместо подмены.'+catalog+bindings};
 }

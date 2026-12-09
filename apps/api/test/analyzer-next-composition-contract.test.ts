@@ -103,8 +103,8 @@ test('dependent graph retains all prior child capabilities and omits impossible 
  assert.ok(!JSON.stringify(graph).includes('"propose"'));
  assert.deepEqual((fresh.input as ProviderInput).context,i.context);
  const w0=weakBytes(old),w1=weakBytes(fresh),s0=await strongBytes(previousStrongPilotUnderstanding(i)),s1=await strongBytes(strongPilotUnderstanding(i));
- assert.ok(w1<w0);assert.ok(s1<s0);
  t.diagnostic('COMPOSITION_WIRE dependency weak '+w0+' -> '+w1+'; strong '+s0+' -> '+s1+' bytes');
+ assert.ok(w1<w0,'weak '+w0+' -> '+w1);assert.ok(s1<s0,'strong '+s0+' -> '+s1);
 });
 
 test('both model roles reconstruct exact pre-optimization and new fingerprints',()=>{
@@ -340,7 +340,7 @@ test('registered report projection exposes all new calculations and typed facts 
   }
   const facts=step.bindings.items.properties.fact.enum;
   for(const k of ['daily_allowance','minimum_down_payment','credit_holiday'])assert.ok(c.prompt.includes(k));
-  assert.ok(c.prompt.includes('ключ=роль'));
+  assert.ok(c.prompt.includes('роль=ключи'));
   assert.ok(!facts.includes('metric1'));
   const invalid=envelope('report',{steps:[{key:'a',after:[],bindings:[],intent:envelope('calculate',{calculator:'daily_allowance',edits:[{field:'cardBalanceRubles',op:'set',value:'100',quote:'100 рублей'}]})}]});
   assert.throws(()=>parseIntent(invalid));
