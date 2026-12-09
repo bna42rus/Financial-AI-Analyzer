@@ -458,7 +458,24 @@ export function resolveStructuredEdits(calculator:string,question:string,known:R
  * must not be rescued by a model choosing a different element. */
 export function resolveContextEdits(calculator:string,question:string,fields:readonly string[],missing:readonly string[],known:Readonly<Record<string,unknown>>):ContextEditResolution{
  const structured=resolveStructuredEdits(calculator,question,known,fields,missing);
- return structured.kind==='unrecognized'?resolveScalarClarification(question,fields,missing,known,calculator):structured;
+ if(structured.kind!=='unrecognized')return structured;
+ // A labelled list supplied after an existing calculation is a replacement,
+ // not an append or a new loan. Reuse the same closed field reader and proof
+ // used by explicit list operations, including the compiler's validation.
+ const q=structuredPhrase(question),now=/^(?:а )?теперь\s+(.+)$/u.exec(q);
+ const spec=calculators.find(c=>c.kind===calculator);
+ const schema=calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties as Record<string,{type?:string}>|undefined;
+ if(now&&spec){
+  const field=spec.fields.filter(([key,label])=>schema?.[key]?.type==='array'&&(now[1]!.startsWith(label+' ')||now[1]!.startsWith(label+':')||now[1]!.startsWith(label+'='))).sort((a,b)=>b[1].length-a[1].length)[0];
+  if(field){
+   const [key,label]=field;
+   if(!fields.includes(key))return {kind:'conflict'};
+   const literal=now[1]!.slice(label.length).replace(/^\s*[:=]?\s*/u,'');
+   const result=resolveStructuredEdits(calculator,'замени список '+label+': '+literal,known,fields,missing);
+   return result.kind==='resolved'?{kind:'resolved',edits:result.edits.map(edit=>({...edit,quote:question.trim()}))}:result;
+  }
+ }
+ return resolveScalarClarification(question,fields,missing,known,calculator);
 }
 export function matchesContextEdits(proof:readonly ContextEdit[],edits:CalculationParameters['edits']){
  return proof.length===edits.length&&proof.every(a=>edits.some(e=>e.op==='set'&&e.field===a.field&&sameScalar(a.field,a.value,e.value)));
