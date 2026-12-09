@@ -161,3 +161,28 @@ test('standard relative-date questions use a fixed clock, including cross-year a
   assert.equal(p.task.node.query.metric,'expenses');
  }
 });
+
+test('inflected physical movement and bank exclusion admit only a complete proved period',()=>{
+ const state=emptyState(scope);
+ for(const [question,from,through,metric,expected] of [
+  ['Покажи сумму списаний с 1 октября по 30 ноября 2026','2026-10-01','2026-11-30','turnover',{amountThrough:'-1',amountBasis:'signed_operation',accountIds:[account]}],
+  ['Посчитай сумму поступлений с 1 октября по 30 ноября 2026','2026-10-01','2026-11-30','turnover',{amountFrom:'1',amountBasis:'signed_operation',accountIds:[account]}],
+  ['Покажи сумму зачислений с 1 по 30 ноября 2026','2026-11-01','2026-11-30','turnover',{amountFrom:'1',amountBasis:'signed_operation',accountIds:[account]}],
+  ['Посчитай расходы по всем банкам, кроме Т-Банка с 1 по 30 ноября 2026','2026-11-01','2026-11-30','expenses',{excludedBank:'tbank'}],
+  ['Покажи расходы по всем банкам кроме Сбера в октябре 2026','2026-10-01','2026-10-31','expenses',{excludedBank:'sber'}],
+ ] as const){
+  const e=env(question),intent=localReportIntent(e,state);
+  assert.equal(intent?.action,'read',question);
+  const p=prepareTask(state,e,intent);
+  if(p.status!=='ready'||p.task.kind!=='read')assert.fail(question);
+  assert.equal(p.task.node.query.metric,metric,question);
+  assert.deepEqual(p.task.node.query.filter,{from,through,...expected},question);
+ }
+ for(const question of [
+  'Покажи сумму списаний с 1 октября по 30 ноября 2026 без переводов',
+  'Посчитай сумму поступлений с 1 октября по 30 ноября 2026 и перенеси их в продукты',
+  'Посчитай расходы по всем банкам кроме неизвестного банка с 1 по 30 ноября 2026',
+  'Посчитай расходы по всем банкам кроме Т-Банка с 1 по 31 ноября 2026',
+  'Посчитай расходы по всем банкам кроме Т-Банка с 1 по 30 ноября 2026 и кроме Сбера',
+ ])assert.equal(localReportIntent(env(question),state),null,question);
+});
