@@ -176,6 +176,14 @@ export function buildFinancialAcceptance(){
   const index=events.findIndex(e=>e[1]==='расход'),removed=events[index],kept=events.filter((_,k)=>k!==index);
   add('cash-cancel-expense',['A15-09'],i,[turn(text,checks),turn('Отмени в расчете расход '+removed[2]+' рублей на '+removed[0],cashChecks(initial,kept))]);
  }
+
+ // A zero annual rate must be treated as supplied, not missing.
+ // Every instalment, final balance and both schemes are checked.
+ for(const [i,[p,n]] of [[120000,12],[60000,6],[150000,12],[1001,3]].entries()){
+  const q=i===0?'Кредит 120000 рублей под 0% на 12 месяцев.':desc(p,0,n,null,'',i===2);
+  const gold=pair(loanChecks(p,0,n,'annuity',[],[],section(0),'a'),loanChecks(p,0,n,'differentiated',[],[],section(1),'b'));
+  add('open-zero-interest-both-schemes',['X35','A10-01','A10-02'],i,[turn(q,gold),turn('Что выгоднее?',[...gold,eq('comparison','result.outcome.kind','loan_comparison'),eq('winners','result.outcome.winnerIndexes',[0,1]),eq('interest-difference','result.outcome.deltasFromFirstMinor',['0','0'])])]);
+ }
  const fixture={version:'cashneuro-acceptance-fixture/1',id:'empty-finance-deep-variants',dataSet:'empty_workspace',corpus:'public_dev',scenarios};
  const ids=new Set(),turnCount=scenarios.reduce((a,s)=>a+s.turns.length,0);
  if(scenarios.length>80||turnCount>128)throw Error('fixture bounds '+scenarios.length+'/'+turnCount);

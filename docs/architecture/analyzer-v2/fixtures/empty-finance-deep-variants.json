@@ -31438,6 +31438,2910 @@
           ]
         }
       ]
+    },
+    {
+      "id": "open-zero-interest-both-schemes-baseline",
+      "links": [
+        "X35",
+        "A10-01",
+        "A10-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Кредит 120000 рублей под 0% на 12 месяцев.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "a-kind",
+              "path": "answer.report.sections.0.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "a-input-payment",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "a-input-months",
+              "path": "answer.report.sections.0.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "a-principalminor",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "a-regularpaymentminor",
+              "path": "answer.report.sections.0.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "a-interestminor",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-totalpaidminor",
+              "path": "answer.report.sections.0.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "a-months",
+              "path": "answer.report.sections.0.calculation.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "a-interestsavedminor",
+              "path": "answer.report.sections.0.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-monthssaved",
+              "path": "answer.report.sections.0.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "a-unappliedprepayments",
+              "path": "answer.report.sections.0.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "a-rows",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "12000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "11000000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "11000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "10000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "9000000"
+                },
+                {
+                  "month": 4,
+                  "openingMinor": "9000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "8000000"
+                },
+                {
+                  "month": 5,
+                  "openingMinor": "8000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "7000000"
+                },
+                {
+                  "month": 6,
+                  "openingMinor": "7000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "6000000"
+                },
+                {
+                  "month": 7,
+                  "openingMinor": "6000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 8,
+                  "openingMinor": "5000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 9,
+                  "openingMinor": "4000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "3000000"
+                },
+                {
+                  "month": 10,
+                  "openingMinor": "3000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "2000000"
+                },
+                {
+                  "month": 11,
+                  "openingMinor": "2000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "1000000"
+                },
+                {
+                  "month": 12,
+                  "openingMinor": "1000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "b-kind",
+              "path": "answer.report.sections.1.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "b-input-payment",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "b-input-months",
+              "path": "answer.report.sections.1.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "b-principalminor",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "b-regularpaymentminor",
+              "path": "answer.report.sections.1.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "b-interestminor",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-totalpaidminor",
+              "path": "answer.report.sections.1.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "b-months",
+              "path": "answer.report.sections.1.calculation.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "b-interestsavedminor",
+              "path": "answer.report.sections.1.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-monthssaved",
+              "path": "answer.report.sections.1.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "b-unappliedprepayments",
+              "path": "answer.report.sections.1.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "b-rows",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "12000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "11000000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "11000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "10000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "9000000"
+                },
+                {
+                  "month": 4,
+                  "openingMinor": "9000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "8000000"
+                },
+                {
+                  "month": 5,
+                  "openingMinor": "8000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "7000000"
+                },
+                {
+                  "month": 6,
+                  "openingMinor": "7000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "6000000"
+                },
+                {
+                  "month": 7,
+                  "openingMinor": "6000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 8,
+                  "openingMinor": "5000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 9,
+                  "openingMinor": "4000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "3000000"
+                },
+                {
+                  "month": 10,
+                  "openingMinor": "3000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "2000000"
+                },
+                {
+                  "month": 11,
+                  "openingMinor": "2000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "1000000"
+                },
+                {
+                  "month": 12,
+                  "openingMinor": "1000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Что выгоднее?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "a-kind",
+              "path": "answer.report.sections.0.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "a-input-payment",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "a-input-months",
+              "path": "answer.report.sections.0.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "a-principalminor",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "a-regularpaymentminor",
+              "path": "answer.report.sections.0.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "a-interestminor",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-totalpaidminor",
+              "path": "answer.report.sections.0.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "a-months",
+              "path": "answer.report.sections.0.calculation.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "a-interestsavedminor",
+              "path": "answer.report.sections.0.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-monthssaved",
+              "path": "answer.report.sections.0.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "a-unappliedprepayments",
+              "path": "answer.report.sections.0.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "a-rows",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "12000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "11000000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "11000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "10000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "9000000"
+                },
+                {
+                  "month": 4,
+                  "openingMinor": "9000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "8000000"
+                },
+                {
+                  "month": 5,
+                  "openingMinor": "8000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "7000000"
+                },
+                {
+                  "month": 6,
+                  "openingMinor": "7000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "6000000"
+                },
+                {
+                  "month": 7,
+                  "openingMinor": "6000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 8,
+                  "openingMinor": "5000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 9,
+                  "openingMinor": "4000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "3000000"
+                },
+                {
+                  "month": 10,
+                  "openingMinor": "3000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "2000000"
+                },
+                {
+                  "month": 11,
+                  "openingMinor": "2000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "1000000"
+                },
+                {
+                  "month": 12,
+                  "openingMinor": "1000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "b-kind",
+              "path": "answer.report.sections.1.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "b-input-payment",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "b-input-months",
+              "path": "answer.report.sections.1.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "b-principalminor",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "b-regularpaymentminor",
+              "path": "answer.report.sections.1.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "b-interestminor",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-totalpaidminor",
+              "path": "answer.report.sections.1.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "b-months",
+              "path": "answer.report.sections.1.calculation.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "b-interestsavedminor",
+              "path": "answer.report.sections.1.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-monthssaved",
+              "path": "answer.report.sections.1.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "b-unappliedprepayments",
+              "path": "answer.report.sections.1.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "b-rows",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "12000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "11000000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "11000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "10000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "9000000"
+                },
+                {
+                  "month": 4,
+                  "openingMinor": "9000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "8000000"
+                },
+                {
+                  "month": 5,
+                  "openingMinor": "8000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "7000000"
+                },
+                {
+                  "month": 6,
+                  "openingMinor": "7000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "6000000"
+                },
+                {
+                  "month": 7,
+                  "openingMinor": "6000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 8,
+                  "openingMinor": "5000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 9,
+                  "openingMinor": "4000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "3000000"
+                },
+                {
+                  "month": 10,
+                  "openingMinor": "3000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "2000000"
+                },
+                {
+                  "month": 11,
+                  "openingMinor": "2000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "1000000"
+                },
+                {
+                  "month": 12,
+                  "openingMinor": "1000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "comparison",
+              "path": "result.outcome.kind",
+              "op": "eq",
+              "value": "loan_comparison"
+            },
+            {
+              "id": "winners",
+              "path": "result.outcome.winnerIndexes",
+              "op": "eq",
+              "value": [
+                0,
+                1
+              ]
+            },
+            {
+              "id": "interest-difference",
+              "path": "result.outcome.deltasFromFirstMinor",
+              "op": "eq",
+              "value": [
+                "0",
+                "0"
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open-zero-interest-both-schemes-conversational",
+      "links": [
+        "X35",
+        "A10-01",
+        "A10-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Кредит: сумма 60000 рублей; ставка 0%; срок 6 месяцев",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "a-kind",
+              "path": "answer.report.sections.0.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "a-input-payment",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "a-input-months",
+              "path": "answer.report.sections.0.calculation.input.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "a-principalminor",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "a-regularpaymentminor",
+              "path": "answer.report.sections.0.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "a-interestminor",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-totalpaidminor",
+              "path": "answer.report.sections.0.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "a-months",
+              "path": "answer.report.sections.0.calculation.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "a-interestsavedminor",
+              "path": "answer.report.sections.0.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-monthssaved",
+              "path": "answer.report.sections.0.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "a-unappliedprepayments",
+              "path": "answer.report.sections.0.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "a-rows",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "6000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "5000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "4000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "3000000"
+                },
+                {
+                  "month": 4,
+                  "openingMinor": "3000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "2000000"
+                },
+                {
+                  "month": 5,
+                  "openingMinor": "2000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "1000000"
+                },
+                {
+                  "month": 6,
+                  "openingMinor": "1000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "b-kind",
+              "path": "answer.report.sections.1.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "b-input-payment",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "b-input-months",
+              "path": "answer.report.sections.1.calculation.input.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "b-principalminor",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "b-regularpaymentminor",
+              "path": "answer.report.sections.1.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "b-interestminor",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-totalpaidminor",
+              "path": "answer.report.sections.1.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "b-months",
+              "path": "answer.report.sections.1.calculation.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "b-interestsavedminor",
+              "path": "answer.report.sections.1.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-monthssaved",
+              "path": "answer.report.sections.1.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "b-unappliedprepayments",
+              "path": "answer.report.sections.1.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "b-rows",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "6000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "5000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "4000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "3000000"
+                },
+                {
+                  "month": 4,
+                  "openingMinor": "3000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "2000000"
+                },
+                {
+                  "month": 5,
+                  "openingMinor": "2000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "1000000"
+                },
+                {
+                  "month": 6,
+                  "openingMinor": "1000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Что выгоднее?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "a-kind",
+              "path": "answer.report.sections.0.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "a-input-payment",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "a-input-months",
+              "path": "answer.report.sections.0.calculation.input.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "a-principalminor",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "a-regularpaymentminor",
+              "path": "answer.report.sections.0.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "a-interestminor",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-totalpaidminor",
+              "path": "answer.report.sections.0.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "a-months",
+              "path": "answer.report.sections.0.calculation.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "a-interestsavedminor",
+              "path": "answer.report.sections.0.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-monthssaved",
+              "path": "answer.report.sections.0.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "a-unappliedprepayments",
+              "path": "answer.report.sections.0.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "a-rows",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "6000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "5000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "4000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "3000000"
+                },
+                {
+                  "month": 4,
+                  "openingMinor": "3000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "2000000"
+                },
+                {
+                  "month": 5,
+                  "openingMinor": "2000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "1000000"
+                },
+                {
+                  "month": 6,
+                  "openingMinor": "1000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "b-kind",
+              "path": "answer.report.sections.1.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "b-input-payment",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "b-input-months",
+              "path": "answer.report.sections.1.calculation.input.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "b-principalminor",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "b-regularpaymentminor",
+              "path": "answer.report.sections.1.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "b-interestminor",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-totalpaidminor",
+              "path": "answer.report.sections.1.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "b-months",
+              "path": "answer.report.sections.1.calculation.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "b-interestsavedminor",
+              "path": "answer.report.sections.1.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-monthssaved",
+              "path": "answer.report.sections.1.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "b-unappliedprepayments",
+              "path": "answer.report.sections.1.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "b-rows",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "6000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "5000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "4000000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "4000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "3000000"
+                },
+                {
+                  "month": 4,
+                  "openingMinor": "3000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "2000000"
+                },
+                {
+                  "month": 5,
+                  "openingMinor": "2000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "1000000"
+                },
+                {
+                  "month": 6,
+                  "openingMinor": "1000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1000000",
+                  "paymentMinor": "1000000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "comparison",
+              "path": "result.outcome.kind",
+              "op": "eq",
+              "value": "loan_comparison"
+            },
+            {
+              "id": "winners",
+              "path": "result.outcome.winnerIndexes",
+              "op": "eq",
+              "value": [
+                0,
+                1
+              ]
+            },
+            {
+              "id": "interest-difference",
+              "path": "result.outcome.deltasFromFirstMinor",
+              "op": "eq",
+              "value": [
+                "0",
+                "0"
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open-zero-interest-both-schemes-structural",
+      "links": [
+        "X35",
+        "A10-01",
+        "A10-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Кредит: срок 12 месяцев; ставка 0%; сумма 150000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "a-kind",
+              "path": "answer.report.sections.0.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "a-input-payment",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "a-input-months",
+              "path": "answer.report.sections.0.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "a-principalminor",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "15000000"
+            },
+            {
+              "id": "a-regularpaymentminor",
+              "path": "answer.report.sections.0.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1250000"
+            },
+            {
+              "id": "a-interestminor",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-totalpaidminor",
+              "path": "answer.report.sections.0.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "15000000"
+            },
+            {
+              "id": "a-months",
+              "path": "answer.report.sections.0.calculation.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "a-interestsavedminor",
+              "path": "answer.report.sections.0.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-monthssaved",
+              "path": "answer.report.sections.0.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "a-unappliedprepayments",
+              "path": "answer.report.sections.0.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "a-rows",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "15000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "13750000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "13750000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "12500000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "12500000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "11250000"
+                },
+                {
+                  "month": 4,
+                  "openingMinor": "11250000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 5,
+                  "openingMinor": "10000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "8750000"
+                },
+                {
+                  "month": 6,
+                  "openingMinor": "8750000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "7500000"
+                },
+                {
+                  "month": 7,
+                  "openingMinor": "7500000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "6250000"
+                },
+                {
+                  "month": 8,
+                  "openingMinor": "6250000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 9,
+                  "openingMinor": "5000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "3750000"
+                },
+                {
+                  "month": 10,
+                  "openingMinor": "3750000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "2500000"
+                },
+                {
+                  "month": 11,
+                  "openingMinor": "2500000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "1250000"
+                },
+                {
+                  "month": 12,
+                  "openingMinor": "1250000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "b-kind",
+              "path": "answer.report.sections.1.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "b-input-payment",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "b-input-months",
+              "path": "answer.report.sections.1.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "b-principalminor",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "15000000"
+            },
+            {
+              "id": "b-regularpaymentminor",
+              "path": "answer.report.sections.1.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1250000"
+            },
+            {
+              "id": "b-interestminor",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-totalpaidminor",
+              "path": "answer.report.sections.1.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "15000000"
+            },
+            {
+              "id": "b-months",
+              "path": "answer.report.sections.1.calculation.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "b-interestsavedminor",
+              "path": "answer.report.sections.1.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-monthssaved",
+              "path": "answer.report.sections.1.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "b-unappliedprepayments",
+              "path": "answer.report.sections.1.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "b-rows",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "15000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "13750000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "13750000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "12500000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "12500000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "11250000"
+                },
+                {
+                  "month": 4,
+                  "openingMinor": "11250000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 5,
+                  "openingMinor": "10000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "8750000"
+                },
+                {
+                  "month": 6,
+                  "openingMinor": "8750000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "7500000"
+                },
+                {
+                  "month": 7,
+                  "openingMinor": "7500000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "6250000"
+                },
+                {
+                  "month": 8,
+                  "openingMinor": "6250000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 9,
+                  "openingMinor": "5000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "3750000"
+                },
+                {
+                  "month": 10,
+                  "openingMinor": "3750000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "2500000"
+                },
+                {
+                  "month": 11,
+                  "openingMinor": "2500000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "1250000"
+                },
+                {
+                  "month": 12,
+                  "openingMinor": "1250000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Что выгоднее?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "a-kind",
+              "path": "answer.report.sections.0.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "a-input-payment",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "a-input-months",
+              "path": "answer.report.sections.0.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "a-principalminor",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "15000000"
+            },
+            {
+              "id": "a-regularpaymentminor",
+              "path": "answer.report.sections.0.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1250000"
+            },
+            {
+              "id": "a-interestminor",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-totalpaidminor",
+              "path": "answer.report.sections.0.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "15000000"
+            },
+            {
+              "id": "a-months",
+              "path": "answer.report.sections.0.calculation.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "a-interestsavedminor",
+              "path": "answer.report.sections.0.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-monthssaved",
+              "path": "answer.report.sections.0.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "a-unappliedprepayments",
+              "path": "answer.report.sections.0.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "a-rows",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "15000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "13750000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "13750000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "12500000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "12500000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "11250000"
+                },
+                {
+                  "month": 4,
+                  "openingMinor": "11250000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 5,
+                  "openingMinor": "10000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "8750000"
+                },
+                {
+                  "month": 6,
+                  "openingMinor": "8750000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "7500000"
+                },
+                {
+                  "month": 7,
+                  "openingMinor": "7500000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "6250000"
+                },
+                {
+                  "month": 8,
+                  "openingMinor": "6250000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 9,
+                  "openingMinor": "5000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "3750000"
+                },
+                {
+                  "month": 10,
+                  "openingMinor": "3750000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "2500000"
+                },
+                {
+                  "month": 11,
+                  "openingMinor": "2500000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "1250000"
+                },
+                {
+                  "month": 12,
+                  "openingMinor": "1250000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "b-kind",
+              "path": "answer.report.sections.1.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "b-input-payment",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "b-input-months",
+              "path": "answer.report.sections.1.calculation.input.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "b-principalminor",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "15000000"
+            },
+            {
+              "id": "b-regularpaymentminor",
+              "path": "answer.report.sections.1.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "1250000"
+            },
+            {
+              "id": "b-interestminor",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-totalpaidminor",
+              "path": "answer.report.sections.1.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "15000000"
+            },
+            {
+              "id": "b-months",
+              "path": "answer.report.sections.1.calculation.months",
+              "op": "eq",
+              "value": 12
+            },
+            {
+              "id": "b-interestsavedminor",
+              "path": "answer.report.sections.1.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-monthssaved",
+              "path": "answer.report.sections.1.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "b-unappliedprepayments",
+              "path": "answer.report.sections.1.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "b-rows",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "15000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "13750000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "13750000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "12500000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "12500000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "11250000"
+                },
+                {
+                  "month": 4,
+                  "openingMinor": "11250000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 5,
+                  "openingMinor": "10000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "8750000"
+                },
+                {
+                  "month": 6,
+                  "openingMinor": "8750000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "7500000"
+                },
+                {
+                  "month": 7,
+                  "openingMinor": "7500000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "6250000"
+                },
+                {
+                  "month": 8,
+                  "openingMinor": "6250000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "5000000"
+                },
+                {
+                  "month": 9,
+                  "openingMinor": "5000000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "3750000"
+                },
+                {
+                  "month": 10,
+                  "openingMinor": "3750000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "2500000"
+                },
+                {
+                  "month": 11,
+                  "openingMinor": "2500000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "1250000"
+                },
+                {
+                  "month": 12,
+                  "openingMinor": "1250000",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "1250000",
+                  "paymentMinor": "1250000",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "comparison",
+              "path": "result.outcome.kind",
+              "op": "eq",
+              "value": "loan_comparison"
+            },
+            {
+              "id": "winners",
+              "path": "result.outcome.winnerIndexes",
+              "op": "eq",
+              "value": [
+                0,
+                1
+              ]
+            },
+            {
+              "id": "interest-difference",
+              "path": "result.outcome.deltasFromFirstMinor",
+              "op": "eq",
+              "value": [
+                "0",
+                "0"
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open-zero-interest-both-schemes-boundary",
+      "links": [
+        "X35",
+        "A10-01",
+        "A10-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Кредит: сумма 1001 рублей; ставка 0%; срок 3 месяцев",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "a-kind",
+              "path": "answer.report.sections.0.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "a-input-payment",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "a-input-months",
+              "path": "answer.report.sections.0.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "a-principalminor",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "100100"
+            },
+            {
+              "id": "a-regularpaymentminor",
+              "path": "answer.report.sections.0.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "33367"
+            },
+            {
+              "id": "a-interestminor",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-totalpaidminor",
+              "path": "answer.report.sections.0.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "100100"
+            },
+            {
+              "id": "a-months",
+              "path": "answer.report.sections.0.calculation.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "a-interestsavedminor",
+              "path": "answer.report.sections.0.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-monthssaved",
+              "path": "answer.report.sections.0.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "a-unappliedprepayments",
+              "path": "answer.report.sections.0.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "a-rows",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "100100",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "33367",
+                  "paymentMinor": "33367",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "66733"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "66733",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "33367",
+                  "paymentMinor": "33367",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "33366"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "33366",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "33366",
+                  "paymentMinor": "33366",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "b-kind",
+              "path": "answer.report.sections.1.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "b-input-payment",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "b-input-months",
+              "path": "answer.report.sections.1.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "b-principalminor",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "100100"
+            },
+            {
+              "id": "b-regularpaymentminor",
+              "path": "answer.report.sections.1.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "33367"
+            },
+            {
+              "id": "b-interestminor",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-totalpaidminor",
+              "path": "answer.report.sections.1.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "100100"
+            },
+            {
+              "id": "b-months",
+              "path": "answer.report.sections.1.calculation.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "b-interestsavedminor",
+              "path": "answer.report.sections.1.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-monthssaved",
+              "path": "answer.report.sections.1.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "b-unappliedprepayments",
+              "path": "answer.report.sections.1.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "b-rows",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "100100",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "33367",
+                  "paymentMinor": "33367",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "66733"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "66733",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "33367",
+                  "paymentMinor": "33367",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "33366"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "33366",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "33366",
+                  "paymentMinor": "33366",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Что выгоднее?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "a-kind",
+              "path": "answer.report.sections.0.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "a-input-payment",
+              "path": "answer.report.sections.0.calculation.input.payment",
+              "op": "eq",
+              "value": "annuity"
+            },
+            {
+              "id": "a-input-months",
+              "path": "answer.report.sections.0.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "a-principalminor",
+              "path": "answer.report.sections.0.calculation.principalMinor",
+              "op": "eq",
+              "value": "100100"
+            },
+            {
+              "id": "a-regularpaymentminor",
+              "path": "answer.report.sections.0.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "33367"
+            },
+            {
+              "id": "a-interestminor",
+              "path": "answer.report.sections.0.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-totalpaidminor",
+              "path": "answer.report.sections.0.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "100100"
+            },
+            {
+              "id": "a-months",
+              "path": "answer.report.sections.0.calculation.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "a-interestsavedminor",
+              "path": "answer.report.sections.0.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "a-monthssaved",
+              "path": "answer.report.sections.0.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "a-unappliedprepayments",
+              "path": "answer.report.sections.0.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "a-rows",
+              "path": "answer.report.sections.0.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "100100",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "33367",
+                  "paymentMinor": "33367",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "66733"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "66733",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "33367",
+                  "paymentMinor": "33367",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "33366"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "33366",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "33366",
+                  "paymentMinor": "33366",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "b-kind",
+              "path": "answer.report.sections.1.calculation.kind",
+              "op": "eq",
+              "value": "loan"
+            },
+            {
+              "id": "b-input-payment",
+              "path": "answer.report.sections.1.calculation.input.payment",
+              "op": "eq",
+              "value": "differentiated"
+            },
+            {
+              "id": "b-input-months",
+              "path": "answer.report.sections.1.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "b-principalminor",
+              "path": "answer.report.sections.1.calculation.principalMinor",
+              "op": "eq",
+              "value": "100100"
+            },
+            {
+              "id": "b-regularpaymentminor",
+              "path": "answer.report.sections.1.calculation.regularPaymentMinor",
+              "op": "eq",
+              "value": "33367"
+            },
+            {
+              "id": "b-interestminor",
+              "path": "answer.report.sections.1.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-totalpaidminor",
+              "path": "answer.report.sections.1.calculation.totalPaidMinor",
+              "op": "eq",
+              "value": "100100"
+            },
+            {
+              "id": "b-months",
+              "path": "answer.report.sections.1.calculation.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "b-interestsavedminor",
+              "path": "answer.report.sections.1.calculation.interestSavedMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "b-monthssaved",
+              "path": "answer.report.sections.1.calculation.monthsSaved",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "b-unappliedprepayments",
+              "path": "answer.report.sections.1.calculation.unappliedPrepayments",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "b-rows",
+              "path": "answer.report.sections.1.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "100100",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "33367",
+                  "paymentMinor": "33367",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "66733"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "66733",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "33367",
+                  "paymentMinor": "33367",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "33366"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "33366",
+                  "annualRateBps": 0,
+                  "interestMinor": "0",
+                  "principalMinor": "33366",
+                  "paymentMinor": "33366",
+                  "extraMinor": "0",
+                  "unusedExtraMinor": "0",
+                  "closingMinor": "0"
+                }
+              ]
+            },
+            {
+              "id": "comparison",
+              "path": "result.outcome.kind",
+              "op": "eq",
+              "value": "loan_comparison"
+            },
+            {
+              "id": "winners",
+              "path": "result.outcome.winnerIndexes",
+              "op": "eq",
+              "value": [
+                0,
+                1
+              ]
+            },
+            {
+              "id": "interest-difference",
+              "path": "result.outcome.deltasFromFirstMinor",
+              "op": "eq",
+              "value": [
+                "0",
+                "0"
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

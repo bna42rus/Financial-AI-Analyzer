@@ -95,6 +95,20 @@ export function buildPlanningAcceptance(){
  for(const [i,[c,r,n]] of [[20,12,12],[35,18,8],[50,24,10],[0.03,0,6]].entries()){
   add('maximum-loan-capacity','A10-05',i,[completed(fmt('Доступная сумма кредита',[field('ежемесячный платеж',money(c)),field('ставка',rate(r)),field('срок',term(n))],i),capacity(c,r,n))]);
  }
+
+ // Open-scope controls: concrete, independently frozen cash-runway and
+ // capitalization comparisons. These are public regression, not holdout.
+ for(const [i,[b,e]] of [[120000,30000],[150000,40000],[30000,60000],[90000,30000]].entries()){
+  const vals=[minor(b),minor(e),minor(b)/minor(e),minor(b)%minor(e)];
+  const q=i===0?'На сколько месяцев хватит накоплений в размере 120000 рублей при ежемесячных расходах 30000 рублей?':fmt('Накопления без дохода',[field('начальная сумма',money(b)),field('ежемесячные расходы',money(e))],i);
+  add('open-reserve-months',['X31','A15-03'],i,[completed(q,checks('cash_runway',vals,{initialRubles:String(b),monthlyExpensesRubles:String(e)},[]))]);
+ }
+ for(const [i,[p,r,n]] of [[100000,12,2],[125000,12,3],[200000,6,2],[100000,0,2]].entries()){
+  const q=i===0?'Вклад 100000 рублей под 12% годовых на 2 месяца с капитализацией.':fmt('Вклад',[field('сумма',money(p)),field('ставка',rate(r)),field('срок',term(n)),field('капитализация','да'),field('ежемесячное пополнение',money(0))],i);
+  const a=deposit(p,r,n,true,0),b=deposit(p,r,n,false,0);
+  if(i===0&&(a.ending!==10201000n||b.ending!==10200000n))throw Error('capitalization public control');
+  add('open-deposit-capitalization',['X36','A14-01'],i,[completed(q,depositChecks(p,r,n,true,0)),completed('Без капитализации',depositChecks(p,r,n,false,0))]);
+ }
  const fixture={version:'cashneuro-acceptance-fixture/1',id:'empty-planning-deep-variants',dataSet:'empty_workspace',corpus:'public_dev',scenarios};
  const turns=scenarios.flatMap(s=>s.turns);if(scenarios.length>80||turns.length>128||new Set(scenarios.map(s=>s.id)).size!==scenarios.length)throw Error('fixture bounds');
  for(const t of turns){if(new Set(t.checks.map(c=>c.id)).size!==t.checks.length||t.checks.some(c=>!/^[a-z0-9][a-z0-9-]{0,59}$/.test(c.id)))throw Error('check ids');}

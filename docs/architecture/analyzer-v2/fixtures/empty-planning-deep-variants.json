@@ -8424,6 +8424,1060 @@
           ]
         }
       ]
+    },
+    {
+      "id": "open-reserve-months-baseline",
+      "links": [
+        "X31",
+        "A15-03"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "На сколько месяцев хватит накоплений в размере 120000 рублей при ежемесячных расходах 30000 рублей?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "cash_runway"
+            },
+            {
+              "id": "input-initialrubles",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "input-monthlyexpensesrubles",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "30000"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "4"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open-reserve-months-conversational",
+      "links": [
+        "X31",
+        "A15-03"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай Накопления без дохода: начальная сумма 150000 рублей; ежемесячные расходы 40000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "cash_runway"
+            },
+            {
+              "id": "input-initialrubles",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "input-monthlyexpensesrubles",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "15000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "3"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open-reserve-months-structural",
+      "links": [
+        "X31",
+        "A15-03"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Рассчитай Накопления без дохода: ежемесячные расходы 60000 рублей; начальная сумма 30000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "cash_runway"
+            },
+            {
+              "id": "input-initialrubles",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "30000"
+            },
+            {
+              "id": "input-monthlyexpensesrubles",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "6000000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open-reserve-months-boundary",
+      "links": [
+        "X31",
+        "A15-03"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Накопления без дохода: начальная сумма 90000 рублей; ежемесячные расходы 30000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "cash_runway"
+            },
+            {
+              "id": "input-initialrubles",
+              "path": "answer.calculation.input.initialRubles",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "input-monthlyexpensesrubles",
+              "path": "answer.calculation.input.monthlyExpensesRubles",
+              "op": "eq",
+              "value": "30000"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "9000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "3"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-count",
+              "path": "answer.calculation.metrics",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": []
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open-deposit-capitalization-baseline",
+      "links": [
+        "X36",
+        "A14-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Вклад 100000 рублей под 12% годовых на 2 месяца с капитализацией.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "input-principalrubles",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "input-monthlyadditionrubles",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contributed",
+              "path": "answer.calculation.contributedMinor",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "201000"
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10201000"
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "10000000",
+                  "interestMinor": "100000",
+                  "additionMinor": "0",
+                  "closingMinor": "10100000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "10100000",
+                  "interestMinor": "101000",
+                  "additionMinor": "0",
+                  "closingMinor": "10201000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Без капитализации",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "input-principalrubles",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-monthlyadditionrubles",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contributed",
+              "path": "answer.calculation.contributedMinor",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10200000"
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "10000000",
+                  "interestMinor": "100000",
+                  "additionMinor": "0",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "10000000",
+                  "interestMinor": "100000",
+                  "additionMinor": "0",
+                  "closingMinor": "10000000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open-deposit-capitalization-conversational",
+      "links": [
+        "X36",
+        "A14-01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай Вклад: сумма 125000 рублей; ставка 12%; срок 3 месяцев; капитализация да; ежемесячное пополнение 0 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "input-principalrubles",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "125000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "input-capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "input-monthlyadditionrubles",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contributed",
+              "path": "answer.calculation.contributedMinor",
+              "op": "eq",
+              "value": "12500000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "378763"
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "12878763"
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "12500000",
+                  "interestMinor": "125000",
+                  "additionMinor": "0",
+                  "closingMinor": "12625000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "12625000",
+                  "interestMinor": "126250",
+                  "additionMinor": "0",
+                  "closingMinor": "12751250"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "12751250",
+                  "interestMinor": "127513",
+                  "additionMinor": "0",
+                  "closingMinor": "12878763"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Без капитализации",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "input-principalrubles",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "125000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "input-capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-monthlyadditionrubles",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contributed",
+              "path": "answer.calculation.contributedMinor",
+              "op": "eq",
+              "value": "12500000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "375000"
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "12875000"
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "12500000",
+                  "interestMinor": "125000",
+                  "additionMinor": "0",
+                  "closingMinor": "12500000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "12500000",
+                  "interestMinor": "125000",
+                  "additionMinor": "0",
+                  "closingMinor": "12500000"
+                },
+                {
+                  "month": 3,
+                  "openingMinor": "12500000",
+                  "interestMinor": "125000",
+                  "additionMinor": "0",
+                  "closingMinor": "12500000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open-deposit-capitalization-structural",
+      "links": [
+        "X36",
+        "A14-01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Рассчитай Вклад: ежемесячное пополнение 0 рублей; капитализация да; срок 2 месяцев; ставка 6%; сумма 200000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "input-principalrubles",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "6"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "input-monthlyadditionrubles",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contributed",
+              "path": "answer.calculation.contributedMinor",
+              "op": "eq",
+              "value": "20000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "200500"
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "20200500"
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "20000000",
+                  "interestMinor": "100000",
+                  "additionMinor": "0",
+                  "closingMinor": "20100000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "20100000",
+                  "interestMinor": "100500",
+                  "additionMinor": "0",
+                  "closingMinor": "20200500"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Без капитализации",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "input-principalrubles",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "6"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-monthlyadditionrubles",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contributed",
+              "path": "answer.calculation.contributedMinor",
+              "op": "eq",
+              "value": "20000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "200000"
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "20200000"
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "20000000",
+                  "interestMinor": "100000",
+                  "additionMinor": "0",
+                  "closingMinor": "20000000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "20000000",
+                  "interestMinor": "100000",
+                  "additionMinor": "0",
+                  "closingMinor": "20000000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open-deposit-capitalization-boundary",
+      "links": [
+        "X36",
+        "A14-01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Вклад: сумма 100000 рублей; ставка 0%; срок 2 месяцев; капитализация да; ежемесячное пополнение 0 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "input-principalrubles",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "input-monthlyadditionrubles",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contributed",
+              "path": "answer.calculation.contributedMinor",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "10000000",
+                  "interestMinor": "0",
+                  "additionMinor": "0",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "10000000",
+                  "interestMinor": "0",
+                  "additionMinor": "0",
+                  "closingMinor": "10000000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Без капитализации",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "input-principalrubles",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "input-annualratepercent",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "input-months",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "input-capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "input-monthlyadditionrubles",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contributed",
+              "path": "answer.calculation.contributedMinor",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 1,
+                  "openingMinor": "10000000",
+                  "interestMinor": "0",
+                  "additionMinor": "0",
+                  "closingMinor": "10000000"
+                },
+                {
+                  "month": 2,
+                  "openingMinor": "10000000",
+                  "interestMinor": "0",
+                  "additionMinor": "0",
+                  "closingMinor": "10000000"
+                }
+              ]
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
