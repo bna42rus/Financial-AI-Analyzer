@@ -121,7 +121,9 @@ test('both model roles reconstruct exact pre-optimization and new fingerprints',
   for(const [old,build] of [[previousNextUnderstandingCall,nextUnderstandingCall],[previousStrongPilotUnderstanding,strongPilotUnderstanding]] as const){
    const legacy=old(i);
    assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(legacy)}),legacy);
-   assert.deepEqual(build(i),registeredGraphContract(registeredCalculatorContract(legacy,i),i));
+   const prior=registeredGraphContract(registeredCalculatorContract(legacy,i),i);
+   assert.deepEqual(build(i),registeredProposalContract(prior,i));
+   assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(prior)}),prior);
   }
  }
 });
@@ -238,7 +240,7 @@ test('composed correction retains one calculator, preserves missing fields and r
 
 import {registeredExtensionCapabilities,baseWireCalculatorCapabilities} from '../../../packages/analyzer/src/calculators.ts';
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
-import {compactRegisteredCalculatorBranch,registeredCalculatorCatalog,registeredCalculatorContract,registeredGraphContract} from '../src/analyzer-next-capability-contract.ts';
+import {compactRegisteredCalculatorBranch,registeredCalculatorCatalog,registeredCalculatorContract,registeredGraphContract,registeredProposalContract} from '../src/analyzer-next-capability-contract.ts';
 
 test('registration-driven semantic wire offers every current extension without a task-specific phrase and preserves strict runtime validation',async t=>{
  const q='Хочу сравнить возможные денежные решения на заданных условиях, но сначала проверь каких данных не хватает.';
@@ -380,4 +382,47 @@ test('single-sentence dependent registry graph fits both actual model transports
  }
  const rejected=compileTask(emptyState(scope),{...env,question:q},loan).preparation;
  assert.equal(rejected.status,'unsupported');
+});
+
+import {localChangeCapabilities,localChangeSchema,parseNextChange,changeNeedsSelection} from '../../../packages/analyzer/src/next/change.ts';
+import type {LocalChange} from '../../../packages/analyzer/src/next/change.ts';
+
+test('local proposal registration is complete in both real model transports and remains preview-only',async t=>{
+ const examples:Record<LocalChange['kind'],LocalChange>={
+  split_purchase:{kind:'split_purchase',parts:[{category:'Продукты',amountMinor:'12000'},{category:'Дом',amountMinor:'8000'}]},
+  link_refund:{kind:'link_refund',amountMinor:null},
+  undo_chat_change:{kind:'undo_chat_change'},
+  undo_chat_counterparty_merge:{kind:'undo_chat_counterparty_merge'},
+  revise_rule_merchant:{kind:'revise_rule_merchant',name:'Покупки',merchant:'Магазин'},
+  selected_shop_rule:{kind:'selected_shop_rule',category:'Продукты'},
+  categorize_purchases:{kind:'categorize_purchases',category:'Продукты',subcategory:null},
+ };
+ const i=input('Измени категорию выбранных операций.');
+ assert.equal(localChangeSchema.anyOf.length,Object.keys(examples).length);
+ for(const change of Object.values(examples)){
+  assert.deepEqual(parseNextChange(change),change);
+  assert.equal(changeNeedsSelection(change.kind),localChangeCapabilities[change.kind].needsSelection);
+  assert.throws(()=>parseNextChange({...change,unexpected:true} as LocalChange));
+  if(changeNeedsSelection(change.kind)){
+   assert.throws(()=>compileTask(emptyState(scope),{...env,question:i.question},envelope('propose',change)),/TASK_CHANGE_SCOPE_REQUIRED/);
+  }
+ }
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(i),proposal=actions(c).find(a=>a.properties.action.enum[0]==='propose');
+  assert.ok(proposal);
+  const kinds=proposal.properties.parameters.anyOf.flatMap((b:any)=>b.properties.kind.enum);
+  assert.equal(kinds.length,new Set(kinds).size);
+  for(const change of Object.values(examples)){
+   const raw=envelope('propose',change);
+   assert.doesNotThrow(()=>assertClosedSchema({relevance:'financial',intent:raw},c.schema),change.kind);
+   assert.equal(parseIntent(raw).action,'propose');
+   assert.ok(c.prompt.includes(change.kind+':'));
+  }
+  const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
+  assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536));
+  t.diagnostic('REGISTERED_PROPOSAL_WIRE '+bytes);
+  assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(c)}),c);
+  assert.ok(!JSON.stringify(actions(build(input('Сколько потратил за октябрь?')))).includes('split_purchase'));
+  assert.ok(!JSON.stringify(actions(build(input('У меня пять тысяч рублей',pending.state)))).includes('split_purchase'));
+ }
 });

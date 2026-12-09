@@ -1,6 +1,7 @@
 /** Registered pure calculators are exposed from their executable registry.
  * The legacy wire remains immutable. No case-ID or question-template routing.
  * Provider affordances never replace the closed runtime parser or review. */
+import {localChangeCapabilities} from '../../../packages/analyzer/src/next/change.ts';
 import {registeredScenarioFacts} from '../../../packages/analyzer/src/next/composition-fact-registry.ts';
 import {registeredExtensionCapabilities} from '../../../packages/analyzer/src/calculators.ts';
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
@@ -263,4 +264,22 @@ export function compactScopedSourceGraphContract(call:CompletionInput,input:Prov
  });
  params.anyOf=[...exact,...compact];
  return {...call,schema,prompt:call.prompt+'\nКомпактная схема объединяет типы edits для нескольких calculator; допустимые поля по выбранному calculator: '+[...inventory].map(([k,fields])=>k+':'+[...fields].join(',')).join('; ')+'. Не смешивай поля разных формул. Сервер проверяет исходную точную схему каждого расчёта.'};
+}
+
+/** Expose all registered local proposals wherever the existing model contract
+ * already permits a top-level proposal. No pending or report-child widening.
+ * The compiler and authenticated preview/commit remain authoritative. */
+export function registeredProposalContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending)return call;
+ const schema=structuredClone(call.schema) as Schema;
+ const propose=financialIntent(schema)?.anyOf?.find(a=>action(a)==='propose');
+ const params=propose?.properties?.parameters;
+ if(!params?.anyOf)return call;
+ const known=new Set(params.anyOf.flatMap(b=>b.properties?.kind?.enum??[]));
+ const additions=Object.entries(localChangeCapabilities).filter(([k])=>!known.has(k));
+ if(!additions.length)return call;
+ params.anyOf.push(...additions.map(([,c])=>structuredClone(c.schema) as unknown as Schema));
+ const guide=additions.map(([k,c])=>k+': '+c.guide+(c.needsSelection?' Нужен выбранный read.':'')).join('\n');
+ return {...call,schema,prompt:call.prompt+'\nДополнительные propose (только явно запрошенный проект, не выполнение):\n'+guide+
+ '\nДля выбранных операций только continue/reference с нужным read; при отсутствии или неоднозначности — уточни. Не выдумывай суммы, имена, UUID, подтверждение или права. Не подменяй чтение изменением и не скрывай второе действие в составном запросе.'};
 }

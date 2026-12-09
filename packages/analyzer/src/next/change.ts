@@ -7,15 +7,21 @@ const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProp
 const kind=(value:string)=>({type:'string',enum:[value]});
 const name={type:'string',minLength:1,maxLength:160};
 const minor={type:'string',pattern:'^[1-9][0-9]{0,15}$'};
-export const localChangeSchema={anyOf:[
- closed({kind:kind('split_purchase'),parts:{type:'array',minItems:2,maxItems:20,items:closed({category:name,amountMinor:minor})}}),
- closed({kind:kind('link_refund'),amountMinor:{anyOf:[minor,{type:'null'}]}}),
- closed({kind:kind('undo_chat_change')}),
- closed({kind:kind('undo_chat_counterparty_merge')}),
- closed({kind:kind('revise_rule_merchant'),name,merchant:name}),
- closed({kind:kind('selected_shop_rule'),category:name}),
- closed({kind:kind('categorize_purchases'),category:name,subcategory:{anyOf:[name,{type:'null'}]}}),
-]};
+/** One executable inventory for local proposal schema, selection and model guidance.
+ * Object insertion order preserves the previous exact runtime schema. */
+export const localChangeCapabilities={
+ split_purchase:{schema:closed({kind:kind('split_purchase'),parts:{type:'array',minItems:2,maxItems:20,items:closed({category:name,amountMinor:minor})}}),needsSelection:true,guide:'Разделить одну выбранную покупку: parts, категория или Родитель / Подкатегория, сумма каждой части в копейках строкой; не угадывай доли.'},
+ link_refund:{schema:closed({kind:kind('link_refund'),amountMinor:{anyOf:[minor,{type:'null'}]}}),needsSelection:true,guide:'Связать выбранную покупку и возврат: amountMinor в копейках строкой, null только для полной суммы возврата.'},
+ undo_chat_change:{schema:closed({kind:kind('undo_chat_change')}),needsSelection:false,guide:'Отменить последнее обратимое подтверждённое изменение именно этого чата, только по явной просьбе.'},
+ undo_chat_counterparty_merge:{schema:closed({kind:kind('undo_chat_counterparty_merge')}),needsSelection:false,guide:'Отменить последнее объединение контрагентов именно этого чата, только по явной просьбе.'},
+ revise_rule_merchant:{schema:closed({kind:kind('revise_rule_merchant'),name,merchant:name}),needsSelection:false,guide:'Изменить точное совпадение магазина у названного правила; остальные условия и назначения сохранить.'},
+ selected_shop_rule:{schema:closed({kind:kind('selected_shop_rule'),category:name}),needsSelection:true,guide:'Создать будущее правило категории для единственного магазина выбранных покупок; не применять задним числом.'},
+ categorize_purchases:{schema:closed({kind:kind('categorize_purchases'),category:name,subcategory:{anyOf:[name,{type:'null'}]}}),needsSelection:true,guide:'Категория выбранных покупок, subcategory=null если не задана; не включать переводы, доходы и возвраты.'},
+} satisfies Record<LocalChange['kind'],{schema:ReturnType<typeof closed>;needsSelection:boolean;guide:string}>;
+export const localChangeSchema={anyOf:Object.values(localChangeCapabilities).map(c=>c.schema)};
+function isLocalChangeKind(value:string):value is LocalChange['kind']{
+ return Object.hasOwn(localChangeCapabilities,value);
+}
 export type LocalChange=
  |{kind:'split_purchase';parts:{category:string;amountMinor:string}[]}
  |{kind:'link_refund';amountMinor:string|null}
@@ -27,7 +33,7 @@ export type LocalChange=
 export type NextChange=AssistantChange|LocalChange;
 
 export function parseNextChange(raw:NextChange):NextChange{
- if(!['split_purchase','link_refund','undo_chat_change','undo_chat_counterparty_merge','revise_rule_merchant','selected_shop_rule','categorize_purchases'].includes(raw.kind))return parseAssistantChange(raw);
+ if(!isLocalChangeKind(raw.kind))return parseAssistantChange(raw);
  assertClosedSchema(raw,localChangeSchema);
  const change=structuredClone(raw);
  if(change.kind==='split_purchase')for(const part of change.parts)safeText(part.category,160);
@@ -38,5 +44,5 @@ export function parseNextChange(raw:NextChange):NextChange{
 }
 
 export function changeNeedsSelection(kind:NextChange['kind']):boolean{
- return ['answer_operations','apply_rule','remember_answer','split_purchase','link_refund','selected_shop_rule','categorize_purchases'].includes(kind);
+ return isLocalChangeKind(kind)?localChangeCapabilities[kind].needsSelection:['answer_operations','apply_rule','remember_answer'].includes(kind);
 }
