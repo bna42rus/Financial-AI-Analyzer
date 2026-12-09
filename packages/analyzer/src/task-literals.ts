@@ -63,6 +63,8 @@ export function periodLiteral(literal: unknown, question: string, currentDate: s
     const d = new Date(today.slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1);
     return monthPeriod(d.getUTCFullYear(), d.getUTCMonth() + 1);
   }
+  m=/^(\d{4}) (?:календарный )?год(?:а)?$/u.exec(s);
+  if(m)return {from:day(m[1]+'-01-01'),through:day(m[1]+'-12-31')};
   if(/^(?:прошлый|предыдущий) (?:календарный )?год$/u.test(s))return {from:`${year-1}-01-01`,through:`${year-1}-12-31`};
   m=/^(первый|второй|третий|четвертый|[1-4]) квартал (\d{4})(?: года)?$/u.exec(s);
   if(m){

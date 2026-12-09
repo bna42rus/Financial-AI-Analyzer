@@ -17,11 +17,13 @@ export const analysisOptionsSchema=closed({
  reductionPercent:{type:'integer',minimum:1,maximum:100},
  comparisonPeriod:closed({from:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'},through:{type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'}},['from','through']),
 });
-export type AnalysisOptions={weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';regularOnly?:boolean;savingsProtectedCategoryIds?:string[];topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
-const resolvedAnalysisOptionsSchema=closed({...analysisOptionsSchema.properties,regularOnly:{type:'boolean'},savingsProtectedCategoryIds:{type:'array',maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}}});
+export type AnalysisMode='calendar_daily_mean'|'category_declines'|'expense_month_ranking';
+export type AnalysisOptions={analysisMode?:AnalysisMode;weekdays?:number[];clock?:{from?:string;through?:string}|null;dateBasis?:'operation'|'posted';statistic?:'sum'|'mean'|'median'|'min'|'max';purpose?:'summary'|'savings'|'recurring'|'cashflow';regularOnly?:boolean;savingsProtectedCategoryIds?:string[];topN?:number;direction?:'asc'|'desc';granularity?:'auto'|'day'|'week'|'month'|'quarter'|'year';chart?:'table'|'bar'|'line';reductionPercent?:number;comparisonPeriod?:{from:string;through:string}};
+const resolvedAnalysisOptionsSchema=closed({...analysisOptionsSchema.properties,analysisMode:enumeration(['calendar_daily_mean','category_declines','expense_month_ranking']),regularOnly:{type:'boolean'},savingsProtectedCategoryIds:{type:'array',maxItems:100,uniqueItems:true,items:{type:'string',pattern:'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}}});
 export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
  assertClosedSchema(raw,resolvedAnalysisOptionsSchema);const r=structuredClone(raw) as AnalysisOptions;
  if(r.regularOnly!==undefined&&r.purpose!=='recurring')throw new TypeError('ANALYSIS_RECURRING_REQUIRED');
+ if(r.analysisMode!==undefined&&(r.analysisMode==='calendar_daily_mean'?r.statistic!=='mean':r.statistic!==undefined&&r.statistic!=='sum'))throw new TypeError('ANALYSIS_MODE_STATISTIC_CONFLICT');
  if(r.savingsProtectedCategoryIds!==undefined&&r.purpose!=='savings')throw new TypeError('ANALYSIS_SAVINGS_REQUIRED');
  if(r.comparisonPeriod){for(const date of Object.values(r.comparisonPeriod))dateFact({precision:'day',date});if(r.comparisonPeriod.from>r.comparisonPeriod.through)throw new TypeError('ANALYSIS_PERIOD_INVALID');}
  return r;
@@ -29,7 +31,7 @@ export function parseAnalysisOptions(raw:unknown):AnalysisOptions{
 export type GroupChange={label:string;difference:string;filter:Query['filter']};
 type RecurringEstimate={monthlyMinor:string;yearlyMinor:string};
 type RecurringPayment={merchant:string;count:number;totalMinor:string;typicalMinor:string;firstDate:string;lastDate:string;intervalDays:number|null;regular:boolean;filter:Query['filter'];estimate?:RecurringEstimate;nextDate?:string;increase?:{previousMinor:string;lastMinor:string};sameAmountCloseDates?:[string,string];category?:'utilities'|'subscriptions'};
-export type AnalysisResult={version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter'];operationCount?:number;strictSavingMinor?:string}[];recurring?:RecurringPayment[];recurringEstimate?:RecurringEstimate&{count:number};recurringFlows?:RecurringFlowEvidence};
+export type AnalysisResult={analysisMode?:AnalysisMode;calendarDays?:number;version:'cashneuro-analysis/1';statistic:NonNullable<AnalysisOptions['statistic']>;unit:'money'|'count';value:string|null;sum:string;count:number;mean:string|null;median:string|null;minimum:string|null;maximum:string|null;notes:string[];comparison?:{previousValue:string;difference:string;largestIncrease?:GroupChange;largestDecrease?:GroupChange};missingTemporalCount?:number;previousValue?:string|null;savings?:{label:string;baseMinor:string;reductionPercent:number;savingMinor:string;filter:Query['filter'];operationCount?:number;strictSavingMinor?:string}[];recurring?:RecurringPayment[];recurringEstimate?:RecurringEstimate&{count:number};recurringFlows?:RecurringFlowEvidence};
 const rounded=(n:bigint,d:bigint)=>n<0n?-((-n+d/2n)/d):(n+d/2n)/d;
 const median=(a:bigint[])=>a.length%2?a[(a.length-1)/2]!:rounded(a[a.length/2-1]!+a[a.length/2]!,2n);
 const calendarMonthIndex=(date:string)=>Number(date.slice(0,4))*12+Number(date.slice(5,7));
@@ -67,10 +69,17 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
  const stats={sum:sum.toString(),count:n,mean:n?rounded(sum,BigInt(n)).toString():null,median:n&&statistic==='median'?median(values).toString():null,minimum,maximum};
  if(sum!==BigInt(result.totals[metric]??'0'))throw new TypeError('ANALYSIS_TOTAL_MISMATCH');
  const value=statistic==='sum'?stats.sum:statistic==='min'?stats.minimum:statistic==='max'?stats.maximum:stats[statistic];
- const answer:AnalysisResult={version:'cashneuro-analysis/1',statistic,unit:countMetric(metric)?'count':'money',value,...stats,notes:[]};
+ const answer:AnalysisResult={version:'cashneuro-analysis/1',statistic,unit:countMetric(metric)?'count':'money',value,...stats,notes:[],...(options.analysisMode?{analysisMode:options.analysisMode}:{})};
+ if(options.analysisMode==='calendar_daily_mean'){
+  if(metric!=='expenses'||query.grouping!=='none'||query.comparison!=='none'||statistic!=='mean'||!filter.from||!filter.through)throw new TypeError('ANALYSIS_DAILY_SCOPE_REQUIRED');
+  const days=(Date.parse(filter.through+'T00:00:00Z')-Date.parse(filter.from+'T00:00:00Z'))/86400000+1;
+  if(!Number.isSafeInteger(days)||days<1)throw new TypeError('ANALYSIS_DAILY_SCOPE_REQUIRED');
+  answer.calendarDays=days;answer.value=rounded(sum,BigInt(days)).toString();
+  answer.notes.push('Средние расходы за календарный день = чистые расходы по выбранным операциям / '+days+' календарных дней, включая дни без покупок. Средний чек — другой показатель. Округление до копейки. Полнота выписок не подтверждена; отсутствие записей не доказывает отсутствие расходов.');
+ }
  if(result.comparisonFilter&&statistic!=='sum')answer.previousValue=analyzeFinancialRows({...query,comparison:'none',options:{statistic}},rows,catalog,{...result,filter:result.comparisonFilter,comparisonFilter:null,totals:result.previousTotals},undefined,select).value;
  if(filter.weekdays?.length||filter.timeFrom||filter.timeThrough){const relaxed={...filter,metric:query.metric};delete relaxed.weekdays;delete relaxed.timeFrom;delete relaxed.timeThrough;answer.missingTemporalCount=select(relaxed).filter(o=>!temporalInformationKnown(o,filter)).length;if(answer.missingTemporalCount)answer.notes.push('У '+answer.missingTemporalCount+' подходящих операций нет достаточных данных о времени/часовом поясе: они не назначены произвольно времени суток или дню недели. Использовано время, указанное банком.');}
- if(statistic!=='sum')answer.notes.push('Статистика считается по значениям выбранного показателя на операцию, после распределения частей. Среднее = сумма / число подходящих операций; чётная медиана — среднее двух центральных значений. Округление до ближайшей копейки.');
+ if(statistic!=='sum'&&options.analysisMode!=='calendar_daily_mean')answer.notes.push('Статистика считается по значениям выбранного показателя на операцию, после распределения частей. Среднее = сумма / число подходящих операций; чётная медиана — среднее двух центральных значений. Округление до ближайшей копейки.');
  if(metric==='turnover')answer.notes.push('Оборот — сумма абсолютных значений движений. Каждая сторона перевода между своими счетами учитывается как отдельная операция, без повторного учёта её частей. Оборот не является доходом.');
  if(filter.refundRemainder)answer.notes.push('Показаны возвраты с положительной суммой, которая ещё не распределена подтверждённой связью. Для частично связанных возвратов учитывается только непривязанный остаток. Это не дополнительный подтверждённый доход или расход.');
  if(metric==='unresolved')answer.notes.push('Показаны только части, финансовый смысл которых не определён. Они не входят ни в расходы, ни в доходы.');
@@ -224,7 +233,7 @@ export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:Operati
     (extrema.length>previewSize?' Первые '+previewSize+' показаны в ответе.':'');
   return analysis;
  }
- if(stat&&stat!=='sum')for(const p of new Set([...(result.points??[]),...(result.tablePoints??[])])){
+ if(stat&&stat!=='sum'&&query.options?.analysisMode!=='calendar_daily_mean')for(const p of new Set([...(result.points??[]),...(result.tablePoints??[])])){
   const current=analyzeFinancialRows({...query,comparison:'none',options:{statistic:stat}},rows,catalog,{...result,filter:p.filter,comparisonFilter:null,totals:p.values},undefined,select);
   p.values={...p.values,[query.metric]:current.value??'0'};
   if(p.previousFilter){const previous=analyzeFinancialRows({...query,comparison:'none',options:{statistic:stat}},rows,catalog,{...result,filter:p.previousFilter,comparisonFilter:null,totals:p.previous},undefined,select);p.previous={...p.previous,[query.metric]:previous.value??'0'};}
@@ -244,5 +253,22 @@ export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:Operati
    }
   }
  }
+ const mode=query.options?.analysisMode;
+ if(mode==='category_declines'){
+  if(query.metric!=='expenses'||query.grouping!=='category'||!result.comparisonFilter||!result.tablePoints)throw new TypeError('ANALYSIS_DECLINE_SCOPE_REQUIRED');
+  const delta=(p:typeof result.points[number])=>BigInt(p.values.expenses??'0')-BigInt(p.previous.expenses??'0');
+  const ranked=result.tablePoints.filter(p=>delta(p)<0n).sort((a,b)=>delta(a)<delta(b)?-1:delta(a)>delta(b)?1:a.label.localeCompare(b.label,'ru')||a.key.localeCompare(b.key));
+  result.tablePoints=ranked;result.groupCount=ranked.length;result.points=ranked.slice(0,query.options?.topN??5);result.chart='table';
+  result.analysis=ranked.length?'Категории отсортированы по уменьшению чистых расходов относительно базового периода. Общий итог учитывает все категории.':'По сохранённым операциям категорий со снижением расходов не найдено. Общий итог учитывает все категории.';
+  analysis.notes.push(result.analysis+' Равные изменения упорядочены по названию и идентификатору. Полнота выписок не подтверждена.');
+ }else if(mode==='expense_month_ranking'){
+  if(query.metric!=='expenses'||query.grouping!=='time'||query.comparison!=='none'||result.granularity!=='month'||!result.tablePoints)throw new TypeError('ANALYSIS_MONTH_RANK_SCOPE_REQUIRED');
+  const amount=(p:typeof result.points[number])=>BigInt(p.values.expenses??'0');
+  const ranked=result.tablePoints.filter(p=>select({...p.filter,metric:'expenses'}).length>0).sort((a,b)=>amount(a)>amount(b)?-1:amount(a)<amount(b)?1:a.key.localeCompare(b.key));
+  result.tablePoints=ranked;result.groupCount=ranked.length;result.points=ranked.slice(0,query.options?.topN??12);result.chart='table';
+  result.analysis=ranked.length?'Месяцы с учтёнными расходами отсортированы по сумме чистых расходов, при равенстве — по дате.':'В выбранном периоде нет наблюдаемых расходов для ранжирования.';
+  analysis.notes.push(result.analysis+' Месяцы без подходящих операций не ранжируются: отсутствие записей не доказывает отсутствие расходов. Полнота выписок не подтверждена.');
+ }
+ if(mode==='calendar_daily_mean')result.analysis='Сумма чистых расходов разделена на '+analysis.calendarDays+' календарных дней выбранного периода.';
  return analysis;
 }

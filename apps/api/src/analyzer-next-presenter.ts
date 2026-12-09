@@ -41,7 +41,7 @@ function readReportSection(answer:Answer,index:number):ReportSection{
  const title=(answer.query!.filter.weekdays&&weekdayLabel(answer.query!.filter.weekdays))||
   (answer.query!.filter.kind==='purchase'?(metric==='operation_count'?'Количество покупок':'Покупки'):analyzerLexicon.find(entry=>entry.family==='metric'&&entry.key===metric)?.label??'Операции');
  const scope=(answer.query!.grouping==='account'||answer.query!.grouping==='category')&&answer.result!.points.length===1?answer.result!.points[0]!.label:null;
- const label=statistic&&statistic!=='sum'?title+' · '+({mean:'среднее',median:'медиана',min:'минимум',max:'максимум'}[statistic]):title;
+ const label=answer.analysis?.analysisMode==='calendar_daily_mean'?title+' · среднее за календарный день':statistic&&statistic!=='sum'?title+' · '+({mean:'среднее',median:'медиана',min:'минимум',max:'максимум'}[statistic]):title;
  const {from,through}=answer.query!.filter;
  const period=from&&through?(from===through?from:from+' — '+through):'';
  const scoped=scope?label+' · '+scope:label;

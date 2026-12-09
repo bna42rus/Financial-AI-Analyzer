@@ -54,7 +54,7 @@ import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
 import {asksForSourceDate,resolveFinancialSource} from './local-source.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import {reportFollowUp} from './report-followup.ts';
-import {localComposedReadClarification} from './local-report.ts';
+import {localComposedReadClarification,analyticalReadSpec} from './local-report.ts';
 import {compositionReference,dependentAmountFilterRoles,explicitNewCompositionTask,sourceQuotedClauses} from './independent-composition.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,supportsCompositionBinding,supportsLoanCompositionBinding,supportsReadCompositionBinding} from './composition-bindings.ts';
 import {compositionDomainError,compositionReadError,assertReadResultScope,compositionDependencyFailed,compositionResultsValid,partitionReadReportResults,readReportResultsValid,compositionErrorCodes} from './composition-errors.ts';
@@ -1141,6 +1141,30 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  if(options.purpose==='savings'&&protectedIds.size)options.savingsProtectedCategoryIds=[...protectedIds];
  else delete options.savingsProtectedCategoryIds;
  if(options.purpose!=='recurring')delete options.regularOnly;
+ const analytical=analyticalReadSpec(env.question,env.date);
+ const analyticalChild=analytical?.combined&&node.query.metric==='gross_expenses'&&node.query.filter.kind==='purchase'&&options.statistic==='mean';
+ if(analytical&&!analyticalChild){
+  const expected=analytical.parameters;
+  if(node.query.metric!==expected.metric||node.query.grouping!==expected.grouping||node.query.comparison!==expected.comparison||
+     options.statistic!==expected.options.statistic||options.granularity!==expected.options.granularity||options.topN!==expected.options.topN||
+     canonical(options.comparisonPeriod??null)!==canonical(expected.options.comparisonPeriod??null)||p.conditions.some(e=>e.field!=='period'))
+   fail('TASK_ANALYSIS_SCOPE_CONFLICT');
+  options.analysisMode=analytical.mode;
+ }else if(options.analysisMode){
+  const compatible=options.analysisMode==='calendar_daily_mean'?node.query.metric==='expenses'&&node.query.grouping==='none'&&node.query.comparison==='none'&&options.statistic==='mean':
+   options.analysisMode==='category_declines'?node.query.metric==='expenses'&&node.query.grouping==='category'&&node.query.comparison!=='none'&&(!options.statistic||options.statistic==='sum'):
+   node.query.metric==='expenses'&&node.query.grouping==='time'&&node.query.comparison==='none'&&options.granularity==='month'&&(!options.statistic||options.statistic==='sum');
+  if(!compatible)delete options.analysisMode;
+ }
+ if(analytical?.defaultPeriod&&(!node.query.filter.from&&!node.query.filter.through||analytical.defaultPeriod==='last_twelve_complete')){
+  const period=analytical.defaultPeriod==='previous_month'?'прошлый месяц':'последние 12 полных месяцев';
+  node.query.filter=parseOperationsFilter({...node.query.filter,...periodLiteral(period,period,env.date)});
+ }
+ if(options.analysisMode||analyticalChild){
+  const {from,through}=node.query.filter;
+  if(!from||!through||from>env.date)fail('TASK_ANALYSIS_PERIOD_REQUIRED');
+  if(through>env.date)node.query.filter=parseOperationsFilter({...node.query.filter,through:env.date});
+ }
  node.query=parseTool({...node.query,options}) as Query;
  if(requestsMatchedMonths(env.question)){
   const periods=matchedMonthPeriods(env.date),{from,through}=node.query.filter;

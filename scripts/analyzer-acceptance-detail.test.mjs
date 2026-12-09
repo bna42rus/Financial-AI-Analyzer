@@ -293,8 +293,13 @@ test('analytical comparison fixture independently verifies exact selections and 
  const {buildAnalyticalComparisonAcceptance}=await import('./analyzer-analytical-comparison-vectors.mjs');
  const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/standard-ledger-analytical-comparison.json',import.meta.url),'utf8');
  const f=buildAnalyticalComparisonAcceptance();assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
- assert.equal(f.scenarios.length,56);
+ assert.equal(f.scenarios.length,72);
  const by=id=>f.scenarios.find(s=>s.id===id).turns[0];
+ assert.equal(by('daily-calendar-mean-baseline').checks.find(c=>c.id==='days').value,31);
+ assert.equal(by('daily-calendar-mean-baseline').checks.find(c=>c.id==='daily').value,'19677');
+ assert.equal(by('day-versus-purchase-mean-baseline').checks.find(c=>c.id==='purchase-mean').value,'122000');
+ assert.equal(by('rank-category-declines-conversational').checks.find(c=>c.id==='label-0').value,'Продукты');
+ assert.equal(by('rank-expense-months-baseline').checks.find(c=>c.id==='month-0').value,'2026-11-01');
  assert.equal(by('expense-category-share-baseline').checks.find(c=>c.id==='share-bps').value,'984');
  assert.deepEqual(by('expense-category-share-baseline').sectionSelections[0].labels,[2]);
  assert.equal(by('expense-category-share-boundary').checks.find(c=>c.id==='sections').value,2);

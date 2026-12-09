@@ -262,3 +262,24 @@ test('savings keeps protected and loan categories in the exact historical expens
   assert.deepEqual(ledger,before);
  }
 });
+
+test('calendar means include empty days, preserve the per-operation mean and round signed sums',()=>{
+ const filter={from:'2025-10-01',through:'2025-10-10'},query:Query={name:'query_finances',metric:'expenses',grouping:'none',comparison:'none',filter,options:{statistic:'mean',analysisMode:'calendar_daily_mean'}};
+ const widget=parseWidget({id:id(977),name:'Тест',metrics:['expenses'],grouping:'none',filter,period:'fixed',comparison:{kind:'none'},chart:'table'});
+ const result=calculateWidget(widget,rows,catalog,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true);
+ const a=decorateAnalysis(query,rows,catalog,result);
+ assert.equal(a.value,'1500');assert.equal(a.mean,'15000');assert.equal(a.calendarDays,10);assert.equal(a.sum,'15000');
+ const empty=calculateWidget(widget,[],catalog,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true);
+ assert.equal(decorateAnalysis(query,[],catalog,empty).value,'0');
+});
+test('category declines include comparison-only groups and sort by delta instead of current spend',()=>{
+ const filter={from:'2025-10-01',through:'2025-10-31'},comparisonPeriod={from:'2025-09-01',through:'2025-09-30'};
+ const query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'custom',filter,options:{analysisMode:'category_declines',topN:5,comparisonPeriod}};
+ const widget=parseWidget({id:id(978),name:'Тест',metrics:['expenses'],grouping:'category',filter,period:'fixed',comparison:{kind:'custom',...comparisonPeriod},topN:1,chart:'table'});
+ const result=calculateWidget(widget,rows,catalog,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true);
+ const before=result.totals.expenses,analysis=decorateAnalysis(query,rows,catalog,result);
+ assert.equal(result.totals.expenses,before);
+ assert.ok(result.points.every(p=>BigInt(p.values.expenses??'0')<BigInt(p.previous.expenses??'0')));
+ assert.equal(result.groupCount,result.tablePoints?.length);
+ assert.equal(result.points[0]?.label,analysis.comparison?.largestDecrease?.label);
+});

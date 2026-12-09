@@ -5686,6 +5686,1818 @@
           ]
         }
       ]
+    },
+    {
+      "id": "daily-calendar-mean-baseline",
+      "links": [
+        "A05-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько трачу в среднем за день с учётом дней без покупок за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "statistic",
+              "path": "answer.analysis.statistic",
+              "op": "eq",
+              "value": "mean"
+            },
+            {
+              "id": "days",
+              "path": "answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 31
+            },
+            {
+              "id": "sum",
+              "path": "answer.analysis.sum",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "daily",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "19677"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "day-versus-purchase-mean-baseline",
+      "links": [
+        "X13"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи средние расходы за календарный день и среднюю сумму покупки отдельно за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "day-mode",
+              "path": "answer.report.sections.0.answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "day-statistic",
+              "path": "answer.report.sections.0.answer.analysis.statistic",
+              "op": "eq",
+              "value": "mean"
+            },
+            {
+              "id": "day-days",
+              "path": "answer.report.sections.0.answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 31
+            },
+            {
+              "id": "day-sum",
+              "path": "answer.report.sections.0.answer.analysis.sum",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "day-daily",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "19677"
+            },
+            {
+              "id": "day-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "day-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "day-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "day-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "purchase-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "purchase-kind",
+              "path": "answer.report.sections.1.answer.query.filter.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "purchase-mean",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "122000"
+            },
+            {
+              "id": "purchase-count",
+              "path": "answer.report.sections.1.answer.analysis.count",
+              "op": "eq",
+              "value": 5
+            },
+            {
+              "id": "purchase-sum",
+              "path": "answer.report.sections.1.answer.analysis.sum",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "purchase-no-calendar-denominator",
+              "path": "answer.report.sections.1.answer.analysis.calendarDays",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                4,
+                8
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                4,
+                8
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rank-category-declines-baseline",
+      "links": [
+        "A05-03"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи пять категорий с наибольшим снижением расходов за октябрь 2026 и за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "category_declines"
+            },
+            {
+              "id": "base-from",
+              "path": "answer.result.comparisonFilter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "base-through",
+              "path": "answer.result.comparisonFilter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "base-sum",
+              "path": "answer.analysis.comparison.previousValue",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "delta",
+              "path": "answer.analysis.comparison.difference",
+              "op": "eq",
+              "value": "130000"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.groupCount",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "rank-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-decline",
+              "path": "answer.analysis.comparison.largestDecrease",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rank-expense-months-baseline",
+      "links": [
+        "A05-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие месяцы были самыми дорогими с 1 января по 3 декабря 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "expense_month_ranking"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-03"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "time"
+            },
+            {
+              "id": "month-step",
+              "path": "answer.result.granularity",
+              "op": "eq",
+              "value": "month"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1460000"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.groupCount",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "rank-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "month-0",
+              "path": "answer.result.points.0.label",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "amount-0",
+              "path": "answer.result.points.0.values.expenses",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.result.points.1.label",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.result.points.1.values.expenses",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "month-2",
+              "path": "answer.result.points.2.label",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "amount-2",
+              "path": "answer.result.points.2.values.expenses",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8,
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        }
+      ]
+    },
+    {
+      "id": "daily-calendar-mean-conversational",
+      "links": [
+        "A05-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай средние расходы за календарный день включая дни без покупок за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "statistic",
+              "path": "answer.analysis.statistic",
+              "op": "eq",
+              "value": "mean"
+            },
+            {
+              "id": "days",
+              "path": "answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 30
+            },
+            {
+              "id": "sum",
+              "path": "answer.analysis.sum",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "daily",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "24667"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "id": "day-versus-purchase-mean-conversational",
+      "links": [
+        "X13"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай средние расходы за календарный день и среднюю сумму покупки отдельно за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "day-mode",
+              "path": "answer.report.sections.0.answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "day-statistic",
+              "path": "answer.report.sections.0.answer.analysis.statistic",
+              "op": "eq",
+              "value": "mean"
+            },
+            {
+              "id": "day-days",
+              "path": "answer.report.sections.0.answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 30
+            },
+            {
+              "id": "day-sum",
+              "path": "answer.report.sections.0.answer.analysis.sum",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "day-daily",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "24667"
+            },
+            {
+              "id": "day-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "day-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "day-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "day-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "purchase-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "purchase-kind",
+              "path": "answer.report.sections.1.answer.query.filter.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "purchase-mean",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "130000"
+            },
+            {
+              "id": "purchase-count",
+              "path": "answer.report.sections.1.answer.analysis.count",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "purchase-sum",
+              "path": "answer.report.sections.1.answer.analysis.sum",
+              "op": "eq",
+              "value": "780000"
+            },
+            {
+              "id": "purchase-no-calendar-denominator",
+              "path": "answer.report.sections.1.answer.analysis.calendarDays",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                13,
+                15,
+                16,
+                17
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                15,
+                16,
+                17
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rank-category-declines-conversational",
+      "links": [
+        "A05-03"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Найди топ-5 категорий с самым большим снижением расходов за ноябрь 2026 и за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-12-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "110000"
+            },
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "category_declines"
+            },
+            {
+              "id": "base-from",
+              "path": "answer.result.comparisonFilter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "base-through",
+              "path": "answer.result.comparisonFilter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "base-sum",
+              "path": "answer.analysis.comparison.previousValue",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "delta",
+              "path": "answer.analysis.comparison.difference",
+              "op": "eq",
+              "value": "-630000"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.groupCount",
+              "op": "eq",
+              "value": 5
+            },
+            {
+              "id": "rank-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "label-0",
+              "path": "answer.result.points.0.label",
+              "op": "eq",
+              "value": "Продукты"
+            },
+            {
+              "id": "current-0",
+              "path": "answer.result.points.0.values.expenses",
+              "op": "eq",
+              "value": "80000"
+            },
+            {
+              "id": "base-0",
+              "path": "answer.result.points.0.previous.expenses",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "label-1",
+              "path": "answer.result.points.1.label",
+              "op": "eq",
+              "value": "Еда вне дома"
+            },
+            {
+              "id": "current-1",
+              "path": "answer.result.points.1.values.expenses",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "base-1",
+              "path": "answer.result.points.1.previous.expenses",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "label-2",
+              "path": "answer.result.points.2.label",
+              "op": "eq",
+              "value": "Транспорт"
+            },
+            {
+              "id": "current-2",
+              "path": "answer.result.points.2.values.expenses",
+              "op": "eq",
+              "value": "30000"
+            },
+            {
+              "id": "base-2",
+              "path": "answer.result.points.2.previous.expenses",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "label-3",
+              "path": "answer.result.points.3.label",
+              "op": "eq",
+              "value": "Связь и интернет"
+            },
+            {
+              "id": "current-3",
+              "path": "answer.result.points.3.values.expenses",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "base-3",
+              "path": "answer.result.points.3.previous.expenses",
+              "op": "eq",
+              "value": "50000"
+            },
+            {
+              "id": "label-4",
+              "path": "answer.result.points.4.label",
+              "op": "eq",
+              "value": "Без категории"
+            },
+            {
+              "id": "current-4",
+              "path": "answer.result.points.4.values.expenses",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "base-4",
+              "path": "answer.result.points.4.previous.expenses",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "largest",
+              "path": "answer.analysis.comparison.largestDecrease.difference",
+              "op": "eq",
+              "value": "-380000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            18,
+            19
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rank-expense-months-conversational",
+      "links": [
+        "A05-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи месяцы с самыми большими расходами с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "expense_month_ranking"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "time"
+            },
+            {
+              "id": "month-step",
+              "path": "answer.result.granularity",
+              "op": "eq",
+              "value": "month"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1350000"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.groupCount",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "rank-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "month-0",
+              "path": "answer.result.points.0.label",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "amount-0",
+              "path": "answer.result.points.0.values.expenses",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "month-1",
+              "path": "answer.result.points.1.label",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "amount-1",
+              "path": "answer.result.points.1.values.expenses",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8,
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "id": "daily-calendar-mean-structural",
+      "links": [
+        "A05-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Рассчитай средние расходы на календарный день по всем календарным дням с 1 по 10 октября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "statistic",
+              "path": "answer.analysis.statistic",
+              "op": "eq",
+              "value": "mean"
+            },
+            {
+              "id": "days",
+              "path": "answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 10
+            },
+            {
+              "id": "sum",
+              "path": "answer.analysis.sum",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "daily",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "46000"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-10"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "id": "day-versus-purchase-mean-structural",
+      "links": [
+        "X13"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Рассчитай средние расходы за календарный день и среднюю сумму покупки отдельно с 1 по 10 октября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "day-mode",
+              "path": "answer.report.sections.0.answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "day-statistic",
+              "path": "answer.report.sections.0.answer.analysis.statistic",
+              "op": "eq",
+              "value": "mean"
+            },
+            {
+              "id": "day-days",
+              "path": "answer.report.sections.0.answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 10
+            },
+            {
+              "id": "day-sum",
+              "path": "answer.report.sections.0.answer.analysis.sum",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "day-daily",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "46000"
+            },
+            {
+              "id": "day-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "day-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-10"
+            },
+            {
+              "id": "day-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "day-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "purchase-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "purchase-kind",
+              "path": "answer.report.sections.1.answer.query.filter.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "purchase-mean",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "153333"
+            },
+            {
+              "id": "purchase-count",
+              "path": "answer.report.sections.1.answer.analysis.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "purchase-sum",
+              "path": "answer.report.sections.1.answer.analysis.sum",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "purchase-no-calendar-denominator",
+              "path": "answer.report.sections.1.answer.analysis.calendarDays",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                1,
+                2,
+                3
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                1,
+                2,
+                3
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rank-category-declines-structural",
+      "links": [
+        "A05-03"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Выведи 5 категорий с максимальным снижением расходов за октябрь 2026 относительно ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "category_declines"
+            },
+            {
+              "id": "base-from",
+              "path": "answer.result.comparisonFilter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "base-through",
+              "path": "answer.result.comparisonFilter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "base-sum",
+              "path": "answer.analysis.comparison.previousValue",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "delta",
+              "path": "answer.analysis.comparison.difference",
+              "op": "eq",
+              "value": "-130000"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.groupCount",
+              "op": "eq",
+              "value": 4
+            },
+            {
+              "id": "rank-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "label-0",
+              "path": "answer.result.points.0.label",
+              "op": "eq",
+              "value": "Продукты"
+            },
+            {
+              "id": "current-0",
+              "path": "answer.result.points.0.values.expenses",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "base-0",
+              "path": "answer.result.points.0.previous.expenses",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "label-1",
+              "path": "answer.result.points.1.label",
+              "op": "eq",
+              "value": "Транспорт"
+            },
+            {
+              "id": "current-1",
+              "path": "answer.result.points.1.values.expenses",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "base-1",
+              "path": "answer.result.points.1.previous.expenses",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "label-2",
+              "path": "answer.result.points.2.label",
+              "op": "eq",
+              "value": "Без категории"
+            },
+            {
+              "id": "current-2",
+              "path": "answer.result.points.2.values.expenses",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "base-2",
+              "path": "answer.result.points.2.previous.expenses",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "label-3",
+              "path": "answer.result.points.3.label",
+              "op": "eq",
+              "value": "Еда вне дома"
+            },
+            {
+              "id": "current-3",
+              "path": "answer.result.points.3.values.expenses",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "base-3",
+              "path": "answer.result.points.3.previous.expenses",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "largest",
+              "path": "answer.analysis.comparison.largestDecrease.difference",
+              "op": "eq",
+              "value": "-60000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rank-expense-months-structural",
+      "links": [
+        "A05-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Отсортируй месяцы по убыванию расходов за 2025 год",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "expense_month_ranking"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-12-31"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "time"
+            },
+            {
+              "id": "month-step",
+              "path": "answer.result.granularity",
+              "op": "eq",
+              "value": "month"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.groupCount",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "rank-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "daily-calendar-mean-boundary",
+      "links": [
+        "A05-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Каковы средние расходы за день включая дни без расходов за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "statistic",
+              "path": "answer.analysis.statistic",
+              "op": "eq",
+              "value": "mean"
+            },
+            {
+              "id": "days",
+              "path": "answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 31
+            },
+            {
+              "id": "sum",
+              "path": "answer.analysis.sum",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "daily",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "day-versus-purchase-mean-boundary",
+      "links": [
+        "X13"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи средние расходы за календарный день и среднюю сумму покупки отдельно за январь 2025",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "day-mode",
+              "path": "answer.report.sections.0.answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "day-statistic",
+              "path": "answer.report.sections.0.answer.analysis.statistic",
+              "op": "eq",
+              "value": "mean"
+            },
+            {
+              "id": "day-days",
+              "path": "answer.report.sections.0.answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 31
+            },
+            {
+              "id": "day-sum",
+              "path": "answer.report.sections.0.answer.analysis.sum",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "day-daily",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "day-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "day-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "day-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "day-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "purchase-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "purchase-kind",
+              "path": "answer.report.sections.1.answer.query.filter.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "purchase-mean",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": null
+            },
+            {
+              "id": "purchase-count",
+              "path": "answer.report.sections.1.answer.analysis.count",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "purchase-sum",
+              "path": "answer.report.sections.1.answer.analysis.sum",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "purchase-no-calendar-denominator",
+              "path": "answer.report.sections.1.answer.analysis.calendarDays",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rank-category-declines-boundary",
+      "links": [
+        "A05-03"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи пять категорий с наибольшим снижением за январь 2025 и за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "category_declines"
+            },
+            {
+              "id": "base-from",
+              "path": "answer.result.comparisonFilter.from",
+              "op": "eq",
+              "value": "2025-01-01"
+            },
+            {
+              "id": "base-through",
+              "path": "answer.result.comparisonFilter.through",
+              "op": "eq",
+              "value": "2025-01-31"
+            },
+            {
+              "id": "base-sum",
+              "path": "answer.analysis.comparison.previousValue",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "delta",
+              "path": "answer.analysis.comparison.difference",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.groupCount",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "rank-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-decline",
+              "path": "answer.analysis.comparison.largestDecrease",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rank-expense-months-boundary",
+      "links": [
+        "A05-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Какие месяцы были наиболее затратными за 2024 год",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "expense_month_ranking"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2024-01-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2024-12-31"
+            },
+            {
+              "id": "group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "time"
+            },
+            {
+              "id": "month-step",
+              "path": "answer.result.granularity",
+              "op": "eq",
+              "value": "month"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "group-count",
+              "path": "answer.result.groupCount",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "rank-count",
+              "path": "answer.result.points",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
     }
   ]
 }
