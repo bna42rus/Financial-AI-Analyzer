@@ -997,7 +997,7 @@ test('registered semantic calculation facts are executed and bound by exact stab
  assert.equal(p.status,'ready',JSON.stringify(p));
  if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail('report');
  const outcome=await executeTask(p.task,{guard:async()=>{},read:async()=>assert.fail('unexpected ledger read')});
- if(outcome.kind!=='composed_report'||outcome.sections[0]?.kind!=='calculation'||outcome.sections[1]?.kind!=='bound_calculation'||outcome.sections[1].result.kind!=='percentage')assert.fail('calculation chain');
+ if(outcome.kind!=='composed_report'||outcome.sections[0]?.kind!=='calculation'||outcome.sections[1]?.kind!=='bound_calculation'||outcome.sections[1].result.kind!=='percentage'||outcome.sections[1].result.input.kind!=='percentage')assert.fail('calculation chain');
  assert.equal(financialMetric(outcome.sections[0].result,'down_payment','money'),'10800000');
  assert.equal(outcome.sections[1].result.input.baseRubles,'108000.00');
  assert.equal(financialMetric(outcome.sections[1].result,'share','money'),'2700000');
@@ -1007,11 +1007,9 @@ test('registered semantic calculation facts are executed and bound by exact stab
  assert.ok(supportsCompositionBinding(source,{field:'targetRubles',step:source.key,fact:'down_payment'},e.date));
  for(const field of ['principalRubles','monthlyPaymentRubles','months','targetRubles'])assert.equal(supportsCompositionBinding(source,{field,step:source.key,fact:'payment'},e.date),false);
  const altered=structuredClone(outcome.sections[0]);
- if(altered.result.kind==='loan')assert.fail('scenario');
  for(const m of altered.result.metrics)delete m.metricId;
  assert.throws(()=>resolveBoundCompositionInput(target,[source],[altered]),/TASK_COMPOSITION_FACT_UNAVAILABLE/u);
  const duplicate=structuredClone(outcome.sections[0]);
- if(duplicate.result.kind==='loan')assert.fail('scenario');
  const metric=duplicate.result.metrics.find(m=>m.metricId==='down_payment');
  assert.ok(metric);duplicate.result.metrics.push(structuredClone(metric));
  assert.throws(()=>resolveBoundCompositionInput(target,[source],[duplicate]),/TASK_COMPOSITION_FACT_UNAVAILABLE/u);
