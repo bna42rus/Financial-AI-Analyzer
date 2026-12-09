@@ -1541,6 +1541,70 @@ test('financial flow reports use a consistent data snapshot and retain whole-res
  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
 });
 
+
+test('R11 scoped mutation variants preserve exact operation labels through confirmation, restoration and categorization',async()=>{
+ const labels=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const chat=await body();
+ const ask=async(text:string)=>{
+  const id=randomUUID(),r=await run({...chat,id,text});
+  assert.equal(r.statusCode,200,r.body);const v=r.json();
+  assert.equal(v.result.status,'completed',r.body);assert.equal(v.result.understandingCalls,0,r.body);
+  return {id,answer:v.answer};
+ };
+ const snapshot=async()=>(await pg.owner.query("SELECT id,analytics_override,semantics,comment,review_reasons FROM finance.transaction WHERE user_id='first' ORDER BY id")).rows;
+ const one=async(id:string)=>(await snapshot()).find(row=>row.id===id)!;
+ const others=(rows:Awaited<ReturnType<typeof snapshot>>,id:string)=>rows.filter(row=>row.id!==id);
+ const preview=async(turn:Awaited<ReturnType<typeof ask>>,source:string,id:string)=>{
+  const proposal=turn.answer.proposal;assert.equal(proposal.sourceAnswerId,source);assert.deepEqual(proposal.intent.operationIds,[id]);
+  const before=await snapshot(),actionId=randomUUID();
+  const tool={name:'finance_action',answerId:turn.id,intent:proposal.intent};
+  const forged=await request('/finance/analyzer-propose',{actionId:randomUUID(),tool:{...tool,intent:{...proposal.intent,operationIds:[id,labels.get(10)!]}}});
+  assert.equal(forged.json().code,'ANALYZER_PROPOSAL_CHANGED',forged.body);
+  assert.deepEqual(await snapshot(),before);
+  const p=await request('/finance/analyzer-propose',{actionId,tool});
+  assert.equal(p.statusCode,200,p.body);assert.equal(p.json().requiresConfirmation,true);
+  assert.deepEqual(p.json().impact.affectedOperationIds,[id]);
+  assert.deepEqual(await snapshot(),before);return actionId;
+ };
+ const commit=async(actionId:string,id:string,before:Awaited<ReturnType<typeof snapshot>>)=>{
+  const r=await request('/finance/commit',{actionId});assert.equal(r.statusCode,200,r.body);
+  assert.deepEqual((await request('/finance/commit',{actionId})).json(),r.json());
+  assert.deepEqual(others(await snapshot(),id),others(before,id));
+ };
+ for(const v of [
+  {label:2,category:'Такси',amount:'60000',exclude:'Исключи эти операции из аналитики',restore:'Верни их в аналитику',comment:'Добавь этим операциям комментарий «Проверено: такси»',value:'Проверено: такси'},
+  {label:4,category:'Рестораны и кафе',amount:'100000',exclude:'Исключи из аналитики только операции этого ответа',restore:'Включи эти операции в аналитику',comment:'Добавь выбранным операциям комментарий «Проверено: кафе»',value:'Проверено: кафе'},
+ ]){
+  const id=labels.get(v.label)!,query='Покажи расходы по категории «'+v.category+'» за октябрь 2026';
+  const selected=await ask(query);assert.equal(selected.answer.analysis.value,v.amount);assert.equal(selected.answer.actionOperationCount,1);
+  const before=await snapshot(),excluded=await ask(v.exclude);
+  assert.deepEqual(await snapshot(),before);
+  await commit(await preview(excluded,selected.id,id),id,before);
+  assert.equal((await one(id)).analytics_override,'exclude');
+  assert.equal((await ask(query)).answer.analysis.value,'0');
+  const removed=await ask('Сколько расходов исключено из аналитики?');
+  assert.equal(removed.answer.analysis.value,v.amount);assert.equal(removed.answer.actionOperationCount,1);
+  const afterExclude=await snapshot(),restore=await ask(v.restore);
+  await commit(await preview(restore,removed.id,id),id,afterExclude);
+  assert.equal((await one(id)).analytics_override,'include');
+  const restored=await ask(query);assert.equal(restored.answer.analysis.value,v.amount);
+  assert.equal((await ask('Сколько расходов исключено из аналитики?')).answer.analysis.value,'0');
+  const forComment=await ask(query),beforeComment=await snapshot(),comment=await ask(v.comment);
+  await commit(await preview(comment,forComment.id,id),id,beforeComment);
+  assert.equal((await one(id)).comment,v.value);
+ }
+ const id=labels.get(2)!,category=(await within(db=>financeView(db,'first'))).categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
+ const selected=await ask('Покажи расходы по категории «Такси» за октябрь 2026'),before=await snapshot();
+ const change=await ask('Этим покупкам поставь категорию «Продукты»');
+ await commit(await preview(change,selected.id,id),id,before);
+ assert.equal((await one(id)).semantics.category.value,category.id);
+ assert.equal((await ask('Покажи расходы по категории «Такси» за октябрь 2026')).answer.analysis.value,'0');
+ assert.equal((await ask('Покажи расходы по категории «Продукты» за октябрь 2026')).answer.analysis.value,'460000');
+ assert.equal((await ask('Покажи расходы за октябрь 2026')).answer.analysis.value,'610000');
+ assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+});
+
 test('free-form independent financial reads require review and cannot execute mutating sections',async()=>{
  const b=await body();
  const gross=read([{field:'period',op:'set',expression:'сентябрь 2026'}]).intent;
