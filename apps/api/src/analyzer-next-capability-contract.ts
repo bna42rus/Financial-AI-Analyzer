@@ -5,7 +5,7 @@ import {compactUnderstandingWireSchema} from './assistant-transport.ts';
 import {deepSeekStrongPilotProfile} from './benchmark-transport.ts';
 import {localChangeCapabilities} from '../../../packages/analyzer/src/next/change.ts';
 import {registeredScenarioFacts} from '../../../packages/analyzer/src/next/composition-fact-registry.ts';
-import {registeredExtensionCapabilities} from '../../../packages/analyzer/src/calculators.ts';
+import {registeredExtensionCapabilities,standaloneInvestmentRuntimeCapabilities} from '../../../packages/analyzer/src/calculators.ts';
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
 import {runtimeCalculationIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
@@ -313,10 +313,11 @@ export function boundedMixedUnderstandingContract(call:CompletionInput,input:Pro
  if(understandingEnvelopeBytes(best)<=limit)return best;
  const params=actions.find(a=>action(a)==='calculate')?.properties?.parameters;
  if(!params?.anyOf)return understandingEnvelopeBytes(best)<understandingEnvelopeBytes(call)?best:call;
+ const protectedKinds=new Set<string>(['cashflow_calendar',...standaloneInvestmentRuntimeCapabilities.map(c=>c.kind)]);
  const inventory=new Map<string,Set<string>>(),groups=new Map<string,{template:Schema;edits:Map<string,Schema>;count:number}>(),exact:Schema[]=[];
  for(const raw of params.anyOf){
   const kinds=raw.properties?.calculator?.enum,items=raw.properties?.edits?.items;
-  if(!kinds?.length||!items?.anyOf?.length||kinds.includes('cashflow_calendar')||
+  if(!kinds?.length||!items?.anyOf?.length||kinds.some(k=>protectedKinds.has(String(k)))||
    items.anyOf.some(e=>!e.properties?.field?.enum?.length)){
    exact.push(raw);continue;
   }
