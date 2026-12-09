@@ -6,12 +6,13 @@ import {mergeGoal} from '../src/next/goal-context.ts';
 import type {Environment} from '../src/next/tasks.ts';
 import type {WidgetResult} from '../../finance-core/src/overview.ts';
 const env={date:'2026-12-05',global:{revision:1,filter:{},touched:{}},dataRevision:'d1',accessRevision:'a1',timezone:'Europe/Moscow'} as Environment;
-function evidence(deficit=false){
+function evidence(deficit=false,loanCategories:Array<{key:string;label:string;values:{loan_payments:string}}>=[],loanGroupCount=loanCategories.length){
  const queries=goalBudgetQueries(env,true)!;
  const values:Record<string,string[]>={income:deficit?['8500000','8500000','8500000']:['20000000','20000000','20000000'],expenses:['7000000','9000000','8000000'],loan_principal:['1000000','1000000','1000000'],unresolved:['0','0','0'],other_transfers_out:['0','0','0'],cash_out:['0','0','0'],operation_count:['10','12','9'],gross_expenses:['7000000','9000000','8000000']};
  const results=queries.map(({query},i)=>{
-  const v=values[query.metric]!,totals={[query.metric]:i<8||i===11?v.reduce((a,b)=>a+BigInt(b),0n).toString():v[i-8]!};
-  const points=i<7?v.map((n,j)=>({key:['2026-09-01','2026-10-01','2026-11-01'][j],values:{[query.metric]:n}})):i===7||i===11?[]:[
+  if(query.metric==='loan_payments')return {filter:query.filter,comparisonFilter:null,granularity:'month',totals:{loan_payments:loanCategories.reduce((n,p)=>n+BigInt(p.values.loan_payments),0n).toString()},points:loanCategories,groupCount:loanGroupCount} as unknown as WidgetResult;
+  const v=values[query.metric]!,totals={[query.metric]:i<8||i===12?v.reduce((a,b)=>a+BigInt(b),0n).toString():v[i-8]!};
+  const points=i<7?v.map((n,j)=>({key:['2026-09-01','2026-10-01','2026-11-01'][j],values:{[query.metric]:n}})):i===7||i===12?[]:[
     {key:'food',label:'Продукты',values:{expenses:String(BigInt(v[i-8]!)-BigInt(['2000000','2500000','3000000'][i-8]!)-(i===9?500000n:0n))}},
     {key:'cafe',label:'Еда вне дома',values:{expenses:['2000000','2500000','3000000'][i-8]!}},
     ...(i===9?[{key:'hobby',label:'Развлечения',values:{expenses:'500000'}}]:[])
@@ -173,4 +174,18 @@ test('both optimization modes reserve observed principal before accepting catego
  assert.equal(result.scenario.savingMinor,'200000');
  assert.ok(BigInt(result.scenario.budgetMinor)>=1000000n);
  assert.equal(expenseOptimization(d,e).scenarios.length,3);
+});
+
+test('loan categories are protected even when user-selected or misleadingly named',()=>{
+ const e=evidence(false,[{key:'cafe',label:'Еда вне дома',values:{loan_payments:'3000000'}}]),d=structuredClone(draft);
+ assert.deepEqual(e.optimization?.protectedLoanCategories,[{key:'cafe',label:'Еда вне дома'}]);
+ assert.equal(expenseOptimization(d,e).scenarios.length,0);
+ d.optimizationSelection=categoryOptimizationRequest('Сократи кафе на 30%')!;
+ const protectedResult=categoryExpenseOptimization(d,e);
+ assert.ok('reason' in protectedResult);assert.match(protectedResult.reason,/содержит кредитные платежи/);
+ d.optimizationSelection=categoryOptimizationRequest('Сократи продукты на 15%')!;
+ const allowed=categoryExpenseOptimization(d,e);assert.ok(!('reason' in allowed));assert.equal(allowed.scenario.savingMinor,'750000');
+ const incomplete=evidence(false,[],1);
+ assert.equal(expenseOptimization(d,incomplete).scenarios.length,0);assert.ok('reason' in categoryExpenseOptimization(d,incomplete));
+ assert.match(expenseOptimizationText(d,e),/защищены от сокращения/);
 });

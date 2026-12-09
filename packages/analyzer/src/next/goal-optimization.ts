@@ -70,6 +70,7 @@ type OptimizationAmounts=Omit<OptimizationScenario,'percent'>;
 export function expenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence):{scenarios:OptimizationScenario[];reason?:string}{
  const o=e.optimization,income=disposableIncome(draft),v=draft.values;
  if(draft.budgetSource?.optimizationPercent||draft.budgetSource?.optimizationCategories)return {scenarios:[],reason:'Бюджет уже рассчитан с сокращением расходов. Чтобы не вычитать экономию повторно, сначала укажите новый исходный бюджет на жизнь.'};
+ if(o?.loanProtectionIncomplete)return {scenarios:[],reason:'Разбивка кредитных платежей по категориям неполная; нельзя подтвердить, какие расходы безопасно сокращать.'};
  if(!o?.recurring.length)return {scenarios:[],reason:'Не найдено достаточно повторяющихся потенциально сокращаемых категорий.'};
  if(e.issues.length)return {scenarios:[],reason:'Сначала нужно проверить неполные или неопределённые данные: общий эффект для бюджета пока не доказан.'};
  if(income===undefined||v.incomeBasis==='gross'&&!draft.netIncome)return {scenarios:[],reason:'Для влияния на бюджет нужен ежемесячный доход на руки.'};
@@ -117,6 +118,7 @@ function optimizationAmounts(draft:GoalDraft,baseline:bigint,saving:bigint,incom
 export function categoryExpenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence):{categories:Array<CategoryReduction&{key:string;observedMinimumMinor:string;savingMinor:string}>;base:OptimizationAmounts;scenario:OptimizationAmounts}|{reason:string}{
  const selection=draft.optimizationSelection,o=e.optimization,income=disposableIncome(draft),v=draft.values;
  if(!selection?.length||!o?.allRecurring)return {reason:'Для выбранных категорий нужна новая проверка помесячных расходов.'};
+ if(o.loanProtectionIncomplete)return {reason:'Разбивка кредитных платежей по категориям неполная; сокращение пока не рассчитано.'};
  if(o.allTruncated)return {reason:'Помесячная разбивка категорий усечена. Нельзя подтвердить однозначность выбранных категорий без полной разбивки.'};
  if(draft.budgetSource?.optimizationPercent||draft.budgetSource?.optimizationCategories)return {reason:'Бюджет уже рассчитан с сокращением расходов; сначала задайте новый исходный бюджет, чтобы не вычитать экономию дважды.'};
  if(e.issues.length)return {reason:'Неопределённые или неполные данные не позволяют принять общую экономию; сначала проверьте операции.'};
@@ -126,6 +128,7 @@ export function categoryExpenseOptimization(draft:GoalDraft,e:GoalBudgetEvidence
  for(const requested of selection){
   const matches=categoryNameMatches(requested.label,[...o.allRecurring,...(o.allObserved??[])]);
   if(matches.length>1)return {reason:'Для «'+requested.label+'» подходят несколько категорий: '+matches.map(c=>'«'+c.label+'»').join(', ')+'. Укажите точное название нужной категории и процент.'};
+  if(categoryNameMatches(requested.label,o.protectedLoanCategories??[]).length||matches.some(c=>o.protectedLoanCategories?.some(p=>p.key===c.key)))return {reason:'Категория «'+requested.label+'» содержит кредитные платежи. Она защищена от сокращения; отдельно уточните расходы без кредитных обязательств.'};
   const item=matches.length===1?o.allRecurring.find(c=>c.key===matches[0]!.key):undefined;
   if(!item||categories.some(c=>c.key===item.key))return {reason:'Категория «'+requested.label+'» не определена однозначно, повторяется либо не имеет положительных расходов во всех трёх месяцах. Не буду считать отсутствующие наблюдения нулём или гарантированной экономией.'};
   const minimum=BigInt(item.minimumMinor),reduction=minimum*reductionBasisPoints(requested.percent)/10000n;
@@ -155,6 +158,7 @@ export function adoptCategoryOptimization(draft:GoalDraft,env:Environment){
 export function expenseOptimizationText(draft:GoalDraft,e:GoalBudgetEvidence){
  const o=e.optimization;if(!o)return '';
  const parts=['Варианты оптимизации расходов'];
+ if(o.protectedLoanCategories?.length)parts.push('Категории с кредитными платежами защищены от сокращения: '+o.protectedLoanCategories.map(c=>c.label).join('; ')+'.');
  for(const c of o.recurring){
   const n=BigInt(c.minimumMinor);
   parts.push(c.label+': положительные расходы во всех трёх месяцах ('+c.monthlyMinor.map(x=>fmt(BigInt(x))).join(' / ')+'). Осторожная база — '+fmt(n)+' в месяц. Сценарий −10%: '+fmt(n/10n)+'; −20%: '+fmt(n/5n)+'.');
