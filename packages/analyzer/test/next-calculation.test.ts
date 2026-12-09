@@ -166,3 +166,32 @@ test('three-step explicit graph recalculates both descendants after a source edi
  if(next.status!=='completed'||next.outcome.kind!=='composed_report')assert.fail(JSON.stringify(next));
  assert.deepEqual(values(next.outcome.sections),['2000000','1000000','200000']);
 });
+
+test('goal evidence does not borrow a previous sentence amount for the following income label',async()=>{
+ const {goalEvidence,goalPlan,mergeGoal}=await import('../src/next/goal-context.ts');
+ const q='Хочу накопить на отпуск, нужно 180 тысяч рублей. Зарплата 90 тысяч, на жизнь 70 тысяч, уже накоплено 20 тысяч. Сколько откладывать?';
+ const values=goalEvidence(q);
+ assert.deepEqual(values.filter(e=>e.field==='monthlyIncomeRubles').map(e=>e.value),['90000.00']);
+ const initial=mergeGoal({purpose:null,edits:[]},q);
+ assert.deepEqual(initial.values,{targetRubles:'180000.00',initialRubles:'20000.00',monthlyIncomeRubles:'90000.00',monthlyLivingRubles:'70000.00'});
+ const plan=goalPlan(initial);
+ assert.ok('execution' in plan);
+ assert.deepEqual(plan.execution.input,{kind:'goal_term',targetRubles:'180000.00',initialRubles:'20000.00',annualRatePercent:'0',monthlyAdditionRubles:'20000.00'});
+ const next=mergeGoal({purpose:null,edits:[]},'Срок накопления 9 месяцев',initial);
+ assert.deepEqual(next.values,{...initial.values,months:9});
+ const deadline=goalPlan(next);assert.ok('execution' in deadline);
+ assert.equal(deadline.execution.input.kind,'savings_goal');
+ for(const [purpose,verb] of [['поездку к морю','понадобится'],['ремонт кухни','требуется']] as const){
+  const q='Планирую накопить на '+purpose+'; '+verb+' 120000 рублей. Зарплата 100000 рублей, расходы 60000 рублей, уже накоплено 20000 рублей.';
+  assert.equal(mergeGoal({purpose:null,edits:[]},q).values.targetRubles,'120000.00');
+ }
+ const explicit='Хочу накопить на отпуск, цель 180000 рублей, 90 тыс. зарплата, 70 тыс. на жизнь, 20 тыс. уже накоплено.';
+ const saved=mergeGoal({purpose:null,edits:[]},explicit);
+ assert.equal(saved.values.monthlyIncomeRubles,'90000.00');
+ assert.equal(saved.values.monthlyLivingRubles,'70000.00');
+ assert.equal(saved.values.initialRubles,'20000.00');
+ // A generic required expense must not be relabelled as a saving target.
+ const unknown='Хочу накопить на отпуск, на жизнь нужно 70000 рублей. Зарплата 100000 рублей, уже накоплено 20000 рублей.';
+ assert.equal(mergeGoal({purpose:null,edits:[]},unknown).values.targetRubles,undefined);
+ assert.throws(()=>mergeGoal({purpose:null,edits:[]},'Хочу накопить на отпуск, цель 180000 рублей, зарплата 90000 рублей, доход 100000 рублей, на жизнь 70000 рублей, уже накоплено 20000 рублей.'),/TASK_GOAL_FIELD_CONFLICT/);
+});
