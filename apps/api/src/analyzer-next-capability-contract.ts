@@ -5,6 +5,7 @@ import {registeredExtensionCapabilities} from '../../../packages/analyzer/src/ca
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
 import {runtimeCalculationIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {understandingFamily} from './analyzer-next-contract.ts';
 import {localLoanTerms} from '../../../packages/analyzer/src/local-plan.ts';
 import {explicitNewTaskBody} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {registryReferenceSignal} from '../../../packages/analyzer/src/obligations.ts';
@@ -121,7 +122,7 @@ export function registeredCalculatorContract(call:CompletionInput,input:Provider
  const active=input.context.tasks.find(t=>t.handle===input.context.active);
  const activeKind=active?.kind==='calculation'&&registeredKinds.has(active.calculator)?active.calculator:null;
  const mentioned=mentionsCapability(question);
- if(!activeKind&&!mentioned&&localLoanTerms(question))return call;
+ if(!activeKind&&!mentioned&&(localLoanTerms(question)||/^(?:а|и)\s+(?:за|с|со|в|на)\s+[^.!?]+[.!?]?$/u.test(foldSource(question))))return call;
  const schema=structuredClone(call.schema) as Schema,financial=financialIntent(schema),actions=financial?.anyOf;
  if(!actions)return call;
  const calculate=actions.find(a=>action(a)==='calculate');
@@ -129,7 +130,9 @@ export function registeredCalculatorContract(call:CompletionInput,input:Provider
  // A clear existing read, source, write or concept-only projection is not
  // a reason to expose calculations. Broad and calculation projections are
  // semantic: every registered candidate is offered, without matching a case.
- if(!calculate&&!mentioned&&!activeKind&&!goal)return call;
+ const family=understandingFamily(question);
+ const hypotheticalComparison=family==='comparison'&&!input.context.tasks.length&&!/(?:отчет|сводк|прежн|прошл|сохраненн|предыдущ|результат)/u.test(foldSource(question));
+ if(!calculate&&!mentioned&&!activeKind&&!goal&&!hypotheticalComparison)return call;
  const selected=[...registeredKinds];
  const branch=compactRegisteredCalculatorBranch(selected);
  if(!branch)return call;

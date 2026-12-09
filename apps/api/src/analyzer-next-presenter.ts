@@ -49,7 +49,7 @@ function readReportSection(answer:Answer,index:number):ReportSection{
  const scoped=scope?label+' · '+scope:label;
  return {index,label:period?scoped+' · '+period:scoped,answer:structuredClone(answer)};
 }
-export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,readAnswer?:Answer,reportAnswers?:Answer[],sourceQuestion?:string):Answer{
+export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,readAnswer?:Answer,reportAnswers?:Answer[],sourceQuestion?:string,pendingCalculator?:string):Answer{
  if(result.status==='completed'){
   const out=result.outcome;
   if(out.kind==='read'){
@@ -313,8 +313,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   const {composition,missing,code,goalMessage}=result.preparation;
   if(goalMessage)return unavailable(goalMessage,code,true);
   if(code==='TASK_LOAN_INTEREST_TREATMENT_REQUIRED')return unavailable(interestTreatmentMessage+' Остальные условия сохранены.',code,true);
-  const draft=result.preparation.state.pending?.draft;
-  const calculator=composition&&'calculator' in composition?composition.calculator:draft?.kind==='calculation'?draft.calculator:undefined;
+  const calculator=composition&&'calculator' in composition?composition.calculator:pendingCalculator;
   const metadata=calculator?decisionMetadata(calculator):undefined;
   const label=missing.map(f=>metadata?.fields[f]?.[0]??fields[f]??'условие расчёта').join(', ');
   return unavailable(composition?'Для раздела '+composition.step+' из '+composition.count+' уточните: '+label+'. Остальные условия и связи сохранены. Расчёт начнётся после заполнения недостающих данных.':'Для расчёта уточните: '+label+'.',code,true);

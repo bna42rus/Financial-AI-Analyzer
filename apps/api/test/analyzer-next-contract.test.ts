@@ -37,7 +37,9 @@ test('specialized contracts reduce the actual HTTP body and retain pre-change fi
 });
 test('mixed, unclassified and open clarification requests retain the expanded contract',()=>{
  for(const question of ['Сравни кредит с вкладом с ежемесячными взносами.', 'Посчитай расходы и доходы за октябрь.', 'Найди план на осень; потом напиши вывод.', 'А со следующего месяца?']){
-  assert.deepEqual(nextUnderstandingCall(input(question)).schema,expandedUnderstandingCall(input(question)).schema);
+  const i=input(question),base=expandedUnderstandingCall(i);
+  assert.deepEqual(nextUnderstandingCall(i).schema,registeredCalculatorContract(base,i).schema);
+  assert.deepEqual(nextUnderstandingCall(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(base)}),base);
  }
  const pending=input('Покажи расходы за ноябрь');
  pending.context.pending={handle:'c1',kind:'calculation',calculator:'deposit',missing:['months']};
@@ -74,7 +76,8 @@ test('classification separates framing and conditions from additional actions',(
   ' и хочу понять, что значит капитализация.','. Сравни с другим вкладом под 8%.','. Пополнять можно не всегда.']){
   const question=deposit+extra, base=expandedUnderstandingCall(input(question));
   assert.equal(understandingFamily(question),'expanded',question);
-  assert.deepEqual(nextUnderstandingCall(input(question)).schema,base.schema);
+  assert.deepEqual(nextUnderstandingCall(input(question)).schema,registeredCalculatorContract(base,input(question)).schema);
+  assert.deepEqual(nextUnderstandingCall(input(question),{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(base)}),base);
  }
  const old=input(deposit+' и объясни условия.');
  const call=specializedUnderstanding(expandedUnderstandingCall(old),old,true);
@@ -97,3 +100,5 @@ test('fresh boundary does not discard history when the wording can refer to a sa
  const ordinary={...previous,question:'А за сентябрь?'};
  assert.equal(independentFreshModelInput(ordinary),ordinary);
 });
+
+import {registeredCalculatorContract} from '../src/analyzer-next-capability-contract.ts';

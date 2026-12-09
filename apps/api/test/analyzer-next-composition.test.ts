@@ -124,6 +124,10 @@ test('parameter sentences and contextual comparisons do not open independent com
   'Расходы за октябрь 2025. Условия должны совпадать с прошлым отчётом.',
  ]){
   const input:ProviderInput={version:workflowPrototypeVersion,question,date:env.date,context:taskProjection(emptyState(scope))};
-  assert.deepEqual(nextUnderstandingCall(input).schema,expandedUnderstandingCall(input).schema,question);
+  const base=expandedUnderstandingCall(input);
+  assert.deepEqual(nextUnderstandingCall(input).schema,registeredCalculatorContract(base,input).schema,question);
+  assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(base)}),base,question);
  }
 });
+
+import {registeredCalculatorContract} from '../src/analyzer-next-capability-contract.ts';

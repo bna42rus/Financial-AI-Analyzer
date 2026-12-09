@@ -112,8 +112,11 @@ test('both model roles reconstruct exact pre-optimization and new fingerprints',
   }
  }
  for(const i of [input('Сравни вклад с кредитом, покажи оба расчёта.'),input('Расходы за октябрь. Посчитай 12,5% от 2800 рублей.')]){
-  assert.deepEqual(nextUnderstandingCall(i),previousNextUnderstandingCall(i));
-  assert.deepEqual(strongPilotUnderstanding(i),previousStrongPilotUnderstanding(i));
+  for(const [old,build] of [[previousNextUnderstandingCall,nextUnderstandingCall],[previousStrongPilotUnderstanding,strongPilotUnderstanding]] as const){
+   const legacy=old(i);
+   assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(legacy)}),legacy);
+   assert.deepEqual(build(i),registeredCalculatorContract(legacy,i));
+  }
  }
 });
 
@@ -229,7 +232,7 @@ test('composed correction retains one calculator, preserves missing fields and r
 
 import {registeredExtensionCapabilities,baseWireCalculatorCapabilities} from '../../../packages/analyzer/src/calculators.ts';
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
-import {compactRegisteredCalculatorBranch,registeredCalculatorCatalog} from '../src/analyzer-next-capability-contract.ts';
+import {compactRegisteredCalculatorBranch,registeredCalculatorCatalog,registeredCalculatorContract} from '../src/analyzer-next-capability-contract.ts';
 
 test('registration-driven semantic wire offers every current extension without a task-specific phrase and preserves strict runtime validation',async t=>{
  const q='Хочу сравнить возможные денежные решения на заданных условиях, но сначала проверь каких данных не хватает.';

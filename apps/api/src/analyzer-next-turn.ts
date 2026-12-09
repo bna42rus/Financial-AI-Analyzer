@@ -476,7 +476,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:{registryVersion,mode:local?'deterministic' as const:'ai' as const,text:inspected.text},dependencyIds:inspected.dependencyIds};
    }
   }
-  const answer:Answer=openExplanation&&result.status==='explanation'?{registryVersion,mode:'ai',text:openExplanation}:presentNextResult(result,prepared,read?.answer,report?.map(entry=>entry.answer),env.question);
+  const pendingDraft=result.status==='waiting'?session.snapshot().pending?.draft:undefined;
+  const pendingCalculator=pendingDraft?.kind==='calculation'?pendingDraft.calculator:undefined;
+  const answer:Answer=openExplanation&&result.status==='explanation'?{registryVersion,mode:'ai',text:openExplanation}:presentNextResult(result,prepared,read?.answer,report?.map(entry=>entry.answer),env.question,pendingCalculator);
   if(previousState&&prepared?.kind==='read'&&result.status==='completed'&&result.outcome.kind==='read'){
    const previous=previousMerchantReport(prepared,previousState),metric=prepared.node.query.metric;
    const before=previous?.result.totals[metric],after=result.outcome.result.totals[metric];

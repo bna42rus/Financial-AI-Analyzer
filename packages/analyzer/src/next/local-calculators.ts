@@ -558,7 +558,7 @@ export function localRegisteredCalculatorIntent(question:string):SimpleIntent|nu
   if(values){
    const capability=calculatorCapabilities.find(c=>c.kind===spec.kind);
    if(!capability)return null;
-   try{for(const [field,value] of Object.entries(values))assertClosedSchema(value,capability.schema.properties[field]);}catch{return null;}
+   try{for(const [field,value] of Object.entries(values))assertClosedSchema(value,(capability.schema.properties as Record<string,unknown>)[field]);}catch{return null;}
    return calculation(spec.kind,values,quote);
   }
   const fields=spec.fields.map(([field])=>field);
