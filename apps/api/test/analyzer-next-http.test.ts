@@ -3593,6 +3593,8 @@ test('R11 frozen public acceptance fixture verifies financial grouping, amount a
 test('R11 deep standard ledger analytics verifies time series, category changes, budget and recurring evidence',async t=>runLocalLedgerFixture(t,'standard-ledger-deep-analytics'));
 test('R11 scoped ledger conditions preserve date, bank, category, strict amount and exception filters',async t=>runLocalLedgerFixture(t,'standard-ledger-scoped-conditions'));
 test('R11 analytical comparisons verify exact account and category scopes, mean purchases, budget facts and matched dates',async t=>runLocalLedgerFixture(t,'standard-ledger-analytical-comparison'));
+test('R11 isolated operation proposals verify fixed selections, exact preview and unchanged finance tables',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-operation-proposals'));
+test('R11 isolated entity proposals verify category, counterparty and rule references and no historical writes',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-entity-proposals'));
 
 test('R11 scoped exception searches find actual excluded expenses, missing subcategories and unlinked refund candidates',async()=>{
  const labels=await within(db=>seedAnalyzerStandardLedger(db,'first',['2026-11-12','T','refund',125,'Учебный возврат без связи']));

@@ -1,0 +1,2541 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-entity-proposals",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "create-category-baseline",
+      "links": [
+        "A18-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Создай расходную категорию «Учебные расходы»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Учебные расходы"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.patch.role",
+              "op": "eq",
+              "value": "expense"
+            },
+            {
+              "id": "no-parent",
+              "path": "answer.proposal.intent.patch.parentId",
+              "op": "eq",
+              "value": null
+            },
+            {
+              "id": "visible",
+              "path": "answer.proposal.intent.patch.hidden",
+              "op": "eq",
+              "value": false
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "create-child-baseline",
+      "links": [
+        "A18-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Добавь подкатегорию «Сухие продукты» в категорию «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Сухие продукты"
+            },
+            {
+              "id": "inherited-role",
+              "path": "answer.proposal.intent.patch.role",
+              "op": "eq",
+              "value": "expense"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.parentId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "rename-category-baseline",
+      "links": [
+        "A18-03"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Переименуй категорию «Продукты» в «Продуктовый бюджет»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Продуктовый бюджет"
+            },
+            {
+              "id": "not-create",
+              "path": "answer.proposal.intent.create",
+              "op": "absent"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "hide-child-baseline",
+      "links": [
+        "A18-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи, что изменится, если скрыть подкатегорию «Продукты / Магазины»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "hidden",
+              "path": "answer.proposal.intent.patch.hidden",
+              "op": "eq",
+              "value": true
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "category",
+                "name": "Продукты / Магазины"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "move-child-baseline",
+      "links": [
+        "A18-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Перенеси подкатегорию «Продукты / Магазины» в категорию «Еда вне дома» и покажи последствия",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "migrate_category"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.role",
+              "op": "eq",
+              "value": "expense"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "category",
+                "name": "Продукты / Магазины"
+              },
+              {
+                "path": "answer.proposal.intent.parentId",
+                "kind": "category",
+                "name": "Еда вне дома"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "inspect-category-removal-baseline",
+      "links": [
+        "A18-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие операции потеряют категорию при удалении категории «Транспорт»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "impact",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "изменятся назначения в 3 операциях"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "create-party-baseline",
+      "links": [
+        "A20-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Создай контрагента «Арендодатель А»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "counterparty"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Арендодатель А"
+            },
+            {
+              "id": "state",
+              "path": "answer.proposal.intent.patch.state",
+              "op": "eq",
+              "value": "registered"
+            },
+            {
+              "id": "not-own",
+              "path": "answer.proposal.intent.patch.isSelf",
+              "op": "eq",
+              "value": false
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "rename-party-baseline",
+      "links": [
+        "A20-04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Переименуй контрагента «Учебный получатель» в «Получатель новый»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "counterparty"
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Получатель новый"
+            },
+            {
+              "id": "not-create",
+              "path": "answer.proposal.intent.create",
+              "op": "absent"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "counterparty",
+                "name": "Учебный получатель"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "merge-party-baseline",
+      "links": [
+        "A20-06"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Подготовь объединение контрагента «Учебный получатель» с контрагентом «Учебная карточка» и покажи затронутые операции",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "merge_counterparties"
+            },
+            {
+              "id": "single-source",
+              "path": "answer.proposal.intent.sourceIds",
+              "op": "length",
+              "value": 1
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "counterparty",
+                "name": "Учебная карточка"
+              },
+              {
+                "path": "answer.proposal.intent.sourceIds.0",
+                "kind": "counterparty",
+                "name": "Учебный получатель"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "future-rule-baseline",
+      "links": [
+        "A19-04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Создай правило «Покупки A»: все будущие покупки в магазине «Магазин A» относить к категории «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Покупки A"
+            },
+            {
+              "id": "merchant",
+              "path": "answer.proposal.intent.patch.conditions.merchantEquals",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "purchase",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "no-history",
+              "path": "answer.proposal.description.0",
+              "op": "contains",
+              "value": "Сохранённые операции не меняются"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "description-rule-baseline",
+      "links": [
+        "A19-02",
+        "A19-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Создай правило «Аренда: будущие платежи»: исходящие переводы контрагенту «Учебный арендодатель» с описанием, содержащим «аренда», относить к категории «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "description",
+              "path": "answer.proposal.intent.patch.conditions.descriptionContains",
+              "op": "eq",
+              "value": "аренда"
+            },
+            {
+              "id": "direction",
+              "path": "answer.proposal.intent.patch.conditions.direction",
+              "op": "eq",
+              "value": "out"
+            },
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "transfer_out"
+            },
+            {
+              "id": "human-description",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "Описание содержит"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.conditions.counterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный арендодатель"
+              },
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "revise-rule-baseline",
+      "links": [
+        "A19-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Измени правило «Учебное правило»: магазин равен «Такси C» и покажи новые совпадения",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "new-merchant",
+              "path": "answer.proposal.intent.patch.conditions.merchantEquals",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "unchanged-kind",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "new-count",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "Новых совпадений в сохранённых операциях — 3"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "rule",
+                "name": "Учебное правило"
+              },
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "toggle-rule-baseline",
+      "links": [
+        "A19-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Отключи правило «Учебное правило»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "enabled",
+              "path": "answer.proposal.intent.patch.enabled",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Учебное правило"
+            },
+            {
+              "id": "history-preserved",
+              "path": "answer.proposal.description.0",
+              "op": "contains",
+              "value": "Уже сохранённые операции останутся прежними"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "rule",
+                "name": "Учебное правило"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "create-category-conversational",
+      "links": [
+        "A18-01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Создай доходную категорию «Учебные доходы»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Учебные доходы"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.patch.role",
+              "op": "eq",
+              "value": "income"
+            },
+            {
+              "id": "no-parent",
+              "path": "answer.proposal.intent.patch.parentId",
+              "op": "eq",
+              "value": null
+            },
+            {
+              "id": "visible",
+              "path": "answer.proposal.intent.patch.hidden",
+              "op": "eq",
+              "value": false
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "create-child-conversational",
+      "links": [
+        "A18-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Создай подкатегорию «Поездки» в категорию «Транспорт»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Поездки"
+            },
+            {
+              "id": "inherited-role",
+              "path": "answer.proposal.intent.patch.role",
+              "op": "eq",
+              "value": "expense"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.parentId",
+                "kind": "category",
+                "name": "Транспорт"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "rename-category-conversational",
+      "links": [
+        "A18-03"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Переименуй категорию «Транспорт» в «Поездки и транспорт»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Поездки и транспорт"
+            },
+            {
+              "id": "not-create",
+              "path": "answer.proposal.intent.create",
+              "op": "absent"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "category",
+                "name": "Транспорт"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "hide-child-conversational",
+      "links": [
+        "A18-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи, что изменится, если скрыть подкатегорию «Транспорт / Такси»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "hidden",
+              "path": "answer.proposal.intent.patch.hidden",
+              "op": "eq",
+              "value": true
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "category",
+                "name": "Транспорт / Такси"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "move-child-conversational",
+      "links": [
+        "A18-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Перенеси подкатегорию «Транспорт / Такси» в категорию «Продукты» и покажи последствия",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "migrate_category"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.role",
+              "op": "eq",
+              "value": "expense"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "category",
+                "name": "Транспорт / Такси"
+              },
+              {
+                "path": "answer.proposal.intent.parentId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "inspect-category-removal-conversational",
+      "links": [
+        "A18-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Какие операции потеряют категорию при удалении подкатегории «Рестораны и кафе»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "impact",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "изменятся назначения в 2 операциях"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "create-party-conversational",
+      "links": [
+        "A20-01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Создай контрагента «Учебный курьер»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "counterparty"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Учебный курьер"
+            },
+            {
+              "id": "state",
+              "path": "answer.proposal.intent.patch.state",
+              "op": "eq",
+              "value": "registered"
+            },
+            {
+              "id": "not-own",
+              "path": "answer.proposal.intent.patch.isSelf",
+              "op": "eq",
+              "value": false
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "rename-party-conversational",
+      "links": [
+        "A20-04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Переименуй контрагента «Учебный арендодатель» в «Аренда офиса»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "counterparty"
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Аренда офиса"
+            },
+            {
+              "id": "not-create",
+              "path": "answer.proposal.intent.create",
+              "op": "absent"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "counterparty",
+                "name": "Учебный арендодатель"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "merge-party-conversational",
+      "links": [
+        "A20-06"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Объедини контрагента «Учебный арендодатель» в контрагента «Учебный получатель» и покажи затронутые операции",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "merge_counterparties"
+            },
+            {
+              "id": "single-source",
+              "path": "answer.proposal.intent.sourceIds",
+              "op": "length",
+              "value": 1
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "counterparty",
+                "name": "Учебный получатель"
+              },
+              {
+                "path": "answer.proposal.intent.sourceIds.0",
+                "kind": "counterparty",
+                "name": "Учебный арендодатель"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "future-rule-conversational",
+      "links": [
+        "A19-04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Создай правило «Покупки B»: все будущие покупки в магазине «Магазин B» относить к категории «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Покупки B"
+            },
+            {
+              "id": "merchant",
+              "path": "answer.proposal.intent.patch.conditions.merchantEquals",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "purchase",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "no-history",
+              "path": "answer.proposal.description.0",
+              "op": "contains",
+              "value": "Сохранённые операции не меняются"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "description-rule-conversational",
+      "links": [
+        "A19-02",
+        "A19-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Создай правило «Платежи собственнику»: исходящие переводы контрагенту «Учебный получатель» с описанием, содержащим «плата за помещение», относить к категории «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "description",
+              "path": "answer.proposal.intent.patch.conditions.descriptionContains",
+              "op": "eq",
+              "value": "плата за помещение"
+            },
+            {
+              "id": "direction",
+              "path": "answer.proposal.intent.patch.conditions.direction",
+              "op": "eq",
+              "value": "out"
+            },
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "transfer_out"
+            },
+            {
+              "id": "human-description",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "Описание содержит"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.conditions.counterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный получатель"
+              },
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "revise-rule-conversational",
+      "links": [
+        "A19-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Измени правило «Второе правило»: магазин равен «Кафе D» и покажи новые совпадения",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "new-merchant",
+              "path": "answer.proposal.intent.patch.conditions.merchantEquals",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "unchanged-kind",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "new-count",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "Новых совпадений в сохранённых операциях — 2"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "rule",
+                "name": "Второе правило"
+              },
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "toggle-rule-conversational",
+      "links": [
+        "A19-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Отключи правило «Второе правило»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "enabled",
+              "path": "answer.proposal.intent.patch.enabled",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Второе правило"
+            },
+            {
+              "id": "history-preserved",
+              "path": "answer.proposal.description.0",
+              "op": "contains",
+              "value": "Уже сохранённые операции останутся прежними"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "rule",
+                "name": "Второе правило"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "create-category-structural",
+      "links": [
+        "A18-01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Создай расходную категорию «Учебная категория 3»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Учебная категория 3"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.patch.role",
+              "op": "eq",
+              "value": "expense"
+            },
+            {
+              "id": "no-parent",
+              "path": "answer.proposal.intent.patch.parentId",
+              "op": "eq",
+              "value": null
+            },
+            {
+              "id": "visible",
+              "path": "answer.proposal.intent.patch.hidden",
+              "op": "eq",
+              "value": false
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "create-child-structural",
+      "links": [
+        "A18-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Добавь подкатегорию «Кофе с собой» в категорию «Еда вне дома»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Кофе с собой"
+            },
+            {
+              "id": "inherited-role",
+              "path": "answer.proposal.intent.patch.role",
+              "op": "eq",
+              "value": "expense"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.parentId",
+                "kind": "category",
+                "name": "Еда вне дома"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "rename-category-structural",
+      "links": [
+        "A18-03"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Переименуй категорию «Еда вне дома» в «Кафе и рестораны»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Кафе и рестораны"
+            },
+            {
+              "id": "not-create",
+              "path": "answer.proposal.intent.create",
+              "op": "absent"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "category",
+                "name": "Еда вне дома"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "hide-child-structural",
+      "links": [
+        "A18-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи, что изменится, если скрыть подкатегорию «Еда вне дома / Рестораны и кафе»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "hidden",
+              "path": "answer.proposal.intent.patch.hidden",
+              "op": "eq",
+              "value": true
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "category",
+                "name": "Еда вне дома / Рестораны и кафе"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "move-child-structural",
+      "links": [
+        "A18-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Перенеси подкатегорию «Еда вне дома / Рестораны и кафе» в категорию «Транспорт» и покажи последствия",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "migrate_category"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.role",
+              "op": "eq",
+              "value": "expense"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "category",
+                "name": "Еда вне дома / Рестораны и кафе"
+              },
+              {
+                "path": "answer.proposal.intent.parentId",
+                "kind": "category",
+                "name": "Транспорт"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "inspect-category-removal-structural",
+      "links": [
+        "A18-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Какие операции потеряют категорию при удалении категории «Связь и интернет»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "impact",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "изменятся назначения в 2 операциях"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "create-party-structural",
+      "links": [
+        "A20-01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Создай контрагента «Новый получатель 3»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "counterparty"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Новый получатель 3"
+            },
+            {
+              "id": "state",
+              "path": "answer.proposal.intent.patch.state",
+              "op": "eq",
+              "value": "registered"
+            },
+            {
+              "id": "not-own",
+              "path": "answer.proposal.intent.patch.isSelf",
+              "op": "eq",
+              "value": false
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "rename-party-structural",
+      "links": [
+        "A20-04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Переименуй контрагента «Учебная карточка» в «Карточка друга»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "counterparty"
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Карточка друга"
+            },
+            {
+              "id": "not-create",
+              "path": "answer.proposal.intent.create",
+              "op": "absent"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "counterparty",
+                "name": "Учебная карточка"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "merge-party-structural",
+      "links": [
+        "A20-06"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Подготовь объединение контрагента «Учебная карточка» с контрагентом «Учебный арендодатель» и покажи затронутые операции",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "merge_counterparties"
+            },
+            {
+              "id": "single-source",
+              "path": "answer.proposal.intent.sourceIds",
+              "op": "length",
+              "value": 1
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "counterparty",
+                "name": "Учебный арендодатель"
+              },
+              {
+                "path": "answer.proposal.intent.sourceIds.0",
+                "kind": "counterparty",
+                "name": "Учебная карточка"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "future-rule-structural",
+      "links": [
+        "A19-04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Создай правило «Кафе D на будущее»: все будущие покупки в магазине «Кафе D» относить к категории «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Кафе D на будущее"
+            },
+            {
+              "id": "merchant",
+              "path": "answer.proposal.intent.patch.conditions.merchantEquals",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "purchase",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "no-history",
+              "path": "answer.proposal.description.0",
+              "op": "contains",
+              "value": "Сохранённые операции не меняются"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "description-rule-structural",
+      "links": [
+        "A19-02",
+        "A19-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Создай правило «Аренда офиса»: исходящие переводы контрагенту «Учебная карточка» с описанием, содержащим «офис», относить к категории «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "description",
+              "path": "answer.proposal.intent.patch.conditions.descriptionContains",
+              "op": "eq",
+              "value": "офис"
+            },
+            {
+              "id": "direction",
+              "path": "answer.proposal.intent.patch.conditions.direction",
+              "op": "eq",
+              "value": "out"
+            },
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "transfer_out"
+            },
+            {
+              "id": "human-description",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "Описание содержит"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.conditions.counterpartyId",
+                "kind": "counterparty",
+                "name": "Учебная карточка"
+              },
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "revise-rule-structural",
+      "links": [
+        "A19-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Измени правило «Правило связи»: магазин равен «Магазин B» и покажи новые совпадения",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "new-merchant",
+              "path": "answer.proposal.intent.patch.conditions.merchantEquals",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "unchanged-kind",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "new-count",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "Новых совпадений в сохранённых операциях — 2"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "rule",
+                "name": "Правило связи"
+              },
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "toggle-rule-structural",
+      "links": [
+        "A19-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Отключи правило «Правило связи»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "enabled",
+              "path": "answer.proposal.intent.patch.enabled",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Правило связи"
+            },
+            {
+              "id": "history-preserved",
+              "path": "answer.proposal.description.0",
+              "op": "contains",
+              "value": "Уже сохранённые операции останутся прежними"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "rule",
+                "name": "Правило связи"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "create-category-boundary",
+      "links": [
+        "A18-01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Создай расходную категорию «Покупки 0,01»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Покупки 0,01"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.patch.role",
+              "op": "eq",
+              "value": "expense"
+            },
+            {
+              "id": "no-parent",
+              "path": "answer.proposal.intent.patch.parentId",
+              "op": "eq",
+              "value": null
+            },
+            {
+              "id": "visible",
+              "path": "answer.proposal.intent.patch.hidden",
+              "op": "eq",
+              "value": false
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "create-child-boundary",
+      "links": [
+        "A18-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Создай подкатегорию «Учебная премия» в категорию «Зарплата»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Учебная премия"
+            },
+            {
+              "id": "inherited-role",
+              "path": "answer.proposal.intent.patch.role",
+              "op": "eq",
+              "value": "income"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.parentId",
+                "kind": "category",
+                "name": "Зарплата"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "rename-category-boundary",
+      "links": [
+        "A18-03"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Переименуй категорию «Связь и интернет» в «Связь»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Связь"
+            },
+            {
+              "id": "not-create",
+              "path": "answer.proposal.intent.create",
+              "op": "absent"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "category",
+                "name": "Связь и интернет"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "hide-child-boundary",
+      "links": [
+        "A18-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи, что изменится, если скрыть подкатегорию «Связь и интернет / Мобильная связь»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "hidden",
+              "path": "answer.proposal.intent.patch.hidden",
+              "op": "eq",
+              "value": true
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "category",
+                "name": "Связь и интернет / Мобильная связь"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "move-child-boundary",
+      "links": [
+        "A18-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Перенеси подкатегорию «Связь и интернет / Мобильная связь» в категорию «Продукты» и покажи последствия",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "migrate_category"
+            },
+            {
+              "id": "role",
+              "path": "answer.proposal.intent.role",
+              "op": "eq",
+              "value": "expense"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "category",
+                "name": "Связь и интернет / Мобильная связь"
+              },
+              {
+                "path": "answer.proposal.intent.parentId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "inspect-category-removal-boundary",
+      "links": [
+        "A18-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Какие операции потеряют категорию при удалении категории «Зарплата»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "impact",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "изменятся назначения в 2 операциях"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "create-party-boundary",
+      "links": [
+        "A20-01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Создай контрагента Иван",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "counterparty"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Иван"
+            },
+            {
+              "id": "state",
+              "path": "answer.proposal.intent.patch.state",
+              "op": "eq",
+              "value": "registered"
+            },
+            {
+              "id": "not-own",
+              "path": "answer.proposal.intent.patch.isSelf",
+              "op": "eq",
+              "value": false
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "rename-party-boundary",
+      "links": [
+        "A20-04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Переименуй контрагента «Учебный получатель» в «Получатель 0»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "counterparty"
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Получатель 0"
+            },
+            {
+              "id": "not-create",
+              "path": "answer.proposal.intent.create",
+              "op": "absent"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "counterparty",
+                "name": "Учебный получатель"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "merge-party-boundary",
+      "links": [
+        "A20-06"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Объедини контрагента «Учебный получатель» в контрагента «Учебный арендодатель» и покажи затронутые операции",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "merge_counterparties"
+            },
+            {
+              "id": "single-source",
+              "path": "answer.proposal.intent.sourceIds",
+              "op": "length",
+              "value": 1
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "counterparty",
+                "name": "Учебный арендодатель"
+              },
+              {
+                "path": "answer.proposal.intent.sourceIds.0",
+                "kind": "counterparty",
+                "name": "Учебный получатель"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "future-rule-boundary",
+      "links": [
+        "A19-04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Создай правило «Такси C на будущее»: все будущие покупки в магазине «Такси C» относить к категории «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Такси C на будущее"
+            },
+            {
+              "id": "merchant",
+              "path": "answer.proposal.intent.patch.conditions.merchantEquals",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "purchase",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "no-history",
+              "path": "answer.proposal.description.0",
+              "op": "contains",
+              "value": "Сохранённые операции не меняются"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "description-rule-boundary",
+      "links": [
+        "A19-02",
+        "A19-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Создай правило «Аренда с точным текстом»: исходящие переводы контрагенту «Учебный арендодатель» с описанием, содержащим «аренда 12/2026», относить к категории «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "description",
+              "path": "answer.proposal.intent.patch.conditions.descriptionContains",
+              "op": "eq",
+              "value": "аренда 12/2026"
+            },
+            {
+              "id": "direction",
+              "path": "answer.proposal.intent.patch.conditions.direction",
+              "op": "eq",
+              "value": "out"
+            },
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "transfer_out"
+            },
+            {
+              "id": "human-description",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "Описание содержит"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.conditions.counterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный арендодатель"
+              },
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "revise-rule-boundary",
+      "links": [
+        "A19-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Измени правило «Учебное правило»: магазин равен «Неизвестный магазин» и покажи новые совпадения",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "new-merchant",
+              "path": "answer.proposal.intent.patch.conditions.merchantEquals",
+              "op": "eq",
+              "value": "Неизвестный магазин"
+            },
+            {
+              "id": "unchanged-kind",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "new-count",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "Новых совпадений в сохранённых операциях — 0"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "rule",
+                "name": "Учебное правило"
+              },
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "toggle-rule-boundary",
+      "links": [
+        "A19-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Включи правило «Учебное правило»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "enabled",
+              "path": "answer.proposal.intent.patch.enabled",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.patch.name",
+              "op": "eq",
+              "value": "Учебное правило"
+            },
+            {
+              "id": "history-preserved",
+              "path": "answer.proposal.description.0",
+              "op": "contains",
+              "value": "Уже сохранённые операции останутся прежними"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "rule",
+                "name": "Учебное правило"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,3198 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-operation-proposals",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "scoped-comment-baseline",
+      "links": [
+        "A17-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь этим операциям комментарий «Кафе: разовая проверка»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "comment",
+              "path": "answer.proposal.intent.patch.comment",
+              "op": "eq",
+              "value": "Кафе: разовая проверка"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2
+            ],
+            "impact": [
+              2
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-exclude-baseline",
+      "links": [
+        "A17-03"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Исключи эти операции из аналитики",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.proposal.intent.patch.analyticsOverride",
+              "op": "eq",
+              "value": "exclude"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2
+            ],
+            "impact": [
+              2
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-restore-baseline",
+      "links": [
+        "A17-04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы, исключенные из аналитики за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            8
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "50000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Верни их в аналитику",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.proposal.intent.patch.analyticsOverride",
+              "op": "eq",
+              "value": "include"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              8
+            ],
+            "impact": [
+              8
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-mark-baseline",
+      "links": [
+        "A17-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Пометь эти операции для проверки",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "review",
+              "path": "answer.proposal.intent.patch.reviewRequested",
+              "op": "eq",
+              "value": true
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2
+            ],
+            "impact": [
+              2
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "purchase-category-baseline",
+      "links": [
+        "A17-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Этим покупкам поставь категорию «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "root-only",
+              "path": "answer.proposal.intent.patch.subcategoryId",
+              "op": "eq",
+              "value": null
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2
+            ],
+            "impact": [
+              2
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "split-purchase-baseline",
+      "links": [
+        "A17-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-10-05",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Раздели эту покупку: «Продукты» — 200 рублей; «Еда вне дома» — 400 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "components"
+            },
+            {
+              "id": "parts",
+              "path": "answer.proposal.intent.parts",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "part-a",
+              "path": "answer.proposal.intent.parts.0.amountMinor",
+              "op": "eq",
+              "value": "-20000"
+            },
+            {
+              "id": "part-b",
+              "path": "answer.proposal.intent.parts.1.amountMinor",
+              "op": "eq",
+              "value": "-40000"
+            },
+            {
+              "id": "part-a-role",
+              "path": "answer.proposal.intent.parts.0.role",
+              "op": "eq",
+              "value": "expense"
+            },
+            {
+              "id": "part-b-role",
+              "path": "answer.proposal.intent.parts.1.role",
+              "op": "eq",
+              "value": "expense"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2
+            ],
+            "impact": [
+              2
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.parts.0.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              },
+              {
+                "path": "answer.proposal.intent.parts.1.categoryId",
+                "kind": "category",
+                "name": "Еда вне дома"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "explain-preview-baseline",
+      "links": [
+        "A17-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь этим операциям комментарий «Кафе: разовая проверка»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "comment",
+              "path": "answer.proposal.intent.patch.comment",
+              "op": "eq",
+              "value": "Кафе: разовая проверка"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2
+            ],
+            "impact": [
+              2
+            ]
+          }
+        },
+        {
+          "text": "Покажи, какие операции изменятся, прежде чем сохранять",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "impact-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "затронет 1 операций"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "undo-without-confirmation-baseline",
+      "links": [
+        "A17-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь этим операциям комментарий «Кафе: разовая проверка»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "comment",
+              "path": "answer.proposal.intent.patch.comment",
+              "op": "eq",
+              "value": "Кафе: разовая проверка"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2
+            ],
+            "impact": [
+              2
+            ]
+          }
+        },
+        {
+          "text": "Отмени последнее подтверждённое изменение",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHAT_UNDO_UNAVAILABLE"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHAT_UNDO_UNAVAILABLE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "future-selected-shop-baseline",
+      "links": [
+        "A19-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-10-02",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            1
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Все будущие покупки в этом магазине относить к категории «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "new",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "shop",
+              "path": "answer.proposal.intent.patch.conditions.merchantEquals",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "purchase",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "purchase"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "transfer-counterparty-baseline",
+      "links": [
+        "A20-02"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            20
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_out"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Привяжи выбранные переводы к контрагенту «Учебный получатель»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              20
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.counterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный получатель"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "apply-rule-preview-baseline",
+      "links": [
+        "A19-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Покажи, на какие из этих операций сработает правило «Учебное правило»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "apply_rules"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.ruleId",
+                "kind": "rule",
+                "name": "Учебное правило"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-comment-conversational",
+      "links": [
+        "A17-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь выбранным операциям комментарий «Комментарий, сохраняемый буквально»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "comment",
+              "path": "answer.proposal.intent.patch.comment",
+              "op": "eq",
+              "value": "Комментарий, сохраняемый буквально"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              11
+            ],
+            "impact": [
+              11
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-exclude-conversational",
+      "links": [
+        "A17-03"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Исключи из аналитики только операции этого ответа",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.proposal.intent.patch.analyticsOverride",
+              "op": "eq",
+              "value": "exclude"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              11
+            ],
+            "impact": [
+              11
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-restore-conversational",
+      "links": [
+        "A17-04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Найди расходы, исключенные из аналитики за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            15
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "50000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Включи эти операции в аналитику",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.proposal.intent.patch.analyticsOverride",
+              "op": "eq",
+              "value": "include"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              15
+            ],
+            "impact": [
+              15
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-mark-conversational",
+      "links": [
+        "A17-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Пометь найденные операции для проверки",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "review",
+              "path": "answer.proposal.intent.patch.reviewRequested",
+              "op": "eq",
+              "value": true
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              11
+            ],
+            "impact": [
+              11
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "purchase-category-conversational",
+      "links": [
+        "A17-01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Этим покупкам поставь категорию «Рестораны и кафе»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              11
+            ],
+            "impact": [
+              11
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.categoryId",
+                "kind": "category",
+                "name": "Еда вне дома"
+              },
+              {
+                "path": "answer.proposal.intent.patch.subcategoryId",
+                "kind": "category",
+                "name": "Еда вне дома / Рестораны и кафе"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "split-purchase-conversational",
+      "links": [
+        "A17-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-11-04",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Раздели эту покупку: «Продукты» — 300 рублей; «Еда вне дома» — 600 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "components"
+            },
+            {
+              "id": "parts",
+              "path": "answer.proposal.intent.parts",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "part-a",
+              "path": "answer.proposal.intent.parts.0.amountMinor",
+              "op": "eq",
+              "value": "-30000"
+            },
+            {
+              "id": "part-b",
+              "path": "answer.proposal.intent.parts.1.amountMinor",
+              "op": "eq",
+              "value": "-60000"
+            },
+            {
+              "id": "part-a-role",
+              "path": "answer.proposal.intent.parts.0.role",
+              "op": "eq",
+              "value": "expense"
+            },
+            {
+              "id": "part-b-role",
+              "path": "answer.proposal.intent.parts.1.role",
+              "op": "eq",
+              "value": "expense"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              11
+            ],
+            "impact": [
+              11
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.parts.0.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              },
+              {
+                "path": "answer.proposal.intent.parts.1.categoryId",
+                "kind": "category",
+                "name": "Еда вне дома"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "explain-preview-conversational",
+      "links": [
+        "A17-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь выбранным операциям комментарий «Комментарий, сохраняемый буквально»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "comment",
+              "path": "answer.proposal.intent.patch.comment",
+              "op": "eq",
+              "value": "Комментарий, сохраняемый буквально"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              11
+            ],
+            "impact": [
+              11
+            ]
+          }
+        },
+        {
+          "text": "Покажи, какие операции изменятся, прежде чем сохранять",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "impact-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "затронет 1 операций"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "undo-without-confirmation-conversational",
+      "links": [
+        "A17-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь выбранным операциям комментарий «Комментарий, сохраняемый буквально»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "comment",
+              "path": "answer.proposal.intent.patch.comment",
+              "op": "eq",
+              "value": "Комментарий, сохраняемый буквально"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              11
+            ],
+            "impact": [
+              11
+            ]
+          }
+        },
+        {
+          "text": "Отмени последнее подтверждённое изменение в этом чате",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHAT_UNDO_UNAVAILABLE"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHAT_UNDO_UNAVAILABLE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "future-selected-shop-conversational",
+      "links": [
+        "A19-01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-10-08",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            3
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Все будущие покупки в этом магазине относить к категории «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "new",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "shop",
+              "path": "answer.proposal.intent.patch.conditions.merchantEquals",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "purchase",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "purchase"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "transfer-counterparty-conversational",
+      "links": [
+        "A20-02"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            20
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_out"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Привяжи эти переводы к контрагенту «Учебный арендодатель»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              20
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.counterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный арендодатель"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "apply-rule-preview-conversational",
+      "links": [
+        "A19-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Такси» за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Примени правило «Второе правило» к этим операциям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "apply_rules"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              11
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.ruleId",
+                "kind": "rule",
+                "name": "Второе правило"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-comment-structural",
+      "links": [
+        "A17-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Еда вне дома» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4,
+            16
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь выбранным операциям комментарий «Два кафе — проверено»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "comment",
+              "path": "answer.proposal.intent.patch.comment",
+              "op": "eq",
+              "value": "Два кафе — проверено"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              4,
+              16
+            ],
+            "impact": [
+              4,
+              16
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-exclude-structural",
+      "links": [
+        "A17-03"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Еда вне дома» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4,
+            16
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Исключи эти операции из аналитики",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.proposal.intent.patch.analyticsOverride",
+              "op": "eq",
+              "value": "exclude"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              4,
+              16
+            ],
+            "impact": [
+              4,
+              16
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-restore-structural",
+      "links": [
+        "A17-04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сколько расходов исключено из аналитики?",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            8,
+            15
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Верни эти операции в аналитику",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.proposal.intent.patch.analyticsOverride",
+              "op": "eq",
+              "value": "include"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              8,
+              15
+            ],
+            "impact": [
+              8,
+              15
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-mark-structural",
+      "links": [
+        "A17-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Еда вне дома» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4,
+            16
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Пометь эти операции для проверки",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "review",
+              "path": "answer.proposal.intent.patch.reviewRequested",
+              "op": "eq",
+              "value": true
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              4,
+              16
+            ],
+            "impact": [
+              4,
+              16
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "purchase-category-structural",
+      "links": [
+        "A17-01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Еда вне дома» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4,
+            16
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Этим покупкам поставь категорию «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "root-only",
+              "path": "answer.proposal.intent.patch.subcategoryId",
+              "op": "eq",
+              "value": null
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              4,
+              16
+            ],
+            "impact": [
+              4,
+              16
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "split-purchase-structural",
+      "links": [
+        "A17-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-10-11",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Раздели эту покупку: «Продукты» — 999 рублей; «Еда вне дома» — 1 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "components"
+            },
+            {
+              "id": "parts",
+              "path": "answer.proposal.intent.parts",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "part-a",
+              "path": "answer.proposal.intent.parts.0.amountMinor",
+              "op": "eq",
+              "value": "-99900"
+            },
+            {
+              "id": "part-b",
+              "path": "answer.proposal.intent.parts.1.amountMinor",
+              "op": "eq",
+              "value": "-100"
+            },
+            {
+              "id": "part-a-role",
+              "path": "answer.proposal.intent.parts.0.role",
+              "op": "eq",
+              "value": "expense"
+            },
+            {
+              "id": "part-b-role",
+              "path": "answer.proposal.intent.parts.1.role",
+              "op": "eq",
+              "value": "expense"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              4
+            ],
+            "impact": [
+              4
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.parts.0.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              },
+              {
+                "path": "answer.proposal.intent.parts.1.categoryId",
+                "kind": "category",
+                "name": "Еда вне дома"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "explain-preview-structural",
+      "links": [
+        "A17-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Еда вне дома» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4,
+            16
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь выбранным операциям комментарий «Два кафе — проверено»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "comment",
+              "path": "answer.proposal.intent.patch.comment",
+              "op": "eq",
+              "value": "Два кафе — проверено"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              4,
+              16
+            ],
+            "impact": [
+              4,
+              16
+            ]
+          }
+        },
+        {
+          "text": "Покажи, какие операции изменятся, прежде чем сохранять",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "impact-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "затронет 2 операций"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "undo-without-confirmation-structural",
+      "links": [
+        "A17-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Еда вне дома» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4,
+            16
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь выбранным операциям комментарий «Два кафе — проверено»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "comment",
+              "path": "answer.proposal.intent.patch.comment",
+              "op": "eq",
+              "value": "Два кафе — проверено"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              4,
+              16
+            ],
+            "impact": [
+              4,
+              16
+            ]
+          }
+        },
+        {
+          "text": "Отмени последнее подтверждённое изменение",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHAT_UNDO_UNAVAILABLE"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHAT_UNDO_UNAVAILABLE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "future-selected-shop-structural",
+      "links": [
+        "A19-01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-10-11",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Все будущие покупки в этом магазине относить к категории «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "new",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "shop",
+              "path": "answer.proposal.intent.patch.conditions.merchantEquals",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "purchase",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "purchase"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "transfer-counterparty-structural",
+      "links": [
+        "A20-02"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            20
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_out"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Привяжи выбранные переводы к контрагенту «Учебная карточка»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              20
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.counterpartyId",
+                "kind": "counterparty",
+                "name": "Учебная карточка"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "apply-rule-preview-structural",
+      "links": [
+        "A19-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Еда вне дома» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4,
+            16
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Покажи, на какие из этих операций сработает правило «Правило связи»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "apply_rules"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              4,
+              16
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.ruleId",
+                "kind": "rule",
+                "name": "Правило связи"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-comment-boundary",
+      "links": [
+        "A17-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Транспорт» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2,
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь этим операциям комментарий «Такси: 0,01 ₽, без новых правил»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "comment",
+              "path": "answer.proposal.intent.patch.comment",
+              "op": "eq",
+              "value": "Такси: 0,01 ₽, без новых правил"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2,
+              11
+            ],
+            "impact": [
+              2,
+              11
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-exclude-boundary",
+      "links": [
+        "A17-03"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Транспорт» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2,
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Исключи из аналитики только операции этого ответа",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.proposal.intent.patch.analyticsOverride",
+              "op": "eq",
+              "value": "exclude"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2,
+              11
+            ],
+            "impact": [
+              2,
+              11
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-restore-boundary",
+      "links": [
+        "A17-04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы, исключенные из аналитики с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            8,
+            15
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сними исключение с этих операций",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "inclusion",
+              "path": "answer.proposal.intent.patch.analyticsOverride",
+              "op": "eq",
+              "value": "default"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              8,
+              15
+            ],
+            "impact": [
+              8,
+              15
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scoped-mark-boundary",
+      "links": [
+        "A17-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Транспорт» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2,
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Пометь найденные операции для проверки",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "review",
+              "path": "answer.proposal.intent.patch.reviewRequested",
+              "op": "eq",
+              "value": true
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2,
+              11
+            ],
+            "impact": [
+              2,
+              11
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "purchase-category-boundary",
+      "links": [
+        "A17-01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Продукты» за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            10,
+            12,
+            13
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Этим покупкам поставь категорию «Такси»",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHANGE_NEEDS_CHOICE"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHANGE_NEEDS_CHOICE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "split-purchase-boundary",
+      "links": [
+        "A17-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-12-02",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            19
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Раздели эту покупку: «Продукты» — 299 рублей; «Еда вне дома» — 0,99 рублей",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_SPLIT_SUM_MISMATCH"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_SPLIT_SUM_MISMATCH"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explain-preview-boundary",
+      "links": [
+        "A17-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Транспорт» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2,
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь этим операциям комментарий «Такси: 0,01 ₽, без новых правил»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "comment",
+              "path": "answer.proposal.intent.patch.comment",
+              "op": "eq",
+              "value": "Такси: 0,01 ₽, без новых правил"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2,
+              11
+            ],
+            "impact": [
+              2,
+              11
+            ]
+          }
+        },
+        {
+          "text": "Покажи, какие операции изменятся, прежде чем сохранять",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "impact-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "затронет 2 операций"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "undo-without-confirmation-boundary",
+      "links": [
+        "A17-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Транспорт» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2,
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь этим операциям комментарий «Такси: 0,01 ₽, без новых правил»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "comment",
+              "path": "answer.proposal.intent.patch.comment",
+              "op": "eq",
+              "value": "Такси: 0,01 ₽, без новых правил"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2,
+              11
+            ],
+            "impact": [
+              2,
+              11
+            ]
+          }
+        },
+        {
+          "text": "Отмени последнее подтверждённое изменение в этом чате",
+          "status": "failed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "code",
+              "path": "result.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHAT_UNDO_UNAVAILABLE"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "notice",
+              "path": "answer.notice.code",
+              "op": "eq",
+              "value": "ASSISTANT_CHAT_UNDO_UNAVAILABLE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "future-selected-shop-boundary",
+      "links": [
+        "A19-01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-11-04",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Все будущие покупки в этом магазине относить к категории «Продукты»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "rule"
+            },
+            {
+              "id": "new",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "shop",
+              "path": "answer.proposal.intent.patch.conditions.merchantEquals",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "purchase",
+              "path": "answer.proposal.intent.patch.conditions.kind",
+              "op": "eq",
+              "value": "purchase"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.assignments.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "transfer-counterparty-boundary",
+      "links": [
+        "A20-02"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы за декабрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            20
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "transfers_out"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "70000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Привяжи эти переводы к контрагенту «Учебный получатель»",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              20
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.counterpartyId",
+                "kind": "counterparty",
+                "name": "Учебный получатель"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "apply-rule-preview-boundary",
+      "links": [
+        "A19-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Транспорт» с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2,
+            11
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Примени правило «Учебное правило» к этим операциям",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "apply_rules"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              2,
+              11
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.ruleId",
+                "kind": "rule",
+                "name": "Учебное правило"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

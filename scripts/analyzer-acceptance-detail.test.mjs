@@ -317,3 +317,17 @@ test('live fixture registry resolves all public read-only corpora and rejects is
  copy.execution='isolated_proposal';assert.throws(()=>assertLiveAcceptanceFixture(parseAcceptanceFixture(JSON.stringify(copy))),/ACCEPTANCE_ISOLATED_PROPOSAL_ONLY/);
  copy.scenarios[0].turns[0].proposalOracle.labels=[1,1];assert.throws(()=>parseAcceptanceFixture(JSON.stringify(copy)),/ACCEPTANCE_FIXTURE_INVALID/);
 });
+
+test('isolated proposal corpus freezes exact labels, entity references and negative cases independently',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildProposalAcceptance}=await import('./analyzer-proposal-vectors.mjs');
+ for(const f of buildProposalAcceptance()){
+  const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');
+  assert.deepEqual(JSON.parse(bytes),f);assert.equal(parseAcceptanceFixture(bytes).execution,'isolated_proposal');
+ }
+ const [ops,entities]=buildProposalAcceptance();
+ assert.equal(ops.scenarios.length,44);assert.equal(entities.scenarios.length,52);
+ const s=ops.scenarios.find(s=>s.id==='purchase-category-boundary');
+ assert.deepEqual(s.turns[0].selection,[10,12,13]);assert.equal(s.turns[1].status,'failed');
+ assert.equal(ops.scenarios.find(s=>s.id==='split-purchase-boundary').turns[1].checks[0].value,'ASSISTANT_SPLIT_SUM_MISMATCH');
+});
