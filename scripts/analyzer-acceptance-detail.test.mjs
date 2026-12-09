@@ -151,3 +151,30 @@ test('vacation goal vectors independently reconcile available monthly money, cei
   assert.ok(evaluateFixtureTurn(turn,projection,receipt).checks.some(c=>c.check==='contribution'),s.id+' underfunded by one kopeck');
  }
 });
+
+test('deep financial vectors are reproducible, parseable and reject altered schedules',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildFinancialAcceptance}=await import('./analyzer-financial-deep-vectors.mjs');
+ const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/empty-finance-deep-variants.json',import.meta.url),'utf8');
+ const raw=JSON.parse(bytes);
+ assert.deepEqual(raw,buildFinancialAcceptance());
+ const fixture=parseAcceptanceFixture(bytes);
+ assert.equal(fixture.scenarios.length,72);
+ assert.equal(fixture.scenarios.reduce((n,s)=>n+s.turns.length,0),108);
+ assert.equal(fixture.corpus,'public_dev');
+ const {evaluateChecks}=await import('./analyzer-acceptance-fixture.ts');
+ for(const s of fixture.scenarios)for(const t of s.turns){
+  const paths=t.checks.filter(c=>c.op==='eq'&&/\.rows$|\.days$/u.test(c.path));
+  for(const check of paths){
+   const projection={};let cursor=projection;const segments=check.path.split('.');
+   for(const segment of segments.slice(0,-1)){cursor[segment]??={};cursor=cursor[segment];}
+   cursor[segments.at(-1)]=structuredClone(check.value);
+   assert.deepEqual(evaluateChecks(projection,[check]),[],s.id);
+   if(check.value.length){
+    const row=cursor[segments.at(-1)][0];
+    row.closingMinor=String(BigInt(row.closingMinor)+1n);
+    assert.deepEqual(evaluateChecks(projection,[check]),[{check:check.id,path:check.path,op:check.op}],s.id);
+   }
+  }
+ }
+});
