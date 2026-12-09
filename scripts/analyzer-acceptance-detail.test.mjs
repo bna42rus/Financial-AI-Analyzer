@@ -427,3 +427,17 @@ test('public live batches cannot substitute an unregistered fixture, modified or
  ])assert.throws(()=>assertRegisteredPublicAcceptanceFixture({...selected,...change},all),/ACCEPTANCE_PUBLIC_FIXTURE_NOT_REGISTERED/);
  assertRegisteredPublicAcceptanceFixture({...selected,corpus:'generated_holdout'},all);
 });
+
+
+test('remaining public fixtures reproduce independent gold and keep read/proposal boundaries',async()=>{
+ const {buildRemainingFixtures}=await import('./analyzer-remaining-block-vectors.mjs');
+ const all=buildRemainingFixtures();assert.equal(all.length,3);
+ for(const f of all){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
+ assert.equal(all.flatMap(f=>f.scenarios).length,24);
+ const ids=new Map();for(const f of all)for(const s of f.scenarios)for(const id of s.links){const variants=ids.get(id)??new Set();variants.add(s.variant);ids.set(id,variants);}
+ assert.equal(ids.size,6);for(const variants of ids.values())assert.equal(variants.size,4);
+ const [deposit,recurring,isolated]=all;
+ for(const s of deposit.scenarios){const values=t=>Object.fromEntries(t.checks.map(c=>[c.id,c.value]));const a=values(s.turns[0]),b=values(s.turns[1]);for(const k of ['principal','rate','term','addition','contributed'])assert.equal(a[k],b[k]);assert.ok(BigInt(a.interest)>=BigInt(b.interest));}
+ assert.ok(recurring.scenarios.every(s=>s.turns[1].checks.some(c=>c.id==='no-write')));
+ assert.ok(isolated.scenarios.filter(s=>s.links.includes('A08-05')).every(s=>s.turns[0].proposalOracle.impact.length===0));
+});

@@ -3623,6 +3623,20 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
   const category=(await financeView(db,'first')).categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
   for(const [name,merchant,priority] of [['Учебное правило','Магазин A',2],['Второе правило','Магазин A',1],['Правило связи','Связь E',0]] as const)
    await db.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES('first',$1,$2,true,$3,$4,$5)",[randomUUID(),name,priority,JSON.stringify({merchantEquals:merchant,kind:'purchase'}),JSON.stringify({categoryId:category.id})]);
+  if(fixture.id==='standard-ledger-isolated-budget-history'){
+   // Deliberately overlapping visible root and leaf, plus unverified raw
+   // observations for the changed-only historical-rule oracle.
+   const before=await financeView(db,'first');
+   await editFinance(db,'first',{actionId:randomUUID(),generation:before.generation,revision:before.revision,intent:{kind:'category',id:randomUUID(),create:true,patch:{name:'Такси',role:'expense',parentId:null,hidden:false}}});
+   const accountId=(await financeView(db,'first')).accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id;
+   for(const [index,merchant] of ['Учебная неразмеченная A','Учебная неразмеченная B'].entries()){
+    const current=await financeView(db,'first'),day='2026-03-0'+(index+8),date={precision:'day' as const,date:day};
+    const row=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:'-10000',currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-rule-history',normalizer:'1',sanitizer:'1'}},'purchase');
+    transactions.set(21+index,row.transactionId);
+   }
+   for(const [name,merchant,enabled] of [['Новая история','Учебная неразмеченная A',true],['Другая новая история','Учебная неразмеченная B',true],['Нет истории','Нет такого магазина',true],['Выключенная история','Учебная неразмеченная A',false]] as const)
+    await db.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES('first',$1,$2,$3,0,$4,$5)",[randomUUID(),name,enabled,JSON.stringify({merchantEquals:merchant,kind:'purchase'}),JSON.stringify({categoryId:category.id})]);
+  }
   // Additional isolated-only rows are outside the standard Oct-Dec ledger.
   // Stable labels 21..30: three refund pairs, two verified recipients and
   // a same-spelled recipient without bank identity. No external data.
@@ -4147,3 +4161,7 @@ test('R11 N13 actual future-only rule confirmations preserve historical operatio
 });
 
 test('R11 top-three category share uses the complete expense denominator and does not invent a zero-base ratio',async t=>runLocalLedgerFixture(t,'standard-ledger-top-category-share'));
+
+test('R11 remaining capitalization compares equal inputs and rounding boundaries',async t=>runEmptyAcceptanceFixture(t,'empty-deposit-capitalization-comparison'));
+test('R11 remaining recurring selection never invents cancellation or unsupported savings',async t=>runLocalLedgerFixture(t,'standard-ledger-recurring-selection'));
+test('R11 remaining isolated budget, rule history and category overlap preserve financial data',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-budget-history'));

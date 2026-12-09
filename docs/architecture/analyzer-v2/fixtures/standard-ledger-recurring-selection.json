@@ -1,0 +1,1492 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-recurring-selection",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "selected-service-checklist-baseline",
+      "links": [
+        "A16-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи повторные платежи с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "recurring"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1390000"
+            },
+            {
+              "id": "groups",
+              "path": "answer.analysis.recurring",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "merchant-0",
+              "path": "answer.analysis.recurring.0.merchant",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "count-0",
+              "path": "answer.analysis.recurring.0.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.analysis.recurring.0.totalMinor",
+              "op": "eq",
+              "value": "540000"
+            },
+            {
+              "id": "estimate-0",
+              "path": "answer.analysis.recurring.0.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-1",
+              "path": "answer.analysis.recurring.1.merchant",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "count-1",
+              "path": "answer.analysis.recurring.1.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.analysis.recurring.1.totalMinor",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "estimate-1",
+              "path": "answer.analysis.recurring.1.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-2",
+              "path": "answer.analysis.recurring.2.merchant",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "count-2",
+              "path": "answer.analysis.recurring.2.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-2",
+              "path": "answer.analysis.recurring.2.totalMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "estimate-2",
+              "path": "answer.analysis.recurring.2.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-3",
+              "path": "answer.analysis.recurring.3.merchant",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "count-3",
+              "path": "answer.analysis.recurring.3.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-3",
+              "path": "answer.analysis.recurring.3.totalMinor",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "estimate-3",
+              "path": "answer.analysis.recurring.3.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-4",
+              "path": "answer.analysis.recurring.4.merchant",
+              "op": "eq",
+              "value": "Связь E"
+            },
+            {
+              "id": "count-4",
+              "path": "answer.analysis.recurring.4.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-4",
+              "path": "answer.analysis.recurring.4.totalMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "estimate-4",
+              "path": "answer.analysis.recurring.4.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8,
+            10,
+            11,
+            12,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "text": "Составь список для проверки отмены сервисов «Связь E»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "selected-only",
+              "path": "answer.text",
+              "op": "eq",
+              "value": "Для самостоятельной проверки — Связь E — для оценки суммы пока мало данных. Проверьте действующие условия в самом сервисе."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "selected-service-savings-baseline",
+      "links": [
+        "A16-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи повторные платежи с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "recurring"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1390000"
+            },
+            {
+              "id": "groups",
+              "path": "answer.analysis.recurring",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "merchant-0",
+              "path": "answer.analysis.recurring.0.merchant",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "count-0",
+              "path": "answer.analysis.recurring.0.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.analysis.recurring.0.totalMinor",
+              "op": "eq",
+              "value": "540000"
+            },
+            {
+              "id": "estimate-0",
+              "path": "answer.analysis.recurring.0.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-1",
+              "path": "answer.analysis.recurring.1.merchant",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "count-1",
+              "path": "answer.analysis.recurring.1.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.analysis.recurring.1.totalMinor",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "estimate-1",
+              "path": "answer.analysis.recurring.1.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-2",
+              "path": "answer.analysis.recurring.2.merchant",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "count-2",
+              "path": "answer.analysis.recurring.2.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-2",
+              "path": "answer.analysis.recurring.2.totalMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "estimate-2",
+              "path": "answer.analysis.recurring.2.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-3",
+              "path": "answer.analysis.recurring.3.merchant",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "count-3",
+              "path": "answer.analysis.recurring.3.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-3",
+              "path": "answer.analysis.recurring.3.totalMinor",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "estimate-3",
+              "path": "answer.analysis.recurring.3.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-4",
+              "path": "answer.analysis.recurring.4.merchant",
+              "op": "eq",
+              "value": "Связь E"
+            },
+            {
+              "id": "count-4",
+              "path": "answer.analysis.recurring.4.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-4",
+              "path": "answer.analysis.recurring.4.totalMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "estimate-4",
+              "path": "answer.analysis.recurring.4.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8,
+            10,
+            11,
+            12,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "text": "Сколько освободится, если я отменю платежи сервисам «Связь E»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "no-invented-savings",
+              "path": "answer.text",
+              "op": "eq",
+              "value": "Общую экономию пока нельзя надёжно оценить. Связь E — для оценки суммы пока мало данных. Проверьте действующие условия в самом сервисе."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "selected-service-checklist-conversational",
+      "links": [
+        "A16-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи регулярные платежи с 1 октября по 31 декабря 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "recurring"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "groups",
+              "path": "answer.analysis.recurring",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "merchant-0",
+              "path": "answer.analysis.recurring.0.merchant",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "count-0",
+              "path": "answer.analysis.recurring.0.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.analysis.recurring.0.totalMinor",
+              "op": "eq",
+              "value": "620000"
+            },
+            {
+              "id": "estimate-0",
+              "path": "answer.analysis.recurring.0.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-1",
+              "path": "answer.analysis.recurring.1.merchant",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "count-1",
+              "path": "answer.analysis.recurring.1.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.analysis.recurring.1.totalMinor",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "estimate-1",
+              "path": "answer.analysis.recurring.1.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-2",
+              "path": "answer.analysis.recurring.2.merchant",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "count-2",
+              "path": "answer.analysis.recurring.2.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-2",
+              "path": "answer.analysis.recurring.2.totalMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "estimate-2",
+              "path": "answer.analysis.recurring.2.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-3",
+              "path": "answer.analysis.recurring.3.merchant",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "count-3",
+              "path": "answer.analysis.recurring.3.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "sum-3",
+              "path": "answer.analysis.recurring.3.totalMinor",
+              "op": "eq",
+              "value": "180000"
+            },
+            {
+              "id": "estimate-3",
+              "path": "answer.analysis.recurring.3.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-4",
+              "path": "answer.analysis.recurring.4.merchant",
+              "op": "eq",
+              "value": "Связь E"
+            },
+            {
+              "id": "count-4",
+              "path": "answer.analysis.recurring.4.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-4",
+              "path": "answer.analysis.recurring.4.totalMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "estimate-4",
+              "path": "answer.analysis.recurring.4.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8,
+            10,
+            11,
+            12,
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "text": "Покажи список для самостоятельной проверки отмены сервисов «Магазин A»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "selected-only",
+              "path": "answer.text",
+              "op": "eq",
+              "value": "Для самостоятельной проверки — Магазин A — для оценки суммы пока мало данных. Проверьте действующие условия в самом сервисе."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "selected-service-savings-conversational",
+      "links": [
+        "A16-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи регулярные платежи с 1 октября по 31 декабря 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "recurring"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1500000"
+            },
+            {
+              "id": "groups",
+              "path": "answer.analysis.recurring",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "merchant-0",
+              "path": "answer.analysis.recurring.0.merchant",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "count-0",
+              "path": "answer.analysis.recurring.0.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.analysis.recurring.0.totalMinor",
+              "op": "eq",
+              "value": "620000"
+            },
+            {
+              "id": "estimate-0",
+              "path": "answer.analysis.recurring.0.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-1",
+              "path": "answer.analysis.recurring.1.merchant",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "count-1",
+              "path": "answer.analysis.recurring.1.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.analysis.recurring.1.totalMinor",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "estimate-1",
+              "path": "answer.analysis.recurring.1.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-2",
+              "path": "answer.analysis.recurring.2.merchant",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "count-2",
+              "path": "answer.analysis.recurring.2.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-2",
+              "path": "answer.analysis.recurring.2.totalMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "estimate-2",
+              "path": "answer.analysis.recurring.2.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-3",
+              "path": "answer.analysis.recurring.3.merchant",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "count-3",
+              "path": "answer.analysis.recurring.3.count",
+              "op": "eq",
+              "value": 3
+            },
+            {
+              "id": "sum-3",
+              "path": "answer.analysis.recurring.3.totalMinor",
+              "op": "eq",
+              "value": "180000"
+            },
+            {
+              "id": "estimate-3",
+              "path": "answer.analysis.recurring.3.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-4",
+              "path": "answer.analysis.recurring.4.merchant",
+              "op": "eq",
+              "value": "Связь E"
+            },
+            {
+              "id": "count-4",
+              "path": "answer.analysis.recurring.4.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-4",
+              "path": "answer.analysis.recurring.4.totalMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "estimate-4",
+              "path": "answer.analysis.recurring.4.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8,
+            10,
+            11,
+            12,
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "text": "Сколько денег освободится, если я перестану платить сервисам «Магазин A»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "no-invented-savings",
+              "path": "answer.text",
+              "op": "eq",
+              "value": "Общую экономию пока нельзя надёжно оценить. Магазин A — для оценки суммы пока мало данных. Проверьте действующие условия в самом сервисе."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "selected-service-checklist-structural",
+      "links": [
+        "A16-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди повторные списания с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "recurring"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1390000"
+            },
+            {
+              "id": "groups",
+              "path": "answer.analysis.recurring",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "merchant-0",
+              "path": "answer.analysis.recurring.0.merchant",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "count-0",
+              "path": "answer.analysis.recurring.0.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.analysis.recurring.0.totalMinor",
+              "op": "eq",
+              "value": "540000"
+            },
+            {
+              "id": "estimate-0",
+              "path": "answer.analysis.recurring.0.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-1",
+              "path": "answer.analysis.recurring.1.merchant",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "count-1",
+              "path": "answer.analysis.recurring.1.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.analysis.recurring.1.totalMinor",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "estimate-1",
+              "path": "answer.analysis.recurring.1.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-2",
+              "path": "answer.analysis.recurring.2.merchant",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "count-2",
+              "path": "answer.analysis.recurring.2.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-2",
+              "path": "answer.analysis.recurring.2.totalMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "estimate-2",
+              "path": "answer.analysis.recurring.2.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-3",
+              "path": "answer.analysis.recurring.3.merchant",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "count-3",
+              "path": "answer.analysis.recurring.3.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-3",
+              "path": "answer.analysis.recurring.3.totalMinor",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "estimate-3",
+              "path": "answer.analysis.recurring.3.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-4",
+              "path": "answer.analysis.recurring.4.merchant",
+              "op": "eq",
+              "value": "Связь E"
+            },
+            {
+              "id": "count-4",
+              "path": "answer.analysis.recurring.4.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-4",
+              "path": "answer.analysis.recurring.4.totalMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "estimate-4",
+              "path": "answer.analysis.recurring.4.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8,
+            10,
+            11,
+            12,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "text": "Составь список для проверки отмены сервисов «Такси C» и «Кафе D»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "selected-only",
+              "path": "answer.text",
+              "op": "eq",
+              "value": "Для самостоятельной проверки — Такси C — для оценки суммы пока мало данных. Кафе D — для оценки суммы пока мало данных. Проверьте действующие условия в самом сервисе."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "selected-service-savings-structural",
+      "links": [
+        "A16-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди повторные списания с 1 октября по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "recurring"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "1390000"
+            },
+            {
+              "id": "groups",
+              "path": "answer.analysis.recurring",
+              "op": "length",
+              "value": 5
+            },
+            {
+              "id": "merchant-0",
+              "path": "answer.analysis.recurring.0.merchant",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "count-0",
+              "path": "answer.analysis.recurring.0.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.analysis.recurring.0.totalMinor",
+              "op": "eq",
+              "value": "540000"
+            },
+            {
+              "id": "estimate-0",
+              "path": "answer.analysis.recurring.0.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-1",
+              "path": "answer.analysis.recurring.1.merchant",
+              "op": "eq",
+              "value": "Магазин B"
+            },
+            {
+              "id": "count-1",
+              "path": "answer.analysis.recurring.1.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.analysis.recurring.1.totalMinor",
+              "op": "eq",
+              "value": "360000"
+            },
+            {
+              "id": "estimate-1",
+              "path": "answer.analysis.recurring.1.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-2",
+              "path": "answer.analysis.recurring.2.merchant",
+              "op": "eq",
+              "value": "Кафе D"
+            },
+            {
+              "id": "count-2",
+              "path": "answer.analysis.recurring.2.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-2",
+              "path": "answer.analysis.recurring.2.totalMinor",
+              "op": "eq",
+              "value": "220000"
+            },
+            {
+              "id": "estimate-2",
+              "path": "answer.analysis.recurring.2.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-3",
+              "path": "answer.analysis.recurring.3.merchant",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "count-3",
+              "path": "answer.analysis.recurring.3.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-3",
+              "path": "answer.analysis.recurring.3.totalMinor",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "estimate-3",
+              "path": "answer.analysis.recurring.3.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-4",
+              "path": "answer.analysis.recurring.4.merchant",
+              "op": "eq",
+              "value": "Связь E"
+            },
+            {
+              "id": "count-4",
+              "path": "answer.analysis.recurring.4.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-4",
+              "path": "answer.analysis.recurring.4.totalMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "estimate-4",
+              "path": "answer.analysis.recurring.4.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8,
+            10,
+            11,
+            12,
+            15,
+            16,
+            17
+          ]
+        },
+        {
+          "text": "Оцени экономию, если я отменю платежи сервисам «Такси C» и «Кафе D»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "no-invented-savings",
+              "path": "answer.text",
+              "op": "eq",
+              "value": "Общую экономию пока нельзя надёжно оценить. Такси C — для оценки суммы пока мало данных. Кафе D — для оценки суммы пока мало данных. Проверьте действующие условия в самом сервисе."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "selected-service-checklist-boundary",
+      "links": [
+        "A16-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи кандидатов на регулярные платежи с 1 ноября по 31 декабря 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "recurring"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "890000"
+            },
+            {
+              "id": "groups",
+              "path": "answer.analysis.recurring",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "merchant-0",
+              "path": "answer.analysis.recurring.0.merchant",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "count-0",
+              "path": "answer.analysis.recurring.0.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.analysis.recurring.0.totalMinor",
+              "op": "eq",
+              "value": "380000"
+            },
+            {
+              "id": "estimate-0",
+              "path": "answer.analysis.recurring.0.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-1",
+              "path": "answer.analysis.recurring.1.merchant",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "count-1",
+              "path": "answer.analysis.recurring.1.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.analysis.recurring.1.totalMinor",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "estimate-1",
+              "path": "answer.analysis.recurring.1.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "text": "Покажи список для самостоятельной проверки отмены сервисов «Такси C» и «Магазин A»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "selected-only",
+              "path": "answer.text",
+              "op": "eq",
+              "value": "Для самостоятельной проверки — Такси C — для оценки суммы пока мало данных. Магазин A — для оценки суммы пока мало данных. Проверьте действующие условия в самом сервисе."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "selected-service-savings-boundary",
+      "links": [
+        "A16-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи кандидатов на регулярные платежи с 1 ноября по 31 декабря 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "recurring"
+            },
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-12-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "890000"
+            },
+            {
+              "id": "groups",
+              "path": "answer.analysis.recurring",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "merchant-0",
+              "path": "answer.analysis.recurring.0.merchant",
+              "op": "eq",
+              "value": "Магазин A"
+            },
+            {
+              "id": "count-0",
+              "path": "answer.analysis.recurring.0.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.analysis.recurring.0.totalMinor",
+              "op": "eq",
+              "value": "380000"
+            },
+            {
+              "id": "estimate-0",
+              "path": "answer.analysis.recurring.0.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "merchant-1",
+              "path": "answer.analysis.recurring.1.merchant",
+              "op": "eq",
+              "value": "Такси C"
+            },
+            {
+              "id": "count-1",
+              "path": "answer.analysis.recurring.1.count",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.analysis.recurring.1.totalMinor",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "estimate-1",
+              "path": "answer.analysis.recurring.1.estimate",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        },
+        {
+          "text": "Сколько освободится, если я отменю платежи сервисам «Такси C» и «Магазин A»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "no-invented-savings",
+              "path": "answer.text",
+              "op": "eq",
+              "value": "Общую экономию пока нельзя надёжно оценить. Такси C — для оценки суммы пока мало данных. Магазин A — для оценки суммы пока мало данных. Проверьте действующие условия в самом сервисе."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

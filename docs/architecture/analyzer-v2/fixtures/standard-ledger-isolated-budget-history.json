@@ -1,0 +1,657 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-budget-history",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "next-month-budget-baseline",
+      "links": [
+        "A08-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Создай месячный бюджет «Кафе новый месяц» на категорию «Еда вне дома» с лимитом 3000 рублей со следующего месяца с учётом возвратов",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "save_budget"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "enabled",
+              "path": "answer.proposal.intent.enabled",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.name",
+              "op": "eq",
+              "value": "Кафе новый месяц"
+            },
+            {
+              "id": "next",
+              "path": "answer.proposal.intent.applyFrom",
+              "op": "eq",
+              "value": "next"
+            },
+            {
+              "id": "limit",
+              "path": "answer.proposal.intent.limitMinor",
+              "op": "eq",
+              "value": "300000"
+            },
+            {
+              "id": "basis",
+              "path": "answer.proposal.intent.definition.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "period",
+              "path": "answer.proposal.intent.definition.period.kind",
+              "op": "eq",
+              "value": "month"
+            },
+            {
+              "id": "one-category",
+              "path": "answer.proposal.intent.definition.filter.categoryIds",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "no-history",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "со следующего периода"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.definition.filter.categoryIds.0",
+                "kind": "category",
+                "name": "Еда вне дома"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "historical-rule-changed-only-baseline",
+      "links": [
+        "N62"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи старые операции, к которым можно применить правило «Новая история»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменились бы назначения в 1 операциях."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "История пока сохранена без правок."
+            },
+            {
+              "id": "merchant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебная неразмеченная A"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-overlap-review-baseline",
+      "links": [
+        "A18-04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие мои категории пересекаются по смыслу",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "пересекаются"
+            },
+            {
+              "id": "root",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Такси"
+            },
+            {
+              "id": "leaf",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Транспорт / Такси"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "next-month-budget-conversational",
+      "links": [
+        "A08-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Подготовь месячный бюджет «Продукты будущий месяц» на категорию «Продукты» с лимитом 4500 рублей со следующего месяца без вычета возвратов",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "save_budget"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "enabled",
+              "path": "answer.proposal.intent.enabled",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.name",
+              "op": "eq",
+              "value": "Продукты будущий месяц"
+            },
+            {
+              "id": "next",
+              "path": "answer.proposal.intent.applyFrom",
+              "op": "eq",
+              "value": "next"
+            },
+            {
+              "id": "limit",
+              "path": "answer.proposal.intent.limitMinor",
+              "op": "eq",
+              "value": "450000"
+            },
+            {
+              "id": "basis",
+              "path": "answer.proposal.intent.definition.basis",
+              "op": "eq",
+              "value": "gross"
+            },
+            {
+              "id": "period",
+              "path": "answer.proposal.intent.definition.period.kind",
+              "op": "eq",
+              "value": "month"
+            },
+            {
+              "id": "one-category",
+              "path": "answer.proposal.intent.definition.filter.categoryIds",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "no-history",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "со следующего периода"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.definition.filter.categoryIds.0",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "historical-rule-changed-only-conversational",
+      "links": [
+        "N62"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сколько операций реально изменится, если применить правило «Другая новая история» к истории",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменились бы назначения в 1 операциях."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "История пока сохранена без правок."
+            },
+            {
+              "id": "merchant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебная неразмеченная B"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-overlap-review-conversational",
+      "links": [
+        "A18-04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Проверь, какие категории у меня дублируют друг друга по смыслу",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "пересекаются"
+            },
+            {
+              "id": "root",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Такси"
+            },
+            {
+              "id": "leaf",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Транспорт / Такси"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "next-month-budget-structural",
+      "links": [
+        "A08-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Создай месячный бюджет «Транспорт новый лимит» на категорию «Транспорт» с лимитом 1200 рублей со следующего месяца с учётом возвратов",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "save_budget"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "enabled",
+              "path": "answer.proposal.intent.enabled",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.name",
+              "op": "eq",
+              "value": "Транспорт новый лимит"
+            },
+            {
+              "id": "next",
+              "path": "answer.proposal.intent.applyFrom",
+              "op": "eq",
+              "value": "next"
+            },
+            {
+              "id": "limit",
+              "path": "answer.proposal.intent.limitMinor",
+              "op": "eq",
+              "value": "120000"
+            },
+            {
+              "id": "basis",
+              "path": "answer.proposal.intent.definition.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "period",
+              "path": "answer.proposal.intent.definition.period.kind",
+              "op": "eq",
+              "value": "month"
+            },
+            {
+              "id": "one-category",
+              "path": "answer.proposal.intent.definition.filter.categoryIds",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "no-history",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "со следующего периода"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.definition.filter.categoryIds.0",
+                "kind": "category",
+                "name": "Транспорт"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "historical-rule-changed-only-structural",
+      "links": [
+        "N62"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи, сколько старых операций изменит правило «Нет истории»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменились бы назначения в 0 операциях."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "История пока сохранена без правок."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-overlap-review-structural",
+      "links": [
+        "A18-04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди смысловые пересечения моих категорий",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "пересекаются"
+            },
+            {
+              "id": "root",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Такси"
+            },
+            {
+              "id": "leaf",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Транспорт / Такси"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "next-month-budget-boundary",
+      "links": [
+        "A08-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Подготовь месячный бюджет «Кафе минимальный лимит» на категорию «Еда вне дома» с лимитом 1 рублей со следующего месяца без вычета возвратов",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "save_budget"
+            },
+            {
+              "id": "create",
+              "path": "answer.proposal.intent.create",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "enabled",
+              "path": "answer.proposal.intent.enabled",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "name",
+              "path": "answer.proposal.intent.name",
+              "op": "eq",
+              "value": "Кафе минимальный лимит"
+            },
+            {
+              "id": "next",
+              "path": "answer.proposal.intent.applyFrom",
+              "op": "eq",
+              "value": "next"
+            },
+            {
+              "id": "limit",
+              "path": "answer.proposal.intent.limitMinor",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "basis",
+              "path": "answer.proposal.intent.definition.basis",
+              "op": "eq",
+              "value": "gross"
+            },
+            {
+              "id": "period",
+              "path": "answer.proposal.intent.definition.period.kind",
+              "op": "eq",
+              "value": "month"
+            },
+            {
+              "id": "one-category",
+              "path": "answer.proposal.intent.definition.filter.categoryIds",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "no-history",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "со следующего периода"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.definition.filter.categoryIds.0",
+                "kind": "category",
+                "name": "Еда вне дома"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "historical-rule-changed-only-boundary",
+      "links": [
+        "N62"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сколько операций изменится, если применить правило «Выключенная история» к истории",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Правило выключено или требует настройки."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "История пока сохранена без правок."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-overlap-review-boundary",
+      "links": [
+        "A18-04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи пересекающиеся по смыслу категории",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "пересекаются"
+            },
+            {
+              "id": "root",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Такси"
+            },
+            {
+              "id": "leaf",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Транспорт / Такси"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

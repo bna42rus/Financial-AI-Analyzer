@@ -27,14 +27,14 @@ export function changeInspection(question:string):ChangeInspection|null{
  if(failure)return {kind:'rules',names:[failure[1]!]};
  const collision=/^почему одновременно подходят (?:два )?правила «([^«»\r\n]{1,160})» и «([^«»\r\n]{1,160})»(?: для этой операции)?$/iu.exec(text);
  if(collision)return {kind:'rules',names:[collision[1]!,collision[2]!]};
- const history=/^покажи старые операции,? к которым можно применить правило «([^«»\r\n]{1,160})»$/iu.exec(text);
- if(history)return {kind:'rule_candidates',name:history[1]!};
- const recurring=/^(составь список для проверки отмены сервисов|сколько освободится,? если я отменю платежи сервисам) (.+)$/iu.exec(text);
+ const history=/^(?:покажи старые операции,? к которым можно применить правило «([^«»\r\n]{1,160})»|сколько операций (?:реально )?изменится,? если применить правило «([^«»\r\n]{1,160})» к истории|покажи,? сколько старых операций изменит правило «([^«»\r\n]{1,160})»)$/iu.exec(text);
+ if(history)return {kind:'rule_candidates',name:(history[1]??history[2]??history[3])!};
+ const recurring=/^(составь список для проверки отмены сервисов|покажи список для самостоятельной проверки отмены сервисов|сколько освободится,? если я отменю платежи сервисам|сколько денег освободится,? если я перестану платить сервисам|оцени экономию,? если я отменю платежи сервисам) (.+)$/iu.exec(text);
  if(recurring&&/^«[^«»\r\n]{1,160}»(?:(?:, | и )«[^«»\r\n]{1,160}»){0,9}$/u.test(recurring[2]!)){
   const names=[...recurring[2]!.matchAll(/«([^«»]+)»/gu)].map(match=>match[1]!);
-  return {kind:'recurring_selection',names,estimate:foldSource(recurring[1]!).startsWith('сколько')};
+  return {kind:'recurring_selection',names,estimate:/^(?:сколько|оцени)/u.test(foldSource(recurring[1]!))};
  }
- if(/^какие мои категории пересекаются по смыслу$/iu.test(text))return {kind:'category_overlap'};
+ if(/^(?:какие мои категории пересекаются по смыслу|проверь,? какие категории у меня дублируют друг друга по смыслу|найди смысловые пересечения моих категорий|покажи пересекающиеся по смыслу категории)$/iu.test(text))return {kind:'category_overlap'};
  if(/^покажи,? какие операции изменятся,? прежде чем сохранять$/iu.test(text))return {kind:'proposal_impact'};
  const account=/^(?:это мой сч[её]т «([^«»\r\n]{1,160})»: как это повлияет на переводы|какие переводы можно пересмотреть по моему сч[её]ту «([^«»\r\n]{1,160})»)$/iu.exec(text);
  if(account)return {kind:'own_account_transfers',name:account[1]??account[2]!};
@@ -96,7 +96,7 @@ export function localChangeIntent(question:string,state:State,catalog:Catalog):S
  if(rentRule)return propose({kind:'create_rule',name:rentRule[1]!,conditions:{counterpartyName:rentRule[2]!,descriptionContains:rentRule[3]!,direction:'out',kind:'transfer_out'},assignments:{categoryName:rentRule[4]!}});
  const revise=/^измени правило «([^«»\r\n]{1,160})»: магазин равен «([^«»\r\n]{1,160})»(?: и покажи новые совпадения)?$/iu.exec(source);
  if(revise)return propose({kind:'revise_rule_merchant',name:revise[1]!,merchant:revise[2]!});
- const budget=/^создай месячный бюджет «([^«»\r\n]{1,160})» на категорию «([^«»\r\n]{1,160})» с лимитом (.+?) со следующего месяца (с уч[её]том возвратов|без вычета возвратов)$/iu.exec(source);
+ const budget=/^(?:создай|подготовь) месячный бюджет «([^«»\r\n]{1,160})» на категорию «([^«»\r\n]{1,160})» с лимитом (.+?) со следующего месяца (с уч[её]том возвратов|без вычета возвратов)$/iu.exec(source);
  if(budget){
   try{
    const minor=BigInt(parseMoneyLiteral(budget[3]!));
