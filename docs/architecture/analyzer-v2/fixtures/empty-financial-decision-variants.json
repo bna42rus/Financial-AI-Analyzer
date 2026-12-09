@@ -4522,7 +4522,7 @@
       "variant": "boundary",
       "turns": [
         {
-          "text": "Сравни новые варианты: вариант 1: Реальная доходность: чистая доходность 0%; инфляция 0%; вариант 2: Реальная доходность: чистая доходность 0%; инфляция 0%",
+          "text": "Сравни новые варианты: вариант 1: Реальная доходность: чистая доходность 0%; инфляция 0%; вариант 2: Реальная доходность: чистая доходность -100%; инфляция 0%",
           "status": "completed",
           "route": "server",
           "checks": [
@@ -4566,7 +4566,7 @@
               "id": "v2-nominal",
               "path": "answer.report.sections.1.calculation.input.netReturnPercent",
               "op": "eq",
-              "value": "0"
+              "value": "-100"
             },
             {
               "id": "v2-inflation",
@@ -4578,7 +4578,38 @@
               "id": "v2-real",
               "path": "answer.report.sections.1.calculation.realReturnPercent",
               "op": "eq",
-              "value": "0.00"
+              "value": "-100.00"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "identical-real-return-conflict-boundary",
+      "links": [
+        "A23-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сравни новые варианты: вариант 1: Реальная доходность: чистая доходность 0%; инфляция 0%; вариант 2: Реальная доходность: чистая доходность 0%; инфляция 0%",
+          "status": "unsupported",
+          "route": "server",
+          "checks": [
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
             },
             {
               "id": "no-write",

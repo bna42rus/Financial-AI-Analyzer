@@ -42,7 +42,8 @@ export function buildFinancialDecisionAcceptance(){
  }
  const real=(r,inf)=>{const d=minor(r)-minor(inf),v=round((d<0n?-d:d)*10000n,10000n+minor(inf));return [eq('kind',base+'.kind','real_return'),eq('nominal',base+'.input.netReturnPercent',String(r)),eq('inflation',base+'.input.inflationPercent',String(inf)),eq('real',base+'.realReturnPercent',(d<0n&&v?'-':'')+String(v/100n)+'.'+String(v%100n).padStart(2,'0'))];};
  const realText=(r,inf,i)=>fmt('Реальная доходность',['чистая доходность '+r+'%','инфляция '+inf+'%'],i);
- for(const [i,[a,b,inf]] of [[12,8,10],[4,15,12],[-5,0,3],[0,0,0]].entries())add('real-return-two-scenarios',['A23-09'],i,[turn(compare(realText(a,inf,i),realText(b,inf,i)),pair(real(a,inf),real(b,inf)))]);
+ for(const [i,[a,b,inf]] of [[12,8,10],[4,15,12],[-5,0,3],[0,-100,0]].entries())add('real-return-two-scenarios',['A23-09'],i,[turn(compare(realText(a,inf,i),realText(b,inf,i)),pair(real(a,inf),real(b,inf)))]);
+ add('identical-real-return-conflict',['A23-09'],3,[turn(compare(realText(0,0,3),realText(0,0,3)),[abs('no-report','answer.report'),abs('no-calculation',base)],'unsupported')]);
  const insurance=(premium,limit,ded,kind,loss)=>{const a=minor(loss),d=minor(ded),l=minor(limit),p=minor(premium),eligible=kind==='conditional'?(a>d?a:0n):max(0n,a-d),paid=min(l,eligible);
   return gold('insurance_case',{premiumRubles:String(premium),insuredLimitRubles:String(limit),deductibleRubles:String(ded),deductibleKind:kind,lossRubles:String(loss)},[a,paid,a-paid,p,p+a-paid]);};
  const insuranceText=(premium,limit,ded,kind,loss,i)=>fmt('Страховой сценарий',['премия '+rub(premium),'лимит '+rub(limit),'франшиза '+rub(ded),'вид франшизы '+(kind==='conditional'?'условная':'безусловная'),'убыток '+rub(loss),'событие признано страховым','других исключений нет'],i);
