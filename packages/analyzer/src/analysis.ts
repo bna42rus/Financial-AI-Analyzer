@@ -73,10 +73,18 @@ export function analyzeFinancialRows(query:Query,rows:OperationRow[],catalog:Ope
  const answer:AnalysisResult={version:'cashneuro-analysis/1',statistic,unit:countMetric(metric)?'count':'money',value,...stats,notes:[],...(options.analysisMode?{analysisMode:options.analysisMode}:{})};
  if(options.analysisMode==='calendar_daily_mean'){
   if(metric!=='expenses'||query.grouping==='operation'||statistic!=='mean'||!filter.from||!filter.through||options.dateBasis==='posted')throw new TypeError('ANALYSIS_DAILY_SCOPE_REQUIRED');
-  const days=(Date.parse(filter.through+'T00:00:00Z')-Date.parse(filter.from+'T00:00:00Z'))/86400000+1;
-  if(!Number.isSafeInteger(days)||days<1)throw new TypeError('ANALYSIS_DAILY_SCOPE_REQUIRED');
-  answer.calendarDays=days;answer.value=rounded(sum,BigInt(days)).toString();
-  answer.notes.push('Средние расходы за календарный день = чистые расходы по выбранным операциям / '+days+' календарных дней ('+filter.from+' — '+filter.through+'), включая дни без покупок. Будущие дни не включаются в исторический расчёт. Средний чек — другой показатель. Округление до копейки. Полнота выписок не подтверждена; отсутствие записей не доказывает отсутствие расходов.');
+  const first=Date.parse(filter.from+'T00:00:00Z'),span=(Date.parse(filter.through+'T00:00:00Z')-first)/dayMillis+1;
+  if(!Number.isSafeInteger(span)||span<1)throw new TypeError('ANALYSIS_DAILY_SCOPE_REQUIRED');
+  const weekdays=filter.weekdays?.length?new Set(filter.weekdays):null;
+  let days=span;
+  if(weekdays){
+   days=Math.floor(span/7)*weekdays.size;
+   const start=new Date(first).getUTCDay();
+   for(let i=0;i<span%7;i++)if(weekdays.has((start+i)%7))days++;
+  }
+  answer.calendarDays=days;answer.value=days?rounded(sum,BigInt(days)).toString():null;
+  const dayScope=weekdays?' выбранных дней недели':' календарных дней';
+  answer.notes.push((days?'Средние расходы за календарный день = чистые расходы по выбранным операциям / '+days+dayScope:'В выбранном интервале нет подходящих календарных дней; среднее не определено')+' ('+filter.from+' — '+filter.through+'), включая дни без покупок. Будущие дни не включаются в исторический расчёт. Средний чек — другой показатель. Округление до копейки. Полнота выписок не подтверждена; отсутствие записей не доказывает отсутствие расходов.');
  }
  if(result.comparisonFilter&&statistic!=='sum'){
   const previous=analyzeFinancialRows({...query,comparison:'none',options:{statistic,...(options.analysisMode==='calendar_daily_mean'?{analysisMode:'calendar_daily_mean' as const}:{})}},rows,catalog,{...result,filter:result.comparisonFilter,comparisonFilter:null,totals:result.previousTotals},undefined,select);
@@ -276,6 +284,6 @@ export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:Operati
   result.analysis=ranked.length?'Месяцы с учтёнными расходами отсортированы по сумме чистых расходов, при равенстве — по дате.':'В выбранном периоде нет наблюдаемых расходов для ранжирования.';
   analysis.notes.push(result.analysis+' Месяцы без подходящих операций не ранжируются: отсутствие записей не доказывает отсутствие расходов. Полнота выписок не подтверждена.');
  }
- if(mode==='calendar_daily_mean')result.analysis='Сумма чистых расходов разделена на '+analysis.calendarDays+' календарных дней выбранного периода.'+(analysis.previousCalendarDays!==undefined?' Базовый период рассчитан отдельно по '+analysis.previousCalendarDays+' календарным дням.':'');
+ if(mode==='calendar_daily_mean')result.analysis=(analysis.calendarDays===0?'В выбранном интервале нет подходящих календарных дней; среднее не определено.':'Сумма чистых расходов разделена на '+analysis.calendarDays+(result.filter.weekdays?.length?' выбранных дней недели.':' календарных дней выбранного периода.'))+(analysis.previousCalendarDays!==undefined?' Базовый период рассчитан отдельно по '+analysis.previousCalendarDays+' подходящим календарным дням.':'');
  return analysis;
 }

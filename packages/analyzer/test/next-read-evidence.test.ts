@@ -333,3 +333,38 @@ test('decline ranking searches beyond the amount preview and keeps disappeared c
  assert.deepEqual(result.points.map(p=>p.label),['Категория 12','Категория 11','Категория 10','Категория 09','Категория 08']);
  assert.equal(result.groupCount,12);assert.equal(result.tablePoints?.length,12);
 });
+
+test('weekday daily denominators count calendar days of the requested partition, not transactions or all days',()=>{
+ const run=(from:string,through:string,weekdays:number[])=>{
+  const filter={from,through,weekdays};
+  const query:Query={name:'query_finances',metric:'expenses',grouping:'none',comparison:'none',filter,options:{statistic:'mean',analysisMode:'calendar_daily_mean'}};
+  const widget=parseWidget({id:id(984),name:'Тест',metrics:['expenses'],grouping:'none',filter,period:'fixed',comparison:{kind:'none'},chart:'table'});
+  return decorateAnalysis(query,[],catalog,calculateWidget(widget,[],catalog,{},new Date('2026-12-01T00:00:00Z'),'Europe/Moscow',true));
+ };
+ const weekdays=[1,2,3,4,5],weekend=[0,6];
+ assert.equal(run('2026-10-01','2026-10-31',weekdays).calendarDays,22);
+ assert.equal(run('2026-10-01','2026-10-31',weekend).calendarDays,9);
+ assert.equal(run('2026-10-02','2026-10-05',weekdays).calendarDays,2);
+ const empty=run('2026-10-11','2026-10-11',weekdays);
+ assert.equal(empty.calendarDays,0);assert.equal(empty.value,null);
+ assert.equal(run('2026-10-11','2026-10-11',weekend).value,'0');
+});
+test('N18 and N65 local grammar preserves all metrics, weekday order and rejects extra conditions',()=>{
+ const state=emptyState(scope);
+ for(const [q,metrics] of [
+  ['Покажи валовые расходы, все уменьшения расходов и чистые расходы за ноябрь 2026',['gross_expenses','expense_reductions','expenses']],
+  ['Посчитай расходы до возвратов, возвраты и компенсации и чистые расходы за октябрь 2026',['gross_expenses','refunds','reimbursements','expenses']]
+ ] as const){
+  const intent=localReportIntent(env(q),state);
+  assert.equal(intent?.action,'report',q);
+  if(intent?.action!=='report')throw Error('report');
+  assert.deepEqual(intent.parameters.steps.map(s=>s.intent.action==='read'?s.intent.parameters.metric:null),metrics);
+ }
+ const q='Сравни расходы в выходные и будни в среднем за день за октябрь 2026';
+ const intent=localReportIntent(env(q),state);
+ assert.equal(intent?.action,'report');
+ if(intent?.action!=='report')throw Error('report');
+ assert.deepEqual(intent.parameters.steps.map(s=>s.intent.action==='read'?s.intent.parameters.options.weekdays:null),[[0,6],[1,2,3,4,5]]);
+ assert.equal(prepareTask(state,env(q),intent).status,'ready');
+ for(const suffix of [' и измени категорию',' кроме такси',' по чужому счёту'])assert.equal(localReportIntent(env(q+suffix),state),null,q+suffix);
+});

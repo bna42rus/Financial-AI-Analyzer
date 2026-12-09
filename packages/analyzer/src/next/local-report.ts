@@ -202,12 +202,27 @@ export function dailyMeanSourceSignal(question:string){
   /(?:расход|трат|трачу|потрат)/u.test(q)&&
   /(?:средн\p{L}* (?:расход\p{L}*|трат\p{L}*) (?:за|на|в) (?:календарн\p{L}* )?день|в среднем (?:за|на|в) (?:календарн\p{L}* )?день|средний день трат)/u.test(q);
 }
-export function analyticalReadSpec(question:string,date:string):{mode:'calendar_daily_mean'|'category_declines'|'expense_month_ranking';parameters:Parameters;combined?:true;purchaseQuote?:string;defaultPeriod?:'previous_month'|'last_twelve_complete'}|null{
+/** A calendar average is not an average purchase. Each partition has its
+ * own denominator, including days with no operations. */
+export function weekdayDailyMeanSpec(question:string,date:string){
  const phrase=foldSource(question).replace(/[?!.]+$/u,'').trim();
- const daily=/^(?:сколько (?:я )?трачу в среднем (?:за|в) день|сколько (?:я )?в среднем (?:за|в) день трачу|(?:покажи|посчитай|рассчитай) средние (?:расходы|траты) (?:за|на|в) (?:календарный )?день|каковы средние расходы (?:за|на) (?:календарный )?день)(?:,? (?:с учетом дней без покупок|включая дни без покупок|включая дни без расходов|по всем календарным дням))?(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ const m=/^(?:сравни|сопоставь|покажи|посчитай|рассчитай) (?:(?:средние (?:расходы|траты) (?:за|на|в) (?:календарный )?день)|(?:(?:расходы|траты) (?:в среднем за день|в среднем в день))) (?:по (будням|выходным) и (будням|выходным)|в (будни|выходные) и (?:в )?(будни|выходные))(?:(?:,? включая дни без (?:операций|покупок|расходов)))?(?: (за .+|с .+|в .+))?$/u.exec(phrase)
+  ??/^(?:сравни|сопоставь|покажи|посчитай|рассчитай) (?:расходы|траты) (?:по (будням|выходным) и (будням|выходным)|в (будни|выходные) и (?:в )?(будни|выходные)) в среднем (?:за|в) день(?:,? включая дни без (?:операций|покупок|расходов))?(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ if(!m)return null;
+ const a=m[1]??m[3],b=m[2]??m[4],period=m[5]??null;
+ if(!a||!b||a===b||period&&!isExactPeriodLiteral(period,date))return null;
+ const days=(v:string)=>v==='будням'||v==='будни'?workweek:weekend;
+ return {groups:[days(a),days(b)],period};
+}
+export function analyticalReadSpec(question:string,date:string):{mode:'calendar_daily_mean'|'category_declines'|'expense_month_ranking';parameters:Parameters;combined?:true;purchaseQuote?:string;weekdayGroups?:number[][];defaultPeriod?:'previous_month'|'last_twelve_complete'}|null{
+ const phrase=foldSource(question).replace(/[?!.]+$/u,'').trim();
+ const weekdaySpec=weekdayDailyMeanSpec(question,date);
+ if(weekdaySpec)return {mode:'calendar_daily_mean',weekdayGroups:weekdaySpec.groups,parameters:{...empty,metric:'expenses',grouping:'none',comparison:'none',conditions:weekdaySpec.period?[setPeriod(weekdaySpec.period)]:[],options:{statistic:'mean'}},...(!weekdaySpec.period?{defaultPeriod:'previous_month' as const}:{})};
+ const daily=/^(?:сколько (?:я )?трачу в среднем (?:за|в) день|сколько (?:я )?в среднем (?:за|в) день трачу|(?:покажи|посчитай|рассчитай) средние (?:расходы|траты) (?:за|на|в) (?:календарный )?день|каковы средние расходы (?:за|на) (?:календарный )?день)(?:,? (?:с учетом дней без покупок|с учетом дней без операций|включая дни без покупок|включая дни без расходов|включая дни без операций|по всем календарным дням))?(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  const both=/^(?:покажи|посчитай|рассчитай) средние расходы за календарный день и среднюю сумму покупки отдельно(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  const bothCheck=/^(?:(?:покажи|посчитай|рассчитай) )?средний день трат и средний чек(?: ?[—–-])? отдельно(?: (за .+|с .+|в .+))?$/u.exec(phrase);
- const days=daily??both??bothCheck;
+ const dailyWithEmpty=/^сколько (?:я )?трачу (?:за|в) день,? (?:включая|с учетом) дни(?:й)? без (?:операций|покупок|расходов)(?:,? (за .+|с .+|в .+))?$/u.exec(phrase);
+ const days=daily??dailyWithEmpty??both??bothCheck;
  if(days&&(!days[1]||isExactPeriodLiteral(days[1],date)))return {mode:'calendar_daily_mean',parameters:{...empty,metric:'expenses',grouping:'none',comparison:'none',conditions:days[1]?[setPeriod(days[1])]:[],options:{statistic:'mean'}},...(both||bothCheck?{combined:true as const,purchaseQuote:bothCheck?'средний чек':'покупки'}:{}),...(!days[1]?{defaultPeriod:'previous_month' as const}:{})};
  const pairPeriods=(body:string)=>{
   const pair=/^(.+?) (и|относительно|по сравнению с) (.+)$/u.exec(body);
@@ -266,6 +281,14 @@ function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Int
  if(week&&week[1]!==week[2]&&(!week[3]||isExactPeriodLiteral(week[3],date))){
   const conditions=week[3]?[setPeriod(week[3])]:[];
   return report([week[1],week[2]].map(day=>baseRead('expenses',conditions,{weekdays:day==='будням'?workweek:weekend})));
+ }
+ // Explicit reconciliation of financial expense contributions. Reductions
+ // include refunds AND reimbursements; the two are not interchangeable.
+ const reconcile=/^(?:покажи|посчитай|рассчитай|сверь) (?:валовые расходы|расходы до возвратов), (?:все )?(уменьшения расходов|возвраты и компенсации)(?:,? и |, )(?:чистые расходы|расходы после возвратов)(?: отдельно)? (за .+|с .+|в .+)$/u.exec(phrase);
+ if(reconcile&&isExactPeriodLiteral(reconcile[2]!,date)){
+  const conditions=[setPeriod(reconcile[2]!)];
+  const metrics:Parameters['metric'][]=reconcile[1]==='уменьшения расходов'?['gross_expenses','expense_reductions','expenses']:['gross_expenses','refunds','reimbursements','expenses'];
+  return report(metrics.map(metric=>baseRead(metric,conditions)));
  }
  const gross=/^(?:покажи|посчитай) валовые расходы и возвраты(?: отдельно)?(?: (за .+))?$/u.exec(phrase);
  if(gross&&(!gross[1]||isExactPeriodLiteral(gross[1],date))){
@@ -457,6 +480,7 @@ export function localReportIntent(env:Environment,state:State):ReadIntent|Extrac
    {field:'amount',op:'set',expression:purchasesByAmount[3]!}],{},'operation');
  const analytical=analyticalReadSpec(env.question,env.date);
  if(analytical){
+  if(analytical.weekdayGroups)return report(analytical.weekdayGroups.map(weekdays=>read({...analytical.parameters,options:{...analytical.parameters.options,weekdays}},newReport)));
   const first=read(analytical.parameters,newReport);
   if(analytical.combined)return report([first,baseRead('gross_expenses',[{field:'kind',op:'set',expression:analytical.purchaseQuote??'покупки'},...analytical.parameters.conditions],{statistic:'mean'})]);
   return first;

@@ -1148,6 +1148,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  if(analytical&&!analyticalChild){
   const expected=analytical.parameters;
   if(node.query.metric!==expected.metric||node.query.grouping!==expected.grouping||node.query.comparison!==expected.comparison||
+     (analytical.weekdayGroups?!analytical.weekdayGroups.some(days=>canonical(days)===canonical(p.options.weekdays??[])):p.options.weekdays!==undefined)||
      options.statistic!==expected.options.statistic||options.granularity!==expected.options.granularity||options.topN!==expected.options.topN||
      canonical(options.comparisonPeriod??null)!==canonical(expected.options.comparisonPeriod??null)||p.conditions.some(e=>e.field!=='period'))
    fail('TASK_ANALYSIS_SCOPE_CONFLICT');
@@ -1186,7 +1187,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   node.query={...node.query,filter:{...node.query.filter,...periods.current},options:{...node.query.options,comparisonPeriod:periods.base}};
  }
  if(p.options.weekdays?.length){
-  if(!hasWeekdaySource(p.options.weekdays,env.question))fail('TASK_EVIDENCE_MISSING');
+  if(!hasWeekdaySource(p.options.weekdays,env.question)&&!analytical?.weekdayGroups?.some(days=>canonical(days)===canonical(p.options.weekdays)))fail('TASK_EVIDENCE_MISSING');
   node.query={...node.query,filter:parseOperationsFilter({...node.query.filter,weekdays:p.options.weekdays})};
  }
  if(p.options.clock){

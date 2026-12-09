@@ -1,0 +1,1659 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-additional-reconciliation",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "n18-reconcile-baseline",
+      "links": [
+        "N18"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи валовые расходы, все уменьшения расходов и чистые расходы за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s0-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "780000"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "expense_reductions"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s1-group",
+              "path": "answer.report.sections.1.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "s2-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s2-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s2-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s2-group",
+              "path": "answer.report.sections.2.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s2-value",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                15,
+                16,
+                17
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                13
+              ]
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                13,
+                15,
+                16,
+                17
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n18-reconcile-conversational",
+      "links": [
+        "N18"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай расходы до возвратов, возвраты и компенсации и чистые расходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s0-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "refunds"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s1-group",
+              "path": "answer.report.sections.1.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s2-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "reimbursements"
+            },
+            {
+              "id": "s2-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s2-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s2-group",
+              "path": "answer.report.sections.2.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s2-value",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s3-metric",
+              "path": "answer.report.sections.3.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s3-from",
+              "path": "answer.report.sections.3.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s3-through",
+              "path": "answer.report.sections.3.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s3-group",
+              "path": "answer.report.sections.3.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s3-value",
+              "path": "answer.report.sections.3.answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                4,
+                8
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.3.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                4,
+                8
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n18-reconcile-structural",
+      "links": [
+        "N18"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сверь валовые расходы, возвраты и компенсации, чистые расходы с 1 по 30 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s0-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "780000"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "refunds"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s1-group",
+              "path": "answer.report.sections.1.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "s2-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "reimbursements"
+            },
+            {
+              "id": "s2-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s2-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s2-group",
+              "path": "answer.report.sections.2.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s2-value",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s3-metric",
+              "path": "answer.report.sections.3.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s3-from",
+              "path": "answer.report.sections.3.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s3-through",
+              "path": "answer.report.sections.3.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s3-group",
+              "path": "answer.report.sections.3.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s3-value",
+              "path": "answer.report.sections.3.answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                15,
+                16,
+                17
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                13
+              ]
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.3.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                13,
+                15,
+                16,
+                17
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n18-reconcile-boundary",
+      "links": [
+        "N18"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Рассчитай расходы до возвратов, все уменьшения расходов и чистые расходы с 10 по 10 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "gross_expenses"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-10"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-10"
+            },
+            {
+              "id": "s0-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "expense_reductions"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-10"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-10"
+            },
+            {
+              "id": "s1-group",
+              "path": "answer.report.sections.1.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "40000"
+            },
+            {
+              "id": "s2-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s2-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-10"
+            },
+            {
+              "id": "s2-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-10"
+            },
+            {
+              "id": "s2-group",
+              "path": "answer.report.sections.2.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s2-value",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "-40000"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                13
+              ]
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": [
+                13
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n19-daily-baseline",
+      "links": [
+        "N19"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько трачу за день, включая дни без операций, за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "read-metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "read-from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "read-through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "read-group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "read-value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "19677"
+            },
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "sum",
+              "path": "answer.analysis.sum",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "days",
+              "path": "answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 31
+            },
+            {
+              "id": "coverage",
+              "path": "answer.analysis.notes.0",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n19-daily-conversational",
+      "links": [
+        "N19"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай средние траты за день с учетом дней без операций за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "read-metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "read-from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "read-through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "read-group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "read-value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "24667"
+            },
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "sum",
+              "path": "answer.analysis.sum",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "days",
+              "path": "answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 30
+            },
+            {
+              "id": "coverage",
+              "path": "answer.analysis.notes.0",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n19-daily-structural",
+      "links": [
+        "N19"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Рассчитай средние расходы на календарный день по всем календарным дням с 1 по 10 октября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "read-metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "read-from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "read-through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-10"
+            },
+            {
+              "id": "read-group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "read-value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "46000"
+            },
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "sum",
+              "path": "answer.analysis.sum",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "days",
+              "path": "answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 10
+            },
+            {
+              "id": "coverage",
+              "path": "answer.analysis.notes.0",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n19-daily-boundary",
+      "links": [
+        "N19"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сколько трачу за день, включая дни без операций, с 10 по 10 ноября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "read-metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "read-from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-10"
+            },
+            {
+              "id": "read-through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-10"
+            },
+            {
+              "id": "read-group",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "read-value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "-40000"
+            },
+            {
+              "id": "mode",
+              "path": "answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "sum",
+              "path": "answer.analysis.sum",
+              "op": "eq",
+              "value": "-40000"
+            },
+            {
+              "id": "days",
+              "path": "answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "coverage",
+              "path": "answer.analysis.notes.0",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            13
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n65-weekday-average-baseline",
+      "links": [
+        "N65"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сравни расходы в выходные и будни в среднем за день за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s0-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "11111"
+            },
+            {
+              "id": "mode-0",
+              "path": "answer.report.sections.0.answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.report.sections.0.answer.analysis.sum",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "days-0",
+              "path": "answer.report.sections.0.answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 9
+            },
+            {
+              "id": "weekdays-0",
+              "path": "answer.report.sections.0.answer.query.filter.weekdays",
+              "op": "eq",
+              "value": [
+                0,
+                6
+              ]
+            },
+            {
+              "id": "coverage-0",
+              "path": "answer.report.sections.0.answer.analysis.notes.0",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "s1-group",
+              "path": "answer.report.sections.1.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "23182"
+            },
+            {
+              "id": "mode-1",
+              "path": "answer.report.sections.1.answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.report.sections.1.answer.analysis.sum",
+              "op": "eq",
+              "value": "510000"
+            },
+            {
+              "id": "days-1",
+              "path": "answer.report.sections.1.answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 22
+            },
+            {
+              "id": "weekdays-1",
+              "path": "answer.report.sections.1.answer.query.filter.weekdays",
+              "op": "eq",
+              "value": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ]
+            },
+            {
+              "id": "coverage-1",
+              "path": "answer.report.sections.1.answer.analysis.notes.0",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                4
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                8
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n65-weekday-average-conversational",
+      "links": [
+        "N65"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи средние траты за день по будням и выходным, включая дни без покупок за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s0-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "34286"
+            },
+            {
+              "id": "mode-0",
+              "path": "answer.report.sections.0.answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.report.sections.0.answer.analysis.sum",
+              "op": "eq",
+              "value": "720000"
+            },
+            {
+              "id": "days-0",
+              "path": "answer.report.sections.0.answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 21
+            },
+            {
+              "id": "weekdays-0",
+              "path": "answer.report.sections.0.answer.query.filter.weekdays",
+              "op": "eq",
+              "value": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ]
+            },
+            {
+              "id": "coverage-0",
+              "path": "answer.report.sections.0.answer.analysis.notes.0",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "s1-group",
+              "path": "answer.report.sections.1.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "2222"
+            },
+            {
+              "id": "mode-1",
+              "path": "answer.report.sections.1.answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.report.sections.1.answer.analysis.sum",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "days-1",
+              "path": "answer.report.sections.1.answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 9
+            },
+            {
+              "id": "weekdays-1",
+              "path": "answer.report.sections.1.answer.query.filter.weekdays",
+              "op": "eq",
+              "value": [
+                0,
+                6
+              ]
+            },
+            {
+              "id": "coverage-1",
+              "path": "answer.report.sections.1.answer.analysis.notes.0",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                13,
+                15,
+                16
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                17
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n65-weekday-average-structural",
+      "links": [
+        "N65"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сопоставь средние расходы на календарный день в будни и в выходные с 2 по 5 октября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-02"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-05"
+            },
+            {
+              "id": "s0-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "150000"
+            },
+            {
+              "id": "mode-0",
+              "path": "answer.report.sections.0.answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.report.sections.0.answer.analysis.sum",
+              "op": "eq",
+              "value": "300000"
+            },
+            {
+              "id": "days-0",
+              "path": "answer.report.sections.0.answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "weekdays-0",
+              "path": "answer.report.sections.0.answer.query.filter.weekdays",
+              "op": "eq",
+              "value": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ]
+            },
+            {
+              "id": "coverage-0",
+              "path": "answer.report.sections.0.answer.analysis.notes.0",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-02"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-05"
+            },
+            {
+              "id": "s1-group",
+              "path": "answer.report.sections.1.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "mode-1",
+              "path": "answer.report.sections.1.answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.report.sections.1.answer.analysis.sum",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "days-1",
+              "path": "answer.report.sections.1.answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 2
+            },
+            {
+              "id": "weekdays-1",
+              "path": "answer.report.sections.1.answer.query.filter.weekdays",
+              "op": "eq",
+              "value": [
+                0,
+                6
+              ]
+            },
+            {
+              "id": "coverage-1",
+              "path": "answer.report.sections.1.answer.analysis.notes.0",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                1,
+                2
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n65-weekday-average-boundary",
+      "links": [
+        "N65"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Посчитай расходы по будням и выходным в среднем за день с 11 по 11 октября 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "s0-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s0-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-11"
+            },
+            {
+              "id": "s0-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-11"
+            },
+            {
+              "id": "s0-group",
+              "path": "answer.report.sections.0.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s0-value",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": null
+            },
+            {
+              "id": "mode-0",
+              "path": "answer.report.sections.0.answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.report.sections.0.answer.analysis.sum",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "days-0",
+              "path": "answer.report.sections.0.answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 0
+            },
+            {
+              "id": "weekdays-0",
+              "path": "answer.report.sections.0.answer.query.filter.weekdays",
+              "op": "eq",
+              "value": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ]
+            },
+            {
+              "id": "coverage-0",
+              "path": "answer.report.sections.0.answer.analysis.notes.0",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "s1-metric",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "s1-from",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-11"
+            },
+            {
+              "id": "s1-through",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-11"
+            },
+            {
+              "id": "s1-group",
+              "path": "answer.report.sections.1.answer.query.grouping",
+              "op": "eq",
+              "value": "none"
+            },
+            {
+              "id": "s1-value",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "mode-1",
+              "path": "answer.report.sections.1.answer.analysis.analysisMode",
+              "op": "eq",
+              "value": "calendar_daily_mean"
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.report.sections.1.answer.analysis.sum",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "days-1",
+              "path": "answer.report.sections.1.answer.analysis.calendarDays",
+              "op": "eq",
+              "value": 1
+            },
+            {
+              "id": "weekdays-1",
+              "path": "answer.report.sections.1.answer.query.filter.weekdays",
+              "op": "eq",
+              "value": [
+                0,
+                6
+              ]
+            },
+            {
+              "id": "coverage-1",
+              "path": "answer.report.sections.1.answer.analysis.notes.0",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                4
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
