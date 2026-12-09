@@ -4198,3 +4198,68 @@ test('R11 remaining isolated budget, rule history and category overlap preserve 
 
 test('R11 purchase analytics compares median, temporary exclusions and count/check effects',async t=>runLocalLedgerFixture(t,'standard-ledger-purchase-analysis'));
 test('R11 purchase analytics isolates net merchant changes, refund timing and cutoff ties',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-purchase-analysis'));
+
+
+test('R11 specialized purchase analytics preserves shared contextual filters and period changes',async t=>runLocalLedgerFixture(t,'standard-ledger-purchase-context'));
+test('R11 specialized context uses authenticated checkpoints, fixed selections and current data, never stale sums',async()=>{
+ const ids=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b=await body();
+ const changed=await request('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:b.globalRevision,filter:{operationIds:[ids.get(1),ids.get(3),ids.get(10),ids.get(12)]},touched:[]}});
+ assert.equal(changed.statusCode,200,changed.body);
+ let revision=changed.json().revision;
+ const ask=async(text:string)=>{
+  const response=await run({...b,id:randomUUID(),globalRevision:revision,text});
+  assert.equal(response.statusCode,200,response.body);return response.json();
+ };
+ const a=await ask('Какие покупки дороже медианного чека за октябрь 2026');
+ assert.equal(a.result.status,'explanation',JSON.stringify(a));assert.match(a.answer.text,/Медианный чек: 2\s000,00 ₽/u);
+ const snapshot=await saved(b);assert.equal(snapshot.active,null);assert.equal(snapshot.purchaseContext?.fixedOperationIds?.length,4);
+ const narrow=await request('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision,filter:{operationIds:[ids.get(10)]},touched:[]}});
+ assert.equal(narrow.statusCode,200,narrow.body);revision=narrow.json().revision;
+ const second=await ask('А теперь за ноябрь');assert.equal(second.result.status,'explanation',JSON.stringify(second));assert.match(second.answer.text,/Медианный чек: 3\s000,00 ₽/u);
+ const broaden=await request('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision,filter:{},touched:[]}});
+ assert.equal(broaden.statusCode,200,broaden.body);revision=broaden.json().revision;
+ const again=await ask('Пересчитай заново');assert.equal(again.result.status,'explanation',JSON.stringify(again));assert.match(again.answer.text,/0 из 1\./u);
+ // Change the selected transaction's classification. The next answer must
+ // use the new ledger, not the previous calculated amount or stale rows.
+ await within(async db=>{const current=await financeView(db,'first');await editFinance(db,'first',{actionId:randomUUID(),generation:current.generation,revision:current.revision,intent:{kind:'operation',id:ids.get(10)!,patch:{analyticsOverride:'exclude'}}});});
+ const refreshed=await ask('Обнови результат');assert.equal(refreshed.result.status,'explanation',JSON.stringify(refreshed));assert.match(refreshed.answer.text,/Нет покупок для расчёта медианного чека/);
+ assert.equal(calls,0);
+ const fresh=await body(),separate=await run({...fresh,text:'Какие покупки дороже медианного чека за ноябрь 2026'});
+ assert.equal(separate.json().result.status,'explanation',separate.body);assert.match(separate.json().answer.text,/из 5\./u);
+});
+test('R11 specialized context supports reviewed weak interpretation and independent strong recovery without sending operation IDs',async()=>{
+ const ids=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const question='Оставь прежний тип аналитики, отбирай только покупки по категории «Продукты» в ноябре 2026.';
+ const candidate=intent('explain',{subject:{kind:'purchase_analysis',mode:'continue',analysis:null,periods:['в ноябре 2026'],target:'auto',conditions:[{field:'categories',op:'set',quote:'«Продукты»'}]}});
+ const b=await body();
+ const start=await run({...b,text:'Какие покупки дороже медианного чека за октябрь 2026'});assert.equal(start.json().result.status,'explanation',start.body);
+ outputs=[candidate];const requestId=randomUUID();
+ const result=await run({...b,id:requestId,text:question});
+ assert.equal(result.statusCode,200,result.body);assert.equal(result.json().result.status,'explanation',result.body);assert.match(result.json().answer.text,/Медианный чек: 2\s500,00 ₽/u);
+ assert.equal(calls,2);assert.equal(outgoing[0].context.purchaseAnalytics.analysis,'above_median');
+ assert.equal(outgoing[1].effect.analytics.analysis,'above_median');
+ for(const data of outgoing)for(const id of ids.values())assert.ok(!JSON.stringify(data).includes(id));
+ const retry=await run({...b,id:requestId,text:question});assert.equal(retry.json().result.replayed,true);assert.equal(calls,2);
+ // A missing quote cannot select an invented category or mutate the saved scope.
+ outputs=[intent('explain',{subject:{kind:'purchase_analysis',mode:'continue',analysis:null,periods:[],target:'auto',conditions:[{field:'categories',op:'set',quote:'«Транспорт»'}]}})];
+ const bad=await run({...b,id:randomUUID(),text:'Сохрани прежний аналитический смысл, только покупки продуктов.'});
+ assert.notEqual(bad.json().result.status,'explanation',bad.body);
+ const after=await run({...b,id:randomUUID(),text:'А теперь за декабрь'});assert.equal(after.json().result.status,'explanation',after.body);assert.match(after.json().answer.text,/Медианный чек: 800,00 ₽/u);
+ let strongCalls=0;
+ const strong:typeof fetch=async(_url,options)=>{
+  strongCalls++;const wire=JSON.parse(String(options?.body)),data=JSON.parse(wire.messages[1].content);
+  assert.equal(data.question,question);assert.equal(data.context.purchaseAnalytics.analysis,'above_median');assert.ok(!('candidate'in data));
+  return Response.json({model:wire.model,usage:{prompt_tokens:700,completion_tokens:80,total_tokens:780},choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(candidate)}}]});
+ };
+ const target=await createServer({...config,assistantProvider:createTestAssistantProvider(pg.finance,fetcher,{projectId:'test/purchase-context-recovery',projectPeriodStart:'2020-01-01T00:00:00Z',projectPeriodEnd:'2100-01-01T00:00:00Z',projectLimitRub:'45'},undefined,strong)});
+ try{
+  const fresh=await body();assert.equal((await run({...fresh,text:'Какие покупки дороже медианного чека за октябрь 2026'},target)).json().result.status,'explanation');
+  outputs=[{relevance:'financial',intent:{}}];const id=randomUUID();
+  const recovered=await run({...fresh,id,text:question},target);
+  assert.equal(recovered.json().result.status,'explanation',recovered.body);assert.equal(strongCalls,1);assert.match(recovered.json().answer.text,/Медианный чек: 2\s500,00 ₽/u);
+  const receipt=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[id])).rows[0].receipt;
+  assert.equal(receipt.route.reason,'invalid_interpretation');assert.deepEqual(receipt.calls.map((c:any)=>c.phase),['understand','understand','check_changes']);
+  assert.equal((await pg.owner.query('SELECT model FROM commerce.analyzer_usage WHERE request_id=$1',[id])).rows[0].model,'deepseek-ai/DeepSeek-V4-Pro');
+ }finally{await target.close();}
+});

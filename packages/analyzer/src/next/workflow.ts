@@ -94,6 +94,13 @@ export class PrototypeSession {
   session.state=clone(state);return session;
  }
  snapshot():State{return clone(this.state);}
+ /** Commit only after the actual guarded financial read. The prior ordinary
+  * task stays in history but is no longer the implicit continuation target. */
+ rememberPurchaseContext(context:NonNullable<State['purchaseContext']>){
+  if(this.state.running||this.state.pending||context.generation!==this.state.scope.generation)fail('TASK_CONTEXT_INCOMPATIBLE');
+  this.state.purchaseContext=clone(context);this.state.active=null;this.state.failure=null;this.state.revision++;
+ }
+ clearPurchaseContext(){if(this.state.purchaseContext){delete this.state.purchaseContext;this.state.revision++;}}
  /** Server-only provenance for a successfully committed registry calculation. */
  rememberObligationSource(requestId:string,source:import('./tasks.ts').ObligationSourceSnapshot){
   const task=this.state.history.at(-1);
@@ -197,6 +204,7 @@ export class PrototypeSession {
    this.state=preparation.state;
    // A new task supersedes the last educational subject, not the calculation history.
    delete this.state.education;
+   if(!(reply.intent?.action==='explain'&&reply.intent.parameters.subject.kind==='purchase_analysis'))delete this.state.purchaseContext;
    if(preparation.status!=='ready'){
     // The mutable server state is never part of a client/provider result.
     const {state:_state,...terminal}=clone(preparation);return result({status:terminal.status,preparation:terminal});

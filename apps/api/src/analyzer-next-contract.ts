@@ -99,7 +99,7 @@ export function independentFreshModelInput(input:ProviderInput):ProviderInput{
  // The server compiler clears the implicit active/pending selection on
  // every explicit new task. Keep the archive for possible explicit links.
  const tasks=independent?[]:input.context.tasks;
- if(!input.context.active&&!input.context.pending&&tasks.length===input.context.tasks.length&&!input.context.failedComposition)return input;
+ if(!input.context.active&&!input.context.pending&&tasks.length===input.context.tasks.length&&!input.context.failedComposition&&!input.context.purchaseAnalytics)return input;
  return {...input,context:{active:null,pending:null,tasks}};
 }
 

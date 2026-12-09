@@ -6,7 +6,8 @@ import {registryProjection as registryEffect} from '../../../packages/analyzer/s
  * financial reads, arbitrary text verdicts or automatic repair calls. */
 import {isDeepStrictEqual} from 'node:util';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
-import {compileTask,reportComparisonProjection,taskProjection} from '../../../packages/analyzer/src/next/tasks.ts';
+import {compileTask,reportComparisonProjection,taskProjection,resolvePurchaseContext} from '../../../packages/analyzer/src/next/tasks.ts';
+import {purchaseContextProjection} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import {defaultDepositMonthlyAdditionRubles} from '../../../packages/analyzer/src/calculators.ts';
 import type {State,Environment,Preparation,Prepared,CompiledTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
@@ -73,7 +74,7 @@ function reviewContext(input:ProviderInput,reply:Understanding,state:State,env:E
  const resolved=compiled??(reply.intent?compileTask(state,env,reply.intent):null);
  const candidate=resolved?{...reply,intent:resolved.intent}:reply;
  const preparation=resolved?.preparation;
- const inputEffect=preparation?effect(preparation):{status:reply.relevance};
+ const inputEffect=preparation?.status==='explanation'&&preparation.subject.kind==='purchase_analysis'?{status:'explanation',subject:preparation.subject,analytics:purchaseContextProjection(resolvePurchaseContext(state,env,preparation.subject))}:preparation?effect(preparation):{status:reply.relevance};
  const pending=state.pending?.draft;
  const pendingInputs=pending?.kind==='composed_report'?{kind:pending.kind,sections:pending.sections.map(section=>(section.kind==='calculation'||section.kind==='bound_calculation')&&section.obligationSource?{key:section.key,kind:section.kind,input:registryEffect(section.input,section.obligationSource),presentation:section.presentation,...(section.kind==='bound_calculation'?{calculator:section.calculator,bindings:section.bindings}: {})}:section),
   target:taskProjection(state).pending?.composition}:pending?.kind==='goal'?reviewGoal(pending):pending??null;

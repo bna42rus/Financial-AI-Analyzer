@@ -1,4 +1,5 @@
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {purchaseModelSignal} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import type {CompiledTask,Environment,State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {compileTask,PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
@@ -16,6 +17,7 @@ export function mayRecoverInterpretation(state:State,env:Environment){
  if(state.running||state.failure||state.pending&&explicitNewTaskBody(env.question)===null)return false;
  const question=explicitNewTaskBody(env.question)??env.question;
  if(writeRequestSignal(question))return false;
+ if(purchaseModelSignal(question)||state.purchaseContext&&/покуп|чек|расчет|аналитик|сравни|оставь|период|категори|только/u.test(foldSource(question)))return true;
  if(sharedReportEvidence(question,env.date)||['read','savings','loan','calculator','budget','source','comparison'].includes(understandingFamily(question)))return true;
  if(readOnlyCompositionEvidence(question))return true;
  const text=foldSource(question).replace(/[.!?]+$/u,'');
@@ -155,12 +157,12 @@ function writeRequestSignal(question:string){
  const q=foldSource(question).replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' ');
  return /(?<!\p{L})(?:удал(?:и|ите|ить)|измен(?:и|ите|ить)|исключ(?:и|ите|ить)|созда(?:й|йте|ть)|сохран(?:и|ите|ить)|запуст(?:и|ите|ить)|подтверд(?:и|ите|ить)|перевед(?:и|ите)|перевести|оплат(?:и|ите|ить)|добав(?:ь|ьте|ить)|переимену(?:й|йте)|исправ(?:ь|ьте|ить)|отмет(?:ь|ьте|ить))(?!\p{L})/u.test(q);
 }
-function readOnlyRecoveryAction(intent:Intent){return ['read','calculate','report','compare','budgets','source','clarify'].includes(intent.action);}
+function readOnlyRecoveryAction(intent:Intent){return ['read','calculate','report','compare','budgets','source','clarify'].includes(intent.action)||intent.action==='explain'&&intent.parameters.subject.kind==='purchase_analysis';}
 export function recoveryResultAllowed(intent:Intent|null,compiled:CompiledTask|null){
  if(!intent)return compiled===null;
  if(!readOnlyRecoveryAction(intent)||!compiled)return false;
  const p=compiled.preparation;
  if(p.status==='ready')return ['read','calculation','loan','read_report','composed_report','loan_comparison','deposit_comparison','calculation_comparison','budgets','source'].includes(p.task.kind);
  if(p.status==='waiting')return ['read','loan','calculation','composed_report'].includes(p.state.pending?.draft.kind??'');
- return p.status==='unsupported';
+ return p.status==='unsupported'||p.status==='explanation'&&p.subject.kind==='purchase_analysis'&&intent.action==='explain'&&intent.parameters.subject.kind==='purchase_analysis';
 }

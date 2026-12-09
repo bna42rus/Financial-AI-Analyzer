@@ -16,6 +16,8 @@ import {materializeRegistryCalendar,registryProjection} from '../obligations.ts'
 import type {RegistrySnapshot,RegistrySource} from '../obligations.ts';
 import {calculationMissing} from './calculation.ts';
 import {resolveLedgerEvidence} from './ledger-evidence.ts';
+import {purchaseContextProjection,purchaseClearEvidence} from './purchase-analytics.ts';
+import type {PurchaseAnalyticsRequest,PurchaseContext,PurchasePeriod,PurchaseSubject} from './purchase-analytics.ts';
 /** Isolated deterministic prototype. No provider, persistence, mutations or API route.
  * State/env are server-owned values, not a deserialization or authorization API.
  */
@@ -37,7 +39,7 @@ import {canonicalFinancial as canonical,canonicalFilter,canonicalGlobal,canonica
 import type {Catalog} from '../yandex-contract.ts';
 import {periodLiteral,questionQuote} from '../task-literals.ts';
 import {matchedMonthPeriods,periodExpression,periodFacts,requestsMatchedMonths} from './period.ts';
-import {sourceNameIndex,sourceOccurrences} from './source-literals.ts';
+import {sourceNameIndex,sourceOccurrences,foldSource} from './source-literals.ts';
 import {normalizeReadBinding} from './read-binding.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
 import {asksForCapitalizationComparison,asksForRecentRecurringPayments,asksForRegularSubscriptions,normalizeSourceIntent,readScopeWithoutPeriod,sourcePeriodEdit} from './source-intent.ts';
@@ -97,7 +99,7 @@ export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';r
  (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][];graph?:SavedCompositionGraph;partial?:true;calendar?:{section:number;input:CashflowCalendarInput;obligationSource?:ObligationSourceSnapshot}});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
-  failedComposition?:{graph:SavedCompositionGraph;dataRevision:string};lastSource?:{requestId:string;request:FinancialSourceRequest};education?:import('./concept-dialogue.ts').EducationContext};
+  failedComposition?:{graph:SavedCompositionGraph;dataRevision:string};lastSource?:{requestId:string;request:FinancialSourceRequest};education?:import('./concept-dialogue.ts').EducationContext;purchaseContext?:PurchaseContext};
 export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string;registrySnapshot?:RegistrySnapshot};
 type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null;recovery?:{pending:State['pending'];active:string|null;globalRevision:number;date:string;timezone:string|null}};
 type Work=
@@ -524,6 +526,114 @@ function expressionEdit(field:Condition,expression:string,env:Environment,base:Q
  else fail('TASK_CONDITION_ADAPTER_MISSING');
  return {field,op:'set',value:parseOperationsFilter(value)};
 }
+
+/** Specialized financial reads use the same atomic condition groups, literal
+ * adapters and UI revision merge as normal reports. Only the analytical
+ * operation and its additional comparison period are specialized. */
+export function resolvePurchaseContext(state:State,env:Environment,input:PurchaseAnalyticsRequest|PurchaseSubject):PurchaseContext{
+ const direct='analysis'in input&&!('mode'in input);
+ const subject=direct?null:input as PurchaseSubject;
+ const prior=subject?.mode==='continue'?state.purchaseContext:undefined;
+ if(subject?.mode==='continue'&&(!prior||prior.generation!==env.scope.generation||prior.accessRevision!==env.accessRevision))fail('TASK_CONTEXT_INCOMPATIBLE');
+ if(state.running||state.pending)fail('TASK_CONTEXT_INCOMPATIBLE');
+ const current=globalSnapshot(env.global);
+ let filter:OperationsFilter=prior?mergeDraft(prior.filter,prior.global,current):clone(current.filter);
+ // Fields outside the editable condition registry are server UI restrictions.
+ // Never silently retain stale UI values or lose a current fixed selection.
+ if(prior){
+  const grouped=new Set<string>(Object.values(conditionFields).flat());
+  for(const key of new Set([...Object.keys(prior.global.filter),...Object.keys(current.filter)])){
+   if(grouped.has(key)||key==='operationIds')continue;
+   if(canonical((prior.global.filter as Record<string,unknown>)[key])!==canonical((current.filter as Record<string,unknown>)[key])){
+    if(prior.global.revision===current.revision)fail('TASK_GLOBAL_VERSION_INVALID');
+    delete (filter as Record<string,unknown>)[key];
+    if(Object.hasOwn(current.filter,key))(filter as Record<string,unknown>)[key]=clone((current.filter as Record<string,unknown>)[key]);
+   }
+  }
+ }
+ const fixed=prior?.fixedOperationIds??current.filter.operationIds??null;
+ if(fixed)filter.operationIds=fixed.filter(id=>!current.filter.operationIds||current.filter.operationIds.includes(id));
+ const narrowed=filter.operationIds??null;
+ let request:PurchaseAnalyticsRequest;
+ if(direct)request=clone(input as PurchaseAnalyticsRequest);
+ else{
+  const s=subject!,old=prior?.request,analysis=s.analysis??old?.analysis;
+  if(!analysis||s.mode==='new'&&(!s.analysis||!s.periods.length))fail('TASK_CONTEXT_INCOMPATIBLE');
+  if(new Set(s.conditions.map(e=>e.field)).size!==s.conditions.length)fail('TASK_DUPLICATE_EDIT');
+  const reference=old?('period'in old?old.period:old.after):{};
+  const dateChanged=prior&&(prior.global.filter.from!==current.filter.from||prior.global.filter.through!==current.filter.through||(prior.global.touched.period??0)!==(current.touched.period??0));
+  const resolve=(q:string):PurchasePeriod=>{
+   if(!sourceOccurrences(q,env.question).length)fail('TASK_EVIDENCE_MISSING');
+   // The quote must be a complete period, not an arbitrary normalized value.
+   let value:ReturnType<typeof periodExpression>;
+   try{
+    value=periodExpression(q,q,env.date,reference,reference);
+    const spans=periodFacts(env.question,env.date,reference,reference).filter(f=>sourceOccurrences(q,f.source).length);
+    if(!spans.length||spans.some(f=>f.period.from!==value.from||f.period.through!==value.through))fail('TASK_PERIOD_EVIDENCE_MISMATCH');
+   }catch(error){if(error instanceof PreparationError)throw error;fail('TASK_PERIOD_UNSUPPORTED');}
+   if(!value.from||!value.through)fail('TASK_PERIOD_UNSUPPORTED');
+   return {from:value.from,through:value.through};
+  };
+  const periods=s.periods.map(resolve);
+  const oldPeriods=old?('period'in old?[old.period,...(old.comparison?[old.comparison]:[])]:[old.before,old.after]):[];
+  let pair:PurchasePeriod[]=oldPeriods;
+  if(dateChanged&&!periods.length){
+   if(oldPeriods.length!==1||!current.filter.from||!current.filter.through)fail('TASK_PURCHASE_PERIOD_CHOICE');
+   pair=[{from:current.filter.from,through:current.filter.through}];
+  }
+  if(periods.length===2)pair=periods;
+  else if(periods.length===1){
+   if(s.target==='compare'){if(!oldPeriods.length)fail('TASK_PURCHASE_PERIOD_CHOICE');pair=[oldPeriods[0]!,periods[0]!];}
+   else if(s.target==='before'||s.target==='after'){
+    if(oldPeriods.length!==2)fail('TASK_PURCHASE_PERIOD_CHOICE');
+    pair=s.target==='before'?[periods[0]!,oldPeriods[1]!]:[oldPeriods[0]!,periods[0]!];
+   }else if(oldPeriods.length===2)fail('TASK_PURCHASE_PERIOD_CHOICE');
+   else pair=periods;
+  }
+  if(!pair.length)fail('TASK_PURCHASE_PERIOD_CHOICE');
+  const multi=analysis==='frequency_change'||analysis==='merchant_increase';
+  if(multi&&pair.length!==2)fail('TASK_PURCHASE_PERIOD_CHOICE');
+  if(pair.length===2&&!(pair[0]!.through<pair[1]!.from||pair[1]!.through<pair[0]!.from))fail('TASK_PURCHASE_PERIOD_CHOICE');
+  if(multi){const [before,after]=[...pair].sort((a,b)=>a.from.localeCompare(b.from));request={kind:'purchase_analysis',analysis:analysis as 'frequency_change'|'merchant_increase',before:before!,after:after!};}
+  else request={kind:'purchase_analysis',analysis:analysis as 'above_median'|'without_top_three',period:pair[0]!,...(pair[1]?{comparison:pair[1]}:{})};
+  for(const e of s.conditions){
+   if(!sourceOccurrences(e.quote,env.question).length)fail('TASK_EVIDENCE_MISSING');
+   let replacement:OperationsFilter={};
+   if(e.op==='clear'){
+    if(!purchaseClearEvidence(e))fail('TASK_EVIDENCE_MISSING');
+   }else if(e.field==='categories'){
+    const q=foldSource(e.quote),excluded=/^(?:исключи|без|кроме|исключая) (?:категорию )?(.+)$/u.exec(q);
+    const label=(excluded?.[1]??q).replace(/^"|"$/gu,'');
+    const names=env.catalog.categories.map(c=>c.name);
+    let selected:Catalog['categories'][number]|undefined;
+    try{selected=env.catalog.categories[sourceNameIndex('categories',excluded?.[1]??q,env.question,names)];}catch(error){
+     // Conservative unquoted dative-plural inflection, with unique actual
+     // catalog evidence. No fuzzy alias or arbitrary model-generated ID.
+     const candidates=env.catalog.categories.filter(c=>{
+      const n=foldSource(c.name);return /^[а-я]+[ыиая]$/u.test(n)&&[n.slice(0,-1)+'ам',n.slice(0,-1)+'ям'].includes(label);
+     });
+     if(candidates.length!==1||!(error instanceof TypeError)||error.message!=='TASK_ENTITY_MISSING')throw error;
+     selected=candidates[0];
+    }
+    if(!selected||!['expense','both'].includes(selected.role)||('hidden'in selected&&selected.hidden===true))fail('TASK_ENTITY_MISSING');
+    if(excluded)replacement={...pick(filter,'categories'),excludedCategoryIds:[...new Set([...(filter.excludedCategoryIds??[]),selected.id])]};
+    else replacement={...(selected.parentId?{categoryIds:[selected.parentId],subcategoryIds:[selected.id]}:{categoryIds:[selected.id]}),...(filter.excludedCategoryIds?{excludedCategoryIds:filter.excludedCategoryIds}:{})};
+   }else{
+    const edit=expressionEdit(e.field,e.quote,env,{name:'query_finances',metric:'expenses',grouping:'none',comparison:'none',filter});
+    if(edit.op!=='set')fail('TASK_CONDITION_ADAPTER_MISSING');replacement=edit.value;
+   }
+   for(const key of conditionFields[e.field])delete filter[key];
+   Object.assign(filter,replacement);
+  }
+ }
+ // Validate actual entity membership on every revision. A deleted category
+ // or account is not silently translated into all operations.
+ const catIds=new Set(env.catalog.categories.map(c=>c.id)),accIds=new Set(env.catalog.accounts.map(a=>a.id));
+ if([...(filter.categoryIds??[]),...(filter.subcategoryIds??[]),...(filter.excludedCategoryIds??[])].some(id=>!catIds.has(id))||(filter.accountIds??[]).some(id=>!accIds.has(id)))fail('TASK_ENTITY_MISSING');
+ filter=parseOperationsFilter(filter);
+ return {version:1,generation:env.scope.generation,accessRevision:env.accessRevision,request,filter,global:current,fixedOperationIds:narrowed};
+}
+
 function loanInputs(input:LoanDraft):LoanInput[]{
  const payments=input.payment?[input.payment]:['annuity','differentiated'] as const;
  return payments.map(payment=>parseCalculatorInput({kind:'loan',...input,payment,prepayments:input.prepayments??[],rateChanges:input.rateChanges??[]}) as LoanInput);
@@ -598,7 +708,7 @@ export function compileTask(state:State,env:Environment,raw:unknown):CompiledTas
   // Drop only the implicit selection, not the historical archive. Commit
   // abandonment only when the replacement actually compiles.
   const isolated={...state,active:null,pending:null,failure:null};
-  delete isolated.failedComposition;delete isolated.lastSource;delete isolated.education;
+  delete isolated.failedComposition;delete isolated.lastSource;delete isolated.education;delete isolated.purchaseContext;
   const preparation=prepareResolvedTask(isolated,env,intent);
   return {intent,preparation:preparation.status==='ready'||preparation.status==='waiting'?preparation:{...preparation,state:clone(state)}};
  }
@@ -807,6 +917,11 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
  if(intent.action==='explain'){
   const subject=intent.parameters.subject;
+  if(subject.kind==='purchase_analysis'){
+   if(intent.binding.mode!=='new')fail('TASK_CONTEXT_INCOMPATIBLE');
+   resolvePurchaseContext(state,env,subject);
+   return {status:'explanation',state:clone(state),subject:clone(subject),historical:null};
+  }
   if(subject.kind==='registry'){
    if(intent.binding.mode!=='new')fail('TASK_CONTEXT_INCOMPATIBLE');
    try{const request=resolveRegistryReadSubject(subject,env.question,env.date);if(!env.registrySnapshot||env.registrySnapshot.revision!==env.dataRevision)fail('TASK_OBLIGATION_SELECTION_UNRESOLVED');selectRegistry(env.registrySnapshot,request.selection,false);}
@@ -1490,7 +1605,7 @@ export function taskProjection(state:State,question?:string){
  const missing=composition?composition.missing:pending?.draft.kind==='goal'?(pending.draft.questionFields??goalMissing(pending.draft)):pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...calculationMissing(pending.draft.calculator,pending.draft.input),...pending.draft.unresolvedFields??[]])]:['metric'];
  const pendingProjection:{handle:string;kind:Draft['kind'];missing:string[];calculator?:CalculationDraft['calculator']|'loan';composition?:CompositionQuestion;goal?:ReturnType<typeof goalProjection>}|null=
   pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='goal'?{goal:goalProjection(pending.draft)}:pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:composition?{...(composition.section.kind==='pending_read'?{}:{calculator:composition.section.calculator}),composition:compositionQuestion(composition)}:{})}:null;
- return {active:state.active,pending:pendingProjection,...(revision&&state.failedComposition?{failedComposition:savedGraphProjection(state.failedComposition.graph,selectedGraph?.handle===null?targets:[])}:{}),tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
+ return {active:state.active,pending:pendingProjection,...(state.purchaseContext&&state.purchaseContext.generation===state.scope.generation?{purchaseAnalytics:purchaseContextProjection(state.purchaseContext)}:{}),...(revision&&state.failedComposition?{failedComposition:savedGraphProjection(state.failedComposition.graph,selectedGraph?.handle===null?targets:[])}:{}),tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
   task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count,...(task.graph?.alternatives?{alternatives:true,...(task.graph.scenarioCriterion?{scenarioCriterion:task.graph.scenarioCriterion}:{}),variants:scenarioVariantProjection(task,state.active,question)}:{}),...(revision&&task.graph?{graph:savedGraphProjection(task.graph,selectedGraph?.handle===task.handle?targets:[])}:{}),...(task.partial?{partial:true as const}:{}),...(task.calendar?{calendar:{section:task.calendar.section,...(task.handle===state.active?{input:clone(task.calendar.obligationSource?.selectedCount!==undefined?registryProjection(task.calendar.input,task.calendar.obligationSource):task.calendar.input)}:{})}}:{})}:
   task.kind==='read_report'?{handle:task.handle,kind:task.kind,...(task.partial?{partial:true as const}:{})}:
   task.kind==='proposal'?{handle:task.handle,kind:task.kind}:

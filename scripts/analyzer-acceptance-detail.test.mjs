@@ -459,3 +459,13 @@ test('purchase analytics fixtures freeze independently authored ledger values an
  assert.equal(get('merchant-increase-baseline','exact-merchant'),'Учебный магазин роста: 300,00 ₽ → 420,00 ₽, покупок 3 → 1.');
  assert.ok(scenarios.every(s=>s.turns[0].route==='server'&&s.turns[0].checks.some(c=>c.id==='no-write')));
 });
+
+
+test('purchase context dialogue gold is reproducible and asserts numeric changes rather than route alone',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildContextFixture}=await import('./analyzer-purchase-context-vectors.mjs');
+ const f=buildContextFixture(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');
+ assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
+ assert.equal(f.scenarios.length,6);assert.equal(f.scenarios.flatMap(s=>s.turns).length,31);
+ assert.ok(f.scenarios.every(s=>s.turns.length>=4&&s.turns.every(t=>t.checks.some(c=>c.id==='no-write'))));
+});

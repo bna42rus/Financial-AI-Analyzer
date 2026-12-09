@@ -17,7 +17,8 @@ import {sharedReportEvidence,sharedReportVerified} from './analyzer-next-report-
 import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
-import {purchaseAnalyticsRequest} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
+import {purchaseAnalyticsRequest,localPurchaseContinuation} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
+import {resolvePurchaseContext} from '../../../packages/analyzer/src/next/tasks.ts';
 import {localCalculatorIntent,localCalculatorClarification,structuredEditSignal} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent,localComposedLoanClarification} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localLoanGroupIntent} from '../../../packages/analyzer/src/next/loan-group.ts';
@@ -72,7 +73,7 @@ function localOnlyQuestion(question:string):string|null{
 /** A bare quantitative reference has no subject in a fresh conversation.
  * Never intercept a contextual continuation, pending field or source result. */
 function missingQuantitativeSubject(state:State,question:string){
- if(state.history.length||state.active||state.pending||state.running||state.failure||state.lastSource)return false;
+ if(state.history.length||state.active||state.pending||state.running||state.failure||state.lastSource||state.purchaseContext)return false;
  const phrase=foldSource(question).replace(/[.!?…]+$/u,'').trimEnd();
  return /^(?:(?:а |и )?сколько(?: всего| в итоге| получилось| получится)?|на сколько|каков итог|какой итог|какая сумма)$/u.test(phrase);
 }
@@ -134,6 +135,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const result:TurnResult={status:'explanation',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false,preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
    if(educational)session.rememberEducation(educational.context);
    else if(!courtesyText(localText))session.rememberEducation();
+   if(!courtesyText(localText))session.clearPurchaseContext();
    const answer:Answer={registryVersion,mode:'ai',text:information};return {result,answer};
   }
   if(state&&localOnly===null&&creativeOnly(localText)){
@@ -153,8 +155,27 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    return {result,answer:presentNextResult(result,undefined)};
   }
-  const purchaseInspection=state&&!dependent&&!revisionTask&&!explicitGraph&&!state.pending&&!state.running&&additional?.inspect?purchaseAnalyticsRequest(localText,env.date):null;
-  const inspection=state&&!dependent&&additional?.inspect?purchaseInspection??changeInspection(localText):null;
+  const purchaseReady=state&&!dependent&&!revisionTask&&!explicitGraph&&!state.pending&&!state.running&&additional?.inspect;
+  const purchaseInitial=purchaseReady?purchaseAnalyticsRequest(localText,env.date):null;
+  const purchaseFollow=purchaseReady&&!purchaseInitial&&state?.purchaseContext?localPurchaseContinuation(localText,state.purchaseContext,env.date):null;
+  if(purchaseReady&&(purchaseInitial||purchaseFollow)){
+   recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
+   const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
+   try{
+    const context=resolvePurchaseContext(state!,{...env,question:localText},purchaseInitial??purchaseFollow!);
+    const inspected=await additional!.inspect!({...context.request,scopeFilter:context.filter},null);
+    await authorize();session.rememberPurchaseContext(context);
+    const result:TurnResult={...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
+    return {result,answer:{registryVersion,mode:'deterministic' as const,text:inspected.text},dependencyIds:inspected.dependencyIds};
+   }catch(error){
+    if(!(error instanceof TypeError)||!/^TASK_|^INVALID_/.test(error.message))throw error;
+    const code='TASK_PURCHASE_CONTEXT_CLARIFICATION';
+    const result:TurnResult={...base,status:'ambiguous',code};
+    const text=error.message==='TASK_PURCHASE_PERIOD_CHOICE'?'Уточните, какой период изменить или с каким периодом сравнить. Остальные условия сохранены.':error.message==='TASK_ENTITY_MISSING'||error.message==='TASK_ENTITY_AMBIGUOUS'?'Не удалось однозначно определить категорию или счёт. Укажите точное название. Остальные условия сохранены.':'Не удалось однозначно применить условия к предыдущему расчёту. Уточните запрос; прежние условия не изменены.';
+    return {result,answer:{registryVersion,mode:'clarification' as const,text}};
+   }
+  }
+  const inspection=state&&!dependent&&additional?.inspect?changeInspection(localText):null;
   if(inspection){
    recordRoutingTime();
    await authorize();
@@ -162,7 +183,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const active=state!.history.find(task=>task.handle===state!.active);
    try{
     const inspected=await additional!.inspect!(inspection,active?.kind==='read'||active?.kind==='proposal'&&inspection.kind==='proposal_impact'?active.requestId:null);
-    await authorize();
+    await authorize();session.clearPurchaseContext();
     const result:TurnResult={...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
     const answer:Answer={registryVersion,mode:'deterministic',text:inspected.text};
     return {result,answer,dependencyIds:inspected.dependencyIds};
@@ -377,8 +398,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      if(!provider||index!==1||journal.receipt.route&&!recovering||
        (!recovering&&(dispatch!=='allow'||journal.receipt.calls.length!==2||performance.now()>=deadline))||
        completeProof||sharedReportEvidence(env.question,env.date)||snapshot.pending||snapshot.running||snapshot.failure||
-       p?.status!=='ready'||!['read','calculation','loan','read_report','composed_report'].includes(p.task.kind)||
-       !reply.intent||!['read','calculate','report'].includes(reply.intent.action)||
+       !(p?.status==='ready'&&['read','calculation','loan','read_report','composed_report'].includes(p.task.kind)&&reply.intent&&['read','calculate','report'].includes(reply.intent.action)||p?.status==='explanation'&&p.subject.kind==='purchase_analysis'&&reply.intent?.action==='explain'&&reply.intent.parameters.subject.kind==='purchase_analysis')||
        initial?.state!=='received'||!initial.usage||failed?.usage?.modelVersion!==initial.usage.modelVersion){
       if(recovering)throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
       throw error;
@@ -415,6 +435,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }}):await session.run(env,provider,services);
   if(result.status==='explanation'&&result.preparation.status==='explanation'){
    const subject=result.preparation.subject;
+   if(subject.kind==='purchase_analysis'){
+    if(!additional?.inspect)throw new TypeError('TASK_CONTEXT_INCOMPATIBLE');
+    const context=resolvePurchaseContext(session.snapshot(),env,subject);
+    const inspected=await additional.inspect({...context.request,scopeFilter:context.filter},null);
+    await authorize();session.rememberPurchaseContext(context);
+    return {result,answer:{registryVersion,mode:local?'deterministic' as const:'ai' as const,text:inspected.text},dependencyIds:inspected.dependencyIds};
+   }
    if(subject.kind==='registry'){
     if(!additional?.registryRead)throw new TypeError('TASK_OBLIGATION_SELECTION_UNRESOLVED');
     const inspected=await additional.registryRead(resolveRegistryReadSubject(subject,env.question,env.date));await authorize();

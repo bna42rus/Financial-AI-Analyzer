@@ -21,6 +21,8 @@ import type {AnalysisOptions} from '../analysis.ts';
 import {registryReadSubjectSchema} from './registry-read.ts';
 import type {RegistryReadSubject} from './registry-read.ts';
 import type {LedgerSubject} from './ledger-evidence.ts';
+import {purchaseSubjectSchema} from './purchase-analytics.ts';
+import type {PurchaseSubject} from './purchase-analytics.ts';
 
 import {goalParametersSchema} from './goal-context.ts';
 import type {GoalParameters} from './goal-context.ts';
@@ -71,7 +73,7 @@ export type SimpleIntent =
   | Envelope<'budgets',BudgetTaskRequest>
   | Envelope<'calculate',CalculationParameters>
   | Envelope<'compare',{scenarios:string[]; criterion:'interest'|'total_paid'|'payment'|'net_return'|'value'; objective:'min'|'max'}>
-  | Envelope<'explain',{subject:{kind:'concept'; question:string}|{kind:'result'; handle:string}|LedgerSubject|RegistryReadSubject}>
+  | Envelope<'explain',{subject:{kind:'concept'; question:string}|{kind:'result'; handle:string}|LedgerSubject|RegistryReadSubject|PurchaseSubject}>
   | Envelope<'advise',{goal:string; constraints:string[]; evidence:string[]}>
   | Envelope<'propose',NextChange>
   | Envelope<'source',FinancialSourceRequest>
@@ -88,6 +90,7 @@ export const registryCalendarIntentSchema=envelope('calculate',calculatorEdits(c
 const registryCalendarRuntimeIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarRuntimeCapabilities));
 export const cashflowCalendarIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarCapabilities.map(c=>({...c,schema:{...c.schema,properties:Object.fromEntries(Object.entries(c.schema.properties).filter(([field])=>field!=='registrySelection'))}}))));
 export const registryReadIntentSchema=envelope('explain',closed({subject:registryReadSubjectSchema}));
+export const purchaseIntentSchema=envelope('explain',closed({subject:purchaseSubjectSchema}));
 export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,relatedMonth:text,view:en(budgetViews)}});
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
 export const sourceIntentSchema=envelope('source',financialSourceSchema);
@@ -159,7 +162,7 @@ export function parseIntent(raw:unknown):Intent {
       }else assertClosedSchema(frame,reportSchema({type:'null'},quoted));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
         assertClosedSchema(step.intent,{anyOf:params?.revision?reportRevisionChildSchemas.map(s=>s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s):[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema]});
-    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,registryReadIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
+    } else assertClosedSchema(raw,{anyOf:[...simpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,registryReadIntentSchema,purchaseIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
   if(intent.action!=='report') {checkSimple(intent); return intent;}

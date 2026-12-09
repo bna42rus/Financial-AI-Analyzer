@@ -34,7 +34,7 @@ function operationSample(ids:string[],{graph,categoryOperations}:Awaited<ReturnT
 export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspection:ChangeInspection,sourceAnswerId:string|null,calendar:{now:Date;timezone:string;currentDate:string},global:OperationsFilter={}){
  if(inspection.kind==='purchase_analysis'){
   const dataset=await operationsDataset(db,userId);
-  return purchaseAnalytics(inspection,global,{catalog:dataset.state,rows:dataset.operations,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id))});
+  return purchaseAnalytics(inspection,'scopeFilter'in inspection?inspection.scopeFilter:global,{catalog:dataset.state,rows:dataset.operations,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id))});
  }
  const state=await prepareFinance(db,userId);
  if(inspection.kind==='recurring_selection'){

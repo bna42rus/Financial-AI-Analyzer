@@ -6,7 +6,7 @@ import {registryUnderstandingContract} from './analyzer-next-registry-contract.t
 import {bankOfferContract} from './analyzer-next-bank-contract.ts';
 import {cashflowCalendarContract,calendarFundingContract} from './analyzer-next-cashflow-contract.ts';
 import {standaloneInvestmentContract,standaloneInvestmentGraphContract,bondCalendarContract,historicalDepositTaxContract,investmentDiagnosticContract} from './analyzer-next-investment-contract.ts';
-import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema,ledgerSubjectSchemas} from '../../../packages/analyzer/src/next/intent.ts';
+import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema,ledgerSubjectSchemas,purchaseIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import type {CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -22,6 +22,7 @@ import {compositionBindingFields,compositionFactKeys,compositionReadBindingField
 import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract,typedCompositionContract,coherentTypedCompositionContract,educationalCompositionContract} from './analyzer-next-composition-contract.ts';
 
 import {goalUnderstandingContract} from './analyzer-next-goal-contract.ts';
+import {purchaseSubjectSchema,purchaseModelSignal} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 
 /** Reconstruct every historical stage before applying the current scope
  * projection. Used by both model profiles with the same extension chain. */
@@ -76,9 +77,19 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
  const funded=calendarFundingContract(unlabelled);
  if(matches(funded)||legacyThroughFunding)return funded;
  const longer=longReportClauses(explicitNewTaskBody(input.question)??input.question);
- if(input.context.pending||!longer||longer.length>maxCompositionSections)return expandedRevisionContract(funded,input);
- const expanded=sourceCompositionContract(funded,input,true);
- return calendarFundingContract({...expanded,prompt:expanded.prompt+'\nДопустимо до 8 самостоятельных разделов. Не обрезай список; каждый раздел должен сохранять все свои условия и зависимости.'});
+ const current=(()=>{
+  if(input.context.pending||!longer||longer.length>maxCompositionSections)return expandedRevisionContract(funded,input);
+  const expanded=sourceCompositionContract(funded,input,true);
+  return calendarFundingContract({...expanded,prompt:expanded.prompt+'\nДопустимо до 8 самостоятельных разделов. Не обрезай список; каждый раздел должен сохранять все свои условия и зависимости.'});
+ })();
+ if(matches(current)||input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return current;
+ const schema=structuredClone(current.schema) as any;
+ const actions=schema.anyOf?.[0]?.properties?.intent?.anyOf;
+ if(!Array.isArray(actions))return current;
+ const explain=actions.find((a:any)=>a.properties?.action?.enum?.[0]==='explain');
+ if(explain?.properties?.parameters?.properties?.subject?.anyOf)explain.properties.parameters.properties.subject.anyOf.push(purchaseSubjectSchema);
+ else actions.push(purchaseIntentSchema);
+ return {...current,schema,prompt:current.prompt+'\nДля специальной аналитики покупок используй explain, binding=new, subject.kind=purchase_analysis. analysis: above_median — покупки строго дороже медианного чека; without_top_three — чистые расходы без трёх крупнейших покупок и связанных возвратов; frequency_change — изменение валовой суммы покупок за счёт частоты и среднего чека; merchant_increase — рост чистых расходов по магазинам при снижении числа покупок. mode=new требует analysis и буквальных periods; mode=continue только при context.purchaseAnalytics, analysis=null сохраняет функцию, periods=[] сохраняет даты. target=compare для сравнения с новым периодом, before/after для явной замены одной стороны, auto для обычной смены единственного периода. conditions — только явно заданные изменения: field, op, дословная quote. Не подменяй специальную аналитику обычной суммой и не додумывай период, категорию, фильтры, данные или результат. При неоднозначности — уточнение.'};
 }
 
 /** The complete pre-scope-optimization wire, also needed by historical probes. */

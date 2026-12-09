@@ -1,0 +1,1095 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-purchase-context",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "median-period-category-bank",
+      "links": [
+        "N20"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Какие покупки дороже медианного чека за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 1 000,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 2 из 5."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 4 000,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за ноябрь",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 1 050,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 3 из 6."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 6 200,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по продуктам?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 2 500,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 1 из 2."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 3 000,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 3 000,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 0 из 1."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 0,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "По всем банкам",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 2 500,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 1 из 2."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 3 000,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за декабрь",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 800,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 0 из 1."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 0,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь покажи расходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за ноябрь",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "top-three-period-compare",
+      "links": [
+        "N21"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай расходы без трёх самых дорогих покупок за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "original",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходные чистые расходы: 6 100,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключаем покупок: 3."
+            },
+            {
+              "id": "gross",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их валовая сумма: 5 000,00 ₽"
+            },
+            {
+              "id": "refund",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Связанные уменьшения расходов в выбранном периоде: 0,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы без них: 1 100,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за ноябрь",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "original",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходные чистые расходы: 7 400,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключаем покупок: 3."
+            },
+            {
+              "id": "gross",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их валовая сумма: 6 200,00 ₽"
+            },
+            {
+              "id": "refund",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Связанные уменьшения расходов в выбранном периоде: 0,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы без них: 1 200,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сравни полученный результат с декабрём",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы без них: 1 200,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы без них: 0,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница второго результата относительно первого: −1 200,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за октябрь",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "clarification",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уточните, какой период изменить"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Замени базовый период на октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы без них: 1 100,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы без них: 0,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница второго результата относительно первого: −1 100,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "frequency-retains-scope",
+      "links": [
+        "N60"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сравни влияние количества покупок и среднего чека на расходы за октябрь 2026 и за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "counts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 5 → 6."
+            },
+            {
+              "id": "totals",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма покупок до возвратов: 6 100,00 ₽ → 7 800,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: 1 700,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по продуктам",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "counts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 2 → 2."
+            },
+            {
+              "id": "totals",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма покупок до возвратов: 4 000,00 ₽ → 5 000,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: 1 000,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Замени целевой период на декабрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "counts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 2 → 1."
+            },
+            {
+              "id": "totals",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма покупок до возвратов: 4 000,00 ₽ → 800,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: −3 200,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "По всем категориям",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "counts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 5 → 2."
+            },
+            {
+              "id": "totals",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма покупок до возвратов: 6 100,00 ₽ → 1 100,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: −5 000,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merchant-pair-choice",
+      "links": [
+        "N16"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "В каких магазинах траты выросли, а покупок стало меньше за октябрь 2026 и за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "matches",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Магазинов с ростом чистых расходов и снижением числа покупок: 0."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "matches",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Магазинов с ростом чистых расходов и снижением числа покупок: 0."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за декабрь",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "clarification",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уточните, какой период изменить"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Замени целевой период на декабрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "matches",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Магазинов с ростом чистых расходов и снижением числа покупок: 0."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "По всем банкам",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "matches",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Магазинов с ростом чистых расходов и снижением числа покупок: 0."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "median-to-frequency",
+      "links": [
+        "N20",
+        "N60"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи покупки дороже медианы покупок за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 1 000,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 2 из 5."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 4 000,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сравни результат с ноябрём",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 1 000,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 1 050,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница медианных чеков: 50,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Почему так сильно выросли расходы?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "counts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 5 → 6."
+            },
+            {
+              "id": "totals",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма покупок до возвратов: 6 100,00 ₽ → 7 800,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: 1 700,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по продуктам?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "counts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 2 → 2."
+            },
+            {
+              "id": "totals",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма покупок до возвратов: 4 000,00 ₽ → 5 000,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: 1 000,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "context-error-preservation",
+      "links": [
+        "N20"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Найди покупки строго дороже медианного чека за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 1 000,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 2 из 5."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 4 000,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по категории «Неизвестная учебная категория»",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "clarification",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не удалось однозначно определить категорию"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за ноябрь",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 1 050,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 3 из 6."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 6 200,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за октябрь; только по продуктам",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 2 000,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 1 из 2."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 2 400,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "По всем категориям",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 1 000,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 2 из 5."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 4 000,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

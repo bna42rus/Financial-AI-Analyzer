@@ -19,8 +19,17 @@ const cmp=(a:bigint,b:bigint)=>a>b?-1:a<b?1:0;
  * or a second financial accounting engine. Each comparison is one snapshot.
  * Explicit period replaces only the ordinary operation-date range; every
  * other UI constraint, including fixed operation IDs, is preserved. */
-export function purchaseAnalytics(request:PurchaseAnalyticsRequest,global:OperationsFilter,dataset:Dataset){
- const say=(text:string,ids:Iterable<string>=[])=>({text,dependencyIds:[...new Set(ids)]});
+export function purchaseAnalytics(request:PurchaseAnalyticsRequest,global:OperationsFilter,dataset:Dataset):{text:string;dependencyIds:string[];summary?:{medianTwice?:bigint;count?:number;remaining?:bigint}}{
+ const say=(text:string,ids:Iterable<string>=[],summary?:{medianTwice?:bigint;count?:number;remaining?:bigint})=>({text,dependencyIds:[...new Set(ids)],summary});
+ if('period'in request&&request.comparison){
+  const {comparison,...base}=request;
+  const a=purchaseAnalytics(base,global,dataset),b=purchaseAnalytics({...base,period:comparison},global,dataset);
+  let delta=' Сопоставление рассчитано заново на одной области данных.';
+  if(a.summary?.remaining!==undefined&&b.summary?.remaining!==undefined)delta+=' Разница второго результата относительно первого: '+money(b.summary.remaining-a.summary.remaining)+'.';
+  else if(a.summary?.medianTwice!==undefined&&b.summary?.medianTwice!==undefined){const difference=b.summary.medianTwice-a.summary.medianTwice;delta+=' Разница медианных чеков: '+(difference%2n===0n?money(difference/2n):money(difference/2n)+(difference>0n?' + 0,5 коп.':' − 0,5 коп.'))+'.';}
+  else delta+=' Числовая разница не определена для неполного расчёта.';
+  return say('Первый период: '+a.text+' Второй период: '+b.text+delta,[...a.dependencyIds,...b.dependencyIds]);
+ }
  // A UI metric is an actual restriction, not permission to change its
  // meaning. Posted-date basis also needs its own explicit calendar contract.
  if(global.metric&&global.metric!=='expenses'||global.calendarBasis==='posted')
@@ -44,7 +53,7 @@ export function purchaseAnalytics(request:PurchaseAnalyticsRequest,global:Operat
    const selected=ranked.filter(p=>p.amount*2n>twice);
    const threshold=twice%2n===0n?money(twice/2n):money(twice/2n)+' + 0,5 коп.';
    return say(prefix+'Медианный чек: '+threshold+'. Покупок строго дороже: '+selected.length+' из '+n+'. Их сумма до возвратов: '+money(sum(selected.map(p=>p.amount)))+'.'+
-    (selected.length?' '+selected.slice(0,20).map(sample).join('; ')+'.':'')+(selected.length>20?' Показаны первые 20 крупнейших покупок.':'')+limit,ids);
+    (selected.length?' '+selected.slice(0,20).map(sample).join('; ')+'.':'')+(selected.length>20?' Показаны первые 20 крупнейших покупок.':'')+limit,ids,{medianTwice:twice,count:selected.length});
   }
   if(ranked.length>3&&ranked[2]!.amount===ranked[3]!.amount)
    return say(prefix+'На границе трёх крупнейших покупок одинаковая сумма. Уточните, какие из равных покупок исключить; итог не изменён.'+limit,ids);
@@ -64,7 +73,7 @@ export function purchaseAnalytics(request:PurchaseAnalyticsRequest,global:Operat
    const reduction=metricAmount('expense_reductions',p,row);linkedReduction+=reduction;
   }
   return say(prefix+'Исходные чистые расходы: '+money(data.total)+'. Исключаем покупок: '+chosen.length+'. Их валовая сумма: '+money(sum(chosen.map(p=>p.amount)))+'. Связанные уменьшения расходов в выбранном периоде: '+money(linkedReduction)+'. Чистые расходы без них: '+money(data.total-removedNet+linkedReduction)+'.'+
-   (chosen.length?' '+chosen.map(sample).join('; ')+'.':'')+' Операции не изменены.'+limit,ids);
+   (chosen.length?' '+chosen.map(sample).join('; ')+'.':'')+' Операции не изменены.'+limit,ids,{remaining:data.total-removedNet+linkedReduction});
  }
  const before=read(request.before),after=read(request.after),ids=[...before.rows,...after.rows].map(r=>r.id);
  const prefix=periodLabel(request.before)+' / '+periodLabel(request.after)+'. ';
