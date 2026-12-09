@@ -330,7 +330,7 @@ export function calculatorGrammarInventory(){
   const capability=calculatorCapabilities.find(c=>c.kind===spec.kind);
   if(!capability)throw new TypeError('CALCULATOR_GRAMMAR_UNREGISTERED');
   return {kind:spec.kind,names:[...spec.names],fields:Object.entries(Object.fromEntries(
-   spec.fields.map(([field,label])=>[field,spec.fields.filter(f=>f[0]===field).map(f=>f[1])])
+   spec.fields.map(([field])=>[field,spec.fields.filter(f=>f[0]===field).map(f=>f[1])])
   )).map(([field,labels])=>({field,labels})),required:[...capability.requiredFields],
    requiredPhrases:[...spec.requiredPhrases??[]]};
  });
