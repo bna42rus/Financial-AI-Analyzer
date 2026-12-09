@@ -2796,6 +2796,70 @@ test('R11 goal optimization uses three observed months and recurring payments to
 
 });
 
+
+test('R11 historical goal cashflow reconciles actual loan debits under all accounting modes without mutating finance',async()=>{
+ const {seedAnalyzerGoalHistory}=await import('../src/analyzer-standard-ledger.ts');
+ const {previewFinance,commitFinance}=await import('../src/finance.ts');
+ await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
+ const today=calendarDay(new Date(),'Europe/Moscow'),[y,m]=today.split('-').map(Number);
+ const loanAccounts=[randomUUID(),randomUUID()];
+ const command=async(db:PoolClient,intent:unknown)=>{
+  const w=await financeView(db,'first'),actionId=randomUUID();
+  await previewFinance(db,'first',{actionId,generation:w.generation,revision:w.revision,intent});
+  await commitFinance(db,'first',{actionId});
+ };
+ await within(async db=>{
+  await seedAnalyzerGoalHistory(db,'first',new Date(),account);
+  for(const [i,id] of loanAccounts.entries()){
+   const w=await financeView(db,'first');
+   await acceptAccount(db,'first',importEpoch(w),{id,bankId:i===0?'tbank':'sber',systemName:'Учебный кредит цели '+(i+1),type:'loan'});
+   for(let j=0;j<3;j++){
+    const day=new Date(Date.UTC(y!,m!-4+j,10)).toISOString().slice(0,10),state=await financeView(db,'first');
+    const p=await acceptObservation(db,'first',importEpoch(state),randomUUID(),null,{accountId:id,operationDate:{precision:'day',date:day},postedDate:null,amountMinor:'-2000000',currency:'RUB',merchantText:'Учебный кредитный платеж',description:'Synthetic goal credit',bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-goal-credit-1',normalizer:'1',sanitizer:'1'}},'loan_payment');
+    await command(db,{kind:'components',id:p.transactionId,parts:[{type:'principal',amountMinor:'-1500000'},{type:'interest',amountMinor:'-400000'},{type:'fee',amountMinor:'-100000'}]});
+   }
+  }
+ });
+ for(const [global,override,expenses,additional] of [
+  ['economic','cashflow',['4550000','5050000','5550000'],'1500000'],
+  ['economic',null,['3050000','3550000','4050000'],'3000000'],
+  ['cashflow',null,['6050000','6550000','7050000'],'0']
+ ] as const){
+  await within(async db=>{
+   await command(db,{kind:'analytics',value:global});
+   await command(db,{kind:'account',id:loanAccounts[0]!,patch:{loanMode:override}});
+  });
+  const revision=await within(async db=>(await financeView(db,'first')).revision);
+  const b={...await body(),text:'Хочу накопить 3500000 рублей, зарплата 200к, накоплено 50000 рублей, сколько откладывать?'};
+  outputs=[intent('goal',{purpose:null,edits:[]})];
+  const initial=await run(b);assert.equal(initial.json().result.status,'waiting',initial.body);
+  const used=calls;
+  const send=async(text:string)=>run({...b,id:randomUUID(),text});
+  const diagnosed=await send('Проанализируй мои расходы');
+  assert.equal(diagnosed.statusCode,200,diagnosed.body);assert.equal(diagnosed.json().result.status,'completed',diagnosed.body);
+  const after=await saved(b);if(after.pending?.draft.kind!=='goal')assert.fail('goal');
+  const candidate=after.pending.draft.budgetCandidate;assert.ok(candidate);
+  assert.deepEqual(candidate.months.map(x=>x.expensesMinor),expenses);
+  assert.deepEqual(candidate.months.map(x=>x.principalMinor),[additional,additional,additional]);
+  assert.deepEqual(candidate.months.map(x=>x.outflowMinor),['6050000','6550000','7050000']);
+  assert.deepEqual(candidate.months.map(x=>x.remainingMinor),['13950000','13450000','12950000']);
+  assert.equal(candidate.maximumOutflowMinor,'7050000');assert.equal(candidate.averageOutflowMinor,'6550000');assert.equal(candidate.eligible,true);
+  assert.match(diagnosed.json().answer.text,/повторно не прибавляется/);
+  const optimized=await send('Как сократить расходы?');assert.equal(optimized.json().result.status,'completed',optimized.body);
+  const proposed=await saved(b);if(proposed.pending?.draft.kind!=='goal')assert.fail('goal');
+  const proof=proposed.pending.draft.budgetCandidate?.optimization;assert.ok(proof?.protectedLoanCategories?.length);
+  assert.equal(proof.loanProtectionIncomplete,false);
+  assert.ok(proof.recurring.every(c=>!proof.protectedLoanCategories!.some(p=>p.label===c.label)));
+  const applied=await send('Используй рассчитанный бюджет');
+  assert.equal(applied.json().result.status,'completed',applied.body);
+  assert.equal(applied.json().answer.calculation.input.monthlyAdditionRubles,'129500.00');
+  assert.equal(applied.json().answer.calculation.metrics[2].value,'27');
+  assert.equal(applied.json().answer.proposal,undefined);
+  assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
+  assert.equal(calls,used);
+ }
+});
+
 test('R11 related goals compare deposit alternatives and continue into a future mortgage without losing the saving objective',async()=>{
  const b={...await body(),text:'Хочу купить квартиру, нужно накопить на первоначальный взнос 3,5 млн, зарплата 200к, накоплено 50000 рублей, на жизнь 100000 рублей, цена квартиры 10 млн, сколько откладывать?'};
  outputs=[intent('goal',{purpose:'первоначальный взнос',edits:[]})];

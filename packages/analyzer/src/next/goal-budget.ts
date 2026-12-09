@@ -110,7 +110,7 @@ export function buildGoalBudget(queries:ReportRead[],results:WidgetResult[],env:
  let optimization:BudgetOptimizationEvidence|undefined;
  if(queries.length===metrics.length+6){
   const loanIndex=metrics.length+4,loanQuery=queries[loanIndex]!.query,loanResult=results[loanIndex]!;
-  if(loanQuery.metric!=='loan_payments'||loanQuery.grouping!=='category'||loanQuery.comparison!=='none'||!rangeMatches(loanQuery,{from,through})||loanResult.filter.from!==from||loanResult.filter.through!==through||loanResult.comparisonFilter!==null||!Number.isSafeInteger(loanResult.groupCount)||loanResult.groupCount<loanResult.points.length)throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
+  if(loanQuery.metric!=='loan_payments'||loanQuery.grouping!=='category'||loanQuery.comparison!=='none'||!rangeMatches(loanQuery,{from,through})||!rangeMatches({...loanQuery,filter:loanResult.filter},{from,through})||loanResult.comparisonFilter!==null||!Number.isSafeInteger(loanResult.groupCount)||loanResult.groupCount<loanResult.points.length)throw new TypeError('TASK_GOAL_BUDGET_RESULT_INVALID');
   const protectedLoanCategories:Array<{key:string;label:string}>=[],loanKeys=new Set<string>();
   let groupedLoans=0n;
   for(const p of loanResult.points){

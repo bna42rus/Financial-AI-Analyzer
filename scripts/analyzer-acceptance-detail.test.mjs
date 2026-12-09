@@ -373,3 +373,18 @@ test('credit reconciliation freezes independent principal, costs and mixed accou
  assert.deepEqual(values(fixture.scenarios[6]),['4000000','3000000','1000000','200000','2500000']);
  assert.deepEqual(values(fixture.scenarios[9]),['0','0','0','0','0']);
 });
+
+test('goal-history variants independently reconcile savings, confirmations, repeated application and restored baseline',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildGoalHistoryScenarios}=await import('./analyzer-goal-history-vectors.mjs');
+ const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/goal-history-advice.json',import.meta.url),'utf8');
+ const raw=JSON.parse(bytes);parseAcceptanceFixture(bytes);
+ assert.deepEqual(raw.scenarios.slice(2),buildGoalHistoryScenarios());
+ assert.equal(raw.scenarios.length,14);
+ const value=(s,i,id)=>s.turns[i].checks.find(c=>c.id===id).value;
+ const boundary=raw.scenarios.find(s=>s.id==='goal-history-budget-boundary');
+ assert.equal(value(boundary,2,'contribution'),'500.00');assert.equal(value(boundary,2,'term'),'2');
+ const decimals=raw.scenarios.find(s=>s.id==='goal-history-category-savings-structural');
+ assert.equal(value(decimals,3,'contribution'),'32166.65');
+ for(const s of raw.scenarios.slice(2))assert.ok(s.turns.every(t=>t.checks.some(c=>c.id==='no-write')));
+});
