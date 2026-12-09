@@ -370,7 +370,7 @@ test('single-sentence dependent registry graph fits both actual model transports
   const shallow=structuredClone(value) as any;
   for(const s of shallow.intent.parameters.steps)s.intent=null;
   assert.doesNotThrow(()=>assertClosedSchema(shallow,frame));
-  for(const s of value.intent.parameters.steps)assert.doesNotThrow(()=>assertClosedSchema(s.intent,child),s.key);
+  for(const intent of [loan,calendar])assert.doesNotThrow(()=>assertClosedSchema(intent,child));
   assert.doesNotThrow(()=>parseIntent(value.intent));
   assert.throws(()=>assertClosedSchema({relevance:'financial',intent:loan},c.schema));
   assert.deepEqual(build(i,{phase:'understand',state:'received',fingerprint:nextCallFingerprint(c)}),c);
