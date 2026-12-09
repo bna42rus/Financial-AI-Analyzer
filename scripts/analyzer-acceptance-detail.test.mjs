@@ -339,3 +339,20 @@ test('linked proposal corpus freezes refund capacity, identity evidence and isol
  const s=f.scenarios.find(s=>s.id==='link-refund-conversational');assert.deepEqual(s.turns[1].proposalOracle.labels,[23,24]);assert.equal(s.turns[1].checks.find(c=>c.id==='amount').value,'15000');
  const bad=structuredClone(f);delete bad.execution;assert.throws(()=>parseAcceptanceFixture(JSON.stringify(bad)),/ACCEPTANCE_FIXTURE_INVALID/);
 });
+
+test('bank-information corpus preserves complete evidence and rejects action/current-rate suffixes',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildBankInformationAcceptance}=await import('./analyzer-bank-information-vectors.mjs');
+ const {nextInformationText}=await import('../packages/analyzer/src/next/information.ts');
+ const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/empty-bank-information.json',import.meta.url),'utf8');
+ const raw=buildBankInformationAcceptance();assert.deepEqual(JSON.parse(bytes),raw);parseAcceptanceFixture(bytes);
+ assert.equal(raw.scenarios.length,48);assert.equal(new Set(raw.scenarios.flatMap(s=>s.links)).size,12);
+ for(const s of raw.scenarios){
+  const t=s.turns[0],text=nextInformationText(t.text);
+  assert.ok(text,s.id);
+  for(const c of t.checks.filter(c=>c.op==='contains'))assert.ok(text.includes(c.value),s.id+' '+c.id+' '+c.value);
+  const stem=t.text.replace(/[?!.]+$/u,'');
+  for(const suffix of [' и измени мои операции','; посчитай кредит на 100000 рублей',' и назови текущую ставку сегодня'])
+   assert.equal(nextInformationText(stem+suffix),null,s.id+' '+suffix);
+ }
+});

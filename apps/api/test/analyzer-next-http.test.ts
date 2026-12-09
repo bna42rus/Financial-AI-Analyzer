@@ -3826,6 +3826,7 @@ async function runEmptyAcceptanceFixture(t:import('node:test').TestContext,empty
 }
 test('R11 frozen empty-workspace fixture verifies actual local, weak and strong routes with scripted transports',async t=>runEmptyAcceptanceFixture(t,'empty-calculators-and-routes'));
 test('R11 frozen empty-workspace fixture verifies advanced model dialogues and calculations',async t=>runEmptyAcceptanceFixture(t,'empty-advanced-dialogues'));
+test('R11 bank-information variants require evidence and never dispatch a model or mutate financial data',async t=>runEmptyAcceptanceFixture(t,'empty-bank-information'));
 test('R11 frozen goal advice fixture verifies affordable plans, deficit, mortgage and investment context',async t=>runEmptyAcceptanceFixture(t,'empty-goal-advice'));
 test('R11 frozen goal history fixture verifies numeric advice, confirmation and unchanged financial data',async t=>runEmptyAcceptanceFixture(t,'goal-history-advice'));
 test('R11 frozen financial variants fixture verifies independent arithmetic and reviewed explanations',async t=>runEmptyAcceptanceFixture(t,'empty-financial-variants'));

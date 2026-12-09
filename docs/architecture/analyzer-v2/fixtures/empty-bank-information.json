@@ -1,0 +1,3080 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "empty-bank-information",
+  "dataSet": "empty_workspace",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "bank-schedule-baseline",
+      "links": [
+        "A10-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему расчёт отличается от графика банка?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "месячной ставке"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ежедневно"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "точные даты"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "комиссии и страховку"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условия договора"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-schedule-conversational",
+      "links": [
+        "A10-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Почему у банка другой график платежей?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "месячной ставке"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ежедневно"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "точные даты"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "комиссии и страховку"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условия договора"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-schedule-structural",
+      "links": [
+        "A10-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Чем расчёт кредита может отличаться от банковского графика?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "месячной ставке"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ежедневно"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "точные даты"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "комиссии и страховку"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условия договора"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-schedule-boundary",
+      "links": [
+        "A10-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Почему без банковского графика нельзя точно сверить проценты?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "месячной ставке"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ежедневно"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "точные даты"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "комиссии и страховку"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условия договора"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "advertised-yield-baseline",
+      "links": [
+        "A14-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему рекламная ставка отличается от моего фактического дохода?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "процентах годовых"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "остатка в дни начисления"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "только часть срока"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Комиссии и налоги"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "выписка"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "advertised-yield-conversational",
+      "links": [
+        "A14-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Почему доход по вкладу не равен рекламной ставке?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "процентах годовых"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "остатка в дни начисления"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "только часть срока"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Комиссии и налоги"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "выписка"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "advertised-yield-structural",
+      "links": [
+        "A14-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Чем рекламная ставка вклада отличается от фактического дохода?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "процентах годовых"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "остатка в дни начисления"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "только часть срока"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Комиссии и налоги"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "выписка"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "advertised-yield-boundary",
+      "links": [
+        "A14-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Почему повышенная ставка вклада не гарантирует такой доход за весь срок?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "процентах годовых"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "остатка в дни начисления"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "только часть срока"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Комиссии и налоги"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "выписка"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unknown-opening-balance-baseline",
+      "links": [
+        "A15-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какая часть моих выводов зависит от неизвестного остатка на счёте?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистый денежный поток"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "минимальную сумму"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "остаток на начало плана"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полный список"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unknown-opening-balance-conversational",
+      "links": [
+        "A15-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Что можно посчитать, не зная остатка денег на счёте?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистый денежный поток"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "минимальную сумму"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "остаток на начало плана"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полный список"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unknown-opening-balance-structural",
+      "links": [
+        "A15-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Какие выводы кассового плана требуют начального остатка?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистый денежный поток"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "минимальную сумму"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "остаток на начало плана"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полный список"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unknown-opening-balance-boundary",
+      "links": [
+        "A15-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Можно ли определить день нехватки денег без начального остатка?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистый денежный поток"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "минимальную сумму"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "остаток на начало плана"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полный список"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "promised-return-risk-baseline",
+      "links": [
+        "A23-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие риски есть у предложения с высокой обещанной доходностью?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "откуда берутся выплаты"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кто отвечает по обязательствам"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "выйти раньше"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "риском невыплаты"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "потери части вложений"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "promised-return-risk-conversational",
+      "links": [
+        "A23-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Чем рискованно предложение с высокой доходностью?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "откуда берутся выплаты"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кто отвечает по обязательствам"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "выйти раньше"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "риском невыплаты"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "потери части вложений"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "promised-return-risk-structural",
+      "links": [
+        "A23-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Что проверить в предложении с высокой обещанной доходностью?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "откуда берутся выплаты"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кто отвечает по обязательствам"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "выйти раньше"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "риском невыплаты"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "потери части вложений"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "promised-return-risk-boundary",
+      "links": [
+        "A23-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Гарантирует ли обещанная высокая доходность отсутствие убытков?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "откуда берутся выплаты"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кто отвечает по обязательствам"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "выйти раньше"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "риском невыплаты"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "потери части вложений"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "liquidity-risk-baseline",
+      "links": [
+        "A23-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Как влияет невозможность быстро вывести деньги?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "недоступны к дате цели"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "потерянные проценты"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "продажу со скидкой"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "доступный резерв"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "liquidity-risk-conversational",
+      "links": [
+        "A23-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Чем опасно, если деньги нельзя быстро вывести?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "недоступны к дате цели"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "потерянные проценты"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "продажу со скидкой"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "доступный резерв"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "liquidity-risk-structural",
+      "links": [
+        "A23-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Как срок вывода денег влияет на выбор вложения?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "недоступны к дате цели"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "потерянные проценты"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "продажу со скидкой"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "доступный резерв"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "liquidity-risk-boundary",
+      "links": [
+        "A23-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Что учесть, если нельзя забрать деньги до даты цели?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "недоступны к дате цели"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "потерянные проценты"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "продажу со скидкой"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "доступный резерв"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "market-uncertainty-baseline",
+      "links": [
+        "A23-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему нельзя обещать мне конкретный доход от рынка?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "зависят от рынка"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "при заданных предположениях"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "рост, снижение"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "расходы на выход"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "market-uncertainty-conversational",
+      "links": [
+        "A23-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Почему доход от инвестиций нельзя гарантировать?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "зависят от рынка"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "при заданных предположениях"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "рост, снижение"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "расходы на выход"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "market-uncertainty-structural",
+      "links": [
+        "A23-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Почему прогноз доходности не равен гарантированной выплате?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "зависят от рынка"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "при заданных предположениях"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "рост, снижение"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "расходы на выход"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "market-uncertainty-boundary",
+      "links": [
+        "A23-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Можно ли обещать точный доход от рынка заранее?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "зависят от рынка"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "при заданных предположениях"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "рост, снижение"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "расходы на выход"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-tax-inputs-baseline",
+      "links": [
+        "A24-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие данные нужны, чтобы оценить налог по моему вкладу?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страна и налоговый период"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "статус"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "фактически полученных процентов"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "необлагаемую сумму"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "порядок округления"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-tax-inputs-conversational",
+      "links": [
+        "A24-01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Что нужно знать для расчёта налога с процентов по вкладу?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страна и налоговый период"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "статус"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "фактически полученных процентов"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "необлагаемую сумму"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "порядок округления"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-tax-inputs-structural",
+      "links": [
+        "A24-01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Какие сведения нужны для оценки налога по вкладу?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страна и налоговый период"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "статус"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "фактически полученных процентов"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "необлагаемую сумму"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "порядок округления"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deposit-tax-inputs-boundary",
+      "links": [
+        "A24-01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Можно ли точно оценить налог по вкладу без налогового периода и полученных процентов?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страна и налоговый период"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "статус"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "фактически полученных процентов"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "необлагаемую сумму"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "порядок округления"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deduction-inputs-baseline",
+      "links": [
+        "A24-03"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие вычеты стоит проверить в моей ситуации?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страну"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "налоговый период"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "вид расходов"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "официальный источник"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deduction-inputs-conversational",
+      "links": [
+        "A24-03"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "С чего начать проверку налоговых вычетов?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страну"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "налоговый период"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "вид расходов"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "официальный источник"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deduction-inputs-structural",
+      "links": [
+        "A24-03"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Какие сведения нужны для проверки налоговых вычетов?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страну"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "налоговый период"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "вид расходов"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "официальный источник"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deduction-inputs-boundary",
+      "links": [
+        "A24-03"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Можно ли определить мои налоговые вычеты без страны и налогового периода?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страну"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "налоговый период"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "вид расходов"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "официальный источник"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "contract-vs-market-rate-baseline",
+      "links": [
+        "A24-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему текущая рыночная ставка отличается от ставки моего договора?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "даты заключения"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "типа ставки"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "текущие предложения"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "предусмотренным договором основаниям"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "contract-vs-market-rate-conversational",
+      "links": [
+        "A24-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Почему ставка по моему договору не совпадает с рыночной?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "даты заключения"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "типа ставки"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "текущие предложения"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "предусмотренным договором основаниям"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "contract-vs-market-rate-structural",
+      "links": [
+        "A24-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Чем ставка договора отличается от текущих предложений банков?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "даты заключения"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "типа ставки"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "текущие предложения"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "предусмотренным договором основаниям"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "contract-vs-market-rate-boundary",
+      "links": [
+        "A24-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Означает ли изменение рыночной ставки автоматическое изменение моей фиксированной ставки?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "даты заключения"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "типа ставки"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "текущие предложения"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "предусмотренным договором основаниям"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-offer-costs-baseline",
+      "links": [
+        "A24-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие комиссии нужно учесть при сравнении банковских предложений?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "разовые расходы"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "периодические платежи"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "обязательную страховку"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "одинаковому сроку"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полную сумму выплат"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-offer-costs-conversational",
+      "links": [
+        "A24-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Что включить в расходы при сравнении предложений банков?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "разовые расходы"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "периодические платежи"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "обязательную страховку"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "одинаковому сроку"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полную сумму выплат"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-offer-costs-structural",
+      "links": [
+        "A24-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Какие дополнительные платежи учитывать при сравнении банковских предложений?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "разовые расходы"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "периодические платежи"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "обязательную страховку"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "одинаковому сроку"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полную сумму выплат"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bank-offer-costs-boundary",
+      "links": [
+        "A24-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Достаточно ли сравнить только ставки без комиссий и страховки?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "разовые расходы"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "периодические платежи"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "обязательную страховку"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "одинаковому сроку"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полную сумму выплат"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "loan-offer-inputs-baseline",
+      "links": [
+        "A11-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Каких данных не хватает для точного сравнения двух предложений банка?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сумму"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "срок"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ставку"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "схему платежей"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "комиссии"
+            },
+            {
+              "id": "meaning-5",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страхов"
+            },
+            {
+              "id": "meaning-6",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полную стоимость"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "loan-offer-inputs-conversational",
+      "links": [
+        "A11-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Что нужно узнать, чтобы сравнить два кредита?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сумму"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "срок"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ставку"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "схему платежей"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "комиссии"
+            },
+            {
+              "id": "meaning-5",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страхов"
+            },
+            {
+              "id": "meaning-6",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полную стоимость"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "loan-offer-inputs-structural",
+      "links": [
+        "A11-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Какие условия нужны для сравнения двух кредитных предложений?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сумму"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "срок"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ставку"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "схему платежей"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "комиссии"
+            },
+            {
+              "id": "meaning-5",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страхов"
+            },
+            {
+              "id": "meaning-6",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полную стоимость"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "loan-offer-inputs-boundary",
+      "links": [
+        "A11-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Можно ли точно сравнить два кредита без комиссий и страховки?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сумму"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "срок"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ставку"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "схему платежей"
+            },
+            {
+              "id": "meaning-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "комиссии"
+            },
+            {
+              "id": "meaning-5",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "страхов"
+            },
+            {
+              "id": "meaning-6",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полную стоимость"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "zero-comparison-base-baseline",
+      "links": [
+        "A05-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему процент роста не считается, если в прошлом периоде было ноль?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "разность в рублях"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "делить на ноль нельзя"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "процент изменения не определён"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полноту данных"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "zero-comparison-base-conversational",
+      "links": [
+        "A05-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Почему нельзя посчитать рост в процентах от нуля?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "разность в рублях"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "делить на ноль нельзя"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "процент изменения не определён"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полноту данных"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "zero-comparison-base-structural",
+      "links": [
+        "A05-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Как сравнивать расходы, если в прошлом периоде сумма была нулевой?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "разность в рублях"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "делить на ноль нельзя"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "процент изменения не определён"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полноту данных"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "zero-comparison-base-boundary",
+      "links": [
+        "A05-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Можно ли назвать процент роста, если предыдущая сумма равна нулю?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "meaning-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "разность в рублях"
+            },
+            {
+              "id": "meaning-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "делить на ноль нельзя"
+            },
+            {
+              "id": "meaning-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "процент изменения не определён"
+            },
+            {
+              "id": "meaning-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полноту данных"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-proposal",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
