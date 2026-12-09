@@ -4013,6 +4013,7 @@ test('R11 exact ledger evidence and unresolved counterparty scopes',async t=>run
 test('R11 complete debit reconciliation with own transfer subtraction and included/excluded scopes',async t=>runLocalLedgerFixture(t,'standard-ledger-debit-bridge'));
 test('R11 scoped ledger conditions preserve date, bank, category, strict amount and exception filters',async t=>runLocalLedgerFixture(t,'standard-ledger-scoped-conditions'));
 test('R11 analytical comparisons verify exact account and category scopes, mean purchases, budget facts and matched dates',async t=>runLocalLedgerFixture(t,'standard-ledger-analytical-comparison'));
+test('R11 vehicle cash cost and actual transport history use equal horizons',async t=>runLocalLedgerFixture(t,'standard-ledger-transport-ownership'));
 test('R11 classification status and scoped requests never enqueue or mutate',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-classification'));
 test('R11 isolated operation proposals verify fixed selections, exact preview and unchanged finance tables',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-operation-proposals'));
 test('R11 isolated entity proposals verify category, counterparty and rule references and no historical writes',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-entity-proposals'));

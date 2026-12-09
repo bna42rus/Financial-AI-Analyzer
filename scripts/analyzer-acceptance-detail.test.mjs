@@ -574,3 +574,7 @@ test('classification status and exact candidate scope have frozen independent go
  const [f]=buildClassificationFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
  assert.equal(f.scenarios.length,12);for(const id of ['N01','N02','N14'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
 });
+
+test('vehicle cash cost and actual transport comparison gold is reproducible',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildTransportFixtures}=await import('./analyzer-transport-vectors.mjs');const [f]=buildTransportFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,4);
+});

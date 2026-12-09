@@ -9,6 +9,8 @@ import {factDisplay} from '../../../packages/analyzer/src/report.ts';
 import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {fullCalendarMonths} from '../../../packages/finance-core/src/monthly-flow-evidence.ts';
+import {isExactPeriodLiteral,periodExpression} from '../../../packages/analyzer/src/next/period.ts';
 import {periodLiteral} from '../../../packages/analyzer/src/task-literals.ts';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import {loadFinance,prepareFinance,previewFinance} from './finance.ts';
@@ -134,14 +136,21 @@ export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspecti
  if(inspection.kind==='transport_purchase'){
   const categories=graph.categories.filter(category=>category.parentId===null&&!category.hidden&&foldSource(category.name)==='транспорт');
   if(categories.length!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
-  const period='последние 3 полных месяца',range=periodLiteral(period,period,calendar.currentDate);
-  const read=await calculateAnalyzerQuery(db,userId,{name:'query_finances',metric:'expenses',grouping:'none',comparison:'none',filter:{...range,categoryIds:[categories[0]!.id]}},calendar.now,{mode:'deterministic',periodFromQuestion:false,followUp:false,timezone:calendar.timezone});
-  const actual=BigInt(read.answer.result?.totals.expenses??'0'),money=(amount:bigint)=>factDisplay(String(amount),'money');
-  const car=BigInt(inspection.priceMinor)+BigInt(inspection.monthlyMinor)*BigInt(inspection.months);
-  const projected=actual*BigInt(inspection.months),rounded=(projected>=0n?projected+1n:projected-1n)/3n;
-  const text=`Покупка и указанные расходы на машину за ${inspection.months} мес. составят ${money(car)}. `+
-   (read.answer.result?.operationCount?`По категории «Транспорт» за ${range.from} — ${range.through} учтено ${money(actual)}. При сохранении этого темпа за тот же горизонт получится ${money(rounded)}.`:'В категории «Транспорт» за три полных месяца нет операций для сравнения.')+
-   ' Сравнение опирается на загруженную историю и указанные расходы на машину.';
+  const period=inspection.historyPeriod??'последние 3 полных месяца';
+  const car=BigInt(inspection.priceMinor)+BigInt(inspection.monthlyMinor)*BigInt(inspection.months),money=(amount:bigint)=>factDisplay(String(amount),'money');
+  const costs='Цена покупки: '+money(BigInt(inspection.priceMinor))+'. Указанные расходы в месяц: '+money(BigInt(inspection.monthlyMinor))+'. Покупка и указанные расходы на машину за '+inspection.months+' мес. составят '+money(car)+'. ';
+  const limitations='Это сценарий денежных затрат, не полная стоимость владения: неуказанные налоги, страховка, ремонт, проценты по кредиту, парковка и остаточная стоимость не оценены. Без подтверждения полноты истории прогноз условный; незагруженные операции не считаю нулём.';
+  let range:ReturnType<typeof periodExpression>;
+  try{
+   if(inspection.historyPeriod&&!isExactPeriodLiteral(period,calendar.currentDate))throw Error('PERIOD_REQUIRED');
+   range=inspection.historyPeriod?periodExpression(period,period,calendar.currentDate):periodLiteral(period,period,calendar.currentDate);
+  }catch{return {text:costs+'Для сравнения укажите точный период из полных завершённых календарных месяцев. '+limitations,dependencyIds:[]};}
+  const historicalMonths=range.from&&range.through&&range.through<calendar.currentDate?fullCalendarMonths({from:range.from,through:range.through}):null;
+  if(!historicalMonths)return {text:costs+'Для сравнения укажите точный период из полных завершённых календарных месяцев. '+limitations,dependencyIds:[]};
+  const read=await calculateAnalyzerQuery(db,userId,{name:'query_finances',metric:'expenses',grouping:'none',comparison:'none',filter:{...range,categoryIds:[categories[0]!.id]}},calendar.now,{mode:'deterministic',periodFromQuestion:!!inspection.historyPeriod,followUp:false,timezone:calendar.timezone});
+  const actual=BigInt(read.answer.result?.totals.expenses??'0'),denominator=BigInt(historicalMonths);
+  const projected=actual*BigInt(inspection.months),rounded=projected>=0n?(projected+denominator/2n)/denominator:-((-projected+denominator/2n)/denominator);
+  const text=costs+(read.answer.result?.operationCount?('По категории «Транспорт» за '+range.from+' — '+range.through+' учтено '+money(actual)+'. При сохранении этого темпа за тот же горизонт получится '+money(rounded)+'. Разница денежных затрат (машина минус текущий транспорт): '+money(car-rounded)+'. '):'В выбранном периоде нет операций категории «Транспорт» для сравнения. ') + limitations;
   return {text,dependencyIds:read.dependencyIds};
  }
  if(inspection.kind==='category_overlap'){

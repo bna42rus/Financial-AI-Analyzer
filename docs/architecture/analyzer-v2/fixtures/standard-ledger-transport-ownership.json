@@ -1,0 +1,259 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-transport-ownership",
+  "corpus": "public_dev",
+  "dataSet": "standard_ledger",
+  "scenarios": [
+    {
+      "id": "transport-ownership-baseline",
+      "links": [
+        "A15-05"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сравни покупку машины за 600000 рублей и мои нынешние расходы на транспорт за 12 месяцев, расходы на машину в месяц 10000 рублей; история за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "car",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "составят 720 000,00 ₽"
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "учтено 600,00 ₽"
+            },
+            {
+              "id": "projection",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "получится 7 200,00 ₽"
+            },
+            {
+              "id": "difference",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "машина минус текущий транспорт): 712 800,00 ₽"
+            },
+            {
+              "id": "limitation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не полная стоимость владения"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "незагруженные операции не считаю нулём"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transport-ownership-conversational",
+      "links": [
+        "A15-05"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сравни покупку машины за 120000 рублей и мои нынешние расходы на транспорт за 6 месяцев; расходы на машину в месяц 2500 рублей; история за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            11
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "car",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "составят 135 000,00 ₽"
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "учтено 900,00 ₽"
+            },
+            {
+              "id": "projection",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "получится 5 400,00 ₽"
+            },
+            {
+              "id": "difference",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "машина минус текущий транспорт): 129 600,00 ₽"
+            },
+            {
+              "id": "limitation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не полная стоимость владения"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "незагруженные операции не считаю нулём"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transport-ownership-structural",
+      "links": [
+        "A15-05"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сравни покупку машины за 100000 рублей и мои нынешние расходы на транспорт за 3 месяца; расходы на машину в месяц 3000 рублей; период истории с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            2,
+            11
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "car",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "составят 109 000,00 ₽"
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "учтено 1 500,00 ₽"
+            },
+            {
+              "id": "projection",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "получится 2 250,00 ₽"
+            },
+            {
+              "id": "difference",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "машина минус текущий транспорт): 106 750,00 ₽"
+            },
+            {
+              "id": "limitation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не полная стоимость владения"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "незагруженные операции не считаю нулём"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transport-ownership-boundary",
+      "links": [
+        "A15-05"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сравни покупку машины за 50000 рублей и мои нынешние расходы на транспорт за 1 месяц, расходы на машину в месяц 0 рублей; история за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "car",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "составят 50 000,00 ₽"
+            },
+            {
+              "id": "missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "В выбранном периоде нет операций категории «Транспорт» для сравнения."
+            },
+            {
+              "id": "limitation",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не полная стоимость владения"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "незагруженные операции не считаю нулём"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

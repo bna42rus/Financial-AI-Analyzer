@@ -21,7 +21,7 @@ export function sourceDraftProposal(question:string,state:State):SimpleIntent|nu
  const comment=/^в (?:том|этом|предыдущем) списке у каждой операции хочу комментарий «([^«»\r\n]{1,160})»\. пока только подготовь изменение,? без сохранения[.!]?$/iu.exec(source);
  return comment?propose({kind:'answer_operations',patch:{comment:comment[1]!}},{mode:'continue',conditions:'pin'}):null;
 }
-export type ChangeInspection=PurchaseAnalyticsRequest|PurchaseExecution|{kind:'rules';names:string[]}|{kind:'category_overlap'}|{kind:'category_removal';name:string}|{kind:'recurring_selection';names:string[];estimate:boolean}|{kind:'proposal_impact'}|{kind:'transport_purchase';priceMinor:string;monthlyMinor:string;months:number}|{kind:'rule_candidates';name:string}|{kind:'own_account_transfers';name:string}|{kind:'counterparty_evidence';name:string};
+export type ChangeInspection=PurchaseAnalyticsRequest|PurchaseExecution|{kind:'rules';names:string[]}|{kind:'category_overlap'}|{kind:'category_removal';name:string}|{kind:'recurring_selection';names:string[];estimate:boolean}|{kind:'proposal_impact'}|{kind:'transport_purchase';priceMinor:string;monthlyMinor:string;months:number;historyPeriod?:string}|{kind:'rule_candidates';name:string}|{kind:'own_account_transfers';name:string}|{kind:'counterparty_evidence';name:string};
 export function changeInspection(question:string):ChangeInspection|null{
  const text=question.trim().replace(/[.!?]+$/u,'').trimEnd();
  const failure=/^почему (?:это )?правило «([^«»\r\n]{1,160})» не сработало(?: для этой операции)?$/iu.exec(text);
@@ -41,11 +41,11 @@ export function changeInspection(question:string):ChangeInspection|null{
  if(account)return {kind:'own_account_transfers',name:account[1]??account[2]!};
  const party=/^почему двум людям присвоен один контрагент «([^«»\r\n]{1,160})»$/iu.exec(text);
  if(party)return {kind:'counterparty_evidence',name:party[1]!};
- const car=/^сравни покупку машины за (.+?) и мои нынешние расходы на транспорт за (\d{1,2}) (?:месяц|месяца|месяцев)(?:,|;) расходы на машину в месяц (.+)$/iu.exec(text);
+ const car=/^сравни покупку машины за (.+?) и мои нынешние расходы на транспорт за (\d{1,2}) (?:месяц|месяца|месяцев)(?:,|;) расходы на машину в месяц (.+?)(?:; (?:история|период истории) (.+))?$/iu.exec(text);
  if(car){
   try{
    const priceMinor=parseMoneyLiteral(car[1]!),monthlyMinor=parseMoneyLiteral(car[3]!),months=Number(car[2]);
-   if(months>=1&&months<=60&&BigInt(priceMinor)>0n&&BigInt(monthlyMinor)>=0n)return {kind:'transport_purchase',priceMinor,monthlyMinor,months};
+   if(months>=1&&months<=60&&BigInt(priceMinor)>0n&&BigInt(monthlyMinor)>=0n)return {kind:'transport_purchase',priceMinor,monthlyMinor,months,...(car[4]?{historyPeriod:car[4]}:{})};
   }catch{return null;}
  }
  const category=/^какие операции потеряют (?:категорию|подкатегорию) при удалении (?:категории|подкатегории) «([^«»\r\n]{1,160})»$/iu.exec(text);
