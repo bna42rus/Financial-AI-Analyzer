@@ -195,6 +195,10 @@ function scopedComparison(phrase:string,env:Environment):ReadIntent|Extract<Inte
 }
 
 function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Intent,{action:'report'}>|null{
+ // A transfer list retains both directions and their exact operation IDs,
+ // including a zero net balance. Explicit "сальдо переводов" stays aggregate.
+ const transfers=/^(?:покажи|найди|выведи) (?:мои )?переводы(?: списком)? (за .+|с .+|в .+)$/u.exec(phrase);
+ if(transfers&&isExactPeriodLiteral(transfers[1]!,date))return baseRead('transfers',[setPeriod(transfers[1]!)],{},'operation');
  // Physical credits/debits are the signed halves of turnover, not
  // income/expenses. The source must state the physical movement explicitly.
  const movement=/^(?:сколько (?:всего )?(поступило|зачислено|списано|списали)|(?:покажи|посчитай) (?:сумму |все )?(поступления|поступлений|зачисления|зачислений|списания|списаний))(?: (за .+|с .+|в .+))?$/u.exec(phrase);

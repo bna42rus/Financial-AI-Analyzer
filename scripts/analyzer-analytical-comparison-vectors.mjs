@@ -67,5 +67,51 @@ export function buildAnalyticalComparisonAcceptance(){
    eq('view','answer.report.sections.0.budgets.view','exceeded'),len('budget-count',bp,exceeded?1:0),...(exceeded?[eq('name',bp+'.0.name',name),eq('over',bp+'.0.indicator.overMinor',String(used-limit))]:[])
   ])]);
  }
+
+ // Independent physical ledger: signed amounts and semantic roles are not
+ // interchangeable. Own transfer pairs must remain selectable even at zero net.
+ const physical=[
+  [1,'2026-10-02',-240000,'purchase'],[2,'2026-10-05',-60000,'purchase'],[3,'2026-10-08',-160000,'purchase'],[4,'2026-10-11',-100000,'purchase'],
+  [5,'2026-10-15',4500000,'salary'],[6,'2026-10-20',-500000,'own'],[7,'2026-10-20',500000,'own'],[8,'2026-10-22',-50000,'purchase'],[9,'2026-10-28',30000,'cashback'],
+  [10,'2026-11-02',-300000,'purchase'],[11,'2026-11-04',-90000,'purchase'],[12,'2026-11-06',-200000,'purchase'],[13,'2026-11-10',40000,'refund'],
+  [14,'2026-11-15',4700000,'salary'],[15,'2026-11-20',-50000,'purchase'],[16,'2026-11-23',-120000,'purchase'],[17,'2026-11-29',-20000,'purchase'],
+  [18,'2026-12-01',-80000,'purchase'],[19,'2026-12-02',-30000,'purchase'],[20,'2026-12-03',-70000,'unresolved']
+ ].map(([id,date,amount,role])=>({id,date,amount,role}));
+ const movements=(p)=>physical.filter(r=>r.date>=p[1]&&r.date<=p[2]);
+ const signed=rs=>rs.reduce((total,r)=>total+r.amount,0);
+ const transferRows=rs=>rs.filter(r=>['salary','own','unresolved'].includes(r.role));
+ const scalar=(text,p,metric,value,rs,extra=[],group='none')=>turn(text,[
+  eq('metric','answer.query.metric',metric),eq('from','answer.query.filter.from',p[1]),eq('through','answer.query.filter.through',p[2]),
+  eq('grouping','answer.query.grouping',group),eq('total','answer.analysis.value',String(value)),...extra
+ ],{selection:labels(rs)});
+ const physicalFilter=dir=>[eq('sign','answer.query.filter.'+(dir==='out'?'amountThrough':'amountFrom'),dir==='out'?'-1':'1'),eq('basis','answer.query.filter.amountBasis','signed_operation')];
+ const listPeriods=[periods[0],periods[1],periods[4],periods[3]];
+ for(let i=0;i<4;i++){
+  const p=listPeriods[i],rs=movements(p),debit=rs.filter(r=>r.amount<0),credit=rs.filter(r=>r.amount>0);
+  const purchases=rs.filter(r=>r.role==='purchase'),refund=rs.filter(r=>r.role==='refund'),own=rs.filter(r=>r.role==='own'&&r.amount<0),unresolved=rs.filter(r=>r.role==='unresolved');
+  const income=rs.filter(r=>['salary','cashback'].includes(r.role)),net=rs.filter(r=>['purchase','refund'].includes(r.role)),tr=transferRows(rs);
+  if(signed(debit)!==signed(purchases)+signed(own)+signed(unresolved)||signed(net)!==signed(purchases)+signed(refund))throw Error('invalid physical ledger partition');
+  add('physical-debit-reconciliation','S08',i,[
+   scalar(['Покажи все списания ','Сколько всего списано ','Посчитай сумму списаний ','Покажи сумму списаний '][i]+p[0],p,'turnover',-signed(debit),debit,physicalFilter('out')),
+   scalar('Покажи расходы до возвратов '+p[0],p,'gross_expenses',-signed(purchases),purchases),
+   scalar('Покажи переводы между своими счетами '+p[0],p,'own_transfers',-signed(own),own),
+   scalar('Покажи неопределённые суммы '+p[0],p,'unresolved',Math.abs(signed(unresolved)),unresolved),
+   scalar('Покажи расходы '+p[0],p,'expenses',-signed(net),net)
+  ]);
+  add('physical-credit-versus-income','S07',i,[
+   scalar(['Покажи все поступления ','Сколько всего поступило ','Посчитай сумму поступлений ','Покажи сумму поступлений '][i]+p[0],p,'turnover',signed(credit),credit,physicalFilter('in')),
+   scalar('Покажи доходы '+p[0],p,'income',signed(income),income)
+  ]);
+  add('transfer-list-versus-net','O410',i,[
+   scalar(['Покажи переводы ','Найди мои переводы ','Выведи переводы списком ','Покажи мои переводы списком '][i]+p[0],p,'transfers',signed(tr),tr,[],'operation'),
+   scalar('Покажи сальдо переводов '+p[0],p,'transfers',signed(tr),tr)
+  ]);
+  const rp=[periods[0],periods[1],periods[2],['за 10 ноября 2026','2026-11-10','2026-11-10']][i],rr=movements(rp),g=rr.filter(r=>r.role==='purchase'),f=rr.filter(r=>r.role==='refund'),n=rr.filter(r=>['purchase','refund'].includes(r.role));
+  add('refund-date-conservation','A01-04',i,[
+   scalar('Покажи расходы до возвратов '+rp[0],rp,'gross_expenses',-signed(g),g),
+   scalar('Покажи возвраты '+rp[0],rp,'refunds',signed(f),f),
+   scalar('Покажи расходы '+rp[0],rp,'expenses',-signed(n),n)
+  ]);
+ }
  return {version:'cashneuro-acceptance-fixture/1',id:'standard-ledger-analytical-comparison',dataSet:'standard_ledger',corpus:'public_dev',scenarios};
 }

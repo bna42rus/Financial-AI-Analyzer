@@ -191,6 +191,12 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "operation"
             }
           ]
         },

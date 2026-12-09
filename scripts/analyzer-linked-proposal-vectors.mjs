@@ -22,6 +22,7 @@ export function buildLinkedProposalAcceptance(){
    read('Покажи входящие переводы за 2026-03-06','transfers_in',70000,[29]),
    read('Покажи исходящие переводы за 2026-03-07','transfers_out',80000,[30])
   ];
+  ownReads[0].checks.push(eq('grouping','answer.query.grouping','operation'));
   const ownRule='Запомни '+(i%2?'эти ':'')+'переводы по этим собственным реквизитам в обоих направлениях как правило «Собственные переводы '+(i+1)+'»';
   add('remember-own-transfer','A19-03',i,[ownReads[i],i===3?no(ownRule,'ASSISTANT_CHANGE_NEEDS_CHOICE'):prop(ownRule,'rule',[eq('create',p+'.create',true),patch('transfer-kind','assignments.kind','own_transfer'),patch('role','assignments.role','neutral'),abs('both-directions',p+'.patch.conditions.direction'),abs('no-one-account',p+'.patch.conditions.accountId')],{source:'none',references:[party('patch.conditions.bankCounterpartyId','Учебный арендодатель')],impact:[]})]);
   const source=i===3?read('Покажи исходящие переводы за 2026-03-07','transfers_out',80000,[30]):read('Покажи исходящие переводы за 2026-03-04','transfers_out',150000,[27]);

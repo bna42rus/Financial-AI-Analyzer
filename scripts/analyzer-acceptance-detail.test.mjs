@@ -292,12 +292,17 @@ test('analytical comparison fixture independently verifies exact selections and 
  const {buildAnalyticalComparisonAcceptance}=await import('./analyzer-analytical-comparison-vectors.mjs');
  const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/standard-ledger-analytical-comparison.json',import.meta.url),'utf8');
  const f=buildAnalyticalComparisonAcceptance();assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
- assert.equal(f.scenarios.length,40);
+ assert.equal(f.scenarios.length,56);
  const by=id=>f.scenarios.find(s=>s.id===id).turns[0];
  assert.equal(by('expense-category-share-baseline').checks.find(c=>c.id==='share-bps').value,'984');
  assert.deepEqual(by('expense-category-share-baseline').sectionSelections[0].labels,[2]);
  assert.equal(by('expense-category-share-boundary').checks.find(c=>c.id==='sections').value,2);
  assert.equal(by('mean-purchase-comparison-baseline').checks.find(c=>c.id==='previous').value,'122000');
+ assert.deepEqual(by('transfer-list-versus-net-baseline').selection,[5,6,7]);
+ assert.equal(by('physical-debit-reconciliation-baseline').checks.find(c=>c.id==='total').value,'1110000');
+ const refundOnly=f.scenarios.find(s=>s.id==='refund-date-conservation-boundary').turns;
+ assert.equal(refundOnly[2].checks.find(c=>c.id==='total').value,'-40000');
+ assert.deepEqual(refundOnly[2].selection,[13]);
 });
 
 test('live fixture registry resolves all public read-only corpora and rejects isolated proposals before execution',async()=>{
