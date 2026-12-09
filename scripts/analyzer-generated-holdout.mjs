@@ -65,6 +65,56 @@ export function buildGeneratedHoldout(seed){
   add('reserve-gap',[turn('Финансовая подушка: ежемесячные расходы '+expense+' рублей, запас '+reserveMonths+' месяцев, доступно '+saved+' рублей.',[eq('kind',C+'kind','reserve'),eq('needed',C+'metrics.0.value',cash(expense*reserveMonths)),eq('available',C+'metrics.1.value',cash(saved)),eq('gap',C+'metrics.2.value',cash(expense*reserveMonths-saved))],'server')]);
   const percent=choose(1,50),base=1000*(choose(1,20)+j*21);
   add('percentage',[turn('Посчитай '+percent+'% от '+base+' рублей.',[eq('kind',C+'kind','percentage'),eq('amount',C+'metrics.1.value',String(BigInt(percent)*BigInt(base)))],'server')]);
+
+  // Independent integer arithmetic: no import of the candidate calculators.
+  const metrics=(kind,input,values,rows)=>[
+   eq('kind',C+'kind',kind),
+   ...Object.entries(input).map(([k,v])=>eq('input-'+k.toLowerCase(),C+'input.'+k,v)),
+   ...values.map((v,k)=>eq('metric-'+k,C+'metrics.'+k+'.value',String(v))),
+   len('metric-count',C+'metrics',values.length),
+   ...(rows===undefined?[]:[eq('schedule',C+'rows',rows)])
+  ];
+  const strInput=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,k==='months'?v:String(v)]));
+  const monthlyInterest=(minor,annual)=> (minor*BigInt(annual)+600n)/1200n;
+  // Secured lending: choose divisible zero-interest principal so all fee
+  // totals and monthly payments have exact independent gold.
+  const mt=6+j%7,mp=1000*(choose(5,30)+j*31),mortgagePrincipal=mp*mt,down=1000*choose(10,40),price=mortgagePrincipal+down,fee=100*choose(1,15),ins=100*choose(2,15);
+  add('secured-cost',[turn('Ипотека: цена '+price+' рублей; первоначальный взнос '+down+' рублей; ставка 0%; срок '+mt+' месяцев; разовые комиссии '+fee+' рублей; ежемесячная страховка '+ins+' рублей',[
+   ...metrics('secured_loan',strInput({priceRubles:price,downPaymentRubles:down,annualRatePercent:0,months:mt,upfrontFeesRubles:fee,monthlyInsuranceRubles:ins}),[mortgagePrincipal,mp+ins,0,ins*mt,fee,ins*mt+fee,price+ins*mt+fee].map(cash)),
+   len('schedule-length',C+'rows',mt)
+  ],'server')]);
+  const statement=1000*(choose(5,20)+j*21),paid=1000*choose(1,4),asOf=j+1,deadline=asOf+choose(1,15),dayString=d=>'2026-12-'+pad(d);
+  add('card-grace',[turn('Льготный период кредитки: по выписке '+statement+' рублей; уже внесено '+paid+' рублей; оплатить до '+dayString(deadline)+'; на дату '+dayString(asOf),metrics('card_grace',{statementRubles:String(statement),alreadyPaidRubles:String(paid),graceThrough:dayString(deadline),asOf:dayString(asOf)},[cash(statement-paid),deadline-asOf]),'server')]);
+  const runningExpense=1000*(choose(10,40)+j*41),whole=choose(1,9),remainder=100*choose(1,9),openingBalance=whole*runningExpense+remainder;
+  add('runway',[turn('Накопления без дохода: начальная сумма '+openingBalance+' рублей; ежемесячные расходы '+runningExpense+' рублей',metrics('cash_runway',strInput({initialRubles:openingBalance,monthlyExpensesRubles:runningExpense}),[cash(openingBalance),cash(runningExpense),whole,cash(remainder)],[]),'server')]);
+  const si=1000*(choose(5,30)+j*31),inc=10000*(choose(3,12)+j),drop=[10,20,30,40][j%4],reduced=inc*(100-drop)/100,delta=1000*choose(1,6),expenses=reduced+(j%2?delta:-delta),horizon=choose(2,9);
+  add('income-shock',[turn('Сценарий снижения дохода: начальная сумма '+si+' рублей; ежемесячные доходы '+inc+' рублей; ежемесячные расходы '+expenses+' рублей; снижение дохода '+drop+'%; срок '+horizon+' месяцев',[
+   ...metrics('income_stress',strInput({initialRubles:si,monthlyIncomeRubles:inc,monthlyExpensesRubles:expenses,incomeDropPercent:drop,months:horizon}),[cash(reduced),cash(reduced-expenses),cash(si+(reduced-expenses)*horizon)]),
+   len('schedule-length',C+'rows',horizon)
+  ],'server')]);
+  const ri=1000*(choose(10,40)+j*41),rentIncome=1000*choose(80,140),rentExpenses=1000*choose(45,70),oldRent=1000*choose(15,35),rentChange=1000*choose(2,12),newRent=oldRent+rentChange,rentMonths=choose(3,12),changedExpenses=rentExpenses+rentChange;
+  add('rent-shock',[turn('Повышение аренды: начальная сумма '+ri+' рублей; ежемесячные доходы '+rentIncome+' рублей; ежемесячные расходы '+rentExpenses+' рублей; прежняя аренда '+oldRent+' рублей; новая аренда '+newRent+' рублей; срок '+rentMonths+' месяцев',metrics('rent_increase',strInput({initialRubles:ri,monthlyIncomeRubles:rentIncome,monthlyExpensesRubles:rentExpenses,currentRentRubles:oldRent,newRentRubles:newRent,months:rentMonths}),[changedExpenses,-rentChange,ri+(rentIncome-rentExpenses)*rentMonths,ri+(rentIncome-changedExpenses)*rentMonths].map(cash),[]),'server')]);
+  const initialSaving=1000*(choose(2,10)+j*11),savingMonths=6,savingRate=[0,6,12,24][j%4],firstAddition=1000*choose(1,5),lastAddition=1000*choose(2,8),savingTarget=initialSaving+firstAddition+lastAddition+1000*choose(5,10);
+  const irregularRows=[],savingAdds=[{month:1,amountRubles:String(firstAddition)},{month:6,amountRubles:String(lastAddition)}];
+  let savingBalance=BigInt(cash(initialSaving)),savingInterest=0n;
+  for(let m=1;m<=savingMonths;m++){
+   const earned=monthlyInterest(savingBalance,savingRate),addition=BigInt(cash(m===1?firstAddition:m===6?lastAddition:0));
+   savingInterest+=earned;savingBalance+=earned+addition;
+   irregularRows.push({month:m,amountMinor:String(addition),closingMinor:String(savingBalance)});
+  }
+  add('irregular-saving',[turn('График накоплений: начальная сумма '+initialSaving+' рублей; ставка '+savingRate+'%; срок '+savingMonths+' месяцев; цель '+savingTarget+' рублей; пополнения в конце месяца 1:'+firstAddition+' рублей / 6:'+lastAddition+' рублей',metrics('savings_schedule',{...strInput({initialRubles:initialSaving,annualRatePercent:savingRate,months:savingMonths,targetRubles:savingTarget}),additions:savingAdds},[cash(initialSaving+firstAddition+lastAddition),savingInterest,savingBalance,BigInt(cash(savingTarget))>savingBalance?BigInt(cash(savingTarget))-savingBalance:0n],irregularRows),'server')]);
+  const purchasePrice=1000*(choose(20,50)+j*51),reserve=1000*choose(10,25),margin=1000*choose(1,7),availableCash=purchasePrice+reserve+(j%2?-margin:margin),purchaseIncome=1000*choose(60,90),purchaseExpenses=1000*choose(30,50),purchaseMonths=choose(2,6),afterPurchase=availableCash-purchasePrice,free=purchaseIncome-purchaseExpenses;
+  const purchaseRows=Array.from({length:purchaseMonths},(_,k)=>({month:k+1,amountMinor:cash(free),closingMinor:cash(afterPurchase+free*(k+1))}));
+  add('purchase-reserve',[turn('Доступность покупки: цена '+purchasePrice+' рублей; доступно '+availableCash+' рублей; ежемесячные доходы '+purchaseIncome+' рублей; ежемесячные расходы '+purchaseExpenses+' рублей; резерв '+reserve+' рублей; горизонт '+purchaseMonths+' месяцев',metrics('affordability',strInput({priceRubles:purchasePrice,availableRubles:availableCash,monthlyIncomeRubles:purchaseIncome,monthlyExpensesRubles:purchaseExpenses,reserveRubles:reserve,months:purchaseMonths}),[afterPurchase,free,reserve,afterPurchase+free*purchaseMonths].map(cash),purchaseRows),'server')]);
+  const loanPrincipal=1000*(choose(15,40)+j*41),loanRate=[6,12,18,24][j%4],monthlyPay=Math.ceil(loanPrincipal/8/100)*100;
+  let remaining=BigInt(cash(loanPrincipal)),loanInterest=0n,totalPaid=0n,loanRows=[];
+  while(remaining>0n){
+   const interest=monthlyInterest(remaining,loanRate),due=remaining+interest,payment=BigInt(cash(monthlyPay))<due?BigInt(cash(monthlyPay)):due;
+   remaining=due-payment;loanInterest+=interest;totalPaid+=payment;
+   loanRows.push({month:loanRows.length+1,amountMinor:String(payment),closingMinor:String(remaining)});
+   if(loanRows.length>24)throw Error('GENERATED_HOLDOUT_LOAN_BOUND');
+  }
+  add('positive-loan-term',[turn('Срок погашения кредита: сумма '+loanPrincipal+' рублей; ставка '+loanRate+'%; ежемесячный платеж '+monthlyPay+' рублей',metrics('loan_term',strInput({principalRubles:loanPrincipal,annualRatePercent:loanRate,monthlyPaymentRubles:monthlyPay}),[loanRows.length,loanInterest,totalPaid],loanRows),'server')]);
   const m=j%2?11:10,start=j+1,end=Math.min(28,start+choose(3,14));
   add('ledger-window',[read('Покажи расходы с '+start+' по '+end+' '+monthName[m]+' 2026',date(m,start),date(m,end))],'standard_ledger');
   const bank=j%2?'S':'T',bankName=bank==='T'?'Т-Банку':'Сберу',m2=j%3===0?10:11,start2=j+1,end2=Math.min(29,start2+choose(3,12));

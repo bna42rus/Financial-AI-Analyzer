@@ -52,3 +52,10 @@ test('a private generated transcript with an extra turn is not independently aut
  const hidden=f([s('extension',['O002'],['Накопить миллион','За год','А без вклада'],'open')],'independent_holdout');
  assert.equal(acceptanceReadiness(m,[],[gen,hidden]).independent.candidateOpenCases,0);
 });
+
+test('nested private scenarios cannot both inflate the independent denominator',()=>{
+ const hidden=f([s('short',['O001'],['Начало'],'open'),s('long',['O002'],['Начало','Уточнение'],'open')],'independent_holdout');
+ const r=acceptanceReadiness(m,[],[hidden]);
+ assert.equal(r.independent.candidateOpenCases,1);
+ assert.ok(r.blockers.includes('HOLDOUT_DUPLICATE_OR_PUBLIC_OVERLAP'));
+});

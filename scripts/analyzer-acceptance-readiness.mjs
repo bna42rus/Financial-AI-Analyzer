@@ -12,7 +12,7 @@ import {parseAcceptanceFixture,liveAcceptanceDatasets} from './analyzer-acceptan
 const digest=text=>createHash('sha256').update(text).digest('hex');
 const normalizedTurns=scenario=>scenario.turns.map(t=>t.text.normalize('NFKC').toLowerCase().replaceAll('ё','е').replace(/\s+/gu,' ').trim().replace(/[.!?]+$/u,''));
 const fingerprint=scenario=>digest(JSON.stringify(normalizedTurns(scenario)));
-// A known complete transcript embedded at either end of a new transcript
+// A known complete transcript embedded at the beginning of a new transcript
 // is not fresh end-to-end evidence. Shared short follow-ups alone do not
 // disqualify an otherwise different conversation.
 function knownPrefixIndex(scenarios){
@@ -63,7 +63,10 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
  // Exact repeated utterance sequences do not establish an unseen corpus.
  const hiddenCounts=new Map();for(const r of hidden)hiddenCounts.set(r.fingerprint,(hiddenCounts.get(r.fingerprint)??0)+1);
  const overlapsPublic=knownPrefixIndex(publicScenarios),overlapsGenerated=knownPrefixIndex(generated.map(r=>r.scenario));
- const independentCandidates=hidden.filter(r=>!overlapsPublic(r.scenario)&&!overlapsGenerated(r.scenario)&&hiddenCounts.get(r.fingerprint)===1);
+ const hiddenPrefixes=new Set();
+ for(const r of hidden){const turns=normalizedTurns(r.scenario);for(let n=1;n<turns.length;n++)hiddenPrefixes.add(digest(JSON.stringify(turns.slice(0,n))));}
+ // If two candidates are nested, count at most the longer full scenario.
+ const independentCandidates=hidden.filter(r=>!overlapsPublic(r.scenario)&&!overlapsGenerated(r.scenario)&&hiddenCounts.get(r.fingerprint)===1&&!hiddenPrefixes.has(r.fingerprint));
  const generatedCounts=new Map();for(const r of generated)generatedCounts.set(r.fingerprint,(generatedCounts.get(r.fingerprint)??0)+1);
  const generatedUnique=generated.filter(r=>!overlapsPublic(r.scenario)&&generatedCounts.get(r.fingerprint)===1);
  const links=(id,records=refs)=>records.filter(r=>r.scenario.links.includes(id));
