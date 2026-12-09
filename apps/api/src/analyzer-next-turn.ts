@@ -17,6 +17,7 @@ import {sharedReportEvidence,sharedReportVerified} from './analyzer-next-report-
 import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
+import {purchaseAnalyticsRequest} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import {localCalculatorIntent,localCalculatorClarification,structuredEditSignal} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent,localComposedLoanClarification} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localLoanGroupIntent} from '../../../packages/analyzer/src/next/loan-group.ts';
@@ -152,7 +153,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    return {result,answer:presentNextResult(result,undefined)};
   }
-  const inspection=state&&!dependent&&additional?.inspect?changeInspection(localText):null;
+  const purchaseInspection=state&&!dependent&&!revisionTask&&!explicitGraph&&!state.pending&&!state.running&&additional?.inspect?purchaseAnalyticsRequest(localText,env.date):null;
+  const inspection=state&&!dependent&&additional?.inspect?purchaseInspection??changeInspection(localText):null;
   if(inspection){
    recordRoutingTime();
    await authorize();

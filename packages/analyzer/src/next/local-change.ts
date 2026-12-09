@@ -5,6 +5,7 @@ import type {State} from './tasks.ts';
 import type {Catalog} from '../yandex-contract.ts';
 import {foldSource} from './source-literals.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
+import type {PurchaseAnalyticsRequest} from './purchase-analytics.ts';
 
 function propose(parameters:NextChange,binding:Binding={mode:'new'}):SimpleIntent{
  return {version:intentVersion,action:'propose',binding,parameters,presentation:{format:'auto',detail:'normal'}};
@@ -20,7 +21,7 @@ export function sourceDraftProposal(question:string,state:State):SimpleIntent|nu
  const comment=/^в (?:том|этом|предыдущем) списке у каждой операции хочу комментарий «([^«»\r\n]{1,160})»\. пока только подготовь изменение,? без сохранения[.!]?$/iu.exec(source);
  return comment?propose({kind:'answer_operations',patch:{comment:comment[1]!}},{mode:'continue',conditions:'pin'}):null;
 }
-export type ChangeInspection={kind:'rules';names:string[]}|{kind:'category_overlap'}|{kind:'category_removal';name:string}|{kind:'recurring_selection';names:string[];estimate:boolean}|{kind:'proposal_impact'}|{kind:'transport_purchase';priceMinor:string;monthlyMinor:string;months:number}|{kind:'rule_candidates';name:string}|{kind:'own_account_transfers';name:string}|{kind:'counterparty_evidence';name:string};
+export type ChangeInspection=PurchaseAnalyticsRequest|{kind:'rules';names:string[]}|{kind:'category_overlap'}|{kind:'category_removal';name:string}|{kind:'recurring_selection';names:string[];estimate:boolean}|{kind:'proposal_impact'}|{kind:'transport_purchase';priceMinor:string;monthlyMinor:string;months:number}|{kind:'rule_candidates';name:string}|{kind:'own_account_transfers';name:string}|{kind:'counterparty_evidence';name:string};
 export function changeInspection(question:string):ChangeInspection|null{
  const text=question.trim().replace(/[.!?]+$/u,'').trimEnd();
  const failure=/^почему (?:это )?правило «([^«»\r\n]{1,160})» не сработало(?: для этой операции)?$/iu.exec(text);

@@ -1,0 +1,800 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-purchase-analysis",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "above-median-baseline",
+      "links": [
+        "N20"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какие покупки дороже медианного чека за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 1 000,00 ₽"
+            },
+            {
+              "id": "strict-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 2 из 5."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 4 000,00 ₽"
+            },
+            {
+              "id": "exact-list",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10-02 Магазин A — 2 400,00 ₽; 2026-10-08 Магазин B — 1 600,00 ₽."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "above-median-conversational",
+      "links": [
+        "N20"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи покупки выше медианной суммы покупки за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 1 050,00 ₽"
+            },
+            {
+              "id": "strict-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 3 из 6."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 6 200,00 ₽"
+            },
+            {
+              "id": "exact-list",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-11-02 Магазин A — 3 000,00 ₽; 2026-11-06 Магазин B — 2 000,00 ₽; 2026-11-23 Кафе D — 1 200,00 ₽."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "above-median-structural",
+      "links": [
+        "N20"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди покупки строго дороже медианного чека за декабрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный чек: 550,00 ₽"
+            },
+            {
+              "id": "strict-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок строго дороже: 1 из 2."
+            },
+            {
+              "id": "sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их сумма до возвратов: 800,00 ₽"
+            },
+            {
+              "id": "exact-list",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-12-01 Магазин A — 800,00 ₽."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "above-median-boundary",
+      "links": [
+        "N20"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи покупки дороже медианы покупок за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "empty",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нет покупок для расчёта медианного чека."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "without-top-three-baseline",
+      "links": [
+        "N21"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько я потратил бы без трех крупнейших покупок за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "original",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходные чистые расходы: 6 100,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключаем покупок: 3."
+            },
+            {
+              "id": "gross",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их валовая сумма: 5 000,00 ₽"
+            },
+            {
+              "id": "refund",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Связанные уменьшения расходов в выбранном периоде: 0,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы без них: 1 100,00 ₽"
+            },
+            {
+              "id": "exact-list",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10-02 Магазин A — 2 400,00 ₽; 2026-10-08 Магазин B — 1 600,00 ₽; 2026-10-11 Кафе D — 1 000,00 ₽."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операции не изменены."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "without-top-three-conversational",
+      "links": [
+        "N21"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай расходы без трёх самых дорогих покупок за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "original",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходные чистые расходы: 7 400,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключаем покупок: 3."
+            },
+            {
+              "id": "gross",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их валовая сумма: 6 200,00 ₽"
+            },
+            {
+              "id": "refund",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Связанные уменьшения расходов в выбранном периоде: 0,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы без них: 1 200,00 ₽"
+            },
+            {
+              "id": "exact-list",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-11-02 Магазин A — 3 000,00 ₽; 2026-11-06 Магазин B — 2 000,00 ₽; 2026-11-23 Кафе D — 1 200,00 ₽."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операции не изменены."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "without-top-three-structural",
+      "links": [
+        "N21"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи чистые расходы без трех крупнейших покупок с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "original",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходные чистые расходы: 13 500,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключаем покупок: 3."
+            },
+            {
+              "id": "gross",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их валовая сумма: 7 400,00 ₽"
+            },
+            {
+              "id": "refund",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Связанные уменьшения расходов в выбранном периоде: 400,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы без них: 6 500,00 ₽"
+            },
+            {
+              "id": "exact-list",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-11-02 Магазин A — 3 000,00 ₽; 2026-10-02 Магазин A — 2 400,00 ₽; 2026-11-06 Магазин B — 2 000,00 ₽."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операции не изменены."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "without-top-three-boundary",
+      "links": [
+        "N21"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Исключи из расчёта три крупнейшие покупки за декабрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "original",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходные чистые расходы: 1 100,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключаем покупок: 2."
+            },
+            {
+              "id": "gross",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Их валовая сумма: 1 100,00 ₽"
+            },
+            {
+              "id": "refund",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Связанные уменьшения расходов в выбранном периоде: 0,00 ₽"
+            },
+            {
+              "id": "remaining",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Чистые расходы без них: 0,00 ₽"
+            },
+            {
+              "id": "exact-list",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-12-01 Магазин A — 800,00 ₽; 2026-12-02 Такси C — 300,00 ₽."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операции не изменены."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "frequency-change-baseline",
+      "links": [
+        "N60"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Расходы на покупки выросли из-за частоты или среднего чека: за октябрь 2026 и за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 5 → 6."
+            },
+            {
+              "id": "totals",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма покупок до возвратов: 6 100,00 ₽ → 7 800,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: 1 700,00 ₽"
+            },
+            {
+              "id": "means",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Средний чек: 1 220,00 ₽ → 1 300,00 ₽"
+            },
+            {
+              "id": "frequency",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Влияние количества покупок: 1 220,00 ₽"
+            },
+            {
+              "id": "check",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Влияние среднего чека: 480,00 ₽"
+            },
+            {
+              "id": "not-causal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не доказательство причин"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "frequency-change-conversational",
+      "links": [
+        "N60"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сравни влияние количества покупок и среднего чека на расходы за ноябрь 2026 и за декабрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 6 → 2."
+            },
+            {
+              "id": "totals",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма покупок до возвратов: 7 800,00 ₽ → 1 100,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: −6 700,00 ₽"
+            },
+            {
+              "id": "means",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Средний чек: 1 300,00 ₽ → 550,00 ₽"
+            },
+            {
+              "id": "frequency",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Влияние количества покупок: −5 200,00 ₽"
+            },
+            {
+              "id": "check",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Влияние среднего чека: −1 500,00 ₽"
+            },
+            {
+              "id": "not-causal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не доказательство причин"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "frequency-change-structural",
+      "links": [
+        "N60"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Разложи изменение расходов на покупки на частоту и средний чек с 1 по 8 октября 2026 и с 9 по 31 октября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 3 → 2."
+            },
+            {
+              "id": "totals",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма покупок до возвратов: 4 600,00 ₽ → 1 500,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: −3 100,00 ₽"
+            },
+            {
+              "id": "means",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Средний чек: 1 533,33 ₽ → 750,00 ₽"
+            },
+            {
+              "id": "frequency",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Влияние количества покупок: −1 533,33 ₽"
+            },
+            {
+              "id": "check",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Влияние среднего чека: −1 566,67 ₽"
+            },
+            {
+              "id": "not-causal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не доказательство причин"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "frequency-change-boundary",
+      "links": [
+        "N60"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Почему изменилась сумма покупок: частота или средний чек за январь 2025 и за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Покупок: 0 → 5."
+            },
+            {
+              "id": "totals",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма покупок до возвратов: 0,00 ₽ → 6 100,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: 6 100,00 ₽"
+            },
+            {
+              "id": "undefined",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "разложение на частоту и средний чек не определяется"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

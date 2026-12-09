@@ -14,6 +14,9 @@ import {loadFinance,prepareFinance,previewFinance} from './finance.ts';
 import {currentAssistantAnswer,currentAssistantSelection} from './assistant-changes.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
 import {historicalRuleCandidates} from './finance-rules.ts';
+import {operationsDataset} from './operations.ts';
+import {purchaseAnalytics} from './analyzer-next-purchase-analysis.ts';
+import type {OperationsFilter} from '../../../packages/finance-core/src/operations.ts';
 
 const labels:Record<keyof Rule['conditions'],string>={merchantEquals:'магазин',merchantContains:'фрагмент названия магазина',descriptionContains:'описание платежа',accountId:'счёт',bankId:'банк',counterpartyId:'контрагент',bankCounterpartyId:'банковская привязка',counterpartyBankIdentity:'банковское соответствие',direction:'направление платежа',kind:'тип операции',amountFromMinor:'нижняя граница суммы',amountThroughMinor:'верхняя граница суммы',currency:'валюта'};
 
@@ -28,7 +31,11 @@ function operationSample(ids:string[],{graph,categoryOperations}:Awaited<ReturnT
  }).join('. ');
 }
 
-export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspection:ChangeInspection,sourceAnswerId:string|null,calendar:{now:Date;timezone:string;currentDate:string}){
+export async function inspectAnalyzerChange(db:PoolClient,userId:string,inspection:ChangeInspection,sourceAnswerId:string|null,calendar:{now:Date;timezone:string;currentDate:string},global:OperationsFilter={}){
+ if(inspection.kind==='purchase_analysis'){
+  const dataset=await operationsDataset(db,userId);
+  return purchaseAnalytics(inspection,global,{catalog:dataset.state,rows:dataset.operations,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id))});
+ }
  const state=await prepareFinance(db,userId);
  if(inspection.kind==='recurring_selection'){
   const answer=await currentAssistantAnswer(db,userId,sourceAnswerId,state);

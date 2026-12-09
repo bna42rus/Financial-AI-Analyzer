@@ -1,0 +1,252 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-purchase-analysis",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "merchant-increase-baseline",
+      "links": [
+        "N16"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "В каких магазинах траты выросли, а покупок стало меньше с 1 по 5 марта 2026 и с 10 по 15 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "matched",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Магазинов с ростом чистых расходов и снижением числа покупок: 1."
+            },
+            {
+              "id": "identity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группировка по сохранённым названиям"
+            },
+            {
+              "id": "exact-merchant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебный магазин роста: 300,00 ₽ → 420,00 ₽, покупок 3 → 1."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merchant-increase-conversational",
+      "links": [
+        "N16"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Какие магазины: расходы выросли, число покупок снизилось с 1 по 3 марта 2026 и с 10 по 11 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "matched",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Магазинов с ростом чистых расходов и снижением числа покупок: 1."
+            },
+            {
+              "id": "identity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группировка по сохранённым названиям"
+            },
+            {
+              "id": "exact-merchant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебный магазин роста: 300,00 ₽ → 500,00 ₽, покупок 3 → 1."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merchant-increase-structural",
+      "links": [
+        "N16"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Найди магазины с ростом чистых расходов и снижением количества покупок с 1 по 2 марта 2026 и с 10 по 15 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "matched",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Магазинов с ростом чистых расходов и снижением числа покупок: 1."
+            },
+            {
+              "id": "identity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группировка по сохранённым названиям"
+            },
+            {
+              "id": "exact-merchant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебный магазин роста: 200,00 ₽ → 420,00 ₽, покупок 2 → 1."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merchant-increase-boundary",
+      "links": [
+        "N16"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Где покупаю реже, но трачу больше с 1 по 5 марта 2026 и с 20 по 25 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "matched",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Магазинов с ростом чистых расходов и снижением числа покупок: 0."
+            },
+            {
+              "id": "identity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группировка по сохранённым названиям"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "top-three-cutoff-tie",
+      "links": [
+        "N21"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Посчитай расходы без трёх самых дорогих покупок с 1 по 3 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "tie",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "На границе трёх крупнейших покупок одинаковая сумма."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "итог не изменён"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

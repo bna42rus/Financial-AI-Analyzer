@@ -144,7 +144,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
      return ledgerEvidence(request,env,{catalog:dataset.state,rows:dataset.operations,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id))});
     }),
     budgets:({view,...request})=>within(db=>readAnalyzerBudgets(db,userId,request,calendar.now,view)),
-    inspect:(inspection,sourceAnswerId)=>within(db=>inspectAnalyzerChange(db,userId,inspection,sourceAnswerId,{...calendar,currentDate:env.date})),
+    inspect:(inspection,sourceAnswerId)=>within(db=>inspectAnalyzerChange(db,userId,inspection,sourceAnswerId,{...calendar,currentDate:env.date},env.global.filter)),
     source:async request=>{
      try{return await readFinancialSources(request,env.date);}
      catch(error){if(error instanceof FinancialSourceError)throw new PreparationError(error.code);throw error;}

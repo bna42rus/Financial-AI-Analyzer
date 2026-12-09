@@ -445,3 +445,17 @@ test('remaining public fixtures reproduce independent gold and keep read/proposa
 
 // Independent candidate gold remains separate from the public acceptance manifest.
 import './analyzer-financial-oracle-candidates.test.mjs';
+
+
+test('purchase analytics fixtures freeze independently authored ledger values and preserve all route and write assertions',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {buildPurchaseAcceptance}=await import('./analyzer-purchase-acceptance-vectors.mjs');
+ const all=buildPurchaseAcceptance();assert.equal(all.flatMap(f=>f.scenarios).length,17);
+ for(const f of all){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
+ const scenarios=all.flatMap(f=>f.scenarios),get=(id,check)=>scenarios.find(s=>s.id===id).turns[0].checks.find(c=>c.id===check).value;
+ assert.equal(get('without-top-three-structural','remaining'),'Чистые расходы без них: 6\u00a0500,00 ₽');
+ assert.equal(get('frequency-change-baseline','frequency'),'Влияние количества покупок: 1\u00a0220,00 ₽');
+ assert.equal(get('frequency-change-baseline','check'),'Влияние среднего чека: 480,00 ₽');
+ assert.equal(get('merchant-increase-baseline','exact-merchant'),'Учебный магазин роста: 300,00 ₽ → 420,00 ₽, покупок 3 → 1.');
+ assert.ok(scenarios.every(s=>s.turns[0].route==='server'&&s.turns[0].checks.some(c=>c.id==='no-write')));
+});

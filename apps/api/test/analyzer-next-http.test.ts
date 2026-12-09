@@ -3639,6 +3639,34 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    for(const [name,merchant,enabled] of [['Новая история','Учебная неразмеченная A',true],['Другая новая история','Учебная неразмеченная B',true],['Нет истории','Нет такого магазина',true],['Выключенная история','Учебная неразмеченная A',false]] as const)
     await db.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES('first',$1,$2,$3,0,$4,$5)",[randomUUID(),name,enabled,JSON.stringify({merchantEquals:merchant,kind:'purchase'}),JSON.stringify({categoryId:category.id})]);
   }
+  if(fixture.id==='standard-ledger-isolated-purchase-analysis'){
+   const accountId=(await financeView(db,'first')).accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id;
+   const observations=[
+    ['2026-03-01','purchase',-10000,'Учебный магазин роста'],
+    ['2026-03-02','purchase',-10000,'Учебный магазин роста'],
+    ['2026-03-03','purchase',-10000,'Учебный магазин роста'],
+    ['2026-03-02','purchase',-10000,'Учебный магазин частоты'],
+    ['2026-03-04','purchase',-50000,'Учебный магазин без изменений'],
+    ['2026-03-10','purchase',-50000,'Учебный магазин роста'],
+    ['2026-03-11','purchase',-20000,'Учебный магазин частоты'],
+    ['2026-03-13','purchase',-10000,'Учебный магазин частоты'],
+    ['2026-03-14','purchase',-50000,'Учебный магазин без изменений'],
+    ['2026-03-12','refund',8000,'Учебный магазин роста']
+   ] as const;
+   for(const [index,[day,kind,minor,merchant]] of observations.entries()){
+    const current=await financeView(db,'first'),date={precision:'day' as const,date:day};
+    const row=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:String(minor),currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-purchase-analysis',normalizer:'1',sanitizer:'1'}},kind);
+    transactions.set(21+index,row.transactionId);
+    if(kind==='purchase'){
+     const next=await financeView(db,'first');
+     await editFinance(db,'first',{actionId:randomUUID(),generation:next.generation,revision:next.revision,intent:{kind:'operation',id:row.transactionId,patch:{role:'expense',categoryId:category.id,subcategoryId:null}}});
+    }
+   }
+   const {previewFinance,commitFinance}=await import('../src/finance.ts');
+   const current=await financeView(db,'first'),actionId=randomUUID();
+   await previewFinance(db,'first',{actionId,generation:current.generation,revision:current.revision,intent:{kind:'link',link:{kind:'refund',status:'confirmed',sourceId:transactions.get(30)!,targetId:transactions.get(21)!,amountMinor:'8000'}}});
+   await commitFinance(db,'first',{actionId});
+  }
   // Additional isolated-only rows are outside the standard Oct-Dec ledger.
   // Stable labels 21..30: three refund pairs, two verified recipients and
   // a same-spelled recipient without bank identity. No external data.
@@ -4167,3 +4195,6 @@ test('R11 top-three category share uses the complete expense denominator and doe
 test('R11 remaining capitalization compares equal inputs and rounding boundaries',async t=>runEmptyAcceptanceFixture(t,'empty-deposit-capitalization-comparison'));
 test('R11 remaining recurring selection never invents cancellation or unsupported savings',async t=>runLocalLedgerFixture(t,'standard-ledger-recurring-selection'));
 test('R11 remaining isolated budget, rule history and category overlap preserve financial data',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-budget-history'));
+
+test('R11 purchase analytics compares median, temporary exclusions and count/check effects',async t=>runLocalLedgerFixture(t,'standard-ledger-purchase-analysis'));
+test('R11 purchase analytics isolates net merchant changes, refund timing and cutoff ties',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-purchase-analysis'));
