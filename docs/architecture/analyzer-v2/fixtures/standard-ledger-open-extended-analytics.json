@@ -1,0 +1,132 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-open-extended-analytics",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "mixed-purchase-selected-part-versus-parent",
+      "links": [
+        "X22"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Покажи отдельно части смешанных покупок, которые относятся к продуктам за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "parents",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Смешанных покупок с выбранными частями: 2."
+            },
+            {
+              "id": "parts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Выбранных частей: 3."
+            },
+            {
+              "id": "selected",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма выбранных частей: 700,00 ₽"
+            },
+            {
+              "id": "full",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полные списания по этим покупкам: 2 100,00 ₽"
+            },
+            {
+              "id": "not-double",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не добавляются к выбранным частям"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебная смешанная A: банковское списание 1 200,00 ₽, выбранные части 400,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Выдели из смешанных покупок части категории «Продукты» с 6 по 6 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "parents",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Смешанных покупок с выбранными частями: 1."
+            },
+            {
+              "id": "parts",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Выбранных частей: 2."
+            },
+            {
+              "id": "selected",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма выбранных частей: 300,00 ₽"
+            },
+            {
+              "id": "full",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полные списания по этим покупкам: 900,00 ₽"
+            },
+            {
+              "id": "not-double",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не добавляются к выбранным частям"
+            },
+            {
+              "id": "part-one",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Продукты 100,00 ₽"
+            },
+            {
+              "id": "part-two",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Продукты 200,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -3605,7 +3605,7 @@ test('a repeated deterministic multi-section report reuses all plain reads witho
 });
 
 
-async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureName:string){
+async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureName:string,seedProfile=fixtureName){
  const {readFileSync}=await import('node:fs');
  const {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,acceptanceValueAt}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
  const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+fixtureName+'.json',import.meta.url),'utf8'));
@@ -3625,7 +3625,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
   const category=(await financeView(db,'first')).categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
   for(const [name,merchant,priority] of [['Учебное правило','Магазин A',2],['Второе правило','Магазин A',1],['Правило связи','Связь E',0]] as const)
    await db.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES('first',$1,$2,true,$3,$4,$5)",[randomUUID(),name,priority,JSON.stringify({merchantEquals:merchant,kind:'purchase'}),JSON.stringify({categoryId:category.id})]);
-  if(fixture.id==='standard-ledger-isolated-classification'){
+  if(seedProfile==='standard-ledger-isolated-classification'){
    const accountId=(await financeView(db,'first')).accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id;
    for(const [index,day] of ['2026-03-01','2026-03-31','2026-04-01'].entries()){
     const current=await financeView(db,'first'),date={precision:'day' as const,date:day},merchant='Учебный кандидат '+index;
@@ -3635,7 +3635,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const current=await financeView(db,'first');
    await db.query("INSERT INTO finance.classification_dispatch(user_id,generation,state) VALUES('first',$1,'queued') ON CONFLICT(user_id) DO UPDATE SET state='queued'",[current.generation]);
   }
-  if(fixture.id==='standard-ledger-isolated-personal-debts'){
+  if(seedProfile==='standard-ledger-isolated-personal-debts'){
    const {obligationChange,reconcileObligations}=await import('../src/obligations.ts');
    const {editFinance}=await import('../src/finance.ts');
    await db.query("DELETE FROM finance.obligation WHERE user_id='first'");
@@ -3656,10 +3656,10 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     await obligationChange(db,'first',{kind:'match',generation:state.generation,id:record.id,revision:record.revision,dueDate:'2026-11-10',operationId:row.transactionId,fingerprint:candidate.fingerprint});
    }
   }
-  if(fixture.id==='standard-ledger-isolated-monthly-report'){
+  if(seedProfile==='standard-ledger-isolated-monthly-report'){
    const credit=await seedAnalyzerCreditLedger(db,'first');for(const [label,id] of credit)transactions.set(20+label,id);
   }
-  if(fixture.id==='standard-ledger-isolated-similar-category'){
+  if(seedProfile==='standard-ledger-isolated-similar-category'){
    const state=await financeView(db,'first'),accountId=state.accounts.find(a=>a.name==='Учебный счёт Т-Банка')!.id,food=state.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
    const {previewFinance,commitFinance}=await import('../src/finance.ts');
    for(const [label,day,merchant,anchor] of [[21,'2026-04-01','Учебный образец A',true],[22,'2026-04-01','Учебный образец A',false],[23,'2026-04-02','Учебный образец B',true],[24,'2026-04-02','Учебный образец B',false],[25,'2026-04-02','Учебный образец B',false],[26,'2026-04-03','Учебный образец C',true],[27,'2026-04-03','Учебный образец C',false],[28,'2026-04-03','Учебный образец C',true],[29,'2026-04-04','Учебный образец C',false],[30,'2026-04-05','Учебный образец A',false]] as const){
@@ -3669,7 +3669,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     if(anchor){const current=await financeView(db,'first'),actionId=randomUUID();await previewFinance(db,'first',{actionId,generation:current.generation,revision:current.revision,intent:{kind:'operation',id:row.transactionId,patch:{role:'expense',categoryId:food.id,subcategoryId:null}}});await commitFinance(db,'first',{actionId});}
    }
   }
-  if(fixture.id==='standard-ledger-isolated-savings-followup'){
+  if(seedProfile==='standard-ledger-isolated-savings-followup'){
    const state=await financeView(db,'first'),accountId=state.accounts.find(a=>a.name==='Учебный счёт Т-Банка')!.id,cafe=state.categories.find(c=>c.name==='Еда вне дома'&&c.parentId===null)!;
    const date={precision:'day' as const,date:'2026-09-10'},merchant='Учебное кафе сентября';
    const row=await acceptObservation(db,'first',importEpoch(state),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:'-160000',currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-savings-followup',normalizer:'1',sanitizer:'1'}},'purchase');
@@ -3677,7 +3677,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const {previewFinance,commitFinance}=await import('../src/finance.ts'),w=await financeView(db,'first'),actionId=randomUUID();
    await previewFinance(db,'first',{actionId,generation:w.generation,revision:w.revision,intent:{kind:'operation',id:row.transactionId,patch:{role:'expense',categoryId:cafe.id,subcategoryId:null}}});await commitFinance(db,'first',{actionId});
   }
-  if(fixture.id==='standard-ledger-isolated-context-selection'){
+  if(seedProfile==='standard-ledger-isolated-context-selection'){
    const {previewFinance,commitFinance}=await import('../src/finance.ts');
    const command=async(intent:unknown)=>{const w=await financeView(db,'first'),actionId=randomUUID();await previewFinance(db,'first',{actionId,generation:w.generation,revision:w.revision,intent});await commitFinance(db,'first',{actionId});};
    const state=await financeView(db,'first'),food=state.categories.find(c=>c.name==='Еда вне дома'&&c.parentId===null)!,leisure=state.categories.find(c=>c.name==='Развлечения и хобби'&&c.parentId===null)!;
@@ -3688,7 +3688,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    await command({kind:'operation',id:transactions.get(4),patch:{role:'expense',categoryId:food.id,subcategoryId:one}});
    await command({kind:'operation',id:transactions.get(2),patch:{role:'expense',categoryId:leisure.id,subcategoryId:two}});
   }
-  if(fixture.id==='standard-ledger-isolated-catalog-analysis'){
+  if(seedProfile==='standard-ledger-isolated-catalog-analysis'){
    const {previewFinance,commitFinance}=await import('../src/finance.ts');
    const party=randomUUID(),state=await financeView(db,'first'),accountId=state.accounts.find(a=>a.name==='Учебный счёт Т-Банка')!.id;
    await db.query("INSERT INTO finance.counterparty(user_id,id,name,state) VALUES('first',$1,'Учебный старый получатель','registered')",[party]);
@@ -3713,7 +3713,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    assert.equal(historical.rowCount,1);
    assert.ok(historical.rows[0].change_set.some((c:{kind:string;id:string})=>c.kind==='counterparty'&&c.id===party));
   }
-  if(fixture.id==='standard-ledger-isolated-budget-decisions'){
+  if(seedProfile==='standard-ledger-isolated-budget-decisions'){
    const state=await financeView(db,'first'),transport=state.categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
    for(const [name,categoryId,basis,period,from,minor] of [
     ['Учебный лимит A',category.id,'net',{kind:'month'},'2026-01-01','500000'],
@@ -3722,7 +3722,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     ['Учебный факт транспорта',transport.id,'net',{kind:'fixed',from:'2026-11-01',through:'2026-11-30'},'2026-11-01','150000']
    ] as const)await db.query('INSERT INTO finance.budget(user_id,id,name,definition,limits) VALUES($1,$2,$3,$4,$5)',['first',randomUUID(),name,JSON.stringify({filter:{categoryIds:[categoryId]},basis,period,timezone:'Europe/Moscow'}),JSON.stringify([{from,limitMinor:minor}])]);
   }
-  if(fixture.id==='standard-ledger-isolated-budget-history'){
+  if(seedProfile==='standard-ledger-isolated-budget-history'){
    // Deliberately overlapping visible root and leaf, plus unverified raw
    // observations for the changed-only historical-rule oracle.
    const before=await financeView(db,'first');
@@ -3738,7 +3738,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    for(const [name,merchant,enabled] of [['Новая история','Учебная неразмеченная A',true],['Другая новая история','Учебная неразмеченная B',true],['Нет истории','Нет такого магазина',true],['Выключенная история','Учебная неразмеченная A',false]] as const)
     await db.query("INSERT INTO finance.rule(user_id,id,name,enabled,priority,conditions,assignments) VALUES('first',$1,$2,$3,0,$4,$5)",[randomUUID(),name,enabled,JSON.stringify({merchantEquals:merchant,kind:'purchase'}),JSON.stringify({categoryId:category.id})]);
   }
-  if(fixture.id==='standard-ledger-isolated-upcoming-payments'){
+  if(seedProfile==='standard-ledger-isolated-upcoming-payments'){
    const {obligationChange}=await import('../src/obligations.ts');
    const anchor=acceptanceClockDay(),shift=(n:number)=>new Date(Date.parse(anchor+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
    const one=(label:string,kind:'mandatory'|'discretionary'|'income'|'savings',certainty:'confirmed'|'conditional',amountRubles:string,offset:number)=>({label,kind,certainty,amountRubles,firstDate:shift(offset),repeat:'once'});
@@ -3762,7 +3762,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     await db.query("UPDATE finance.transaction SET review_reasons='[]'::jsonb WHERE user_id='first' AND id=$1",[row.transactionId]);
    }
   }
-  if(fixture.id==='standard-ledger-isolated-review-quality'){
+  if(seedProfile==='standard-ledger-isolated-review-quality'){
    const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
    const observations=[
     ['2026-04-01',tbank,'transfer_out',-1000,'Учебный неизвестный перевод',false,['user_requested_review']],
@@ -3784,7 +3784,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     if(index===6)await db.query("UPDATE finance.transaction SET analytics_override='exclude' WHERE user_id='first' AND id=$1",[row.transactionId]);
    }
   }
-  if(fixture.id==='standard-ledger-isolated-spending-plans'){
+  if(seedProfile==='standard-ledger-isolated-spending-plans'){
    const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
    const {previewFinance,commitFinance}=await import('../src/finance.ts');
    const command=async(intent:unknown)=>{const w=await financeView(db,'first'),actionId=randomUUID();await previewFinance(db,'first',{actionId,generation:w.generation,revision:w.revision,intent});await commitFinance(db,'first',{actionId});};
@@ -3806,7 +3806,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     await db.query("UPDATE finance.transaction SET review_reasons='[]'::jsonb WHERE user_id='first' AND id=$1",[row.transactionId]);
    }
   }
-  if(fixture.id==='standard-ledger-isolated-scoped-union'||fixture.id==='standard-ledger-isolated-exact-search'){
+  if(seedProfile==='standard-ledger-isolated-scoped-union'||seedProfile==='standard-ledger-isolated-exact-search'){
    const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
    const transport=current.categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
    const phone=current.categories.find(c=>c.name==='Связь и интернет'&&c.parentId===null)!;
@@ -3827,7 +3827,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     await db.query("UPDATE finance.transaction SET review_reasons='[]'::jsonb WHERE user_id='first' AND id=$1",[row.transactionId]);
     return row.transactionId;
    };
-   if(fixture.id==='standard-ledger-isolated-scoped-union'){
+   if(seedProfile==='standard-ledger-isolated-scoped-union'){
     const deliveryId=delivery?.id??randomUUID();
     if(!delivery)await command({kind:'category',id:deliveryId,create:true,patch:{name:'Доставка продуктов',role:'expense',parentId:category.id,hidden:false}});
     const employer=randomUUID();await db.query("INSERT INTO finance.counterparty(user_id,id,name,state) VALUES('first',$1,'Работодатель','registered')",[employer]);
@@ -3855,7 +3855,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     await observation(30,'2026-08-27',tbank,'purchase',-3400,'Учебная другая покупка',category.id,shops.id);
    }
   }
-  if(fixture.id==='standard-ledger-isolated-recurring-audit'){
+  if(seedProfile==='standard-ledger-isolated-recurring-audit'){
    const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
    const {previewFinance,commitFinance}=await import('../src/finance.ts');
    const command=async(intent:unknown)=>{
@@ -3899,7 +3899,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    }
    await command({kind:'link',link:{sourceId:transactions.get(32),targetId:transactions.get(21),kind:'refund',amountMinor:'2000',status:'confirmed'}});
   }
-  if(fixture.id==='standard-ledger-isolated-advanced-history'){
+  if(seedProfile==='standard-ledger-isolated-advanced-history'){
    const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
    const transport=current.categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
    const rows=[
@@ -3926,7 +3926,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const {previewFinance,commitFinance}=await import('../src/finance.ts'),w=await financeView(db,'first'),actionId=randomUUID();
    await previewFinance(db,'first',{actionId,generation:w.generation,revision:w.revision,intent:{kind:'link',link:{sourceId:transactions.get(27),targetId:transactions.get(21),kind:'refund',amountMinor:'5000',status:'confirmed'}}});await commitFinance(db,'first',{actionId});
   }
-  if(fixture.id==='standard-ledger-isolated-extended-analytics'){
+  if(seedProfile==='standard-ledger-isolated-extended-analytics'){
    const accountId=(await financeView(db,'first')).accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id;
    const transport=(await financeView(db,'first')).categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
    const {previewFinance,commitFinance}=await import('../src/finance.ts');
@@ -3953,7 +3953,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     if(parts)await command({kind:'components',id:row.transactionId,parts:parts.map(([amount,categoryId])=>({type:'other',amountMinor:String(amount),role:'expense',categoryId}))});
    }
   }
-  if(fixture.id==='standard-ledger-isolated-purchase-analysis'){
+  if(seedProfile==='standard-ledger-isolated-purchase-analysis'){
    const accountId=(await financeView(db,'first')).accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id;
    const observations=[
     ['2026-03-01','purchase',-10000,'Учебный магазин роста'],
@@ -3984,7 +3984,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
   // Additional isolated-only rows are outside the standard Oct-Dec ledger.
   // Stable labels 21..30: three refund pairs, two verified recipients and
   // a same-spelled recipient without bank identity. No external data.
-  if(fixture.id==='standard-ledger-isolated-linked-proposals'){
+  if(seedProfile==='standard-ledger-isolated-linked-proposals'){
    const seed=[
     ['2026-03-01','purchase','-100000','Учебный возврат A'],['2026-03-01','refund','25000','Учебный возврат A'],
     ['2026-03-02','purchase','-200000','Учебный возврат B'],['2026-03-02','refund','40000','Учебный возврат B'],
@@ -4028,7 +4028,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
   }
   await db.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
  });
- const snapshot=async()=>Object.fromEntries(await Promise.all(['transaction','category','counterparty','rule','account','budget','component','link','category_binding','source_observation','observation_account','observation_counterparty','observation_peer_account','counterparty_alias','account_alias',...(fixture.id==='standard-ledger-isolated-classification'?['classification_dispatch','classification_run','classification_cache']:[]),...(fixture.id==='standard-ledger-isolated-personal-debts'?['obligation','obligation_settlement']:[])].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY to_jsonb(t)::text")).rows])));
+ const snapshot=async()=>Object.fromEntries(await Promise.all(['transaction','category','counterparty','rule','account','budget','component','link','category_binding','source_observation','observation_account','observation_counterparty','observation_peer_account','counterparty_alias','account_alias',...(seedProfile==='standard-ledger-isolated-classification'?['classification_dispatch','classification_run','classification_cache']:[]),...(seedProfile==='standard-ledger-isolated-personal-debts'?['obligation','obligation_settlement']:[])].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY to_jsonb(t)::text")).rows])));
  const original=isolated?await snapshot():undefined,previousRead=new Map<string,string>();
  const revision=await within(async db=>(await financeView(db,'first')).revision);
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
@@ -4747,3 +4747,13 @@ test('R11 monthly report retains expenses budgets and actual loan payments witho
 test('R11 confirmed personal debt balances never infer from transfers and distinguish direction and linked settlement',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-personal-debts'));
 
 test('R11 advanced early deposit closure retains scheduled rate changes contributions and explicit contract deductions',async t=>runEmptyAcceptanceFixture(t,'empty-advanced-deposit-close'));
+
+test('R11 open corpus standard-ledger-open-dialogues',async t=>runLocalLedgerFixture(t,'standard-ledger-open-dialogues'));
+test('R11 open corpus empty-open-dialogues',async t=>runEmptyAcceptanceFixture(t,'empty-open-dialogues'));
+test('R11 open corpus credit-ledger-open-dialogues',async t=>runLocalLedgerFixture(t,'credit-ledger-open-dialogues'));
+test('R11 open corpus standard-ledger-open-classification',async t=>runLocalLedgerFixture(t,'standard-ledger-open-classification','standard-ledger-isolated-classification'));
+test('R11 open corpus standard-ledger-open-context-selection',async t=>runLocalLedgerFixture(t,'standard-ledger-open-context-selection','standard-ledger-isolated-context-selection'));
+test('R11 open corpus standard-ledger-open-scoped-union',async t=>runLocalLedgerFixture(t,'standard-ledger-open-scoped-union','standard-ledger-isolated-scoped-union'));
+test('R11 open corpus standard-ledger-open-purchase-analysis',async t=>runLocalLedgerFixture(t,'standard-ledger-open-purchase-analysis','standard-ledger-isolated-purchase-analysis'));
+test('R11 open corpus standard-ledger-open-extended-analytics',async t=>runLocalLedgerFixture(t,'standard-ledger-open-extended-analytics','standard-ledger-isolated-extended-analytics'));
+test('R11 open corpus standard-ledger-open-spending-plans',async t=>runLocalLedgerFixture(t,'standard-ledger-open-spending-plans','standard-ledger-isolated-spending-plans'));

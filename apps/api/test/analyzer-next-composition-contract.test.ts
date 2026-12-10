@@ -609,6 +609,7 @@ test('typed expression declarations form one independent section and a structura
  assert.equal(first.answer.report?.sections.length,2);
  const a=first.answer.report?.sections[0]?.calculation,b=first.answer.report?.sections[1]?.calculation;
  assert.equal(a?.kind,'financial_expression');assert.equal(b?.kind,'percentage');
+ assert.equal(b.metrics[1]?.value,'20000');
  if(a?.kind==='financial_expression')assert.equal(a.metrics[0]?.value,'30000');
  const restored=PrototypeSession.fromTrustedCheckpoint(scope,session.snapshot());
  const changed=await run(restored,'В разделе 1 измени формулу на a*r+f; переменные F (надбавка, рубли) = 25',2892);

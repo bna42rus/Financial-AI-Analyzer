@@ -1,0 +1,507 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "empty-open-dialogues",
+  "dataSet": "empty_workspace",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "tariff-to-daily-deposit-missing-terms",
+      "links": [
+        "D30",
+        "X34"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Проверь комиссии по этому тарифу: 1% от суммы, минимум 100.",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "ask",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сумма операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь ограничение 500 на одну операцию.",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "ask",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сумма операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сумма операции 100000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "fee_tariff_bounded"
+            },
+            {
+              "id": "expected",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "50000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А если сумма операции 500 рублей?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "fee_tariff_bounded"
+            },
+            {
+              "id": "expected",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сколько получу при досрочном закрытии вклада по фактическим датам: сумма вклада: 36600 рублей; открытие 28.02.2024; плановое окончание 04.03.2024; досрочное закрытие 02.03.2024; дневная база неизвестна; округление при капитализации и выплате; график ставок 28.02.2024: 10% / 02.03.2024: 20%; график пополнений 29.02.2024: 3660 рублей; частичные снятия 01.03.2024: 3660 рублей; капитализация нет; правило закрытия пересчёт по 5%; капитализация при закрытии нет; выплачено процентов 5 рублей; комиссия 1 рубль; налог 0,50 рубля",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "база дней ACT/365 Fixed или ACT/ACT"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "ACT/ACT",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "registered-kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_contract_daily"
+            },
+            {
+              "id": "basis",
+              "path": "answer.calculation.input.dayBasis",
+              "op": "eq",
+              "value": "actact"
+            },
+            {
+              "id": "payout",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "К выплате при закрытии: 36 609,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cash-allowance-recalculate-commitment",
+      "links": [
+        "X39"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Дневной лимит до зарплаты: доступно 15000 рублей; обязательства 5000 рублей; резерв 0 рублей; сегодня 2026-12-09; зарплата 2026-12-19; основа остаток средств",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "daily_allowance"
+            },
+            {
+              "id": "cash",
+              "path": "answer.calculation.input.availableRubles",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "commitments",
+              "path": "answer.calculation.input.commitmentsRubles",
+              "op": "eq",
+              "value": "5000"
+            },
+            {
+              "id": "basis",
+              "path": "answer.calculation.input.availabilityBasis",
+              "op": "eq",
+              "value": "cash"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь обязательства 6000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "daily_allowance"
+            },
+            {
+              "id": "cash",
+              "path": "answer.calculation.input.availableRubles",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "commitments",
+              "path": "answer.calculation.input.commitmentsRubles",
+              "op": "eq",
+              "value": "6000"
+            },
+            {
+              "id": "basis",
+              "path": "answer.calculation.input.availabilityBasis",
+              "op": "eq",
+              "value": "cash"
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "10"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "900000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "90000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bonus-third-month-schedule",
+      "links": [
+        "X40"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Ежемесячный взнос с премиями: цель 120000 рублей; начальная сумма 0 рублей; ставка 0%; срок 12 месяцев; премии в конце месяца 3: 24000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "bonus_goal"
+            },
+            {
+              "id": "additions",
+              "path": "answer.calculation.input.additions",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 3,
+                  "amountRubles": "24000"
+                }
+              ]
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "800000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "12000000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "2400000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь цель 144000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "bonus_goal"
+            },
+            {
+              "id": "additions",
+              "path": "answer.calculation.input.additions",
+              "op": "eq",
+              "value": [
+                {
+                  "month": 3,
+                  "amountRubles": "24000"
+                }
+              ]
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "14400000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "metric-2",
+              "path": "answer.calculation.metrics.2.value",
+              "op": "eq",
+              "value": "14400000"
+            },
+            {
+              "id": "metric-3",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "2400000"
+            },
+            {
+              "id": "metric-4",
+              "path": "answer.calculation.metrics.4.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "credit-card-exact-contract-required",
+      "links": [
+        "X48"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Какие данные нужны для точного расчета процентов по кредитной карте?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "requirement-0",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "даты"
+            },
+            {
+              "id": "requirement-1",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "годовая ставка"
+            },
+            {
+              "id": "requirement-2",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "льготного периода"
+            },
+            {
+              "id": "requirement-3",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "минимальный платёж"
+            },
+            {
+              "id": "requirement-4",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "округления"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-report",
+              "path": "answer.report",
+              "op": "absent"
+            },
+            {
+              "id": "no-query",
+              "path": "answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Посчитай 1% от 15000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "percentage"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

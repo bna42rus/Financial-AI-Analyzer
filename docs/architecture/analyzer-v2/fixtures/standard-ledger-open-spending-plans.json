@@ -1,0 +1,154 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-open-spending-plans",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "necessity-partition-read-only",
+      "links": [
+        "X44"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Раздели мои расходы на обязательные и необязательные, самостоятельно выбери критерий за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            2,
+            3,
+            4,
+            21,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно обязательные: 4 500,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно необязательные: 1 000,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 800,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 6 300,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "method",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условный критерий по категориям"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Распредели расходы на обязательные и необязательные, считая «Такси» обязательными, а «Продукты» необязательными за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            2,
+            3,
+            4,
+            21,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно обязательные: 600,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно необязательные: 4 500,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 1 200,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 6 300,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "method",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Критерий задан вами"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

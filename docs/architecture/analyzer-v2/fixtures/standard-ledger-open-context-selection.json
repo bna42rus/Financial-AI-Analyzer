@@ -1,0 +1,213 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-open-context-selection",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "duplicate-category-clarify-and-compare",
+      "links": [
+        "D07",
+        "X19"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Еда вне дома / Кафе» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Я говорил про другую категорию Кафе.",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "food",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Еда вне дома / Кафе"
+            },
+            {
+              "id": "leisure",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Развлечения и хобби / Кафе"
+            },
+            {
+              "id": "choice",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Укажите полный путь категории"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Я имел в виду категорию «Развлечения и хобби / Кафе»",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "value",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Покажи расходы по категории «Еда вне дома / Кафе» за октябрь 2026; покажи расходы по категории «Развлечения и хобби / Кафе» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from-0",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through-0",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "metric-1",
+              "path": "answer.report.sections.1.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from-1",
+              "path": "answer.report.sections.1.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through-1",
+              "path": "answer.report.sections.1.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "sum-1",
+              "path": "answer.report.sections.1.answer.analysis.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                4
+              ]
+            },
+            {
+              "path": "answer.report.sections.1.answer.query",
+              "labels": [
+                2
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,207 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-open-classification",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "classification-limited-scope-queued",
+      "links": [
+        "D13",
+        "X24"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Распредели категории только за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "period",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Период: 2026-03-01 — 2026-03-31."
+            },
+            {
+              "id": "scope",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Запуск распределения только по выбранному периоду недоступен."
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций в области возможной проверки за период: 2."
+            }
+          ],
+          "dependencySelection": [
+            21,
+            22
+          ]
+        },
+        {
+          "text": "Покажи расходы без категории за март 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-03-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-03-31"
+            },
+            {
+              "id": "sum",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            21,
+            22
+          ]
+        },
+        {
+          "text": "Сам распредели мои операции по категориям",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "button",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кнопку «Распределить категории»"
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ручные подтверждённые назначения не заменяются автоматически"
+            }
+          ]
+        },
+        {
+          "text": "Покажи статус распределения категорий",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "queued",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Распределение уже поставлено в очередь."
+            },
+            {
+              "id": "unavailable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общий запуск сейчас недоступен."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "button",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "кнопку «Распределить категории»"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

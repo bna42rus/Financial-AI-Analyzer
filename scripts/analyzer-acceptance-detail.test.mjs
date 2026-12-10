@@ -678,3 +678,11 @@ test('advanced deposit oracle covers changing rates, contributions, prior paymen
  assert.deepEqual(f.scenarios.slice(4).map(s=>s.id),['daily-deposit-leap-and-flows','daily-deposit-rounding-at-credit','daily-deposit-rounding-per-day','daily-deposit-unknown-contract']);
  assert.deepEqual(f.scenarios.at(-1).turns.map(t=>t.status),['waiting','completed','completed','completed']);
 });
+
+
+test('open dialogue corpus is frozen, substantive, and registered with exact selections',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildOpenDialogueFixtures}=await import('./analyzer-open-dialogue-vectors.mjs');
+ const fs=await buildOpenDialogueFixtures();assert.equal(fs.length,9);
+ const seen=new Set();for(const f of fs){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);for(const s of f.scenarios){const k=JSON.stringify(s.turns.map(t=>t.text));assert.ok(!seen.has(k));seen.add(k);assert.ok(s.turns.every(t=>t.checks.length>1&&t.route==='server'));if(s.links.some(l=>/^D\d+$/.test(l)))assert.ok(s.turns.length>=4);}}
+ assert.equal(seen.size,21);
+});

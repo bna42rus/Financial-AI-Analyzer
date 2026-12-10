@@ -1,0 +1,122 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-open-scoped-union",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "correlated-bank-union-reordered",
+      "links": [
+        "X01"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Транспорт» по Сберу и категории «Продукты» по Т-Банку, кроме категории «Доставка продуктов» за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            24
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 300,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 400,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Продукты Т-Банка и транспорт Сбера, кроме доставок за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            24
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 300,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 400,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

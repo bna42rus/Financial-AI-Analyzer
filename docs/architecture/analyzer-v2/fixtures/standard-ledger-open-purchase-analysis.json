@@ -1,0 +1,60 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-open-purchase-analysis",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "merchant-amount-up-count-down",
+      "links": [
+        "X09"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Где покупаю реже, но трачу больше с 1 по 5 марта 2026 и с 10 по 15 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "matched",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Магазинов с ростом чистых расходов и снижением числа покупок: 1."
+            },
+            {
+              "id": "identity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группировка по сохранённым названиям"
+            },
+            {
+              "id": "exact-merchant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебный магазин роста: 300,00 ₽ → 420,00 ₽, покупок 3 → 1."
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

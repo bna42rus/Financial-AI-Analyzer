@@ -1367,7 +1367,7 @@
             },
             {
               "id": "other-amount",
-              "path": "answer.report.sections.1.calculation.metrics.0.value",
+              "path": "answer.report.sections.1.calculation.metrics.1.value",
               "op": "eq",
               "value": "20000"
             },
@@ -1415,7 +1415,7 @@
             },
             {
               "id": "other-amount",
-              "path": "answer.report.sections.1.calculation.metrics.0.value",
+              "path": "answer.report.sections.1.calculation.metrics.1.value",
               "op": "eq",
               "value": "20000"
             },
@@ -1463,7 +1463,7 @@
             },
             {
               "id": "other-amount",
-              "path": "answer.report.sections.1.calculation.metrics.0.value",
+              "path": "answer.report.sections.1.calculation.metrics.1.value",
               "op": "eq",
               "value": "20000"
             },
@@ -1511,7 +1511,7 @@
             },
             {
               "id": "other-amount",
-              "path": "answer.report.sections.1.calculation.metrics.0.value",
+              "path": "answer.report.sections.1.calculation.metrics.1.value",
               "op": "eq",
               "value": "20000"
             },
