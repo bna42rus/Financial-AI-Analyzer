@@ -3635,6 +3635,27 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const current=await financeView(db,'first');
    await db.query("INSERT INTO finance.classification_dispatch(user_id,generation,state) VALUES('first',$1,'queued') ON CONFLICT(user_id) DO UPDATE SET state='queued'",[current.generation]);
   }
+  if(fixture.id==='standard-ledger-isolated-personal-debts'){
+   const {obligationChange,reconcileObligations}=await import('../src/obligations.ts');
+   const {editFinance}=await import('../src/finance.ts');
+   await db.query("DELETE FROM finance.obligation WHERE user_id='first'");
+   const state=await financeView(db,'first'),accountId=state.accounts.find(a=>a.name==='Учебный счёт Т-Банка')!.id;
+   const ids=new Map<string,string>();
+   for(const [label,person,direction,amount,enabled] of [['Долг A','Анна','payable','10000',true],['Долг B','Борис','receivable','5000',true],['Долг C','Вера','payable','3000',false],['Обычное обязательство','',null,'90000',true]] as const){
+    const id=randomUUID();ids.set(label,id);
+    await obligationChange(db,'first',{kind:'save',generation:state.generation,id,revision:null,enabled,entry:{label,kind:direction==='receivable'?'income':'mandatory',certainty:'confirmed',amountRubles:amount,firstDate:'2026-11-10',repeat:'once',...(direction?{personalDebt:{person,direction,confirmedAsOf:'2026-11-01'}}:{})}});
+   }
+   for(const [label,debtLabel,kind,amount] of [[21,'Долг A','transfer_out','-250000'],[22,'Долг B','transfer_in','100000']] as const){
+    const w=await financeView(db,'first'),date={precision:'day' as const,date:'2026-11-10'},merchant='Учебное подтверждённое погашение '+label;
+    const row=await acceptObservation(db,'first',importEpoch(w),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:amount,currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебный перевод',bankRefHmac:null,versions:{parser:'synthetic-personal-debt',normalizer:'1',sanitizer:'1'}},kind);
+    transactions.set(label,row.transactionId);
+    const current=await financeView(db,'first');
+    await editFinance(db,'first',{actionId:randomUUID(),generation:current.generation,revision:current.revision,intent:{kind:'operation',id:row.transactionId,patch:{role:'neutral'}}});
+    const {obligationBook}=await import('../src/obligations.ts'),book=await obligationBook(db,'first',state.generation),record=book.entries.find(x=>x.id===ids.get(debtLabel))!;
+    const matches=await reconcileObligations(db,'first',[record],'2026-11-10','2026-11-10','2026-11-10'),candidate=matches.candidates.find(x=>x.id===row.transactionId);assert.ok(candidate,'explicit debt repayment candidate');
+    await obligationChange(db,'first',{kind:'match',generation:state.generation,id:record.id,revision:record.revision,dueDate:'2026-11-10',operationId:row.transactionId,fingerprint:candidate.fingerprint});
+   }
+  }
   if(fixture.id==='standard-ledger-isolated-monthly-report'){
    const credit=await seedAnalyzerCreditLedger(db,'first');for(const [label,id] of credit)transactions.set(20+label,id);
   }
@@ -4007,7 +4028,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
   }
   await db.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");
  });
- const snapshot=async()=>Object.fromEntries(await Promise.all(['transaction','category','counterparty','rule','account','budget','component','link','category_binding','source_observation','observation_account','observation_counterparty','observation_peer_account','counterparty_alias','account_alias',...(fixture.id==='standard-ledger-isolated-classification'?['classification_dispatch','classification_run','classification_cache']:[])].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY to_jsonb(t)::text")).rows])));
+ const snapshot=async()=>Object.fromEntries(await Promise.all(['transaction','category','counterparty','rule','account','budget','component','link','category_binding','source_observation','observation_account','observation_counterparty','observation_peer_account','counterparty_alias','account_alias',...(fixture.id==='standard-ledger-isolated-classification'?['classification_dispatch','classification_run','classification_cache']:[]),...(fixture.id==='standard-ledger-isolated-personal-debts'?['obligation','obligation_settlement']:[])].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY to_jsonb(t)::text")).rows])));
  const original=isolated?await snapshot():undefined,previousRead=new Map<string,string>();
  const revision=await within(async db=>(await financeView(db,'first')).revision);
  const chats=new Map<string,Awaited<ReturnType<typeof body>>>();
@@ -4722,3 +4743,5 @@ test('R11 savings rationale and next-month review use saved scenario and matchin
 test('R11 similar purchase categories preserve manual decisions and never create future rules',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-similar-category'));
 
 test('R11 monthly report retains expenses budgets and actual loan payments without summing overlap',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-monthly-report'));
+
+test('R11 confirmed personal debt balances never infer from transfers and distinguish direction and linked settlement',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-personal-debts'));

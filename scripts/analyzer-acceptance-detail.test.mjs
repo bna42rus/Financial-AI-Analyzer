@@ -655,3 +655,9 @@ test('monthly report independent oracles preserve all three sections and exact s
  const [f]=buildMonthlyReportFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,4);
  for(const s of f.scenarios)assert.equal(s.turns[0].sectionSelections.length,2);
 });
+
+test('personal debt oracle has separate directions and exact verified settlement IDs',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildPersonalDebtFixtures}=await import('./analyzer-personal-debt-vectors.mjs');
+ const [f]=buildPersonalDebtFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,4);
+ assert.deepEqual(f.scenarios.map(s=>s.turns[0].dependencySelection),[[21,22],[22],[21],[21,22]]);
+});

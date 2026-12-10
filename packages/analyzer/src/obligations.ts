@@ -7,7 +7,9 @@ import type {CalendarEntry,CalendarAmendment,RegistrySelection} from './cashflow
 import {foldSource,sourceOccurrences} from './next/source-literals.ts';
 import {calculateFinancial,calculatorRublesMinor} from './calculators.ts';
 
-export type Obligation={id:string;revision:string;enabled:boolean;entry:CalendarEntry};
+export type PersonalDebt={person:string;direction:'payable'|'receivable';confirmedAsOf:string};
+export type ObligationEntry=CalendarEntry&{personalDebt?:PersonalDebt};
+export type Obligation={id:string;revision:string;enabled:boolean;entry:ObligationEntry};
 export type ObligationBook={generation:string;entries:Obligation[]};
 export type ObligationPlan={initialRubles:string;reserveRubles:string;asOf:string;through:string;planCoverage:'partial'|'declared_complete'};
 const fail=():never=>{throw new TypeError('OBLIGATION_INPUT_INVALID');};
@@ -20,8 +22,8 @@ const index=(value:string)=>Date.parse(value+'T00:00:00Z')/dayMs;
 const iso=(value:number)=>new Date(value*dayMs).toISOString().slice(0,10);
 const month=(s:string)=>Number(s.slice(0,4))*12+Number(s.slice(5,7))-1;
 export const obligationLabelKey=(label:string)=>label.normalize('NFKC').toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
-export function parseObligationEntry(raw:unknown):CalendarEntry{
- const e=object(raw,['label','kind','certainty','amountRubles','firstDate','repeat','interval','endDate','dayRule']);
+export function parseObligationEntry(raw:unknown):ObligationEntry{
+ const {personalDebt:rawDebt,...e}=object(raw,['label','kind','certainty','amountRubles','firstDate','repeat','interval','endDate','dayRule','personalDebt']);
  const label=safeText(e.label,80),firstDate=day(e.firstDate);
  if(!obligationLabelKey(label))return fail();
  const end=e.repeat==='once'?undefined:day(e.endDate);
@@ -31,7 +33,13 @@ export function parseObligationEntry(raw:unknown):CalendarEntry{
  // the calculator's 1096-day limit applies to a selected planning window.
  const probe={...e,label,...(end===undefined?{}:{endDate:firstDate})};
  const parsed=parseCashflowCalendar({kind:'cashflow_calendar',initialRubles:'0',reserveRubles:'0',asOf:firstDate,through:firstDate,planCoverage:'partial',entries:[probe]},calculatorRublesMinor);
- return {...parsed.entries[0]!,...(end===undefined?{}:{endDate:end})};
+ let personalDebt:PersonalDebt|undefined;
+ if(rawDebt!==undefined){
+  const d=object(rawDebt,['person','direction','confirmedAsOf']),person=safeText(d.person,80).trim(),confirmedAsOf=day(d.confirmedAsOf);
+  if(!person||!(d.direction==='payable'||d.direction==='receivable')||e.certainty!=='confirmed'||e.repeat!=='once'||e.kind!==(d.direction==='payable'?'mandatory':'income')||BigInt(calculatorRublesMinor(parsed.entries[0]!.amountRubles))<=0n)return fail();
+  personalDebt={person,direction:d.direction,confirmedAsOf};
+ }
+ return {...parsed.entries[0]!,...(end===undefined?{}:{endDate:end}),...(personalDebt?{personalDebt}:{})};
 }
 function windowDays(asOf:string,through:string){
  const a=index(day(asOf)),b=index(day(through));if(b<a||b-a+1>1096)return fail();return {a,b};
@@ -40,7 +48,7 @@ function windowDays(asOf:string,through:string){
  * original anchor. February 28 from a day-31 series is NOT a new anchor.
  * Split only at a change in the clipped recurrence, not one row per day. */
 export function clipObligation(raw:CalendarEntry,asOf:string,through:string):CalendarEntry[]{
- const e=parseObligationEntry(raw),{a,b}=windowDays(asOf,through),first=index(e.firstDate);
+ const {personalDebt:_personalDebt,...e}=parseObligationEntry(raw),{a,b}=windowDays(asOf,through),first=index(e.firstDate);
  if(e.repeat==='once')return first>=a&&first<=b?[e]:[];
  const end=Math.min(b,index(e.endDate!));if(end<a||first>end)return [];
  if(e.repeat==='days'){

@@ -1,0 +1,263 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-personal-debts",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "personal-debt-baseline",
+      "links": [
+        "A13-06"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько я должен знакомым, а сколько они мне?",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "payable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Я должен: 10 500,00 ₽"
+            },
+            {
+              "id": "a",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Анна · Долг A — я должен 7 500,00 ₽"
+            },
+            {
+              "id": "c",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Вера · Долг C — я должен 3 000,00 ₽"
+            },
+            {
+              "id": "paused",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "поток приостановлен, долг не списан"
+            },
+            {
+              "id": "receivable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Мне должны: 4 000,00 ₽"
+            },
+            {
+              "id": "b",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Борис · Долг B — мне должны 4 000,00 ₽"
+            },
+            {
+              "id": "evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Переводы без связи и обычные обязательства долгом не считаются"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "personal-debt-conversational",
+      "links": [
+        "A13-06"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сколько знакомые должны мне?",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            22
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "receivable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Мне должны: 4 000,00 ₽"
+            },
+            {
+              "id": "b",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Борис · Долг B — мне должны 4 000,00 ₽"
+            },
+            {
+              "id": "evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Переводы без связи и обычные обязательства долгом не считаются"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "personal-debt-structural",
+      "links": [
+        "A13-06"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи мои долги перед людьми",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "payable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Я должен: 10 500,00 ₽"
+            },
+            {
+              "id": "a",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Анна · Долг A — я должен 7 500,00 ₽"
+            },
+            {
+              "id": "c",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Вера · Долг C — я должен 3 000,00 ₽"
+            },
+            {
+              "id": "paused",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "поток приостановлен, долг не списан"
+            },
+            {
+              "id": "evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Переводы без связи и обычные обязательства долгом не считаются"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "personal-debt-boundary",
+      "links": [
+        "A13-06"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи только подтверждённые личные долги и долги передо мной",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "payable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Я должен: 10 500,00 ₽"
+            },
+            {
+              "id": "a",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Анна · Долг A — я должен 7 500,00 ₽"
+            },
+            {
+              "id": "c",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Вера · Долг C — я должен 3 000,00 ₽"
+            },
+            {
+              "id": "paused",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "поток приостановлен, долг не списан"
+            },
+            {
+              "id": "receivable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Мне должны: 4 000,00 ₽"
+            },
+            {
+              "id": "b",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Борис · Долг B — мне должны 4 000,00 ₽"
+            },
+            {
+              "id": "evidence",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Переводы без связи и обычные обязательства долгом не считаются"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

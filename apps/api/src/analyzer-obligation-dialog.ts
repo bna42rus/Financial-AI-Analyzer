@@ -1,7 +1,10 @@
 /** Closed, deterministic route. The model cannot invent saved amounts or
  * privately select an operation for a financial settlement. */
 import type {PoolClient} from 'pg';
-import {obligationBook,obligationRead} from './obligations.ts';
+import {obligationBook,obligationRead,obligationRegistrySnapshot} from './obligations.ts';
+import {personalDebtRequest,personalDebtBalances} from '../../../packages/analyzer/src/next/personal-debts.ts';
+import {factDisplay} from '../../../packages/analyzer/src/report.ts';
+import {sanitizeText} from '../../../packages/privacy/src/text.ts';
 import {obligationLabelKey,selectRegistry} from '../../../packages/analyzer/src/obligations.ts';
 import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
@@ -25,6 +28,7 @@ const planPattern=new RegExp('^(?:рассчитай|посчитай|постр
 const reconcilePattern=new RegExp('^(?:сверь|сравни|проверь) '+scope+' с факт(?:ом|ическими платежами) '+dates+'$','u');
 export function obligationDialogRequest(question:string){
  const q=foldSource(question).replace(/[.!?]+$/u,'').trim();
+ const personal=personalDebtRequest(q);if(personal)return personal;
  const upcoming=upcomingPaymentRequest(q);if(upcoming)return upcoming;
  if(/^(?:покажи|выведи|перечисли|какие у меня) (?:мои )?сохраненные обязательства$/u.test(q))return {kind:'list' as const};
  if(!/сохраненн(?:ые|ым) обязательств/u.test(q))return null;
@@ -35,6 +39,12 @@ export function obligationDialogRequest(question:string){
  return null;
 }
 export async function obligationDialog(db:PoolClient,userId:string,env:Environment,request:NonNullable<ReturnType<typeof obligationDialogRequest>>):Promise<ObligationDialogResult>{
+ if(request.kind==='personal_debts'){
+  const result=personalDebtBalances(await obligationRegistrySnapshot(db,userId,env.dataRevision),env.date,request),fmt=(s:string)=>factDisplay(s,'money');
+  const totals=[...(request.direction!=='receivable'?['Я должен: '+fmt(result.payableMinor)]:[]),...(request.direction!=='payable'?['Мне должны: '+fmt(result.receivableMinor)]:[])];
+  const rows=result.rows.map(r=>sanitizeText(r.person)+' · '+sanitizeText(r.label)+' — '+(r.direction==='payable'?'я должен':'мне должны')+' '+fmt(r.remainingMinor)+'; подтверждено на '+r.confirmedAsOf+': '+fmt(r.confirmedMinor)+'; учтённые погашения: '+fmt(r.settledMinor)+(r.enabled?'':'; поток приостановлен, долг не списан')+(r.staleCount?'; устаревшие связи не вычтены: '+r.staleCount:'')+(r.overpaidMinor!=='0'?'; платежи сверх подтверждённого остатка '+fmt(r.overpaidMinor)+' требуют сверки':'')+'.');
+  return info('Подтверждённые личные долги на '+env.date+' по реестру. '+totals.join('. ')+'.\n'+(rows.length?rows.join('\n'):'Нет подтверждённых записей этого направления; это не доказывает отсутствие долгов.')+(result.futureCount?'\nБудущие подтверждения исключены: '+result.futureCount+'.':'')+'\nУчтены только явно сохранённые остатки и подтверждённые связи погашения после даты остатка. Переводы без связи и обычные обязательства долгом не считаются. Проверьте актуальность подтверждённых остатков в панели «Обязательства». Никаких изменений не сделано.',result.dependencyIds);
+ }
  if(request.kind==='upcoming')return upcomingPayments(db,userId,env,request);
  if(request.kind==='clarify')return info('Для расчёта укажите сохранённые потоки, период, начальные ликвидные средства и резерв. Изменение реестра требует подтверждения в панели «Обязательства». '+example,[],true);
  const w=await prepareFinance(db,userId),book=await obligationBook(db,userId,w.generation);

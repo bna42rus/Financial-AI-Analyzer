@@ -69,6 +69,7 @@ export async function obligationChange(db:PoolClient,userId:string,raw:unknown):
  object(raw,['kind','generation','id','revision','entry','enabled']);
  if(r.kind!=='save'||typeof r.enabled!=='boolean')return invalid();
  const entry=parseObligationEntry(r.entry),key=obligationLabelKey(entry.label),expected=r.revision===null?null:revision(r.revision);
+ if(entry.personalDebt){const today=calendarDay((await db.query('SELECT clock_timestamp() AS now')).rows[0].now,await financialTimezone(db,userId)??'Etc/UTC');if(entry.personalDebt.confirmedAsOf>today)return invalid();}
  // A replay of exactly the same save is safe; don't overwrite a newer row.
  const same=!!old&&stableJSON(old.entry)===stableJSON(entry)&&old.enabled===r.enabled;
  if(expected===null&&old){if(same&&old.revision==='0')return stored;return changed();}
@@ -101,10 +102,16 @@ function payment(row:OperationRow,obligation:Obligation){
  const n=BigInt(row.amountMinor),kind=row.classification.kind.value,role=row.classification.role.value,target=obligation.entry.kind;
  if(['refund','reversal','loan_disbursement','cashback'].includes(kind))return null;
  const debt=kind==='loan_payment'||kind==='credit_card_repayment',saving=kind==='own_transfer'||kind==='transfer_out';
- if(target==='income'?(n<=0n||role!=='income'||row.linked||row.decompositionActive):
+ const date=operationDay(row.date),personal=obligation.entry.personalDebt;
+ if(personal){
+  // User must still explicitly match the whole bank operation. Never infer
+  // payment from merchant/recipient name or an unrelated loan transfer.
+  if(row.linked||row.decompositionActive||role==='unresolved'||date<=personal.confirmedAsOf||
+   (personal.direction==='payable'?(kind!=='transfer_out'||n>=0n):(kind!=='transfer_in'||n<=0n)))return null;
+ }else if(target==='income'?(n<=0n||role!=='income'||row.linked||row.decompositionActive):
   target==='savings'?(n>=0n||!saving||role==='unresolved'||row.decompositionActive):
   n>=0n||!debt&&(role!=='expense'||row.linked||row.decompositionActive))return null;
- const date=operationDay(row.date),amountMinor=String(n<0n?-n:n);
+ const amountMinor=String(n<0n?-n:n);
  const fingerprint=hash({id:row.id,date:row.date,accountId:row.accountId,amountMinor:row.amountMinor,classification:row.classification,parts:row.parts,linked:row.linked,financialContract:row.financialContract,reviewReasons:row.reviewReasons});
  return {id:row.id,date,amountMinor,fingerprint,label:row.classification.merchant.value||'Операция',accountId:row.accountId};
 }
