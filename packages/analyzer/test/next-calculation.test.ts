@@ -415,3 +415,14 @@ test('partially specified labelled deposit contract preserves only established f
  if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error('partial deposit '+JSON.stringify(r));
  assert.equal(financialMetric(r.outcome.result,'ending','money'),'3660900');
 });
+
+
+test('unknown literal contract basis stays missing and subsequent typed answers preserve all other terms',async()=>{
+ const q='Рассчитай досрочное закрытие вклада по дневной модели: начальная сумма 1 рубль; дата открытия 2025-01-01; дата окончания 2025-01-12; дата закрытия 2025-01-11; база дней неизвестна; округление при капитализации и выплате; ставки 2025-01-01: 36,5%; пополнения нет; снятия нет; капитализация нет; условие закрытия сохраняются начисленные проценты; уже выплаченные проценты 0 рублей; комиссии 0 рублей; налог 0 рублей';
+ const s=new PrototypeSession(scope),proof=localDepositContractProof(q,s.snapshot());assert.ok(proof);assert.deepEqual(proof.missing,['dayBasis']);
+ assert.equal((await run(s,8925,q,proof.intent)).status,'waiting');
+ const answer='ACT/365',pending=s.snapshot().pending!;
+ const r=await run(s,8926,answer,intent('deposit_contract_daily',[{field:'dayBasis',op:'set',value:'act365',quote:answer}],{mode:'answer',clarification:pending.handle,option:null}));
+ if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error('deposit basis '+JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'ending','money'),'101');
+});

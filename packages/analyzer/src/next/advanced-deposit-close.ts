@@ -243,6 +243,8 @@ export function literalDepositContractDraft(question:string,state:State){
    const p=sourceSchedule(state);if(!p)return null;
    Object.assign(input,{principalRubles:decimalContract(p.principalMinor),months:p.months,capitalizationType:p.capitalization?'monthly':'none',rateSchedule:p.rates.map(e=>({month:e.month,annualRatePercent:decimalContract(e.annualRateBps)})),contributionSchedule:p.additions.map(e=>({month:e.month,amountRubles:decimalContract(e.minor)}))});
   }
+  // Explicitly unknown conditions are missing, never zero or default.
+  for(const [name,value] of [...f])if(/^(?:неизвестн(?:о|а|ы|ый|ая)|не знаю|не указано|не указана|не указаны|уточню)$/u.test(value))f.delete(name);
   for(const [name,value] of f){
    if(!value)return invalid();
    if(name==='начальная сумма')input.principalRubles=decimalContract(money(value));

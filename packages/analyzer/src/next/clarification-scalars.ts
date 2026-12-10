@@ -23,6 +23,8 @@ const aliases:Record<string,string[]>={
  payment:['тип платежа','схема платежей','схема'],currentRatePercent:['текущая ставка'],newRatePercent:['новая ставка'],
  currentMonths:['оставшийся срок'],newMonths:['новый срок'],baseRubles:['исходная сумма','сумма'],percent:['процент'],
  feesRubles:['комиссия','комиссии','издержки'],taxRubles:['налог','сумма налога'],
+ paidInterestRubles:['выплачено','выплачено процентов','уже выплаченные проценты','ранее выплаченные проценты'],closeRatePercent:['ставка при закрытии','ставка пересчета','ставка при досрочном закрытии'],
+ openingDate:['дата открытия','открытие'],maturityDate:['дата окончания','плановое окончание'],closingDate:['дата закрытия','дата досрочного закрытия'],dayBasis:['база дней','дневная база','база начисления'],
  netReturnPercent:['чистая доходность','номинальная доходность'],inflationPercent:['инфляция'],changePercent:['изменение стоимости'],
  incomeDropPercent:['снижение дохода'],elapsedMonths:['прошедший срок','прошло'],earlyRatePercent:['ставка при закрытии'],
  earlyCapitalization:['капитализация при закрытии'],cashRubles:['доступная сумма','доступно'],depositRatePercent:['ставка вклада'],
@@ -48,7 +50,7 @@ const aliases:Record<string,string[]>={
 };
 // Qualified aliases have financial roles, not just matching scalar types.
 const loanRoles=['loan','loan_term','loan_capacity','secured_loan','refinance','deposit_or_prepay','loan_budget'];
-const depositRoles=['deposit','deposit_net','deposit_early_close','deposit_bond'];
+const depositRoles=['deposit','deposit_net','deposit_early_close','deposit_bond','deposit_contract_daily','deposit_contract_monthly'];
 const savingRoles=['savings_goal','goal_term','savings_schedule','bonus_goal','goal_budget_gap'];
 // Explicit noun-object inflections are still the same financial role.
 function aliasForms(label:string){
@@ -101,7 +103,12 @@ export function scalarValue(field:string,literal:string,explicit:boolean):Scalar
   const match=/^(\d{1,4})\s*(?:день|дня|дней)$/u.exec(literal),n=match?Number(match[1]):explicit&&field==='yearDays'&&/^(365|366)$/u.test(literal)?Number(literal):null;
   return n!==null&&n>=0&&n<=3660&&(field!=='yearDays'||n===365||n===366)?n:null;
  }
- if(['asOf','through','graceThrough','purchaseDate','exitDate'].includes(field)&&/^\d{4}-\d{2}-\d{2}$/u.test(literal)){
+ if(field==='dayBasis')return /^act\s*\/\s*365(?: fixed)?$/u.test(literal)?'act365':/^act\s*\/\s*act$/u.test(literal)?'actact':null;
+ if(['openingDate','maturityDate','closingDate'].includes(field)){
+  const ru=/^(\d{2})\.(\d{2})\.(\d{4})$/u.exec(literal);
+  if(ru)literal=ru[3]+'-'+ru[2]+'-'+ru[1];
+ }
+ if(['asOf','through','graceThrough','purchaseDate','exitDate','openingDate','maturityDate','closingDate'].includes(field)&&/^\d{4}-\d{2}-\d{2}$/u.test(literal)){
   const d=new Date(literal+'T00:00:00Z');
   return !Number.isNaN(d.valueOf())&&d.toISOString().slice(0,10)===literal?literal:null;
  }

@@ -544,7 +544,7 @@
       "turns": [
         {
           "text": "Сколько получу при досрочном закрытии вклада по фактическим датам: сумма вклада: 36600 рублей; открытие 28.02.2024; плановое окончание 04.03.2024; досрочное закрытие 02.03.2024; дневная база неизвестна; округление при капитализации и выплате; график ставок 28.02.2024: 10% / 02.03.2024: 20%; график пополнений 29.02.2024: 3660 рублей; частичные снятия 01.03.2024: 3660 рублей; капитализация нет; правило закрытия пересчёт по 5%; капитализация при закрытии нет; выплачено процентов 5 рублей; комиссия 1 рубль; налог 0,50 рубля",
-          "status": "ambiguous",
+          "status": "waiting",
           "route": "server",
           "checks": [
             {
@@ -557,7 +557,108 @@
               "id": "missing",
               "path": "answer.text",
               "op": "contains",
-              "value": "Условия ежедневного расчёта не все указаны или несовместимы"
+              "value": "база дней ACT/365 Fixed или ACT/ACT"
+            },
+            {
+              "id": "no-calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "ACT/ACT",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "registered-kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_contract_daily"
+            },
+            {
+              "id": "basis",
+              "path": "answer.calculation.input.dayBasis",
+              "op": "eq",
+              "value": "actact"
+            },
+            {
+              "id": "payout",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "К выплате при закрытии: 36 609,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А если комиссия 2 рубля?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "registered-kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_contract_daily"
+            },
+            {
+              "id": "payout",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "К выплате при закрытии: 36 608,00 ₽"
+            },
+            {
+              "id": "interest",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Проценты по условию закрытия: 15,50 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А если налог 1 рубль?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "registered-kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit_contract_daily"
+            },
+            {
+              "id": "payout",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "К выплате при закрытии: 36 607,50 ₽"
+            },
+            {
+              "id": "fee",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Комиссия: 2,00 ₽"
+            },
+            {
+              "id": "normal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Начислено по обычным условиям к этой дате: 31,00 ₽"
             },
             {
               "id": "no-write",

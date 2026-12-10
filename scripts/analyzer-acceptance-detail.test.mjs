@@ -667,4 +667,5 @@ test('advanced deposit oracle covers changing rates, contributions, prior paymen
  const [f]=buildAdvancedDepositCloseFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,8);
  assert.deepEqual(f.scenarios.map(s=>s.variant),['baseline','conversational','structural','boundary','open','open','open','open']);
  assert.deepEqual(f.scenarios.slice(4).map(s=>s.id),['daily-deposit-leap-and-flows','daily-deposit-rounding-at-credit','daily-deposit-rounding-per-day','daily-deposit-unknown-contract']);
+ assert.deepEqual(f.scenarios.at(-1).turns.map(t=>t.status),['waiting','completed','completed','completed']);
 });
