@@ -146,7 +146,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     tools:{guard:async()=>{await authorize();},read:async()=>{throw new TypeError('TASK_RESULT_KIND_MISMATCH');},
      savingsReview:async (request,prior)=>{const output=await additional!.savingsFollowup!(request,prior);captured.review=output;return output;}}
    });
-   if(result.status==='ambiguous'&&result.code==='TASK_SAVINGS_REVIEW_INPUT_REQUIRED'&&captured.review?.clarification)return {result,answer:{registryVersion,mode:'clarification',text:captured.review.text}};
+   if(result.status==='ambiguous'&&result.code==='TASK_SAVINGS_REVIEW_INPUT_REQUIRED'&&captured.review?.clarification){const answer:Answer={registryVersion,mode:'clarification',text:captured.review.text};return {result,answer};}
    return {result,answer:presentNextResult(result,undefined),dependencyIds:result.status==='completed'&&result.outcome.kind==='savings_review'?result.outcome.review.dependencyIds:undefined};
   }
   const correction=initialState?categoryCorrection(localText,initialState,env):null;
