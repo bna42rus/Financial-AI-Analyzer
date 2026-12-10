@@ -1,3 +1,4 @@
+import {canonicalQuery} from '../../../packages/analyzer/src/next/financial-equality.ts';
 import {localReadRefresh,readRefreshSummary} from '../../../packages/analyzer/src/next/read-refresh.ts';
 import type {ReadTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import {freshScenarioSignal,freshScenarioRequest,unlabelledScenarioFrame,localFreshScenarioIntent} from '../../../packages/analyzer/src/next/fresh-scenarios.ts';
@@ -117,7 +118,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const extended=explicitCalculatorLocal?null:longReportClauses(localText);
   const registryTask=!explicitCalculatorLocal&&registryReferenceSignal(localText);
   const explicitGraph=!explicitCalculatorLocal&&runtimeExplicitGraphSignal(localText);
-  const revisionTask=!explicitCalculatorLocal&&!explicitGraph&&(reportRevisionSignal(env.question)||reportRevisionSignal(env.question,true)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question)));
+  const revisionTask=!refreshLocal&&!explicitCalculatorLocal&&!explicitGraph&&(reportRevisionSignal(env.question)||reportRevisionSignal(env.question,true)&&!!selectedRevisionGraph(session.snapshot(),revisionReportHandle(env.question)));
   const classification=!hasRoute&&!explicitCalculatorLocal&&!dependent&&!registryTask&&!revisionTask&&!initialState?.running&&additional?.classification?classificationDialogRequest(localText,env.date):null;
    if(classification){
     recordRoutingTime();await authorize();
@@ -465,6 +466,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      return prepared.proposal;
     }:undefined,source:additional?.source},
   };
+  const preExecutionState=session.snapshot();
   const result=local?await session.runLocal(env,local,{...services,reviewLocal:async(_reply,compiled)=>{
    if(composed&&!isDeepStrictEqual(compiled,composed.compiled))return false;
    additional?.reviewDecision?.('local_grammar');return true;
@@ -498,10 +500,15 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const before=previous?.result.totals[metric],after=result.outcome.result.totals[metric];
    if(before!==undefined&&after!==undefined)answer.text+=' '+(before===after?'Итог совпадает с предыдущей сводкой.':'Итог отличается от сохранённой сводки.');
   }
-  if(refreshLocal&&refreshPrior&&prepared?.kind==='read'&&result.status==='completed'&&result.outcome.kind==='read'){
-   answer.text=readRefreshSummary(refreshPrior,prepared.node.query,result.outcome.result)+answer.text+' '+
-    (additional?.refreshEvidence?await additional.refreshEvidence(refreshPrior,read?.dependencyIds??[]):'Причина изменения по одному сравнению итогов не доказана.');
-   await authorize();
+  if(prepared?.kind==='read'&&result.status==='completed'&&result.outcome.kind==='read'){
+   // An independently reviewed model may express the same replay as an
+   // ordinary read with a pinned binding. Detect the executed semantics.
+   const prior=refreshPrior??preExecutionState.history.find((t):t is ReadTask=>t.kind==='read'&&t.handle===prepared!.parent);
+   if(prior&&canonicalQuery(prior.node.query)===canonicalQuery(prepared.node.query)&&(refreshLocal||prior.dataRevision!==env.dataRevision)){
+    answer.text=readRefreshSummary(prior,prepared.node.query,result.outcome.result)+answer.text+' '+
+     (additional?.refreshEvidence?await additional.refreshEvidence(prior,read?.dependencyIds??[]):'Причина изменения по одному сравнению итогов не доказана.');
+    await authorize();
+   }
   }
   const sourceNotice=(source:import('../../../packages/analyzer/src/obligations.ts').RegistrySource)=>'Сценарий по сохранённым обязательствам: '+(source.selectedCount===undefined?'':source.selectedCount+' потоков; ')+(source.settlementMode==='actual'?'учтены подтверждённые фактические платежи; ':'')+(source.staleLinks?'Устаревшие связи не учтены: '+source.staleLinks+'. ':'')+'Реестр и банковские операции не изменены. ';
   let obligationDependencies:string[]|undefined;

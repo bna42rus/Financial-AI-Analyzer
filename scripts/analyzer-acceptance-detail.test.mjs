@@ -321,7 +321,7 @@ test('live fixture registry resolves all public read-only corpora and rejects is
  const {assertLiveAcceptanceFixture}=await import('./analyzer-acceptance-fixture.ts');
  const fs=await loadPublicAcceptanceFixtures(),plan=acceptanceBatches(fs);
  for(const f of fs){
-  if(f.execution==='isolated_proposal'){assert.throws(()=>assertLiveAcceptanceFixture(f),/ACCEPTANCE_ISOLATED_PROPOSAL_ONLY/);await assert.rejects(resolveBuiltinLiveFixture(f.id),/ACCEPTANCE_ISOLATED_PROPOSAL_ONLY/);assert.ok(plan.isolatedProposalFixtures.some(s=>s.fixture===f.id));assert.ok(!plan.batches.some(b=>b.fixture===f.id));}
+  if(f.execution!==undefined){assert.throws(()=>assertLiveAcceptanceFixture(f),/ACCEPTANCE_ISOLATED_PROPOSAL_ONLY/);await assert.rejects(resolveBuiltinLiveFixture(f.id),/ACCEPTANCE_ISOLATED_PROPOSAL_ONLY/);assert.ok(plan.isolatedProposalFixtures.some(s=>s.fixture===f.id));assert.ok(!plan.batches.some(b=>b.fixture===f.id));}
   else {assertLiveAcceptanceFixture(f);assert.ok((await resolveBuiltinLiveFixture(f.id)).endsWith('/'+f.id+'.json'));}
  }
  for(const id of ['../standard-ledger-variants','unknown',''])await assert.rejects(resolveBuiltinLiveFixture(id),/ACCEPTANCE_FIXTURE_UNKNOWN/);
@@ -577,4 +577,13 @@ test('classification status and exact candidate scope have frozen independent go
 
 test('vehicle cash cost and actual transport comparison gold is reproducible',async()=>{
  const {readFile}=await import('node:fs/promises'),{buildTransportFixtures}=await import('./analyzer-transport-vectors.mjs');const [f]=buildTransportFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,4);
+});
+
+test('revision acceptance fixture requires isolated execution and exact frozen mutations',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildReadRefreshFixture}=await import('./analyzer-read-refresh-vectors.mjs');const f=buildReadRefreshFixture(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');
+ assert.deepEqual(JSON.parse(bytes),f);const parsed=parseAcceptanceFixture(bytes);
+ assert.equal(parsed.execution,'isolated_revision');assert.equal(parsed.scenarios.length,12);
+ for(const id of ['N11','N47','N48'])assert.deepEqual(parsed.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant).sort(),['baseline','boundary','conversational','structural']);
+ const invalid=structuredClone(f);delete invalid.execution;assert.throws(()=>parseAcceptanceFixture(JSON.stringify(invalid)),/ACCEPTANCE_FIXTURE_INVALID/);
+ const early=structuredClone(f);early.scenarios[0].turns[0].revisionMutation=early.scenarios[0].turns[1].revisionMutation;assert.throws(()=>parseAcceptanceFixture(JSON.stringify(early)),/ACCEPTANCE_FIXTURE_INVALID/);
 });

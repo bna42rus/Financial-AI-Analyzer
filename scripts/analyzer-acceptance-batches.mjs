@@ -7,7 +7,7 @@ export function acceptanceBatches(fixtures,{maxScenarios=12,maxTurns=25}={}){
  const batches=[],seen=new Set(),isolated=[];
  for(const f of fixtures){
   if(f.corpus!=='public_dev'||seen.has(f.id))throw Error('ACCEPTANCE_BATCH_FIXTURE_INVALID');seen.add(f.id);
-  if(f.execution==='isolated_proposal'){isolated.push({fixture:f.id,fixtureSha:f.sha256,scenarios:f.scenarios.length,turns:f.scenarios.reduce((n,s)=>n+s.turns.length,0),execution:f.execution});continue;}
+  if(f.execution!==undefined){isolated.push({fixture:f.id,fixtureSha:f.sha256,scenarios:f.scenarios.length,turns:f.scenarios.reduce((n,s)=>n+s.turns.length,0),execution:f.execution});continue;}
   for(const family of ['server','weak','strong','mixed']){
    const category=s=>s.turns.every(t=>t.route==='server')?'server':s.turns.every(t=>t.route==='server'||t.route.startsWith('weak'))?'weak':s.turns.every(t=>t.route==='server'||t.route.startsWith('strong')||t.route.startsWith('recovery'))?'strong':'mixed';
    let current=[],turns=0;

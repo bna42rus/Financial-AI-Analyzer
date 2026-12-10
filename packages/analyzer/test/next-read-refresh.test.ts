@@ -23,3 +23,12 @@ test('revision comparison never substitutes a raw sum for another statistic or c
  assert.match(readRefreshSummary({...prior,node:{...prior.node,query:mean}},mean,widget(mean,'460000',3)),/разницу не вычисляю/u);
  assert.throws(()=>readRefreshSummary(prior,{...query,filter:{}},widget(query,'460000',3)),/TASK_READ_REFRESH_SCOPE_CHANGED/u);
 });
+
+test('complete additive partition gives exact group bridge, truncated partition gives none',()=>{
+ const query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter:{}};
+ const result=(a:string,b:string,count=2)=>({filter:{},comparisonFilter:null,totals:{expenses:(BigInt(a)+BigInt(b)).toString()},operationCount:2,groupCount:count,points:[{key:'a',label:'Продукты',values:{expenses:a}},{key:'b',label:'Транспорт',values:{expenses:b}}]}) as WidgetResult;
+ const old=result('400000','60000'),current=result('460000','0'),prior={node:{query},result:old} as ReadTask;
+ const text=readRefreshSummary(prior,query,current);
+ assert.match(text,/Продукты — 600,00 ₽/u);assert.match(text,/Транспорт — −600,00 ₽/u);
+ assert.doesNotMatch(readRefreshSummary(prior,query,result('460000','0',3)),/Полная сверка/u);
+});

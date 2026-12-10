@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util';
 import {reserveCost} from '../src/analyzer-cost.ts';
 import {dispatchLimits,dispatchQueueDepth} from '../src/analyzer-dispatch-admission.ts';
 import {enqueueClassification,runClassificationStage} from '../src/classification-store.ts';
@@ -3613,6 +3614,7 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
  await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
  const transactions=fixture.dataSet==='credit_ledger'?await within(db=>seedAnalyzerCreditLedger(db,'first')):await within(db=>seedAnalyzerStandardLedger(db,'first'));
  if(fixture.dataSet==='standard_ledger')await within(db=>seedAnalyzerStandardBudgets(db,'first'));
+ assert.notEqual(fixture.execution,'isolated_revision');
  const isolated=fixture.execution==='isolated_proposal';
  if(isolated)await within(async db=>{
   for(const label of [8,15])await db.query("UPDATE finance.transaction SET analytics_override='exclude' WHERE user_id='first' AND id=$1",[transactions.get(label)]);
@@ -4528,3 +4530,89 @@ test('R11 revision read refresh uses current data, keeps historical answer and r
  const fresh=await run({...await body(),text:'Почему выросли расходы после импорта?'});
  assert.equal(fresh.json().result.code,'TASK_READ_REFRESH_CONTEXT_REQUIRED',fresh.body);assert.equal(calls,0);
 });
+
+/** Unlike ordinary isolated proposal fixtures, these tests deliberately
+ * change the disposable ledger *between* turns. All assistant turns must
+ * still be read-only. The independent mutation manifest is never sent. */
+async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fixtureName:string){
+ const {readFileSync}=await import('node:fs'),{parseAcceptanceFixture,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+fixtureName+'.json',import.meta.url),'utf8'));
+ assert.equal(fixture.execution,'isolated_revision');
+ await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
+ const labels=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const snapshot=async()=>Object.fromEntries(await Promise.all(['workspace','transaction','category','account','rule','counterparty','component','link','action','classification_run','classification_dispatch','classification_cache','budget','source_observation'].map(async table=>[table,(await pg.owner.query("SELECT to_jsonb(t) AS row FROM finance."+table+" t WHERE user_id='first' ORDER BY to_jsonb(t)::text")).rows])));
+ const revision=()=>within(async db=>(await financeView(db,'first')).revision);
+ const failures:string[]=[];
+ for(const scenario of fixture.scenarios){
+  await pg.owner.query('DELETE FROM identity.rate_limit');let b=await body();
+  let firstAnswer:any,firstId:string|undefined,restore:(()=>Promise<void>)|undefined;
+  const originalGlobal=b.globalRevision;
+  try{
+   for(const [index,expected] of scenario.turns.entries()){
+    const name=scenario.id+'-t'+String(index+1).padStart(2,'0'),before=expected.revisionMutation;
+    let mutationObservation:{kind:string;applied:true;priorAnswerUnchanged:true;dataChanged:boolean;globalChanged:boolean}|undefined;
+    if(before){
+     assert.ok(firstId&&firstAnswer);
+     const rev=await revision(),global=b.globalRevision;
+     if(before.kind==='global_selection'){
+      const changed=await request('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:b.globalRevision,filter:{operationIds:before.labels.map(n=>labels.get(n)!)},touched:[]}});
+      assert.equal(changed.statusCode,200,changed.body);b={...b,globalRevision:changed.json().revision};
+      restore=async()=>{const reset=await request('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:b.globalRevision,filter:{},touched:[]}});assert.equal(reset.statusCode,200,reset.body);};
+     }else await within(async db=>{
+      const current=await financeView(db,'first');
+      if(before.kind==='category'||before.kind==='amount'){
+       const id=labels.get(before.label)!;
+       const old=(await db.query('SELECT semantics,corrections,review_reasons FROM finance.transaction WHERE user_id=$1 AND id=$2',['first',id])).rows[0];assert.ok(old);
+       const category=before.kind==='category'?current.categories.find(c=>c.name===before.name&&c.parentId===null):undefined;
+       if(before.kind==='category')assert.ok(category);
+       const patch=before.kind==='category'?{categoryId:category!.id,subcategoryId:null}:{corrections:{amountMinor:before.minor}};
+       await editFinance(db,'first',{actionId:randomUUID(),generation:current.generation,revision:current.revision,intent:{kind:'operation',id,patch}});
+       const applied=(await db.query('SELECT semantics,corrections FROM finance.transaction WHERE user_id=$1 AND id=$2',['first',id])).rows[0];
+       if(before.kind==='category')assert.equal(applied.semantics.category.value,category!.id);else assert.equal(applied.corrections.amountMinor,before.minor);
+       // Test-only reset after scenario; never bypass the real mutation under test.
+       restore=async()=>{await pg.owner.query("UPDATE finance.transaction SET semantics=$2,corrections=$3,review_reasons=$4 WHERE user_id='first' AND id=$1",[id,JSON.stringify(old.semantics),JSON.stringify(old.corrections),JSON.stringify(old.review_reasons)]);await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");};
+      }else if(before.kind==='rename_category'){
+       const category=current.categories.find(c=>c.name===before.name&&c.parentId===null);assert.ok(category);
+       await editFinance(db,'first',{actionId:randomUUID(),generation:current.generation,revision:current.revision,intent:{kind:'category',id:category.id,patch:{name:before.newName}}});
+       assert.equal((await financeView(db,'first')).categories.find(c=>c.id===category.id)?.name,before.newName);
+       restore=async()=>{await within(async resetDb=>{const state=await financeView(resetDb,'first');await editFinance(resetDb,'first',{actionId:randomUUID(),generation:state.generation,revision:state.revision,intent:{kind:'category',id:category.id,patch:{name:before.name}}});});};
+      }else if(before.kind==='append_purchase'){
+       assert.equal(scenario,fixture.scenarios.at(-1),'append fixture must execute last');
+       const accountId=current.accounts.find(a=>a.name==='Учебный счёт Т-Банка')!.id,date={precision:'day' as const,date:before.day};
+       const row=await acceptObservation(db,'first',importEpoch(current),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:before.minor,currency:'RUB',merchantText:'Учебный импорт',description:'Учебный импорт',bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-read-refresh',normalizer:'1',sanitizer:'1'}},'purchase');
+       labels.set(before.label,row.transactionId);
+      }
+     });
+     const now=await revision(),dataChanged=now!==rev,globalChanged=b.globalRevision!==global;
+     assert.equal(dataChanged,before.kind!=='global_selection');assert.equal(globalChanged,before.kind==='global_selection');
+     assert.deepEqual((await pg.owner.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',['first',firstId])).rows[0].answer,firstAnswer);
+     mutationObservation={kind:before.kind,applied:true,priorAnswerUnchanged:true,dataChanged,globalChanged};
+    }
+    const original=await snapshot(),requestId=randomUUID(),started=performance.now(),callsBefore=calls;
+    const response=await run({...b,id:requestId,text:expected.text});assert.equal(response.statusCode,200,response.body);
+    const payload=response.json(),row=(await pg.owner.query('SELECT receipt FROM finance.assistant_run WHERE request_id=$1',[requestId])).rows[0].receipt;
+    const billing=(await pg.owner.query('SELECT step AS slot,state,quoted_model_version AS model,reported_model_version AS "reportedModel",settled_atoms::text AS spent,reported_input_tokens AS input,reported_output_tokens AS output,reserved_atoms::text AS reserved FROM commerce.ai_cost_reservation WHERE request_id=$1 ORDER BY step',[requestId])).rows;
+    const reverse=new Map([...labels].map(([n,id])=>[id,n]));
+    let selection:number[]|undefined;
+    if(expected.selection!==undefined&&payload.answer?.query){
+     const result=await request('/finance/operations-selection',{generation:b.generation,revision:await revision(),query:{filter:{...payload.answer.query.filter,metric:payload.answer.query.metric}}});assert.equal(result.statusCode,200,result.body);
+     selection=result.json().operationIds.map((id:string)=>reverse.get(id)??-1);
+    }
+    const heldAtoms=billing.filter(r=>['reserved','unknown'].includes(r.state)).reduce((n,r)=>n+BigInt(r.reserved),0n).toString();
+    const result=evaluateFixtureTurn({scenario:scenario.id,links:scenario.links,variant:scenario.variant,turn:index+1,expected},payload,{timings:row.result.timings,calls:billing.length,billing,heldAtoms},selection);
+    const isolatedUnchanged=isDeepStrictEqual(await snapshot(),original);
+    const archived=firstId?(await pg.owner.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',['first',firstId])).rows[0].answer:undefined;
+    if(firstId&&!isDeepStrictEqual(archived,firstAnswer))result.checks.push({check:'historical-answer',path:'answer.text',op:'eq'});
+    if(index===0){firstId=requestId;firstAnswer=(await pg.owner.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',['first',requestId])).rows[0].answer;}
+    if(expected.status==='completed'&&index>0&&firstAnswer&&!isDeepStrictEqual(payload.answer.query,firstAnswer.query))result.checks.push({check:'canonical-replay',path:'answer.query',op:'eq'});
+    const ok=result.statusOk&&result.routeOk&&!result.checks.length&&isolatedUnchanged&&calls===callsBefore;
+    t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:name,fixture:fixture.sha256,kind:'synthetic_http',links:scenario.links,variant:scenario.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:calls-callsBefore,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,isolatedUnchanged,...(mutationObservation?{mutationObservation}:{}),...result,code:payload.result?.code}));
+    assert.ok(ok,JSON.stringify({name,...result,code:payload.result?.code,text:payload.answer?.text}));
+   }
+  }catch(error){failures.push(scenario.id+': '+(error instanceof Error?error.message:String(error)));}
+  finally{if(restore)await restore();else assert.equal(b.globalRevision,originalGlobal);}
+ }
+ assert.deepEqual(failures,[]);assert.equal(calls,0);
+ assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
+}
+test('R11 revision read refresh full isolated mutation acceptance',async t=>runRevisionAcceptanceFixture(t,'standard-ledger-isolated-read-refresh'));

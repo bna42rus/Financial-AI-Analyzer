@@ -779,6 +779,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   // selection or silently carry an old scope across a changed UI revision.
   if(canonicalGlobal(active.node.global)!==canonicalGlobal(env.global))fail('TASK_READ_REFRESH_SCOPE_CHANGED');
   const node=readBase(state,env,active,true,active.node.query.metric,active.node.query.grouping,active.node.query.comparison,[]);
+  if(canonicalFilter(node.query.filter)!==canonicalFilter(active.node.query.filter))fail('TASK_READ_REFRESH_SCOPE_CHANGED');
   node.query=clone(active.node.query);
   return start(state,env,{kind:'read',node},intent.presentation,active.handle);
  }

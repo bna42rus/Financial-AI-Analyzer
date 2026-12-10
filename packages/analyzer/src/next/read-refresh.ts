@@ -30,6 +30,29 @@ export function localReadRefresh(question:string,state:State):ReadIntent|null{
 export function exactReadRefreshIntent(intent:Intent):boolean{
  return intent.action==='read'&&intent.binding.mode==='continue'&&intent.binding.conditions==='pin'&&intent.parameters.metric===null&&intent.parameters.grouping===null&&intent.parameters.comparison===null&&!intent.parameters.conditions.length&&!Object.keys(intent.parameters.options).length;
 }
+/** Only a complete, additive partition of the exact totals is evidence of
+ * where the observed difference occurred. Truncated top-N never qualifies. */
+export function readRefreshBreakdown(query:Query,previous:WidgetResult,current:WidgetResult){
+ if(query.grouping==='none'||query.comparison!=='none'||query.options?.statistic&&query.options.statistic!=='sum'||query.options?.purpose&&query.options.purpose!=='summary'||query.options?.analysisMode)return null;
+ const collect=(r:WidgetResult)=>{
+  if(r.groupCount!==r.points.length||r.points.length>200||r.totals[query.metric]===undefined)return null;
+  const rows=new Map<string,{label:string;value:bigint}>();
+  for(const p of r.points){
+   const key=query.grouping==='operation'?p.operationId:p.key,v=p.values[query.metric];
+   if(!key||rows.has(key)||typeof v!=='string'||! /^-?(?:0|[1-9]\d*)$/u.test(v))return null;
+   rows.set(key,{label:p.label,value:BigInt(v)});
+  }
+  if([...rows.values()].reduce((s,p)=>s+p.value,0n)!==BigInt(r.totals[query.metric]!))return null;
+  return rows;
+ };
+ const before=collect(previous),after=collect(current);if(!before||!after)return null;
+ const changes=[...new Set([...before.keys(),...after.keys()])].flatMap(key=>{
+  const a=before.get(key),b=after.get(key),delta=(b?.value??0n)-(a?.value??0n);
+  return delta===0n?[]:[{key,label:b?.label??a!.label,delta}];
+ });
+ changes.sort((a,b)=>{const abs=(v:bigint)=>v<0n?-v:v;return abs(a.delta)>abs(b.delta)?-1:abs(a.delta)<abs(b.delta)?1:a.key.localeCompare(b.key);});
+ return changes;
+}
 export function readRefreshSummary(previous:ReadTask,query:Query,current:WidgetResult):string{
  if(canonicalQuery(previous.node.query)!==canonicalQuery(query))throw new TypeError('TASK_READ_REFRESH_SCOPE_CHANGED');
  const prefix='Повторный расчёт по сохранённым условиям на актуальных данных. ';
@@ -42,5 +65,7 @@ export function readRefreshSummary(previous:ReadTask,query:Query,current:WidgetR
   return prefix+'Сопоставимая прежняя величина запрошенного показателя не подтверждена; разницу не вычисляю. ';
  const unit=metric==='operation_count'||metric==='attention'?'count':'money';
  const delta=(BigInt(after)-BigInt(before)).toString();
- return prefix+'Было: '+factDisplay(before,unit)+'. Сейчас: '+factDisplay(after,unit)+'. Изменение: '+factDisplay(delta,unit)+'. Операций по расчёту: '+previous.result.operationCount+' → '+current.operationCount+'. ';
+ const changes=readRefreshBreakdown(query,previous.result,current);
+ const breakdown=changes===null?'':changes.length?'Изменившихся групп или отдельных операций: '+changes.length+'. Полная сверка разницы по сохранённой разбивке: '+changes.slice(0,8).map(c=>c.label+' — '+factDisplay(c.delta.toString(),unit)).join('; ')+(changes.length>8?'; остальные — '+factDisplay(changes.slice(8).reduce((n,c)=>n+c.delta,0n).toString(),unit):'')+'. ':'Разбивка не изменилась. ';
+ return prefix+'Было: '+factDisplay(before,unit)+'. Сейчас: '+factDisplay(after,unit)+'. Изменение: '+factDisplay(delta,unit)+'. Операций по расчёту: '+previous.result.operationCount+' → '+current.operationCount+'. '+breakdown;
 }
