@@ -14,7 +14,7 @@
       "turns": [
         {
           "text": "Собери один отчёт за октябрь 2026: расходы, бюджеты и выплаты по кредитам",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "sectionSelections": [
             {
@@ -145,6 +145,349 @@
               "op": "absent"
             }
           ]
+        },
+        {
+          "text": "А теперь за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                10,
+                11,
+                12,
+                13,
+                16,
+                17
+              ]
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": []
+            }
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "expense-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "expense-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "expense-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "expenses",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "690000"
+            },
+            {
+              "id": "loan-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "loan_payments"
+            },
+            {
+              "id": "loan-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "loan-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "loan",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "three-sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "budgets",
+              "path": "answer.report.sections.1.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-used",
+              "path": "answer.report.sections.1.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "budget-limit",
+              "path": "answer.report.sections.1.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "450000"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.1.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "no-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не складывайте их"
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "а не расчёт будущего графика"
+            },
+            {
+              "id": "modes",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нет наблюдаемых кредитных платежей"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А теперь за сентябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": []
+            }
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "expense-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "expense-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-09-01"
+            },
+            {
+              "id": "expense-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-09-30"
+            },
+            {
+              "id": "expenses",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "loan-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "loan_payments"
+            },
+            {
+              "id": "loan-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-09-01"
+            },
+            {
+              "id": "loan-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-09-30"
+            },
+            {
+              "id": "loan",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "three-sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "budgets",
+              "path": "answer.report.sections.1.budgets.items",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не складывайте их"
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "а не расчёт будущего графика"
+            },
+            {
+              "id": "modes",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нет наблюдаемых кредитных платежей"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Обнови этот отчёт",
+          "status": "completed",
+          "route": "server",
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": []
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": []
+            }
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "expense-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "expense-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-09-01"
+            },
+            {
+              "id": "expense-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-09-30"
+            },
+            {
+              "id": "expenses",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "loan-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "loan_payments"
+            },
+            {
+              "id": "loan-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-09-01"
+            },
+            {
+              "id": "loan-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-09-30"
+            },
+            {
+              "id": "loan",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "three-sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 3
+            },
+            {
+              "id": "budgets",
+              "path": "answer.report.sections.1.budgets.items",
+              "op": "length",
+              "value": 0
+            },
+            {
+              "id": "no-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не складывайте их"
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "а не расчёт будущего графика"
+            },
+            {
+              "id": "modes",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нет наблюдаемых кредитных платежей"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
         }
       ]
     },
@@ -157,7 +500,7 @@
       "turns": [
         {
           "text": "Покажи отчёт по расходам, бюджетам и платежам по кредитам за ноябрь 2026",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "sectionSelections": [
             {
@@ -297,7 +640,7 @@
       "turns": [
         {
           "text": "Составь единый отчёт с 1 по 31 октября 2026: расходы, бюджеты и платежи по кредитам",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "sectionSelections": [
             {
@@ -440,7 +783,7 @@
       "turns": [
         {
           "text": "Сделай сводный отчёт за сентябрь 2026: расходы, бюджеты и выплаты по кредитам",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "sectionSelections": [
             {

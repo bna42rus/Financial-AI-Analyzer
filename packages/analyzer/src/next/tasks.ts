@@ -1,3 +1,6 @@
+import {localMonthlyReportPlan,validateMonthlyReportAnswer} from './monthly-financial-report.ts';
+import type {MonthlyReportRequest,StoredMonthlyReport} from './monthly-financial-report.ts';
+import type {Answer} from '../types.ts';
 import {localExplicitDecisionProof} from './explicit-decision-proof.ts';
 import {localDepositContractProof} from './deposit-contract-proof.ts';
 import {readRefreshRequest,localReadRefresh,exactReadRefreshIntent,canOpenUnresolvedRead} from './read-refresh.ts';
@@ -101,7 +104,7 @@ export type ObligationSourceSnapshot=RegistrySource;
 export type CalculationTask=Base&CalculationDraft&{result:GeneralCalculatorResult;goal?:GoalDraft;obligationSource?:ObligationSourceSnapshot;scenarioOrigin?:'manual'};
 export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';request:BudgetTaskRequest})|(Base&{kind:'proposal'})|
  (Base&{kind:'deposit_comparison';scenarios:string[];variantInputs?:DepositInput[]})|(Base&{kind:'calculation_comparison';scenarios:string[];variantInputs?:GeneralCalculatorInput[];goal?:GoalDraft})|
- (Base&{kind:'read_report';count:number;parts?:ReportRead[];globalRevision?:number;partial?:true})|
+ (Base&{kind:'read_report';count:number;parts?:ReportRead[];globalRevision?:number;partial?:true;monthly?:StoredMonthlyReport})|
  (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][];graph?:SavedCompositionGraph;partial?:true;calendar?:{section:number;input:CashflowCalendarInput;obligationSource?:ObligationSourceSnapshot}});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
@@ -111,7 +114,7 @@ type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:strin
 type Work=
   {kind:'proposal';change:NextChange;sourceAnswerId:string|null}|{kind:'read';node:TaskNode}|{kind:'read_report';queries:ReportRead[];goalBudget?:GoalDraft}|
   {kind:'source';request:FinancialSourceRequest;goalMarket?:{draft:GoalDraft;selection:MarketRateSelection;date:string}}|
-  {kind:'budgets';request:BudgetTaskRequest}|{kind:'composed_report';sections:CompositionSection[];revisionInfo?:CompositionRevisionInfo;alternatives?:true;scenarioCriterion?:ScenarioCriterionSelection;scenarioCollection?:{kind:'append'|'remove'|'restore';previousCount:number;removed?:number[]}}|
+  {kind:'budgets';request:BudgetTaskRequest}|{kind:'monthly_report';request:MonthlyReportRequest;global:GlobalSnapshot}|{kind:'composed_report';sections:CompositionSection[];revisionInfo?:CompositionRevisionInfo;alternatives?:true;scenarioCriterion?:ScenarioCriterionSelection;scenarioCollection?:{kind:'append'|'remove'|'restore';previousCount:number;removed?:number[]}}|
   {kind:'loan';input:LoanDraft;inputs:LoanInput[];goalRelated?:GoalRelated}|{kind:'calculation';input:GeneralCalculatorInput;obligationSource?:RegistrySource;goal?:{draft:GoalDraft;execution:GoalExecution};scenarioOrigin?:'manual'}|
   {kind:'loan_comparison';inputs:LoanInput[];criterion:'interest'|'total_paid'|'payment';objective:'min'|'max'}|
   {kind:'deposit_comparison';inputs:DepositInput[];scenarios:string[];criterion:'interest'|'net_return'|'value';objective:'min'|'max';differentTerms?:true;capitalizationVariants?:true}|
@@ -136,7 +139,7 @@ export type CompositionResult={key:string}&(
 export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
   {kind:'source';result:FinancialSourcesResult;application?:{kind:'missing';message:string}|{kind:'loan';results:LoanResult[]}|{kind:'calculation_comparison';results:GeneralCalculatorResult[]}}|{kind:'calculation_comparison';results:GeneralCalculatorResult[]}|
   {kind:'read_report';results:WidgetResult[];unavailable?:ReadReportFailure[]}|{kind:'composed_report';sections:CompositionResult[]}|
-  {kind:'proposal';proposal:AssistantProposal}|{kind:'budgets';result:BudgetReadResult}|({kind:'loan_comparison';results:LoanResult[]}&RankedValues)|({kind:'deposit_comparison';results:DepositResult[]}&RankedValues);
+  {kind:'proposal';proposal:AssistantProposal}|{kind:'budgets';result:BudgetReadResult}|{kind:'monthly_report';answer:Answer}|({kind:'loan_comparison';results:LoanResult[]}&RankedValues)|({kind:'deposit_comparison';results:DepositResult[]}&RankedValues);
 export type Preparation={status:'ready';state:State;task:Prepared}|
   {status:'waiting';state:State;code:string;missing:string[];composition?:CompositionQuestion;goalMessage?:string}|
   {status:'explanation';state:State;subject:Extract<Intent,{action:'explain'}>['parameters']['subject'];historical:StoredTask|null;detail?:Presentation['detail']}|
@@ -788,6 +791,13 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  try{intent=normalizeReadBinding(intent,active?.kind==='read'?active.node.query:null,env.question,env.date,!!(state.pending||state.running),{accounts:env.catalog.accounts.map(v=>v.name),categories:env.catalog.categories.map(v=>v.name),counterparties:env.catalog.counterparties.map(v=>v.name),merchant:active?.kind==='read'?(active.node.query.grouping==='merchant'?active.result.points.map(p=>p.label):active.node.query.filter.merchant?[active.node.query.filter.merchant]:[]):[]});}
  catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
+ const monthly=localMonthlyReportPlan(env,state);
+ if(monthly&&intent.action!=='clarify'){
+  if(canonical(intent)!==canonical(monthly.intent))fail('TASK_EVIDENCE_MISSING');
+  if(monthly.scopeChanged||monthly.incompatible||monthly.request.kind==='clarify')return {status:'unsupported',state:clone(state),code:monthly.scopeChanged?'TASK_MONTHLY_REPORT_SCOPE_CHANGED':'TASK_MONTHLY_REPORT_PERIOD_REQUIRED'};
+  return start(state,env,{kind:'monthly_report',request:monthly.request,global:clone(env.global)},intent.presentation,monthly.parent);
+ }
+ if(intent.action==='monthly_report')fail('TASK_EVIDENCE_MISSING');
  // A fully consumed local contract is independently reproduced from the
  // original request and authenticated state, never from unquoted model edits.
  const decisionProof=localExplicitDecisionProof(env.question,state);
@@ -1376,7 +1386,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
 /** Caller must authorize before exposing state/aliases; guard also checks the
  * expected access/data revisions at execution. A future DB adapter must make
  * that check and its read one consistent snapshot. No permissive default. */
-type ExecutionServices={guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;readGraph?:GraphReadSnapshot;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>};
+type ExecutionServices={guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;readGraph?:GraphReadSnapshot;monthlyReport?:(request:MonthlyReportRequest)=>Promise<Answer>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>};
 const executedOutcomes=new WeakMap<Outcome,{task:string;outcome:string}>();
 /** A successful result can enter state only after this exact prepared plan
  * has executed. Seal all ordered inputs, results, graphs and adapter output
@@ -1483,6 +1493,12 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
   if(!services.propose)fail('TASK_ADAPTER_NOT_IN_PILOT');
   const proposal=await services.propose(clone(task.change),task.sourceAnswerId);await services.guard(clone(task));
   return {kind:'proposal',proposal:clone(proposal)};
+ }
+ if(task.kind==='monthly_report'){
+  if(!services.monthlyReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
+  const answer=await services.monthlyReport(clone(task.request));await services.guard(clone(task));
+  if(!validateMonthlyReportAnswer(answer,task.request,task.global))fail('TASK_RESULT_KIND_MISMATCH');
+  return {kind:'monthly_report',answer:clone(answer)};
  }
  if(task.kind==='budgets'){
   if(!services.budgets)fail('TASK_ADAPTER_NOT_IN_PILOT');
@@ -1609,6 +1625,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
   }
   stored={...common,kind:'composed_report',count:task.sections.length,graph:savedCompositionGraph(task,env,outcome.sections),...(!task.alternatives&&calendars.length===1?{calendar:calendars[0]}:{}),...(partial?{partial:true as const}:!task.alternatives&&task.sections.length>=2&&task.sections.every(section=>section.kind==='loan')?{loanGroups:task.sections.map(section=>clone((section as Extract<CompositionSection,{kind:'loan'}>).inputs))}:{})};
  }
+ else if(task.kind==='monthly_report'&&outcome.kind==='monthly_report')stored={...common,kind:'read_report',count:3,monthly:{request:clone(task.request),global:clone(task.global)},...(outcome.answer.report?.sections.some(s=>s.error)?{partial:true as const}:{})};
  else if(task.kind==='budgets'&&outcome.kind==='budgets')stored={...common,kind:'budgets',request:clone(task.request)};
  else if(task.kind==='proposal'&&outcome.kind==='proposal')stored={...common,kind:'proposal'};
  else if(task.kind==='deposit_comparison'&&outcome.kind==='deposit_comparison'){
@@ -1657,7 +1674,7 @@ export function taskProjection(state:State,question?:string){
   pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='goal'?{goal:goalProjection(pending.draft)}:pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:composition?{...(composition.section.kind==='pending_read'?{}:{calculator:composition.section.calculator}),composition:compositionQuestion(composition)}:{})}:null;
  return {active:state.active,pending:pendingProjection,...(state.purchaseContext&&state.purchaseContext.generation===state.scope.generation?{purchaseAnalytics:purchaseContextProjection(state.purchaseContext)}:{}),...(state.eventExpenseDraft?{eventExpenseDraft:{eventDate:state.eventExpenseDraft.eventDate??null,days:state.eventExpenseDraft.days??null}}:{}),...(revision&&state.failedComposition?{failedComposition:savedGraphProjection(state.failedComposition.graph,selectedGraph?.handle===null?targets:[])}:{}),tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through}}:
   task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count,...(task.graph?.alternatives?{alternatives:true,...(task.graph.scenarioCriterion?{scenarioCriterion:task.graph.scenarioCriterion}:{}),variants:scenarioVariantProjection(task,state.active,question)}:{}),...(revision&&task.graph?{graph:savedGraphProjection(task.graph,selectedGraph?.handle===task.handle?targets:[])}:{}),...(task.partial?{partial:true as const}:{}),...(task.calendar?{calendar:{section:task.calendar.section,...(task.handle===state.active?{input:clone(task.calendar.obligationSource?.selectedCount!==undefined?registryProjection(task.calendar.input,task.calendar.obligationSource):task.calendar.input)}:{})}}:{})}:
-  task.kind==='read_report'?{handle:task.handle,kind:task.kind,...(task.partial?{partial:true as const}:{})}:
+  task.kind==='read_report'?{handle:task.handle,kind:task.kind,...(task.monthly?{monthlyReport:{from:task.monthly.request.from,through:task.monthly.request.through,observedThrough:task.monthly.request.observedThrough}}:{}),...(task.partial?{partial:true as const}:{})}:
   task.kind==='proposal'?{handle:task.handle,kind:task.kind}:
   task.kind==='deposit_comparison'||task.kind==='calculation_comparison'?{handle:task.handle,kind:task.kind,scenarios:[...task.scenarios],...(task.variantInputs?{variants:scenarioVariantProjection(task,state.active,question)}:{}),...(task.kind==='calculation_comparison'&&task.goal?{goal:goalProjection(task.goal)}:{})}:
   task.kind==='budgets'?{handle:task.handle,kind:task.kind,view:task.request.view,date:task.request.date,named:!!task.request.names}:

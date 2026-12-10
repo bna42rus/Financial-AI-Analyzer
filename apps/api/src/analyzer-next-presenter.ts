@@ -53,6 +53,7 @@ function readReportSection(answer:Answer,index:number):ReportSection{
 export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,readAnswer?:Answer,reportAnswers?:Answer[],sourceQuestion?:string,pendingCalculator?:string):Answer{
  if(result.status==='completed'){
   const out=result.outcome;
+  if(out.kind==='monthly_report')return structuredClone(out.answer);
   if(out.kind==='read'){
    if(!readAnswer||!isDeepStrictEqual(readAnswer.result,out.result))throw new TypeError('NEXT_RESULT_INVALID');
    return structuredClone(readAnswer);
@@ -362,6 +363,8 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   return unavailable('Уточните, что нужно посчитать или сравнить и за какой период.','MEANING_UNCLEAR',true);
  }
  const code='code'in result?result.code:result.preparation.status==='unsupported'?result.preparation.code:'NEXT_RESULT_INVALID';
+ if(code==='TASK_MONTHLY_REPORT_SCOPE_CHANGED')return unavailable('Область данных изменилась. Для сохранённого отчёта верните прежние фильтры или запросите новый отчёт.',code,true);
+ if(code==='TASK_MONTHLY_REPORT_PERIOD_REQUIRED')return unavailable('Укажите один календарный месяц, который уже начался, и используйте даты операций. Будущий факт и даты проводки не подменяю.',code,true);
  if(code==='TASK_COMPOSITION_DEPENDENCY_REQUIRED'||code==='TASK_COMPOSITION_BINDING_UNSUPPORTED'||code==='TASK_COMPOSITION_BINDING_CONFLICT')
   return unavailable('Не удалось безопасно связать исходный показатель и следующий расчёт. Уточните, какой результат использовать и в каком качестве.',code,true);
  if(code==='TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE')return unavailable(compositionErrorText(code),code,true);

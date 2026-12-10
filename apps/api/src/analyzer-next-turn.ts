@@ -44,7 +44,7 @@ import {localLedgerEvidenceIntent} from '../../../packages/analyzer/src/next/led
 import {localScopedSelectionIntent} from '../../../packages/analyzer/src/next/scoped-selection.ts';
 import {explicitFinancialDecision,evaluateExplicitFinancialDecision} from '../../../packages/analyzer/src/next/explicit-financial-decisions.ts';
 import {categoryCorrection} from '../../../packages/analyzer/src/next/category-correction.ts';
-import {monthlyFinancialReport} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
+import {localMonthlyReportPlan} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
 import {localOnlyQuestion} from '../../../packages/analyzer/src/next/local-only.ts';
 import {localExplicitDecisionProof} from '../../../packages/analyzer/src/next/explicit-decision-proof.ts';
 import {localDepositContractProof} from '../../../packages/analyzer/src/next/deposit-contract-proof.ts';
@@ -118,17 +118,16 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const result:TurnResult=output.clarification?{...base,status:'ambiguous',code:'MEANING_UNCLEAR'}:{...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
    const answer:Answer={registryVersion,mode:output.clarification?'clarification':'deterministic',text:output.text};return {result,answer};
   }
-  const monthly=initialState&&!initialState.running&&!initialState.pending&&additional?.monthlyReport?monthlyFinancialReport(localText,env.date):null;
+  const monthly=initialState&&additional?.monthlyReport?localMonthlyReportPlan(env,initialState):null;
   if(monthly){
-   recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
-   const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
-   if(monthly.kind==='clarify'||env.global.filter.calendarBasis==='posted'||env.global.filter.postedFrom||env.global.filter.postedThrough){
-    const result:TurnResult={...base,status:'ambiguous',code:'MEANING_UNCLEAR'};
-    const answer:Answer={registryVersion,mode:'clarification',text:'Укажите один календарный месяц, который уже начался, и используйте даты операций. Будущий факт и даты проводки не подменяю.'};return {result,answer};
-   }
-   const output=await additional!.monthlyReport!(monthly);await authorize();
-   const result:TurnResult={...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
-   return {result,...output};
+   recordRoutingTime();
+   let dependencyIds:string[]|undefined;
+   const result=await session.runLocal(env,monthly.intent,{
+    current:()=>env,authorize,observe:additional?.observe,reviewLocal:async()=>{additional?.reviewDecision?.('local_grammar');return true;},
+    tools:{guard:async()=>{await authorize();},read:async()=>{throw new TypeError('TASK_RESULT_KIND_MISMATCH');},
+     monthlyReport:async request=>{const output=await additional!.monthlyReport!(request);dependencyIds=output.dependencyIds;return output.answer;}}
+   });
+   return {result,answer:presentNextResult(result,undefined),dependencyIds:result.status==='completed'?dependencyIds:undefined};
   }
   const decisionProof=initialState?localExplicitDecisionProof(env.question,initialState):null;
   const decision=!decisionProof&&initialState&&!initialState.running&&!initialState.pending?explicitFinancialDecision(localText):null;

@@ -226,6 +226,7 @@ export class PrototypeSession {
     read:async (query,prepared)=>{ensureCurrent(prepared);return services.tools.read(query,prepared);},
     readReport:services.tools.readReport?async (queries,goalBudget)=>{ensureCurrent(task!);return services.tools.readReport!(queries,goalBudget);}:undefined,
     readGraph:services.tools.readGraph?async run=>{ensureCurrent(task!);return services.tools.readGraph!(run);}:undefined,
+    monthlyReport:services.tools.monthlyReport?async request=>{ensureCurrent(task!);return services.tools.monthlyReport!(request);}:undefined,
     budgets:services.tools.budgets?async request=>{ensureCurrent(task!);return services.tools.budgets!(request);}:undefined,
     propose:services.tools.propose?async (change,source)=>{ensureCurrent(task!);return services.tools.propose!(change,source);}:undefined,
     source:services.tools.source?async request=>{ensureCurrent(task!);return services.tools.source!(request);}:undefined,

@@ -7,3 +7,24 @@ test('monthly report keeps one calendar scope and refuses future facts or unrela
  assert.deepEqual(monthlyFinancialReport('Собери один отчёт за январь 2027: расходы, бюджеты и выплаты по кредитам','2026-12-10'),{kind:'clarify',reason:'future'});
  assert.equal(monthlyFinancialReport('Собери один отчёт за месяц: расходы, бюджеты и выплаты по кредитам и удали операции','2026-12-10'),null);
 });
+
+
+import {localMonthlyReportPlan} from '../src/next/monthly-financial-report.ts';
+import {compileTask,emptyState} from '../src/next/tasks.ts';
+import {scope,catalog,id} from './fixtures/next-finances.ts';
+const env=(question:string,n=8950)=>({scope,catalog,question,requestId:id(n),date:'2026-12-10',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1'});
+test('monthly report compiler independently reconstructs the plan and protects a pinned scope',()=>{
+ const e=env('Собери один отчёт за октябрь 2026: расходы, бюджеты и выплаты по кредитам'),state=emptyState(scope),plan=localMonthlyReportPlan(e,state);
+ assert.ok(plan);const p=compileTask(state,e,plan.intent).preparation;
+ assert.equal(p.status,'ready');if(p.status!=='ready'||p.task.kind!=='monthly_report')assert.fail();
+ assert.deepEqual(p.task.request,{kind:'month',from:'2026-10-01',through:'2026-10-31',observedThrough:'2026-10-31'});
+ assert.throws(()=>compileTask(state,e,{...plan.intent,parameters:{requestQuote:'другой период'}}),/TASK_EVIDENCE_MISSING/);
+ state.history.push({kind:'read_report',handle:'t1',requestId:id(8949),dataRevision:e.dataRevision,count:3,monthly:{request:p.task.request,global:e.global}});state.active='t1';
+ const next=env('А теперь за ноябрь 2026',8951),changed=localMonthlyReportPlan(next,state);assert.ok(changed);assert.equal(changed.parent,'t1');
+ const prepared=compileTask(state,next,changed.intent).preparation;
+ assert.equal(prepared.status,'ready');if(prepared.status!=='ready'||prepared.task.kind!=='monthly_report')assert.fail();
+ assert.equal(prepared.task.request.from,'2026-11-01');
+ const other={...next,global:{...next.global,revision:1,filter:{amountFrom:'1000'}}};
+ assert.equal(compileTask(state,other,changed.intent).preparation.status,'unsupported');
+ assert.equal(localMonthlyReportPlan(env('А теперь за ноябрь и удали операции'),state),null);
+});
