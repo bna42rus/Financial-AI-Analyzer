@@ -334,7 +334,6 @@ test('registered monthly results retain periodic dimension through derived perce
 });
 
 
-import {financialMetric} from '../src/financial-metrics.ts';
 import {verifyDepositContractEdit} from '../src/deposit-contract-calculator.ts';
 const depositMonthly={kind:'deposit_contract_monthly',principalRubles:'100000',months:6,elapsedMonths:3,capitalizationType:'monthly',rateSchedule:[{month:1,annualRatePercent:'12'},{month:3,annualRatePercent:'6'}],contributionSchedule:[{month:1,amountRubles:'10000'},{month:3,amountRubles:'5000'},{month:5,amountRubles:'20000'}],closePolicy:'recalculate',closeRatePercent:'0',closeCapitalization:'none',paidInterestRubles:'0',feesRubles:'100',taxRubles:'0'} as const;
 const depositDaily={kind:'deposit_contract_daily',principalRubles:'36600',openingDate:'2024-02-28',maturityDate:'2024-03-04',closingDate:'2024-03-02',dayBasis:'actact',accrualRounding:'at_credit',capitalizationType:'none',rateSchedule:[{date:'2024-02-28',annualRatePercent:'10'},{date:'2024-03-02',annualRatePercent:'20'}],contributionSchedule:[{date:'2024-02-29',amountRubles:'3660'}],withdrawalSchedule:[{date:'2024-03-01',amountRubles:'3660'}],closePolicy:'recalculate',closeRatePercent:'5',closeCapitalization:'none',paidInterestRubles:'5',feesRubles:'1',taxRubles:'0.50'} as const;
