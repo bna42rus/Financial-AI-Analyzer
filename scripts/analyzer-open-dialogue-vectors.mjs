@@ -43,7 +43,7 @@ function build(sources){
   turn("2026-11-04",[eq("mode","answer.mode","deterministic"),contains("before","answer.text","2026-10-21 — 2026-11-03"),contains("after","answer.text","2026-11-04 — 2026-11-17"),contains("before-value","answer.text","3\u00a0500,00 ₽"),contains("after-value","answer.text","2\u00a0500,00 ₽"),contains("delta","answer.text","−1\u00a0000,00 ₽"),contains("not-causal","answer.text","Изменение не доказывает влияние события.")],{},"explanation")
  ]));
  // Aggregate cases transcribed from the independently specified synthetic ledger.
- standard.push(...[
+ const aggregateReads=[
   {
     "id": "exclude-exact-purchase-keep-refund",
     "links": [
@@ -396,7 +396,7 @@ function build(sources){
       }
     ]
   }
-]);
+];
  const metrics=(values)=>values.map((v,i)=>eq("metric-"+i,`answer.calculation.metrics.${i}.value`,String(v)));
  const tariff=get("empty-explicit-financial-decisions","bounded-tariff-dialogue");
  const deposit=get("empty-advanced-deposit-close","daily-deposit-unknown-contract");
@@ -707,7 +707,7 @@ function build(sources){
  for(const [id,value] of [["target","Цель экономии: 400,00 ₽/мес."],["actual","Предлагаемая экономия: 320,00 ₽/мес."],["gap","Не покрыто: 80,00 ₽/мес."]])targetUpdate.checks.find(c=>c.id===id).value=value;
  spending.push(scenario("savings-target-revision",["A07-04"],[target,targetUpdate]));
 
- return [fixture("standard-ledger-open-dialogues","standard_ledger",standard),fixture("empty-open-dialogues","empty_workspace",empty),fixture("credit-ledger-open-dialogues","credit_ledger",credit),...[[ "classification",classify],["context-selection",context],["scoped-union",scoped],["purchase-analysis",purchase],["extended-analytics",mixed],["spending-plans",spending]].map(([k,s])=>fixture("standard-ledger-open-"+k,"standard_ledger",s,"isolated_proposal"))];
+ return [fixture("standard-ledger-open-dialogues","standard_ledger",standard),fixture("standard-ledger-isolated-aggregate-reads","standard_ledger",aggregateReads,"isolated_read"),fixture("empty-open-dialogues","empty_workspace",empty),fixture("credit-ledger-open-dialogues","credit_ledger",credit),...[[ "classification",classify],["context-selection",context],["scoped-union",scoped],["purchase-analysis",purchase],["extended-analytics",mixed],["spending-plans",spending]].map(([k,s])=>fixture("standard-ledger-open-"+k,"standard_ledger",s,"isolated_proposal"))];
 }
 export async function buildOpenDialogueFixtures(){const ids=["standard-ledger-isolated-classification","standard-ledger-isolated-context-selection","empty-explicit-financial-decisions","empty-advanced-deposit-close","standard-ledger-purchase-context","standard-ledger-analytical-comparison","standard-ledger-isolated-scoped-union","standard-ledger-isolated-purchase-analysis","standard-ledger-isolated-extended-analytics","standard-ledger-isolated-spending-plans"];const sources=Object.fromEntries(await Promise.all(ids.map(async id=>[id,JSON.parse(await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+id+'.json',import.meta.url),'utf8'))])));return build(sources);}
 

@@ -314,14 +314,20 @@ test('analytical comparison fixture independently verifies exact selections and 
  assert.deepEqual(refundOnly[2].selection,[13]);
 });
 
-test('live fixture registry resolves all public read-only corpora and rejects isolated proposals before execution',async()=>{
+test('live fixture registry resolves public live corpora and rejects isolated fixtures before execution',async()=>{
  const {loadPublicAcceptanceFixtures}=await import('./analyzer-v2-coverage.mjs');
  const {resolveBuiltinLiveFixture}=await import('./resolve-analyzer-live-fixture.mjs');
  const {acceptanceBatches}=await import('./analyzer-acceptance-batches.mjs');
  const {assertLiveAcceptanceFixture}=await import('./analyzer-acceptance-fixture.ts');
  const fs=await loadPublicAcceptanceFixtures(),plan=acceptanceBatches(fs);
  for(const f of fs){
-  if(f.execution!==undefined){assert.throws(()=>assertLiveAcceptanceFixture(f),/ACCEPTANCE_ISOLATED_PROPOSAL_ONLY/);await assert.rejects(resolveBuiltinLiveFixture(f.id),/ACCEPTANCE_ISOLATED_PROPOSAL_ONLY/);assert.ok(plan.isolatedProposalFixtures.some(s=>s.fixture===f.id));assert.ok(!plan.batches.some(b=>b.fixture===f.id));}
+  if(f.execution!==undefined){
+   const code=f.execution==='isolated_read'?/ACCEPTANCE_ISOLATED_READ_ONLY/:/ACCEPTANCE_ISOLATED_PROPOSAL_ONLY/;
+   assert.throws(()=>assertLiveAcceptanceFixture(f),code);
+   await assert.rejects(resolveBuiltinLiveFixture(f.id),code);
+   assert.ok(plan.isolatedProposalFixtures.some(s=>s.fixture===f.id));
+   assert.ok(!plan.batches.some(b=>b.fixture===f.id));
+  }
   else {assertLiveAcceptanceFixture(f);assert.ok((await resolveBuiltinLiveFixture(f.id)).endsWith('/'+f.id+'.json'));}
  }
  for(const id of ['../standard-ledger-variants','unknown',''])await assert.rejects(resolveBuiltinLiveFixture(id),/ACCEPTANCE_FIXTURE_UNKNOWN/);
@@ -683,9 +689,21 @@ test('advanced deposit oracle covers changing rates, contributions, prior paymen
 
 test('open dialogue corpus is frozen, substantive, and registered with exact selections',async()=>{
  const {readFile}=await import('node:fs/promises'),{buildOpenDialogueFixtures}=await import('./analyzer-open-dialogue-vectors.mjs');
- const fs=await buildOpenDialogueFixtures();assert.equal(fs.length,9);
+ const fs=await buildOpenDialogueFixtures();assert.equal(fs.length,10);
  const seen=new Set();for(const f of fs){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);for(const s of f.scenarios){const k=JSON.stringify(s.turns.map(t=>t.text));assert.ok(!seen.has(k));seen.add(k);assert.ok(s.turns.every(t=>t.checks.length>1&&t.route==='server'));if(s.links.some(l=>/^D\d+$/.test(l)))assert.ok(s.turns.length>=4);}}
  assert.equal(seen.size,35);
+ const aggregate=fs.find(f=>f.id==='standard-ledger-isolated-aggregate-reads');
+ const parse=f=>parseAcceptanceFixture(JSON.stringify(f));
+ for(const mutate of [
+  f=>{delete f.execution;},
+  f=>{f.scenarios[0].turns[1].dependencySelection=[21];},
+  f=>{f.scenarios[0].turns[1].checks=f.scenarios[0].turns[1].checks.filter(c=>c.id!=='no-write');},
+  f=>{f.scenarios[0].turns[1].route='strong';}
+ ]){
+  const copy=structuredClone(aggregate);mutate(copy);
+  assert.throws(()=>parse(copy),/ACCEPTANCE_FIXTURE_INVALID/);
+ }
+
  const required=new Map([['explicit-union-branch-and-exclusion',{turns:5,links:['N15','X01']}],['implicit-union-branch-and-exclusion',{turns:5,links:['D17','X02','X03']}],['temporary-partition-dialogue',{turns:6,links:['D16','N09']}],['savings-combination-goal-dialogue',{turns:5,links:['N30','N31','N32','N33']}],['savings-overlap-prevents-double-count',{turns:2,links:['X38']}],['savings-target-revision',{turns:2,links:['A07-04']}]]);
  const scenarios=fs.flatMap(f=>f.scenarios);
  for(const [id,expected] of required){const matches=scenarios.filter(s=>s.id===id);assert.equal(matches.length,1,id);const s=matches[0];assert.equal(s.turns.length,expected.turns,id);assert.deepEqual(s.links,expected.links,id);assert.ok(s.turns.every(t=>Array.isArray(t.dependencySelection)&&t.checks.some(c=>c.id==='no-write'&&c.op==='absent')),id);}

@@ -17,7 +17,7 @@ export function publicAcceptanceHttpTests(fixtures,source){
  return fixtures.map(f=>{
   const reg=byId.get(f.id);
   if(!reg||f.corpus!=='public_dev'||reg.handler==='runEmptyAcceptanceFixture'&&!['empty_workspace','goal_history'].includes(f.dataSet)||reg.handler==='runLocalLedgerFixture'&&!['standard_ledger','credit_ledger'].includes(f.dataSet)||reg.handler==='runPopulatedAcceptanceFixture'&&f.dataSet!=='standard_ledger')fail('missing or incompatible '+f.id);
-  if(f.execution==='isolated_revision'&&reg.handler!=='runRevisionAcceptanceFixture'||reg.handler==='runRevisionAcceptanceFixture'&&(f.execution!=='isolated_revision'||f.dataSet!=='standard_ledger')||f.execution==='isolated_proposal'&&reg.handler!=='runLocalLedgerFixture')fail('isolated executor '+f.id);
+  if(f.execution==='isolated_revision'&&reg.handler!=='runRevisionAcceptanceFixture'||reg.handler==='runRevisionAcceptanceFixture'&&(f.execution!=='isolated_revision'||f.dataSet!=='standard_ledger')||(f.execution==='isolated_proposal'||f.execution==='isolated_read')&&reg.handler!=='runLocalLedgerFixture')fail('isolated executor '+f.id);
   if(reg.seedProfile&&(reg.handler!=='runLocalLedgerFixture'||f.execution!=='isolated_proposal'||f.dataSet!=='standard_ledger'||reg.seedProfile!==f.id.replace('standard-ledger-open-','standard-ledger-isolated-')||!f.id.startsWith('standard-ledger-open-')||!fixtures.some(p=>p.id===reg.seedProfile&&p.execution==='isolated_proposal'&&p.dataSet===f.dataSet)))fail('invalid seed profile '+f.id);
   return reg;
  });

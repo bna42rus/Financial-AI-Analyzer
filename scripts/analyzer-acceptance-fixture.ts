@@ -19,12 +19,13 @@ type ProposalOracle={source:'previous_read'|'none';labels?:number[];references?:
 export type RevisionMutation={kind:'category';label:number;name:string}|{kind:'amount';label:number;minor:string}|{kind:'append_purchase';label:number;day:string;minor:string}|{kind:'rename_category';name:string;newName:string}|{kind:'global_selection';labels:number[]};
 type Turn={revisionMutation?:RevisionMutation;revisionQuery?:'period_only';text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];dependencySelection?:number[];sectionSelections?:SectionSelection[];rowSelections?:SectionSelection[];calendarOracle?:CalendarOracle;proposalOracle?:ProposalOracle};
 type Scenario={id:string;links:string[];variant:Variant;turns:Turn[]};
-export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger'|'goal_history'|'credit_ledger';corpus:'public_dev'|'independent_holdout'|'generated_holdout';execution?:'isolated_proposal'|'isolated_revision';scenarios:Scenario[];sha256:string};
+export type AcceptanceFixture={version:'cashneuro-acceptance-fixture/1';id:string;dataSet:'empty_workspace'|'standard_ledger'|'goal_history'|'credit_ledger';corpus:'public_dev'|'independent_holdout'|'generated_holdout';execution?:'isolated_proposal'|'isolated_revision'|'isolated_read';scenarios:Scenario[];sha256:string};
 /** Single source of truth for currently provisioned live dataset types. */
 export const liveAcceptanceDatasets:readonly AcceptanceFixture['dataSet'][]=Object.freeze(['empty_workspace','standard_ledger','goal_history','credit_ledger']);
 /** The isolated proposal corpus has a different execution contract. Never
  * allow it through an authenticated live runner, even via a direct path. */
 export function assertLiveAcceptanceFixture(f:AcceptanceFixture){
+ if(f.execution==='isolated_read')throw Error('ACCEPTANCE_ISOLATED_READ_ONLY');
  if(f.execution!==undefined||f.scenarios.some(s=>s.turns.some(t=>t.proposalOracle!==undefined)))throw Error('ACCEPTANCE_ISOLATED_PROPOSAL_ONLY');
  if(!liveAcceptanceDatasets.includes(f.dataSet))throw Error('ACCEPTANCE_LIVE_DATASET_NOT_PROVISIONED');
 }
@@ -74,8 +75,8 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
  if(Buffer.byteLength(bytes)>2_000_000)invalid();
  const x=obj(JSON.parse(bytes),['version','id','dataSet','corpus','execution','scenarios']);
  if(x.version!=='cashneuro-acceptance-fixture/1'||(x.dataSet!=='empty_workspace'&&x.dataSet!=='standard_ledger'&&x.dataSet!=='goal_history'&&x.dataSet!=='credit_ledger')||x.corpus!=='public_dev'&&x.corpus!=='independent_holdout'&&x.corpus!=='generated_holdout')return invalid();
- if(x.execution!==undefined&&(x.execution!=='isolated_proposal'&&x.execution!=='isolated_revision'||x.corpus!=='public_dev'||x.dataSet!=='standard_ledger'))invalid();
- const labelCount=x.execution!==undefined?30:x.dataSet==='credit_ledger'?2:x.dataSet==='standard_ledger'?20:0;
+ if(x.execution!==undefined&&(x.execution!=='isolated_proposal'&&x.execution!=='isolated_revision'&&x.execution!=='isolated_read'||x.corpus!=='public_dev'||x.dataSet!=='standard_ledger'))invalid();
+ const labelCount=x.execution==='isolated_proposal'||x.execution==='isolated_revision'?30:x.dataSet==='credit_ledger'?2:x.dataSet==='standard_ledger'?20:0;
  const scenarios=list(x.scenarios,1,80).map(raw=>{
   const s=obj(raw,['id','links','variant','turns']),id=str(s.id,idPattern);
   const links=list(s.links,1,20).map(v=>str(v,linkPattern));unique(links);
@@ -109,7 +110,7 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
    }
    let dependencySelection:number[]|undefined;
    if(t.dependencySelection!==undefined){
-    if(x.execution!=='isolated_proposal'||!['explanation','completed'].includes(String(t.status))||t.route!=='server'||!checks.some(c=>c.path==='answer.proposal'&&c.op==='absent')||t.selection!==undefined||t.sectionSelections!==undefined||t.rowSelections!==undefined||t.calendarOracle!==undefined||t.proposalOracle!==undefined)invalid();
+    if((x.execution!=='isolated_proposal'&&x.execution!=='isolated_read')||!['explanation','completed'].includes(String(t.status))||t.route!=='server'||!checks.some(c=>c.path==='answer.proposal'&&c.op==='absent')||t.selection!==undefined||t.sectionSelections!==undefined||t.rowSelections!==undefined||t.calendarOracle!==undefined||t.proposalOracle!==undefined)invalid();
     dependencySelection=list(t.dependencySelection,0,labelCount).map(v=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>labelCount)return invalid();return v;});
     if(new Set(dependencySelection).size!==dependencySelection.length)invalid();
    }
@@ -165,7 +166,7 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
  });
  unique(scenarios.map(s=>s.id));
  if(scenarios.reduce((n,s)=>n+s.turns.length,0)>128)invalid();
- return {version:x.version,id:str(x.id,idPattern),dataSet:x.dataSet,corpus:x.corpus,...(x.execution==='isolated_proposal'||x.execution==='isolated_revision'?{execution:x.execution}:{}),scenarios,sha256:createHash('sha256').update(bytes).digest('hex')};
+ return {version:x.version,id:str(x.id,idPattern),dataSet:x.dataSet,corpus:x.corpus,...(x.execution==='isolated_proposal'||x.execution==='isolated_revision'||x.execution==='isolated_read'?{execution:x.execution}:{}),scenarios,sha256:createHash('sha256').update(bytes).digest('hex')};
 }
 /** Select complete scenarios, preserving context and original immutable fixture hash.
  * Never select an isolated follow-up or silently skip an unknown ID. */

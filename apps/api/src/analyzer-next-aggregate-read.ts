@@ -23,13 +23,18 @@ export function aggregateRead(input:AggregateRead,env:Environment,dataset:Datase
  const p=input.period,select=createOperationSelector(dataset.rows,dataset.catalog);
  const read=(period:typeof p,m:Metric)=>{
   const filter:OperationsFilter={...global,...period,through:period.through>env.date?env.date:period.through,metric:m};
-  const source=select(filter);
-  const rows=source.filter(r=>temporalInformationKnown(r,filter));
+  const rows=select(filter);
+  const {weekdays,timeFrom,timeThrough,...withoutClock}=filter;
+  // Match the standard read: only a weekday or clock constraint requires
+  // source-local time. The ordinary date filter still uses operationDay().
+  const unknown=weekdays?.length||timeFrom||timeThrough
+   ?select(withoutClock).filter(row=>!temporalInformationKnown(row,filter)).length
+   :0;
   const parts=(row:OperationRow)=>row.parts.filter(part=>operationPartMatches(part,row,filter)&&(part.included||filter.includeExcluded)&&metricMatches(m,part,row));
   return {filter,rows:rows.map(row=>{
    const selected=parts(row);
    return {row,parts:selected,net:sum(selected.map(part=>metricAmount(m,part,row))),gross:sum(selected.map(part=>metricAmount('gross_expenses',part,row)))};
-  }).filter(r=>r.parts.length>0),unknown:source.length-rows.length};
+  }).filter(r=>r.parts.length>0),unknown};
  };
  const data=read(p,metric),ids=data.rows.map(r=>r.row.id);
  const prefix=p.from+' — '+data.filter.through+'. ';
@@ -86,11 +91,15 @@ export function aggregateRead(input:AggregateRead,env:Environment,dataset:Datase
   const deps=[...new Set([...ids,...returns.rows.map(r=>r.row.id)])];
   if([...matched].some(([id,v])=>v>cohort.get(id)!))return say(prefix+'Есть противоречивые суммы возвратов; процент не рассчитан.',deps);
   const returned=sum(matched.values()),bps=round(returned*10000n,gross);
-  return say(prefix+'Валовая сумма покупок: '+money(gross)+'. Подтверждённые возвраты за '+input.next.from+' — '+input.next.through+': '+money(returned)+'. Доля подтверждённых возвратов: '+(bps/100n).toString()+','+(bps%100n).toString().padStart(2,'0')+'%. Связанных операций возврата: '+used.size+'. Неоднозначные возвраты: '+unclear.size+'. Знаменатель — валовые выбранные покупки исходного месяца, не чистые расходы. Возвраты других покупок и неподтверждённые связи не включены; фильтры сохранены.'+uncertainty,deps);
+  return say(prefix+'Валовая сумма покупок: '+money(gross)+'. Подтверждённые возвраты за '+input.next.from+' — '+input.next.through+': '+money(returned)+'. Доля подтверждённых возвратов: '+(bps/100n).toString()+','+(bps%100n).toString().padStart(2,'0')+'%. Связанных операций возврата: '+used.size+'. Неоднозначные возвраты: '+unclear.size+'. Знаменатель — валовые выбранные покупки исходного месяца, не чистые расходы. Возвраты других покупок и неподтверждённые связи не включены; фильтры сохранены.'+uncertainty+
+   (returns.unknown?' Возвратов без достаточных сведений о дате или времени: '+returns.unknown+'.':''),deps);
  }
  let chosen:typeof purchases[number]|undefined;
  if(input.mode==='report_exclude_purchase'){
-  if(total!==BigInt(input.expectedTotalMinor)||data.rows.length!==input.expectedCount)return say(prefix+'Исходная выборка не совпадает с сохранённым отчётом. Повторите исходный расчёт; ничего не исключено.',ids);
+  // The saved widget counts every row in its scope. The exclusion counts
+  // only rows that contribute to expenses, including refunds.
+  if(total!==BigInt(input.expectedTotalMinor)||select(input.scopeFilter).length!==input.expectedCount)
+   return say(prefix+'Исходная выборка не совпадает с сохранённым отчётом. Повторите исходный расчёт; ничего не исключено.',ids);
   const matches=purchases.filter(r=>-BigInt(r.row.amountMinor)===BigInt(input.amountMinor));
   if(matches.length!==1||!isWhole(matches[0]!))return say(prefix+'Уточните единственную целиком выбранную покупку на '+money(BigInt(input.amountMinor))+'. Исходный отчёт не изменён.',ids);
   chosen=matches[0];

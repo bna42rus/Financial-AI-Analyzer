@@ -3615,8 +3615,8 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
  const transactions=fixture.dataSet==='credit_ledger'?await within(db=>seedAnalyzerCreditLedger(db,'first')):await within(db=>seedAnalyzerStandardLedger(db,'first'));
  if(fixture.dataSet==='standard_ledger')await within(db=>seedAnalyzerStandardBudgets(db,'first'));
  assert.notEqual(fixture.execution,'isolated_revision');
- const isolated=fixture.execution==='isolated_proposal';
- if(isolated)await within(async db=>{
+ const isolated=fixture.execution!==undefined;
+ if(fixture.execution==='isolated_proposal')await within(async db=>{
   for(const label of [8,15])await db.query("UPDATE finance.transaction SET analytics_override='exclude' WHERE user_id='first' AND id=$1",[transactions.get(label)]);
   const parties=new Map<string,string>();
   for(const name of ['Учебный получатель','Учебный арендодатель','Учебная карточка']){
@@ -4756,6 +4756,7 @@ test('R11 confirmed personal debt balances never infer from transfers and distin
 test('R11 advanced early deposit closure retains scheduled rate changes contributions and explicit contract deductions',async t=>runEmptyAcceptanceFixture(t,'empty-advanced-deposit-close'));
 
 test('R11 open corpus standard-ledger-open-dialogues',async t=>runLocalLedgerFixture(t,'standard-ledger-open-dialogues'));
+test('R11 isolated aggregate reads preserve exact dependencies without changing finance tables',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-aggregate-reads'));
 test('R11 open corpus empty-open-dialogues',async t=>runEmptyAcceptanceFixture(t,'empty-open-dialogues'));
 test('R11 open corpus credit-ledger-open-dialogues',async t=>runLocalLedgerFixture(t,'credit-ledger-open-dialogues'));
 test('R11 open corpus standard-ledger-open-classification',async t=>runLocalLedgerFixture(t,'standard-ledger-open-classification','standard-ledger-isolated-classification'));

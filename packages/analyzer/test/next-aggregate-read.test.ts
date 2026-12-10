@@ -24,3 +24,23 @@ test('whole-month denominator and next month are proven; incomplete periods are 
  assert.throws(()=>resolveReportExclusion(literal!,emptyState(scope),env),/TASK_REPORT_EXCLUSION_STALE/);
  assert.equal(reportExclusionLiteral('Убери из отчёта только ту покупку на 3000, возврат оставь и сохрани правило'),null);
 });
+
+test('aggregate reads retain the ordinary operation date and disclose missing clock evidence',()=>{
+ const p=parseAggregateRead('Расходы на день без крупнейшей покупки за октябрь 2026, раздели на все дни месяца');
+ assert.ok(p);
+ const request=resolveAggregateRead(p,env);
+ const data={
+  catalog,
+  rows:[
+   {...rows[0]!,date:{precision:'instant' as const,instant:'2026-10-01T22:30:00Z'},amountMinor:'-60000',parts:rows[0]!.parts.map(part=>({...part,amountMinor:'-60000'}))},
+   {...rows[1]!,date:{precision:'day' as const,date:'2026-10-02',time:'22:30'},amountMinor:'-50000',parts:rows[1]!.parts.map(part=>({...part,amountMinor:'-50000'}))}
+  ]
+ };
+ const ordinary=aggregateRead(request,env,data);
+ assert.match(ordinary.text,/Исходные чистые расходы: 1.100,00 ₽/u);
+ assert.deepEqual(ordinary.dependencyIds,data.rows.map(row=>row.id));
+ const late=aggregateRead(request,{...env,global:{...env.global,filter:{timeFrom:'22:00'}}},data);
+ assert.match(late.text,/Исходные чистые расходы: 500,00 ₽/u);
+ assert.match(late.text,/без достаточных сведений о дате или времени: 1\./u);
+ assert.deepEqual(late.dependencyIds,[data.rows[1]!.id]);
+});
