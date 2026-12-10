@@ -118,6 +118,8 @@ export function resolveEducationSection(section:EducationSection,previous:readon
    ' Итог получен по операциям, соответствующим заданным условиям, с правилами учёта выбранного показателя. Это не подтверждает полноту импортированных выписок.'+
    (result.result.warning?' Ограничение: '+result.result.warning:'');
  }
+ if(result.kind==='monthly_report')return result.answer.text;
+ if(result.kind==='savings_review')return result.review.text;
  if(result.kind==='loan')return result.results.map((r,i)=>(result.results.length>1?'Вариант '+(i+1)+'. ':'')+calculationExplanation(r,section.presentation.detail)).join('\n\n');
  if(result.kind==='calculation'||result.kind==='bound_calculation'||result.kind==='bound_loan')return calculationExplanation(result.result,section.presentation.detail);
  throw new TypeError('TASK_RESULT_KIND_MISMATCH');

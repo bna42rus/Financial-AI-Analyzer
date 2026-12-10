@@ -1,3 +1,5 @@
+import {localMonthlyReportPlan} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
+import {localSavingsReviewPlan} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import {explicitDependencyIntent} from '../../../packages/analyzer/src/next/explicit-dependencies.ts';
 import {runtimeExplicitGraphSignal,maxCompositionSections,runtimeReportClauses,runtimeDependencySignal,explicitNewTaskBody,freshTaskParsingState} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {isDeepStrictEqual} from 'node:util';
@@ -89,7 +91,9 @@ export function proveLocalComposition(state:State,env:Environment){
  const clauses=runtimeReportClauses(env.question);
  if(!clauses)return null;
  const parts=clauses.map(question=>{
-  const e={...env,question},proved=proveLocalTask(state,e);
+  const e={...env,question},special=localMonthlyReportPlan(e,state)??localSavingsReviewPlan(e,state);
+  if(special){try{const compiled=compileTask(state,e,special.intent);return {intent:special.intent,compiled,proof:compiled.preparation.status==='ready'?compiled.preparation.task:null};}catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}}
+  const proved=proveLocalTask(state,e);
   if(proved)return proved;
   // Loan grammar is reused only for a complete independent clause. Do
   // not change the existing single-task independent-verification gate.
@@ -103,8 +107,8 @@ export function proveLocalComposition(state:State,env:Environment){
    throw error;
   }
  });
- if(parts.some(part=>!part||part.intent.binding.mode!=='new')||
-  !parts.some(part=>part?.intent.action==='calculate'))return null;
+ if(parts.some(part=>!part||part.intent.binding.mode!=='new'&&part.intent.action!=='savings_review')||
+  !parts.some(part=>part&&['calculate','monthly_report','savings_review'].includes(part.intent.action)))return null;
  try{
   const expected=parts.map((part,index)=>{
    const p=part!.compiled.preparation,key='s'+(index+1);
@@ -115,8 +119,10 @@ export function proveLocalComposition(state:State,env:Environment){
     if(draft.kind==='loan')return {key,kind:'pending_loan',calculator:'loan',input:draft.input,presentation:part!.intent.presentation};
     return {key,kind:'bound_calculation',calculator:draft.calculator,input:draft.input,bindings:[],asOf:env.date,presentation:part!.intent.presentation};
    }
-   if(!part!.proof||p.status!=='ready'||p.task.parent!==null)return null;
+   if(!part!.proof||p.status!=='ready'||p.task.parent!==null&&p.task.kind!=='savings_review')return null;
    const task=p.task,presentation=task.presentation;
+   if(task.kind==='monthly_report')return {key,kind:task.kind,request:task.request,global:task.global,presentation};
+   if(task.kind==='savings_review')return {key,kind:task.kind,request:task.request,prior:task.prior,date:task.date,presentation};
    if(task.kind==='read')return {key,kind:'read',query:task.node.query,presentation};
    if(task.kind==='calculation')return {key,kind:'calculation',input:task.input,presentation};
    if(task.kind==='loan')return {key,kind:'loan',inputs:task.inputs,presentation};

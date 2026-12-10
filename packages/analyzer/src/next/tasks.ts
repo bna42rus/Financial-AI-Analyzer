@@ -126,7 +126,7 @@ export type ReportRead={query:Query;presentation:Presentation;monthlyEvidence?:t
 export type GraphReader=(read:ReportRead)=>Promise<WidgetResult>;
 export type GraphReadSnapshot=(run:(read:GraphReader)=>Promise<CompositionResult[]>)=>Promise<CompositionResult[]>;
 export type CompositionSection=BoundCalculationSection|BoundLoanSection|EducationSection|({key:string;presentation:Presentation}&(
- {kind:'read';query:Query;bindings?:CompositionBinding[];asOf?:string}|{kind:'calculation';input:GeneralCalculatorInput;obligationSource?:RegistrySource}|{kind:'loan';inputs:LoanInput[]}));
+ {kind:'monthly_report';request:MonthlyReportRequest;global:GlobalSnapshot}|{kind:'savings_review';request:SavingsFollowup;prior:ReadTask|null;date:string}|{kind:'read';query:Query;bindings?:CompositionBinding[];asOf?:string}|{kind:'calculation';input:GeneralCalculatorInput;obligationSource?:RegistrySource}|{kind:'loan';inputs:LoanInput[]}));
 /** Authenticated pending state; these sections are not executable Work. */
 export type PendingLoanSection={kind:'pending_loan';key:string;calculator:'loan';input:LoanDraft;presentation:Presentation;requirePayment?:true};
 export type PendingReadSection={kind:'pending_read';key:string;draft:ReadDraft;presentation:Presentation};
@@ -135,7 +135,7 @@ export type CompositionDraft={kind:'composed_report';version:'cashneuro-composit
  presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;parent?:string|null;revisionInfo?:CompositionRevisionInfo;alternatives?:true;scenarioCriterion?:ScenarioCriterionSelection};
 export type CompositionQuestion={step:number;count:number}&({calculator:BoundCalculationSection['calculator']|'loan'}|{action:'read'});
 export type CompositionResult={key:string}&(
- {kind:'error';code:CompositionErrorCode}|{kind:'explanation';text:string}|
+ {kind:'error';code:CompositionErrorCode}|{kind:'explanation';text:string}|{kind:'monthly_report';answer:Answer}|{kind:'savings_review';review:SavingsReviewResult}|
  {kind:'read';result:WidgetResult;query?:Query;facts?:Fact[]}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]}|
  {kind:'bound_calculation';result:GeneralCalculatorResult;facts:Fact[]}|{kind:'bound_loan';result:LoanResult;facts:Fact[]});
 export type Outcome={kind:'read';result:WidgetResult;savingsPlan?:SavingsReviewBaseline[]}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
@@ -238,7 +238,7 @@ function finishComposition(state:State,env:Environment,draft:CompositionDraft):P
   if(input.kind==='loan')fail('TASK_COMPOSITION_DRAFT_INVALID');
   return {key:section.key,kind:'calculation',input,presentation:section.presentation,...(source?{obligationSource:source}:{})};
  });
- if(sections.reduce((count,s)=>count+(s.kind==='loan'?s.inputs.length:1),0)>limit||new TextEncoder().encode(JSON.stringify(sections)).length>128*1024)
+ if(sections.reduce((count,s)=>count+(s.kind==='monthly_report'?3:s.kind==='loan'?s.inputs.length:1),0)>limit||new TextEncoder().encode(JSON.stringify(sections)).length>128*1024)
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_LIMIT'};
  if(!compositionBindingsValid({...draft,sections}))return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
  if(draft.alternatives){
@@ -376,6 +376,8 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
  // flows or matched bank operations. Recompile them at the new revision.
  for(const [i,s] of sections.entries()){
   if(s.kind==='read'&&s.bindings?.length||s.kind==='bound_loan'||s.kind==='bound_calculation')s.asOf=env.date;
+  if(s.kind==='monthly_report')s.request.observedThrough=s.request.through<env.date?s.request.through:env.date;
+  if(s.kind==='savings_review')s.date=env.date;
   if((s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource){
    const raw=s.obligationSource.registryDraft;
    if(!raw){if(refreshed)return unsupported('TASK_RESULT_STALE');continue;}
@@ -1033,14 +1035,14 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   const dependent=steps.some(step=>step.after.length||step.bindings.length);
   const financialDependency=steps.some(step=>step.intent.action!=='explain'&&(step.after.length||step.bindings.length));
   if(intent.binding.mode!=='new'||steps.length<2||steps.length>maxCompositionSections||
-     steps.some(step=>!['read','calculate','explain'].includes(step.intent.action)||step.intent.binding.mode!=='new')||
+     steps.some(step=>!['read','calculate','explain','monthly_report','savings_review'].includes(step.intent.action)||step.intent.binding.mode!=='new'&&step.intent.action!=='savings_review')||
      steps.some(step=>step.intent.action==='explain')&&!education)
    return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
   if(hasDependency&&!dependent)
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
   if(dependent&&(state.pending||state.running||state.failure||financialDependency&&!hasDependency||!financialDependency&&!education))
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
-  if(steps.some(step=>step.intent.action==='calculate'||step.intent.action==='explain')||dependent){
+  if(steps.some(step=>['calculate','explain','monthly_report','savings_review'].includes(step.intent.action))||dependent){
    // Every child uses the ordinary compiler. Ordered, typed edges can
    // supply missing required calculator fields, never overwrite literals
    // or expand a read filter at execution time.
@@ -1054,6 +1056,13 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     const question=clauses[index]!;
     if(education?.roles[index]&&step.intent.action!=='explain')
      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+    if(step.intent.action==='monthly_report'||step.intent.action==='savings_review'){
+     if(step.after.length||step.bindings.length)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
+     const p=prepareTask(state,{...env,question},step.intent);
+     if(p.status!=='ready'||p.task.kind!==step.intent.action)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
+     const t=p.task;
+     sections.push(t.kind==='monthly_report'?{key:step.key,kind:t.kind,request:t.request,global:t.global,presentation:t.presentation}:{key:step.key,kind:t.kind,request:t.request,prior:t.prior,date:t.date,presentation:t.presentation});continue;
+    }
     if(step.intent.action==='explain'){
      const section=compileEducationSection(question,step,sections);
      if(!section)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
@@ -1149,7 +1158,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    if(financialDependency&&sections.some(section=>section.kind==='loan'&&section.inputs.length!==1||section.kind==='pending_loan'&&!section.input.payment))
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
    // Bound visible output as well as the graph, including loan variants.
-   if(sections.reduce((count,s)=>count+(s.kind==='loan'?s.inputs.length:s.kind==='pending_loan'&&!s.input.payment?2:1),0)>maxCompositionSections)
+   if(sections.reduce((count,s)=>count+(s.kind==='monthly_report'?3:s.kind==='loan'?s.inputs.length:s.kind==='pending_loan'&&!s.input.payment?2:1),0)>maxCompositionSections)
     return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_LIMIT'};
    return finishComposition(state,env,{kind:'composed_report',version:'cashneuro-composition-draft/1',sections,
     presentation:intent.presentation,date:env.date,timezone:env.timezone??null,generation:env.scope.generation,
@@ -1394,7 +1403,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
 /** Caller must authorize before exposing state/aliases; guard also checks the
  * expected access/data revisions at execution. A future DB adapter must make
  * that check and its read one consistent snapshot. No permissive default. */
-type ExecutionServices={guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readSavings?:(query:Query,result:WidgetResult)=>SavingsReviewBaseline[];readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;readGraph?:GraphReadSnapshot;monthlyReport?:(request:MonthlyReportRequest)=>Promise<Answer>;savingsReview?:(request:SavingsFollowup,prior:ReadTask|null)=>Promise<SavingsReviewResult>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>};
+type ExecutionServices={guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readSavings?:(query:Query,result:WidgetResult)=>SavingsReviewBaseline[];readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;readGraph?:GraphReadSnapshot;monthlyReport?:(request:MonthlyReportRequest,global:GlobalSnapshot)=>Promise<Answer>;savingsReview?:(request:SavingsFollowup,prior:ReadTask|null)=>Promise<SavingsReviewResult>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>};
 const executedOutcomes=new WeakMap<Outcome,{task:string;outcome:string}>();
 /** A successful result can enter state only after this exact prepared plan
  * has executed. Seal all ordered inputs, results, graphs and adapter output
@@ -1439,6 +1448,23 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
   if(dynamic&&!graph||queries.length&&!graph&&!services.readReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
   const reads=!graph&&queries.length?await services.readReport!(clone(queries)):[];
   if(!graph&&reads.length!==queries.length)fail('TASK_RESULT_KIND_MISMATCH');
+  // Special read-only sections run outside the ordinary graph snapshot to
+  // avoid recursively acquiring a database transaction. Every adapter and
+  // the final commit share the same access/data revision fences.
+  const special=new Map<string,CompositionResult>();
+  for(const s of task.sections){
+   if(s.kind==='monthly_report'){
+    if(!services.monthlyReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
+    const answer=await services.monthlyReport(clone(s.request),clone(s.global));await services.guard(clone(task));
+    if(!validateMonthlyReportAnswer(answer,s.request,s.global))fail('TASK_RESULT_KIND_MISMATCH');
+    special.set(s.key,{key:s.key,kind:s.kind,answer:clone(answer)});
+   }else if(s.kind==='savings_review'){
+    if(!services.savingsReview)fail('TASK_ADAPTER_NOT_IN_PILOT');
+    const review=await services.savingsReview(clone(s.request),clone(s.prior));await services.guard(clone(task));
+    if(!validateSavingsReviewResult(review,s.request,s.prior,s.date))fail('TASK_RESULT_KIND_MISMATCH');
+    special.set(s.key,review.clarification?{key:s.key,kind:'error',code:'TASK_SAVINGS_REVIEW_INPUT_REQUIRED'}:{key:s.key,kind:s.kind,review:clone(review)});
+   }
+  }
   const run=async(reader?:GraphReader)=>{
   let readIndex=0;
   const sections:CompositionResult[]=[];
@@ -1447,6 +1473,9 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
   for(const [index,section] of task.sections.entries()){
    if(compositionDependencyFailed(section,sections)){
     sections.push({key:section.key,kind:'error',code:'TASK_COMPOSITION_DEPENDENCY_FAILED'});continue;
+   }
+   if(section.kind==='monthly_report'||section.kind==='savings_review'){
+    const result=special.get(section.key);if(!result)fail('TASK_RESULT_KIND_MISMATCH');sections.push(result);continue;
    }
    if(section.kind==='explanation'){
     sections.push({key:section.key,kind:'explanation',text:resolveEducationSection(section,task.sections.slice(0,index),sections)});continue;
@@ -1512,7 +1541,7 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
  }
  if(task.kind==='monthly_report'){
   if(!services.monthlyReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
-  const answer=await services.monthlyReport(clone(task.request));await services.guard(clone(task));
+  const answer=await services.monthlyReport(clone(task.request),clone(task.global));await services.guard(clone(task));
   if(!validateMonthlyReportAnswer(answer,task.request,task.global))fail('TASK_RESULT_KIND_MISMATCH');
   return {kind:'monthly_report',answer:clone(answer)};
  }
@@ -1631,7 +1660,8 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
    if(section.kind==='loan'&&result.kind==='loan')return section.inputs.length!==1||result.results.length!==1||canonical(section.inputs[0])!==canonical(result.results[0]!.input);
    return true;
   }))fail('TASK_RESULT_KIND_MISMATCH');
-  const partial=outcome.sections.some(section=>section.kind==='error');
+  for(const [i,result] of outcome.sections.entries())if(result.kind==='savings_review'&&result.review.legacyPlan){const source=task.sections[i];if(source?.kind!=='savings_review'||!source.prior)fail('TASK_RESULT_KIND_MISMATCH');const previous=next.history.find(t=>t.handle===source.prior!.handle);if(previous?.kind!=='read')fail('TASK_RESULT_KIND_MISMATCH');if(previous.savingsPlan&&canonical(previous.savingsPlan)!==canonical(result.review.legacyPlan))fail('TASK_RESULT_KIND_MISMATCH');previous.savingsPlan=clone(result.review.legacyPlan);}
+  const partial=outcome.sections.some(section=>section.kind==='error'||section.kind==='monthly_report'&&section.answer.report?.sections.some(s=>s.error));
   // Retain a unique verified scenario for a subsequent explicitly selected calendar turn.
   // The graph is still a report; other result types and ambiguous calendars cannot be continued as a calculator.
   const calendars:{section:number;input:CashflowCalendarInput;obligationSource?:RegistrySource}[]=[];

@@ -173,7 +173,7 @@ export function parseIntent(raw:unknown):Intent {
        assertClosedSchema(frame,reportRevisionSchema({type:'null'},params.revision,maxCompositionSections));
       }else assertClosedSchema(frame,reportSchema({type:'null'},quoted));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
-        assertClosedSchema(step.intent,{anyOf:params?.revision?[...reportRevisionChildSchemas.map(s=>s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:s),depositContractIntentSchema,explicitDecisionIntentSchema]:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema]});
+        assertClosedSchema(step.intent,{anyOf:params?.revision?[...reportRevisionChildSchemas.map(s=>s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:s),depositContractIntentSchema,explicitDecisionIntentSchema]:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema]});
     } else assertClosedSchema(raw,{anyOf:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,registryReadIntentSchema,purchaseIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;

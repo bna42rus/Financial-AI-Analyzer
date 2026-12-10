@@ -172,11 +172,11 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
       return result.answer.result!;
      });
     }),
-    monthlyReport:request=>within(async db=>{
+    monthlyReport:(request,global)=>within(async db=>{
      const snapshot=reportSnapshot(db,true),dataset=await snapshot.dataset();
      if(dataset.state.generation!==env.scope.generation||dataset.state.revision!==env.dataRevision)throw new PreparationError('TASK_RESULT_STALE');
-     await assertReferences(db,userId,env.global.filter);
-     return buildMonthlyFinancialReport(request,env,dataset,await budgetRows(db,userId),calendar.now,query=>read(db,query,null,false,snapshot));
+     await assertReferences(db,userId,global.filter);
+     return buildMonthlyFinancialReport(request,{...env,global},dataset,await budgetRows(db,userId),calendar.now,query=>read(db,query,null,false,snapshot));
     }),
     savingsFollowup:(request,prior)=>within(db=>inspectSavingsFollowup(db,userId,env,request,prior)),
     ledgerEvidence:request=>within(async db=>{

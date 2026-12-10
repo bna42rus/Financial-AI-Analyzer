@@ -101,7 +101,7 @@ function keepCompositionRead(entry:ReadExecution):boolean{
 type GraphRun=Parameters<import('../../../packages/analyzer/src/next/tasks.ts').GraphReadSnapshot>[0];
 export type NextDiagnosticCode='bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;savingsFollowup?:(request:SavingsFollowup,prior:ReadTask|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>)=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;savingsFollowup?:(request:SavingsFollowup,prior:ReadTask|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>,global:Environment['global'])=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
   const routeStarted=performance.now();
   const deadline=additional?.deadline??routeStarted+nextModelDeadlineMs;
   const recordRoutingTime=()=>additional?.observe?.('route',performance.now()-routeStarted);
@@ -125,7 +125,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const result=await session.runLocal(env,monthly.intent,{
     current:()=>env,authorize,observe:additional?.observe,reviewLocal:async()=>{additional?.reviewDecision?.('local_grammar');return true;},
     tools:{guard:async()=>{await authorize();},read:async()=>{throw new TypeError('TASK_RESULT_KIND_MISMATCH');},
-     monthlyReport:async request=>{const output=await additional!.monthlyReport!(request);dependencyIds=output.dependencyIds;
+     monthlyReport:async (request,global)=>{const output=await additional!.monthlyReport!(request,global);dependencyIds=output.dependencyIds;
       if(monthly.scopeChanged)output.answer.text='Отчёт пересчитан с текущими фильтрами интерфейса; прежний отчёт сохранён отдельно. '+output.answer.text;
       return output.answer;}}
    });
@@ -363,6 +363,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   };
   const previousState=asksToCheckPreviousTotal(env.question)?state??session.snapshot():null;
   let prepared:Prepared|undefined,read:ReadExecution|undefined,report:ReadExecution[]|undefined,budgets:BudgetReadExecution|undefined,proposalDependencies:string[]|undefined,openExplanation:string|undefined;
+  const specialDependencies=new Set<string>();
   const provider:Provider={async understand(input){
    const strong=additional?.strong;
    const weakReady=additional?.weakReady!==false;
@@ -513,7 +514,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     propose:additional?.propose?async (change,source)=>{
      const prepared=await additional.propose!(change,source);proposalDependencies=prepared.dependencyIds;
      return prepared.proposal;
-    }:undefined,source:additional?.source},
+    }:undefined,source:additional?.source,
+   monthlyReport:additional?.monthlyReport?async (request,global)=>{const r=await additional.monthlyReport!(request,global);for(const id of r.dependencyIds)specialDependencies.add(id);return r.answer;}:undefined,
+   savingsReview:additional?.savingsFollowup?async (request,prior)=>{const r=await additional.savingsFollowup!(request,prior);for(const id of r.dependencyIds)specialDependencies.add(id);return r;}:undefined},
   };
   const preExecutionState=session.snapshot();
   const result=local?await session.runLocal(env,local,{...services,reviewLocal:async(_reply,compiled)=>{
@@ -581,6 +584,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   if(local&&answer.mode==='ai')answer.mode='deterministic';
   const recordedUnderstands=journal.receipt.route&&journal.receipt.calls.filter(call=>call.phase==='understand').length;
   const unavailable=result.status==='completed'&&result.outcome.kind==='read_report'?new Set(result.outcome.unavailable?.map(entry=>entry.index)):undefined;
+  if(result.status==='completed'&&specialDependencies.size)obligationDependencies=[...new Set([...(obligationDependencies??[]),...specialDependencies])];
   return {result:local?result:recordedUnderstands&&!result.replayed?
    {...result,understandingCalls:recordedUnderstands}:result,answer,
    dependencyIds:obligationDependencies===undefined?(result.status==='completed'&&report?report.flatMap((entry,i)=>unavailable?.has(i+1)?[]:entry.dependencyIds??[]):read?.dependencyIds??budgets?.dependencyIds??proposalDependencies):[...new Set([...obligationDependencies,...(report?.flatMap(entry=>entry.dependencyIds??[])??[])])],

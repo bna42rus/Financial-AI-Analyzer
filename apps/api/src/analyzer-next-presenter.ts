@@ -150,6 +150,13 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     if(result.kind==='explanation'){
      sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Пояснение'});
      narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+'. '+result.text});
+    }else if(result.kind==='monthly_report'){
+     if(!result.answer.report)throw new TypeError('NEXT_RESULT_INVALID');
+     for(const part of result.answer.report.sections)sections.push({...structuredClone(part),index:sections.length+1,label:'Раздел '+(i+1)+' · '+part.label});
+     narrative.push({kind:'explanation',text:'Раздел '+(i+1)+'. '+result.answer.text});
+    }else if(result.kind==='savings_review'){
+     sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Проверка экономии'});
+     narrative.push({kind:'explanation',text:'Раздел '+(i+1)+'. '+result.review.text});
     }else if(result.kind==='read'){
      const answer=reportAnswers?.[readIndex++];
      if(expected.kind!=='read'||!answer?.query||!isDeepStrictEqual(answer.result,result.result)||compositionReadError(answer.query,result.result))throw new TypeError('NEXT_RESULT_INVALID');

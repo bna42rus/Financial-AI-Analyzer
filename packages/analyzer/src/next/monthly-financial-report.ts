@@ -1,6 +1,6 @@
 import {canonicalFinancial,canonicalQuery} from './financial-equality.ts';
 import {localOnlyQuestion} from './local-only.ts';
-import {explicitNewTaskBody} from './independent-composition.ts';
+import {explicitNewTaskBody,runtimeReportClauses,sourceCompositionSignal} from './independent-composition.ts';
 import type {State,Environment} from './tasks.ts';
 import type {GlobalSnapshot} from '../task-context.ts';
 import type {Answer} from '../types.ts';
@@ -44,7 +44,7 @@ function monthlyReportPeriod(period:string,date:string,previous?:MonthlyReportRe
 export function localMonthlyReportPlan(env:Environment,state:State){
  if(state.running||state.failure)return null;
  const text=localOnlyQuestion(env.question)??env.question,fresh=explicitNewTaskBody(text);
- if(state.pending&&fresh===null)return null;
+ if(state.pending&&fresh===null||runtimeReportClauses(fresh??text)||sourceCompositionSignal(fresh??text))return null;
  const prior=fresh===null?state.history.find(t=>t.handle===state.active):undefined;
  const saved=prior?.kind==='read_report'?prior.monthly:undefined;
  let request=monthlyFinancialReport(fresh??text,env.date),parent:string|null=null;

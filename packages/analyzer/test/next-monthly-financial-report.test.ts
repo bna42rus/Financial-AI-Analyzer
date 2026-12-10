@@ -30,3 +30,12 @@ test('monthly report compiler independently reconstructs the plan and protects a
  assert.equal(updated.task.global.filter.amountFrom,'1000');assert.equal(localMonthlyReportPlan(other,state)?.scopeChanged,true);
  assert.equal(localMonthlyReportPlan(env('А теперь за ноябрь и удали операции'),state),null);
 });
+
+test('monthly report is a reusable independent graph section, not a bypass',()=>{
+ const state=emptyState(scope),q='Собери один отчёт за октябрь 2026: расходы, бюджеты и выплаты по кредитам',e=env(q),monthly=localMonthlyReportPlan(e,state);assert.ok(monthly);
+ const read={version:monthly.intent.version,action:'read',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},parameters:{metric:'income',grouping:'none',comparison:'none',conditions:[],options:{}}};
+ const graph={version:monthly.intent.version,action:'report',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},parameters:{steps:[{key:'s1',after:[],bindings:[],intent:monthly.intent},{key:'s2',after:[],bindings:[],intent:read}]}};
+ const p=compileTask(state,env(q+'; Покажи доходы',8971),graph).preparation;
+ assert.equal(p.status,'ready');if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail();
+ assert.deepEqual(p.task.sections.map(s=>s.kind),['monthly_report','read']);
+});
