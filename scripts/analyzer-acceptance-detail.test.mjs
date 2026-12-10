@@ -664,6 +664,7 @@ test('personal debt oracle has separate directions and exact verified settlement
 
 test('advanced deposit oracle covers changing rates, contributions, prior payments and missing contract',async()=>{
  const {readFile}=await import('node:fs/promises'),{buildAdvancedDepositCloseFixtures}=await import('./analyzer-advanced-deposit-close-vectors.mjs');
- const [f]=buildAdvancedDepositCloseFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,4);
- assert.deepEqual(f.scenarios.map(s=>s.variant),['baseline','conversational','structural','boundary']);
+ const [f]=buildAdvancedDepositCloseFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,8);
+ assert.deepEqual(f.scenarios.map(s=>s.variant),['baseline','conversational','structural','boundary','open','open','open','open']);
+ assert.deepEqual(f.scenarios.slice(4).map(s=>s.id),['daily-deposit-leap-and-flows','daily-deposit-rounding-at-credit','daily-deposit-rounding-per-day','daily-deposit-unknown-contract']);
 });
