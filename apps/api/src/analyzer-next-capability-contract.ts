@@ -11,7 +11,7 @@ import {runtimeCalculationIntentSchema} from '../../../packages/analyzer/src/nex
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {understandingFamily} from './analyzer-next-contract.ts';
 import {localLoanTerms} from '../../../packages/analyzer/src/local-plan.ts';
-import {explicitNewTaskBody,sourceDependentCompositionSignal} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {explicitNewTaskBody,sourceDependentCompositionSignal,independentActionClauses,maxCompositionSections} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {registryReferenceSignal} from '../../../packages/analyzer/src/obligations.ts';
 import {scalarCorrectionSignal} from '../../../packages/analyzer/src/next/clarification-scalars.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -415,4 +415,24 @@ export function boundedExtendedUnderstandingContract(call:CompletionInput,input:
  merged.prompt=merged.prompt.replace(/\n(?:Компактная схема объединяет типы edits для нескольких calculator; допустимые поля по выбранному calculator:|Допустимые поля calculator в объединённой схеме:)[^\n]*/gu,'');
  merged.prompt+='\nОбъединённые calculator: используй только поля выбранной формулы. Допустимые поля: '+[...inventory].map(([k,fields])=>k+':'+[...fields].join(',')).join('; ')+'. Сервер проверяет исходную закрытую схему.';
  return [call,perKind,merged].reduce((a,b)=>understandingEnvelopeBytes(a)<=understandingEnvelopeBytes(b)?a:b);
+}
+
+/** The compiler independently requires a complete report whenever every
+ * semicolon-delimited clause is an explicit action. On an oversized model
+ * envelope, remove only top-level alternatives the compiler would reject.
+ * Do not narrow ambiguous condition-only clauses, revisions or clarifications.
+ * All report variants, child actions, calculator fields, facts and bindings
+ * remain intact. Historical logical envelopes are matched before this stage. */
+export function boundedIndependentActionContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ const limit=deepSeekStrongPilotProfile.maxRequestBytes-(call.protocol==='cashneuro-strong-direct/1'?0:512);
+ if(input.context.pending||understandingEnvelopeBytes(call)<=limit)return call;
+ const clauses=independentActionClauses(input.question);
+ if(!clauses||clauses.length>maxCompositionSections)return call;
+ const schema=structuredClone(call.schema) as Schema,financial=financialIntent(schema),actions=financial?.anyOf;
+ if(!actions?.some(a=>action(a)==='report'&&a.properties?.parameters?.properties?.steps))return call;
+ const reports=actions.filter(a=>action(a)==='report'||action(a)==='clarify');
+ if(reports.length===actions.length)return call;
+ financial!.anyOf=reports;
+ const candidate={...call,schema,prompt:call.prompt+'\\nВсе самостоятельные разделы обязательны: используй полный report либо уточнение. Не подменяй весь запрос одним действием.'};
+ return understandingEnvelopeBytes(candidate)<understandingEnvelopeBytes(call)?candidate:call;
 }

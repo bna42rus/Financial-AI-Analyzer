@@ -528,7 +528,14 @@ test('dimensioned and bounded calculators are admitted on both model transports,
  }
  const q='Рассчитай комиссию по тарифу с минимумом и максимумом; рассчитай мой показатель по пользовательской формуле; посчитай досрочное закрытие вклада по меняющимся ставкам';
  for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
-  const c=build(input(q));
+  const i=input(q),c=build(i);
+  const reports=actions(c).filter(a=>a.properties.action.enum[0]==='report');
+  const kinds=reports.flatMap(a=>{
+   const child=a.properties.parameters.properties?.steps?.items?.properties?.intent;
+   return (child?.anyOf??[child]).filter((a:any)=>a?.properties?.action?.enum?.[0]==='calculate').flatMap((a:any)=>a.properties.parameters.anyOf.flatMap((b:any)=>b.properties.calculator.enum));
+  });
+  for(const kind of ['fee_tariff_bounded','financial_expression','deposit_contract_daily','deposit_contract_monthly'])assert.ok(kinds.includes(kind),kind+' missing from composed model contract');
+  assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(c)}),c);
   t.diagnostic('EXTENDED_MIXED_ESTIMATE '+understandingEnvelopeBytes(c));
   const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
   t.diagnostic('EXTENDED_MIXED_BYTES '+bytes);

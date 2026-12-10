@@ -2,6 +2,7 @@ import {specialReportFacts} from '../../../packages/analyzer/src/next/special-re
 import {savingsPlanSnapshot} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
 import {calculatorFieldLabel} from '../../../packages/analyzer/src/next/local-calculators.ts';
+import {isExtendedDecisionKind} from '../../../packages/analyzer/src/next/extended-financial-decisions.ts';
 import {financialMetric} from '../../../packages/analyzer/src/financial-metrics.ts';
 import {compareScenarioResults,compareScenarioObjectives} from '../../../packages/analyzer/src/next/scenario-comparability.ts';
 import {ledgerReportDerivation,ledgerDebitReconciliation} from '../../../packages/analyzer/src/next/local-report.ts';
@@ -336,7 +337,10 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if((calculator==='custom_formula_money'||calculator==='custom_formula_count')&&missing.includes('calculation_conditions'))return unavailable('Проверьте определение и значения A и B. Деление на ноль: результат не определён; ноль или бесконечность не подставляю. Укажите исправленное условие. Остальные параметры сохранены.',code,true);
   const metadata=calculator?decisionMetadata(calculator):undefined;
   // Preserve domain-specific clarification constraints (notably supported tax years).
-  const label=missing.map(f=>metadata?.fields[f]?.[0]??fields[f]??(calculator?calculatorFieldLabel(calculator,f):undefined)??'условие расчёта').join(', ');
+  // New typed decisions have calculator-specific roles; the historical
+  // generic label for baseRubles must not hide a missing operation amount.
+  const domainFirst=isExtendedDecisionKind(calculator)||calculator==='financial_expression';
+  const label=missing.map(f=>metadata?.fields[f]?.[0]??(domainFirst&&calculator?calculatorFieldLabel(calculator,f):undefined)??fields[f]??(calculator?calculatorFieldLabel(calculator,f):undefined)??'условие расчёта').join(', ');
   return unavailable(composition?'Для раздела '+composition.step+' из '+composition.count+' уточните: '+label+'. Остальные условия и связи сохранены. Расчёт начнётся после заполнения недостающих данных.':'Для расчёта уточните: '+label+'.',code,true);
  }
  if(result.status==='explanation'&&result.preparation.status==='explanation'){
