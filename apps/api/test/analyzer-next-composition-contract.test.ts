@@ -528,7 +528,9 @@ test('dimensioned and bounded calculators are admitted on both model transports,
  }
  const q='Рассчитай комиссию по тарифу с минимумом и максимумом; рассчитай мой показатель по пользовательской формуле; посчитай досрочное закрытие вклада по меняющимся ставкам';
  for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
-  const c=build(input(q)),bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
+  const c=build(input(q));
+  t.diagnostic('EXTENDED_MIXED_ESTIMATE '+understandingEnvelopeBytes(c));
+  const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
   t.diagnostic('EXTENDED_MIXED_BYTES '+bytes);
   assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536));
  }
