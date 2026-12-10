@@ -332,3 +332,59 @@ test('registered monthly results retain periodic dimension through derived perce
  assert.deepEqual(a.facts.map(f=>[f.value,f.flow,f.periodMonths]),[['1500000',true,1]]);
  assert.throws(()=>resolveBoundLoanInput(principalLoan('part','share'),[src,first],[r,a]),/TASK_COMPOSITION_FACT_UNAVAILABLE|TASK_COMPOSITION_BINDING_UNSUPPORTED/);
 });
+
+
+import {financialMetric} from '../src/financial-metrics.ts';
+import {verifyDepositContractEdit} from '../src/deposit-contract-calculator.ts';
+const depositMonthly={kind:'deposit_contract_monthly',principalRubles:'100000',months:6,elapsedMonths:3,capitalizationType:'monthly',rateSchedule:[{month:1,annualRatePercent:'12'},{month:3,annualRatePercent:'6'}],contributionSchedule:[{month:1,amountRubles:'10000'},{month:3,amountRubles:'5000'},{month:5,amountRubles:'20000'}],closePolicy:'recalculate',closeRatePercent:'0',closeCapitalization:'none',paidInterestRubles:'0',feesRubles:'100',taxRubles:'0'} as const;
+const depositDaily={kind:'deposit_contract_daily',principalRubles:'36600',openingDate:'2024-02-28',maturityDate:'2024-03-04',closingDate:'2024-03-02',dayBasis:'actact',accrualRounding:'at_credit',capitalizationType:'none',rateSchedule:[{date:'2024-02-28',annualRatePercent:'10'},{date:'2024-03-02',annualRatePercent:'20'}],contributionSchedule:[{date:'2024-02-29',amountRubles:'3660'}],withdrawalSchedule:[{date:'2024-03-01',amountRubles:'3660'}],closePolicy:'recalculate',closeRatePercent:'5',closeCapitalization:'none',paidInterestRubles:'5',feesRubles:'1',taxRubles:'0.50'} as const;
+const depEdits=(p:Record<string,unknown>,quotes:Record<string,string>)=>Object.entries(p).filter(([field])=>field!=='kind').map(([field,value])=>({field,op:'set',value,quote:quotes[field]}));
+const monthQuotes={principalRubles:'100000 рублей',months:'6 месяцев',elapsedMonths:'3 месяца',capitalizationType:'ежемесячно',rateSchedule:'1: 12% / 3: 6%',contributionSchedule:'1: 10000 рублей / 3: 5000 рублей / 5: 20000 рублей',closePolicy:'пересчёт',closeRatePercent:'0%',closeCapitalization:'без капитализации',paidInterestRubles:'выплат не было',feesRubles:'100 рублей',taxRubles:'налога нет'};
+const dayQuotes={principalRubles:'36600 рублей',openingDate:'28 февраля 2024',maturityDate:'04.03.2024',closingDate:'2 марта 2024',dayBasis:'ACT/ACT',accrualRounding:'при капитализации и выплате',capitalizationType:'без капитализации',rateSchedule:'28 февраля 2024 — 10%; 2 марта 2024 — 20%',contributionSchedule:'29 февраля 2024 — 3660 рублей',withdrawalSchedule:'1 марта 2024 — 3660 рублей',closePolicy:'пересчёт',closeRatePercent:'5%',closeCapitalization:'без капитализации',paidInterestRubles:'5 рублей',feesRubles:'1 рубль',taxRubles:'0,50 рубля'};
+test('registered deposit contract calculators return tagged financial facts, not an isolated explanation',()=>{
+ for(const [p,expected] of [[depositMonthly,'11490000'],[depositDaily,'3660900']] as const){
+  const r=calculateFinancial(p);assert.equal(r.kind,p.kind);assert.equal(financialMetric(r,'ending','money'),expected);
+  assert.notEqual(financialMetric(r,'interest','money'),null);assert.equal(financialMetric(r,'ending','count'),null);
+  const tampered=structuredClone(r);if('metrics'in tampered)tampered.metrics.push({...tampered.metrics.find(m=>m.metricId==='ending')!});assert.equal(financialMetric(tampered,'ending'),null);
+ }
+});
+test('contract model interpretation validates date, rate, schedule, missing values, units and quoted cash',()=>{
+ for(const [p,q] of [[depositMonthly,monthQuotes],[depositDaily,dayQuotes]] as const)for(const e of depEdits(p,q))assert.doesNotThrow(()=>verifyDepositContractEdit(p.kind,e.field,e.value,e.quote),e.field);
+ assert.throws(()=>verifyDepositContractEdit(depositDaily.kind,'closingDate','2024-03-03',dayQuotes.closingDate),/TASK_EVIDENCE_MISSING/);
+ assert.throws(()=>verifyDepositContractEdit(depositDaily.kind,'closeRatePercent','5','5% в месяц'),/TASK_EVIDENCE_MISSING/);
+ assert.throws(()=>verifyDepositContractEdit(depositDaily.kind,'paidInterestRubles','500','5 рублей'),/TASK_EVIDENCE_MISSING/);
+ assert.throws(()=>verifyDepositContractEdit(depositDaily.kind,'feesRubles','0','комиссия неизвестна'),/TASK_EVIDENCE_MISSING/);
+ assert.throws(()=>verifyDepositContractEdit(depositDaily.kind,'contributionSchedule',[{date:'2024-03-01',amountRubles:'3660'}],dayQuotes.contributionSchedule),/TASK_EVIDENCE_MISSING/);
+ assert.throws(()=>verifyDepositContractEdit(depositDaily.kind,'rateSchedule',[depositDaily.rateSchedule[0]],dayQuotes.rateSchedule),/TASK_EVIDENCE_MISSING/);
+ assert.throws(()=>verifyDepositContractEdit(depositDaily.kind,'withdrawalSchedule',[],'снятие не указано'),/TASK_EVIDENCE_MISSING/);
+});
+test('ordinary workflow retains a contract through missing-field clarification, checkpoint recovery and recalculation',async()=>{
+ let s=new PrototypeSession(scope);const entries=depEdits(depositDaily,dayQuotes);
+ const first=entries.filter(e=>e.field!=='closeRatePercent'&&e.field!=='closeCapitalization');
+ const question='Если я расторгну вклад раньше, то сколько получу? '+first.map(e=>e.quote).join('; ');
+ let r=await run(s,8910,question,intent(depositDaily.kind,first));assert.equal(r.status,'waiting');
+ assert.deepEqual(taskProjection(s.snapshot()).pending?.missing,['closeRatePercent','closeCapitalization']);
+ s=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(s.snapshot())));
+ const q2='5% годовых, без капитализации';
+ r=await run(s,8911,q2,intent(depositDaily.kind,entries.filter(e=>e.field==='closeRatePercent'||e.field==='closeCapitalization'),{mode:'answer',clarification:s.snapshot().pending!.handle,option:null}));
+ if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error('contract continuation '+JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'ending','money'),'3660900');
+ const original=s.snapshot();s=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(original)));
+ const q3='А если комиссия 2 рубля?';
+ r=await run(s,8912,q3,intent(depositDaily.kind,[{field:'feesRubles',op:'set',value:'2',quote:'2 рубля'}],{mode:'continue',conditions:'pin'}));
+ if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error('contract revision '+JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'ending','money'),'3660800');assert.deepEqual(r.outcome.result.input,{...depositDaily,feesRubles:'2'});
+ const q4='Банк сохраняет начисленные проценты.';
+ r=await run(s,8913,q4,intent(depositDaily.kind,[{field:'closePolicy',op:'set',value:'preserve',quote:'сохраняет начисленные проценты'}],{mode:'continue',conditions:'pin'}));
+ if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error('contract rule change '+JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'ending','money'),'3662350');
+ assert.equal(Object.hasOwn(r.outcome.result.input,'closeRatePercent'),false);assert.equal(Object.hasOwn(r.outcome.result.input,'closeCapitalization'),false);
+});
+test('a later percentage reads the actual contract payout, not the original capital or gross interest',()=>{
+ const src=calculatedSection('deposit',{...depositDaily,rateSchedule:[...depositDaily.rateSchedule],contributionSchedule:[...depositDaily.contributionSchedule],withdrawalSchedule:[...depositDaily.withdrawalSchedule]});
+ const b=boundPercentage('part','deposit','ending','10');
+ const r=resolveBoundCompositionInput(b,[src],[calculatedResult(src)]);
+ assert.equal((r.input as {baseRubles:string}).baseRubles,'36609.00');
+ const calculated=calculateFinancial(r.input);assert.equal(financialMetric(calculated,'share','money'),'366090');
+ assert.equal(supportsCompositionBinding(src,{field:'monthlyExpensesRubles',step:'deposit',fact:'ending'},bindingDate),false);
+});

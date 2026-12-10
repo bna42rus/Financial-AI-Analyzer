@@ -78,7 +78,7 @@ const no=/^(?:(?:пополнений|снятий|выплат|комиссий
 const norm=(s:string)=>foldSource(s).replace(/[.!?]+$/u,'').trim();
 const sameMoney=(a:string,b:string)=>{try{return parseMoneyLiteral(a)===parseMoneyLiteral(b);}catch{return false;}};
 function quotedMoney(q:string,value:string){
- const text=norm(q);if(value==='0'&&no.test(text))return true;
+ const text=norm(q);if(sameMoney(value,'0')&&no.test(text))return true;
  if(sameMoney(text,value))return true;
  const words=spokenMoneyLiteral(text,true);if(words&&sameMoney(words,value))return true;
  // Require an explicit monetary unit or an exact standalone scalar. Date and
@@ -88,6 +88,7 @@ function quotedMoney(q:string,value:string){
 }
 function quotedRate(q:string,value:string){
  const text=norm(q),literal=spokenPercentLiteral(text);
+ if(/(?:в месяц|ежемесячн|месячн\p{L}* ставк)/u.test(text))return false;
  const tokens=[...(text.match(/(?<![\d.,-])\d+(?:[.,]\d{1,2})?\s*(?:%|процент(?:а|ов)?)(?!\p{L})/gu)??[]),...(literal?[literal]:[])];
  return tokens.some(s=>sameMoney(s.replace(/\s*(?:%|процент(?:а|ов)?)$/u,''),value));
 }
@@ -122,12 +123,14 @@ export function verifyDepositContractEdit(kind:DepositContractInput['kind'],fiel
  if(['openingDate','maturityDate','closingDate'].includes(field))return typeof value==='string'&&quotedDate(quote,value)?undefined:bad();
  if(['dayBasis','accrualRounding','closePolicy','capitalizationType','closeCapitalization'].includes(field))return enumEvidence(field,value,quote)?undefined:bad();
  if(!Array.isArray(value)||!['rateSchedule','contributionSchedule','withdrawalSchedule'].includes(field))return bad();
- if(!value.length)return no.test(norm(quote))?undefined:bad();
- const fragments=norm(quote).split(/\s*(?:\/(?!\s*(?:365|act))|;|\n|,\s+(?=\d))\s*/u);
+ if(!value.length)return field!=='rateSchedule'&&no.test(norm(quote))?undefined:bad();
+ const fragments=quote.split(/\s*(?:\/(?!\s*(?:365|act))|;|\n|,\s+(?=\d))\s*/u).map(norm);
  const seen=new Set<number>();
  for(const e of value){
   const found=fragments.findIndex((s,i)=>!seen.has(i)&&(kind==='deposit_contract_daily'?quotedDate(s,e.date):quotedMonths(s,e.month)||new RegExp('^'+String(e.month)+'\\s*:','u').test(s))&&
    (field==='rateSchedule'?quotedRate(s,e.annualRatePercent):quotedMoney(s,e.amountRubles)));
   if(found<0)return bad();seen.add(found);
  }
+ // Omitted source events are not evidence of a complete schedule.
+ if(seen.size!==fragments.length)return bad();
 }

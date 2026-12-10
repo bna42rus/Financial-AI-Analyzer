@@ -28,8 +28,15 @@ export const registeredScenarioMetrics:Readonly<Record<string,Readonly<Record<st
  missed_payment_budget:{normal:registered(1,"Обычный остаток месяца","money","monthly_money"),first:registered(2,"Остаток первого месяца при пропуске","money","monthly_money"),penalty:registered(3,"Расчётная неустойка","money","money"),cost:registered(4,"Дополнительные расходы","money","money"),next:registered(5,"Остаток следующего месяца","money","monthly_money"),deficit:registered(6,"Дефицит следующего месяца","money","monthly_money"),total:registered(7,"Остаток за два месяца","money","money")},
  daily_allowance:{days:registered(1,"Дней до зарплаты","count",undefined),available:registered(2,"Остаток после обязательств и резерва","money",undefined),deficit:registered(3,"Дефицит","money",undefined),daily:registered(4,"Лимит в день","money",undefined)},
 };
+const depositContractMetrics={
+ contributed:registered(1,"Внесено к закрытию","money","money"),normal_interest:registered(2,"Начислено по обычным условиям к этой дате","money"),interest:registered(3,"Проценты по условию закрытия","money","money"),interest_reduction:registered(4,"Изменение начисленных процентов (обычные минус досрочные)","money"),previous_interest:registered(5,"Уже выплаченные проценты","money"),fees:registered(6,"Комиссия","money"),tax:registered(7,"Налог","money","money"),ending:registered(8,"К выплате при закрытии","money","money"),total_received:registered(9,"Всего получено с учётом прошлых выплат и снятий","money"),planned_contributed:registered(10,"Плановое внесение","money"),planned_maturity:registered(11,"Плановый остаток с процентами до налога и комиссий","money"),
+};
+export const depositContractMetricInventory={
+ deposit_contract_monthly:depositContractMetrics,
+ deposit_contract_daily:{...depositContractMetrics,withdrawn:registered(12,"Частично снято","money"),days:registered(13,"Дней начисления","count"),planned_withdrawn:registered(14,"Плановые снятия","money")},
+};
 export const financialMetrics:Readonly<Record<string,Readonly<Record<string,Definition>>>>={
- ...registeredScenarioMetrics,
+ ...registeredScenarioMetrics,...depositContractMetricInventory,
  reserve:{target:metric(1,"Целевой резерв"),shortfall:metric(3,"Осталось накопить")},
  savings_goal:{target:metric(1,"Цель"),monthly_addition:metric(2,"Пополнение в конце месяца"),months:metric(3,"Срок, месяцев","count"),ending:metric(4,"Итог накоплений")},
  loan_capacity:{principal:metric(1,"Расчётная сумма кредита"),payment:metric(2,"Обычный платёж"),interest:metric(3,"Проценты")},

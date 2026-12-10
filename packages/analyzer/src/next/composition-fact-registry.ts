@@ -3,7 +3,7 @@
  * destination roles are deliberately narrower than the set of money fields. */
 import type {GeneralCalculatorKind} from './calculation.ts';
 import type {Fact} from '../report.ts';
-import {registeredScenarioMetrics} from '../financial-metrics.ts';
+import {registeredScenarioMetrics,depositContractMetricInventory} from '../financial-metrics.ts';
 import type {FinancialFactRole} from '../financial-metrics.ts';
 export type CompositionFactDescriptor={key:string;label:string;unit:Exclude<Fact['unit'],'text'>;role:FinancialFactRole;monthly?:true};
 type D=CompositionFactDescriptor;
@@ -92,7 +92,10 @@ export const registeredScenarioFacts:Partial<Record<GeneralCalculatorKind,Record
  definition.bindRole?[[key,{key:'semantic:'+key,label:definition.labels[0]!,unit:definition.unit,role:definition.bindRole}]]:[]))])
 );
 export const registeredScenarioFactKeys=[...new Set(Object.values(registeredScenarioFacts).flatMap(f=>Object.keys(f??{})))];
-export const depositContractFacts:Partial<Record<GeneralCalculatorKind,Record<string,D>>>=Object.fromEntries(['deposit_contract_daily','deposit_contract_monthly'].map(kind=>[kind,{contributed:m(1,'Внесено к закрытию'),interest:m(3,'Проценты по условию закрытия'),ending:m(8,'К выплате при закрытии'),tax:m(7,'Заданный налог')}])) as Partial<Record<GeneralCalculatorKind,Record<string,D>>>;
+export const depositContractFacts:Partial<Record<GeneralCalculatorKind,Record<string,D>>>=Object.fromEntries(
+ Object.entries(depositContractMetricInventory).map(([kind,metrics])=>[kind,Object.fromEntries(Object.entries(metrics).flatMap(([key,definition])=>
+ definition.bindRole?[[key,{key:'semantic:'+key,label:definition.labels[0]!,unit:definition.unit,role:definition.bindRole}]]:[]))])
+);
 export const depositContractFactKeys=['contributed','interest','ending','tax'];
 export function calculatorCompositionFacts(kind:GeneralCalculatorKind):Record<string,D>|undefined{
  return compositionCalculatorFacts[kind]??standaloneInvestmentFacts[kind]??investmentDiagnosticFacts[kind]??cashflowCalendarFacts[kind]??registeredScenarioFacts[kind]??depositContractFacts[kind];
