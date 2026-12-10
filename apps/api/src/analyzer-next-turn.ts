@@ -113,7 +113,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const scopedPrior=initialState?.scopedReadContext;
   const scopedReady=initialState&&!initialState.pending&&!initialState.running&&!initialState.failure&&additional?.ledgerEvidence;
   const scopedParsed=scopedReady?parseScopedSelection(localText):null;
-  const scopedFresh=scopedParsed?.mode==='expense_union'||scopedParsed?.mode==='spending_partition';
+  const scopedFresh=scopedParsed?.mode==='expense_union'||scopedParsed?.mode==='spending_partition'||scopedParsed?.mode==='spending_target'||scopedParsed?.mode==='spending_alternatives';
   const scopedPatch=scopedReady&&scopedPrior&&!scopedFresh?scopedReadPatch(localText,scopedPrior,env.date):null;
   if(scopedReady&&(scopedFresh||scopedPatch&&scopedPrior)){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');

@@ -26,3 +26,16 @@ test('temporary partition patch preserves criteria, period and exact source evid
  assert.equal(scopedReadPatch('Такси считай обязательными и удали операции',next,env.date),null);
  assert.throws(()=>applyScopedReadPatch(next,show,{...env,accessRevision:'changed'}),/TASK_SCOPED_UNION_STALE/);
 });
+
+test('savings alternatives retain the exact plan while changing one rate, goal and bonus',()=>{
+ const question='Сравни экономию при сокращении категории «Продукты» на 20% и категории «Такси» на 30% за октябрь 2026';
+ const env={scope,requestId:id(945),question,date:'2026-11-25',global:{revision:0,filter:{},touched:{}},accessRevision:'synthetic/1',dataRevision:'synthetic/1',catalog};
+ const initial=resolveScopedSelection({kind:'scoped_selection',questionQuote:question},env);if(initial.mode!=='spending_alternatives')assert.fail();
+ let ctx=newScopedReadContext(initial,env);
+ for(const q of ['Теперь второй вариант на 26%','Сложи экономию, если можно','С учетом общей экономии рассчитай накопление на цель: цель 12000 рублей; начальная сумма 0 рублей; ставка 0%; срок 12 месяцев; премия в конце месяца 3: 2400 рублей','Премию пока не учитывай']){
+  const patch=scopedReadPatch(q,ctx,env.date);assert.ok(patch,q);const next=applyScopedReadPatch(ctx,patch,{...env,question:q});if(next.mode!=='spending_alternatives')assert.fail();ctx=newScopedReadContext(next,env);
+ }
+ assert.deepEqual(ctx.request.percents,[20,26]);assert.deepEqual(ctx.request.groups,initial.groups);assert.equal(ctx.request.combine,true);assert.equal(ctx.request.goal?.targetRubles,'12000');assert.deepEqual(ctx.request.goal?.additions,[]);
+ assert.equal(scopedReadPatch('Теперь второй вариант на 120%',ctx,env.date),null);
+ assert.equal(scopedReadPatch('Сложи экономию и измени операции',ctx,env.date),null);
+});

@@ -10,7 +10,7 @@ import {canonicalGlobal} from './financial-equality.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import {parseSpendingPlan,resolveSpendingPlan} from './spending-plans.ts';
-import type {SpendingPlan,ParsedSpendingPlan} from './spending-plans.ts';
+import type {SpendingPlan,ParsedSpendingPlan,SavingsGoalProjection} from './spending-plans.ts';
 import {parseBudgetComparison,resolveBudgetComparison} from './budget-decisions.ts';
 import type {BudgetComparison,ParsedBudgetComparison} from './budget-decisions.ts';
 import {parseCatalogAnalysis,resolveCatalogAnalysis} from './catalog-analysis.ts';
@@ -159,10 +159,11 @@ function resolveOwnedCategory(label:string,env:Environment,implicit=false){
 export type ExpenseUnion=Extract<ScopedSelection,{mode:'expense_union'}>;
 /** Only resolved server-owned IDs are checkpointed. */
 export type SpendingPartition=Extract<ScopedSelection,{mode:'spending_partition'}>;
-export type ContextualScopedRead=ExpenseUnion|SpendingPartition;
+export type SpendingSavings=Extract<ScopedSelection,{mode:'spending_target'|'spending_alternatives'}>;
+export type ContextualScopedRead=ExpenseUnion|SpendingPartition|SpendingSavings;
 export type ScopedReadContext<T extends ContextualScopedRead=ContextualScopedRead>={request:T;generation:string;accessRevision:string;dataRevision:string;globalKey:string};
 export type ScopedUnionContext=ScopedReadContext<ExpenseUnion>;
-export function isContextualScopedRead(request:ScopedSelection):request is ContextualScopedRead{return request.mode==='expense_union'||request.mode==='spending_partition';}
+export function isContextualScopedRead(request:ScopedSelection):request is ContextualScopedRead{return request.mode==='expense_union'||request.mode==='spending_partition'||request.mode==='spending_target'||request.mode==='spending_alternatives';}
 export type ScopedUnionPatch={kind:'add'|'remove';category:string;bank:string}|{kind:'clear_delivery'}|{kind:'clear_exclusion'}|{kind:'merchant'}|{kind:'period';period:string};
 export function scopedUnionPatch(question:string,date?:string,previous:Period={}):ScopedUnionPatch|null{
  const q=clean(question);
@@ -214,7 +215,8 @@ export function applyScopedUnionPatch(context:ScopedReadContext,patch:ScopedUnio
 
 type PartitionGroup='first'|'second'|'unknown';
 type PartitionPatch={kind:'partition_assign';label:string;group:PartitionGroup;partition?:'necessity'|'purpose'}|{kind:'partition_view';group:PartitionGroup;partition?:'necessity'|'purpose'}|{kind:'partition_all'}|{kind:'partition_read_only'};
-export type ScopedReadPatch=ScopedUnionPatch|PartitionPatch;
+type SavingsPatch={kind:'savings_percent';index:0|1;percent:number}|{kind:'savings_combine'}|{kind:'savings_separate'}|{kind:'savings_target';targetMinor:string}|{kind:'savings_goal';goal:SavingsGoalProjection}|{kind:'savings_clear_bonus'};
+export type ScopedReadPatch=ScopedUnionPatch|PartitionPatch|SavingsPatch;
 function partitionGroup(word:string):{group:PartitionGroup;partition?:'necessity'|'purpose'}|null{
  if(/^обязательн/u.test(word))return {group:'first',partition:'necessity'};
  if(/^необязательн/u.test(word))return {group:'second',partition:'necessity'};
@@ -226,7 +228,28 @@ function partitionGroup(word:string):{group:PartitionGroup;partition?:'necessity
 export function scopedReadPatch(question:string,context:ScopedReadContext,date:string):ScopedReadPatch|null{
  const request=context.request;
  if(request.mode==='expense_union')return scopedUnionPatch(question,date,request.period);
- const q=clean(question),assign=/^(?:(?:а )?теперь )?(?:"([^"\r\n]{1,160})"|([\p{L}\p{N} -]{1,160}?)) считай (обязательн\p{L}*|необязательн\p{L}*|рабочи\p{L}*|личн\p{L}*|неопределенн\p{L}*)(?: для меня)?$/u.exec(q);
+ const q=clean(question);
+ if(request.mode==='spending_target'||request.mode==='spending_alternatives'){
+  if(request.mode==='spending_target'){
+   const target=/^(?:а )?теперь цель экономии ([\d ]+(?:[.,]\d{1,2})?) (?:рублей|рубля|₽) (?:в месяц|ежемесячно)$/u.exec(q);
+   if(target)return {kind:'savings_target',targetMinor:calculatorRublesMinor(target[1]!.replace(/\s/gu,''))};
+  }else{
+   const pct=/^(?:а )?теперь (?:первый|второй) вариант (?:на )?(\d{1,3}(?:[.,]\d{1,2})?)\s*%$/u.exec(q);
+   if(pct){const percent=Number(pct[1]!.replace(',','.'));if(percent<=100)return {kind:'savings_percent',index:q.includes('первый')?0:1,percent};return null;}
+   if(/^(?:а )?(?:сложи|объедини) (?:обе |общую )?экономию(?:,? если можно)?$/u.test(q))return {kind:'savings_combine'};
+   if(/^(?:а )?(?:покажи|сравни) (?:эти |обе )?альтернативы отдельно$/u.test(q))return {kind:'savings_separate'};
+   const goal=/^(?:с учетом (?:этой |общей )?экономии )?(?:рассчитай|посчитай) накопление на цель: цель ([\d ]+(?:[.,]\d{1,2})?) рублей; начальная сумма ([\d ]+(?:[.,]\d{1,2})?) рублей; ставка (\d{1,3}(?:[.,]\d{1,2})?)%; срок (\d{1,3}) месяцев(?:; премия в конце месяца (\d{1,3}): ([\d ]+(?:[.,]\d{1,2})?) рублей)?$/u.exec(q);
+   if(goal){
+    const money=(v:string)=>v.replace(/\s/gu,'').replace(',','.');
+    const months=Number(goal[4]),month=Number(goal[5]);
+    if(months<1||months>600||Number(goal[3]!.replace(',','.'))>100||goal[5]&&(month<1||month>months))return null;
+    return {kind:'savings_goal',goal:{targetRubles:money(goal[1]!),initialRubles:money(goal[2]!),annualRatePercent:money(goal[3]!),months,additions:goal[5]?[{month,amountRubles:money(goal[6]!)}]:[]}};
+   }
+   if(/^(?:а )?премию (?:пока )?не учитывай$/u.test(q))return {kind:'savings_clear_bonus'};
+  }
+  const period=scopedUnionPatch(question,date,request.period);return period?.kind==='period'?period:null;
+ }
+ const assign=/^(?:(?:а )?теперь )?(?:"([^"\r\n]{1,160})"|([\p{L}\p{N} -]{1,160}?)) считай (обязательн\p{L}*|необязательн\p{L}*|рабочи\p{L}*|личн\p{L}*|неопределенн\p{L}*)(?: для меня)?$/u.exec(q);
  const target=assign?partitionGroup(assign[3]!):null;
  if(assign&&target)return {kind:'partition_assign',label:assign[1]??assign[2]!,...target};
  const show=/^(?:(?:а )?теперь )?(?:покажи|выведи) (?:теперь )?только (обязательные|необязательные|рабочие|личные|неопределенные)(?: расходы| траты)?$/u.exec(q),view=show?partitionGroup(show[1]!):null;
@@ -238,10 +261,27 @@ export function scopedReadPatch(question:string,context:ScopedReadContext,date:s
 export function applyScopedReadPatch(context:ScopedReadContext,patch:ScopedReadPatch,env:Environment):ContextualScopedRead{
  assertScopedContext(context,env);
  if(context.request.mode==='expense_union'){
-  if(patch.kind==='partition_assign'||patch.kind==='partition_view'||patch.kind==='partition_all'||patch.kind==='partition_read_only')throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
-  return applyScopedUnionPatch(context,patch,env);
+  if(!['add','remove','clear_delivery','clear_exclusion','merchant','period'].includes(patch.kind))throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+  return applyScopedUnionPatch(context,patch as ScopedUnionPatch,env);
  }
  const request=structuredClone(context.request);
+ if(request.mode==='spending_target'||request.mode==='spending_alternatives'){
+  if(patch.kind==='period'){
+   const p=periodExpression(patch.period,env.question,env.date,request.period);
+   if(!p.from||!p.through||p.through>=env.date)throw new TypeError('TASK_PERIOD_UNSUPPORTED');
+   request.period={from:p.from,through:p.through};
+  }else if(request.mode==='spending_target'&&patch.kind==='savings_target'){
+   if(BigInt(patch.targetMinor)<=0n)throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');request.targetMinor=patch.targetMinor;
+  }else if(request.mode==='spending_alternatives'){
+   if(patch.kind==='savings_percent')request.percents[patch.index]=patch.percent;
+   else if(patch.kind==='savings_combine')request.combine=true;
+   else if(patch.kind==='savings_separate'){delete request.combine;delete request.goal;}
+   else if(patch.kind==='savings_goal'){if(!request.combine)throw new TypeError('TASK_SCOPED_UNION_CONFLICT');request.goal=patch.goal;}
+   else if(patch.kind==='savings_clear_bonus'){if(!request.goal)throw new TypeError('TASK_SCOPED_UNION_CONFLICT');request.goal.additions=[];}
+   else throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+  }else throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+  return request;
+ }
  if(patch.kind==='partition_assign'||patch.kind==='partition_view'){
   if(patch.partition&&patch.partition!==request.partition)throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
   if(patch.kind==='partition_assign'){

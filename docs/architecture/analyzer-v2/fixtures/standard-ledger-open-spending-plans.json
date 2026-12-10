@@ -495,6 +495,468 @@
           ]
         }
       ]
+    },
+    {
+      "id": "savings-combination-goal-dialogue",
+      "links": [
+        "N30",
+        "N31",
+        "N32",
+        "N33"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Что выгоднее для моего бюджета: реже пользоваться такси или отказаться от части доставок с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            2,
+            11,
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Такси: база 600,00 ₽/мес., сокращение 20%, условная экономия 120,00 ₽/мес."
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доставка: база 500,00 ₽/мес., сокращение 20%, условная экономия 100,00 ₽/мес."
+            },
+            {
+              "id": "decision",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "больше экономия: Такси; разница 20,00 ₽"
+            },
+            {
+              "id": "not-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Альтернативы не складываются."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь второй вариант на 26%",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сокращение 26%, условная экономия 130,00 ₽/мес."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            2,
+            11,
+            21,
+            22
+          ]
+        },
+        {
+          "text": "Сложи экономию, если можно",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "combined",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общая условная экономия без пересечения: 250,00 ₽/мес."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            2,
+            11,
+            21,
+            22
+          ]
+        },
+        {
+          "text": "С учетом общей экономии рассчитай накопление на цель: цель 12000 рублей; начальная сумма 0 рублей; ставка 0%; срок 12 месяцев; премия в конце месяца 3: 2400 рублей",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "combined",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общая условная экономия без пересечения: 250,00 ₽/мес."
+            },
+            {
+              "id": "required",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Минимальный регулярный взнос: 800,00 ₽/мес."
+            },
+            {
+              "id": "gap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дополнительно к экономии нужно откладывать: 550,00 ₽/мес."
+            },
+            {
+              "id": "bonus",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Премии: учтены в заданные месяцы"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            2,
+            11,
+            21,
+            22
+          ]
+        },
+        {
+          "text": "Премию пока не учитывай",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "combined",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Общая условная экономия без пересечения: 250,00 ₽/мес."
+            },
+            {
+              "id": "required",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Минимальный регулярный взнос: 1 000,00 ₽/мес."
+            },
+            {
+              "id": "gap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дополнительно к экономии нужно откладывать: 750,00 ₽/мес."
+            },
+            {
+              "id": "bonus",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Премии: не учитываются"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            2,
+            11,
+            21,
+            22
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-overlap-prevents-double-count",
+      "links": [
+        "X38"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Сравни экономию при сокращении категории «Продукты» на 20% и категории «Доставка продуктов» на 30% с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "separate",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Альтернативы не складываются."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            1,
+            3,
+            10,
+            12,
+            13,
+            21,
+            22
+          ]
+        },
+        {
+          "text": "Сложи экономию, если можно",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "overlap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Области сокращения пересекаются; общая экономия не рассчитана"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            1,
+            3,
+            10,
+            12,
+            13,
+            21,
+            22
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-target-revision",
+      "links": [
+        "A07-04"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Как сэкономить 300 рублей ежемесячно с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            2,
+            4,
+            11,
+            16
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "target",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Цель экономии: 300,00 ₽/мес."
+            },
+            {
+              "id": "capacity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доступно в сценарии: 320,00 ₽/мес."
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Предлагаемая экономия: 300,00 ₽/мес."
+            },
+            {
+              "id": "gap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не покрыто: 0,00 ₽/мес."
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условная экономия, не обещание"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь цель экономии 400 рублей в месяц",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            2,
+            4,
+            11,
+            16
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "target",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Цель экономии: 400,00 ₽/мес."
+            },
+            {
+              "id": "capacity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доступно в сценарии: 320,00 ₽/мес."
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Предлагаемая экономия: 320,00 ₽/мес."
+            },
+            {
+              "id": "gap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не покрыто: 80,00 ₽/мес."
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условная экономия, не обещание"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

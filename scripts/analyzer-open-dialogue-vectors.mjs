@@ -79,6 +79,25 @@ function build(sources){
   changePartition('Покажи снова все группы',5500,600,200)
  ]));
 
+ const alternatives=get("standard-ledger-isolated-spending-plans","taxi-delivery-alternatives-baseline")[0];
+ const savings=(text,checks,ids=[2,11,21,22])=>turn(text,[eq("mode","answer.mode","deterministic"),...checks.map(([id,value])=>contains(id,"answer.text",value)),contains("read-only","answer.text","Никаких изменений не сделано.")],{dependencySelection:ids},"explanation");
+ const combined=[["combined","Общая условная экономия без пересечения: 250,00 ₽/мес."]];
+ spending.push(scenario("savings-combination-goal-dialogue",["N30","N31","N32","N33"],[
+  alternatives,
+  savings("Теперь второй вариант на 26%",[["second","сокращение 26%, условная экономия 130,00 ₽/мес."]]),
+  savings("Сложи экономию, если можно",combined),
+  savings("С учетом общей экономии рассчитай накопление на цель: цель 12000 рублей; начальная сумма 0 рублей; ставка 0%; срок 12 месяцев; премия в конце месяца 3: 2400 рублей",[...combined,["required","Минимальный регулярный взнос: 800,00 ₽/мес."],["gap","Дополнительно к экономии нужно откладывать: 550,00 ₽/мес."],["bonus","Премии: учтены в заданные месяцы"]]),
+  savings("Премию пока не учитывай",[...combined,["required","Минимальный регулярный взнос: 1\u00a0000,00 ₽/мес."],["gap","Дополнительно к экономии нужно откладывать: 750,00 ₽/мес."],["bonus","Премии: не учитываются"]])
+ ]));
+ spending.push(scenario("savings-overlap-prevents-double-count",["X38"],[
+  savings("Сравни экономию при сокращении категории «Продукты» на 20% и категории «Доставка продуктов» на 30% с 1 октября по 30 ноября 2026",[["separate","Альтернативы не складываются."]],[1,3,10,12,13,21,22]),
+  savings("Сложи экономию, если можно",[["overlap","Области сокращения пересекаются; общая экономия не рассчитана"]],[1,3,10,12,13,21,22])
+ ]));
+ const target=get("standard-ledger-isolated-spending-plans","monthly-savings-target-conversational")[0];
+ const targetUpdate=rename(target,"Теперь цель экономии 400 рублей в месяц");
+ for(const [id,value] of [["target","Цель экономии: 400,00 ₽/мес."],["actual","Предлагаемая экономия: 320,00 ₽/мес."],["gap","Не покрыто: 80,00 ₽/мес."]])targetUpdate.checks.find(c=>c.id===id).value=value;
+ spending.push(scenario("savings-target-revision",["A07-04"],[target,targetUpdate]));
+
  return [fixture("standard-ledger-open-dialogues","standard_ledger",standard),fixture("empty-open-dialogues","empty_workspace",empty),fixture("credit-ledger-open-dialogues","credit_ledger",credit),...[[ "classification",classify],["context-selection",context],["scoped-union",scoped],["purchase-analysis",purchase],["extended-analytics",mixed],["spending-plans",spending]].map(([k,s])=>fixture("standard-ledger-open-"+k,"standard_ledger",s,"isolated_proposal"))];
 }
 export async function buildOpenDialogueFixtures(){const ids=["standard-ledger-isolated-classification","standard-ledger-isolated-context-selection","empty-explicit-financial-decisions","empty-advanced-deposit-close","standard-ledger-purchase-context","standard-ledger-analytical-comparison","standard-ledger-isolated-scoped-union","standard-ledger-isolated-purchase-analysis","standard-ledger-isolated-extended-analytics","standard-ledger-isolated-spending-plans"];const sources=Object.fromEntries(await Promise.all(ids.map(async id=>[id,JSON.parse(await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+id+'.json',import.meta.url),'utf8'))])));return build(sources);}

@@ -10,10 +10,11 @@ import type {Environment} from './tasks.ts';
 type Period={from:string;through:string};
 type Labels={first:string[];second:string[]};
 type CategoryGroups={first:string[];second:string[]};
+export type SavingsGoalProjection={targetRubles:string;initialRubles:string;annualRatePercent:string;months:number;additions:{month:number;amountRubles:string}[]};
 export type SpendingPlan =
  |{mode:'spending_partition';partition:'necessity'|'purpose';groups:CategoryGroups;method:'illustrative'|'explicit'|'unknown'|'mixed';period:Period;overrides?:{categoryId:string;group:'first'|'second'|'unknown'}[];view?:'first'|'second'|'unknown'}
  |{mode:'spending_target';targetMinor:string;groups:string[];period:Period}
- |{mode:'spending_alternatives';groups:CategoryGroups;percents:[number,number];labels:[string,string];period:Period}
+ |{mode:'spending_alternatives';groups:CategoryGroups;percents:[number,number];labels:[string,string];period:Period;combine?:true;goal?:SavingsGoalProjection}
  |{mode:'spending_comparison';categories:string[];period:Period;previous:Period;label:string};
 export type ParsedSpendingPlan =
  |{mode:'spending_partition';partition:'necessity'|'purpose';groups?:Labels;period?:string}
@@ -128,6 +129,6 @@ export function resolveSpendingPlan(parsed:ParsedSpendingPlan,env:Environment):S
   const groups=parsed.labels?disjoint({first:parsed.labels.map(category),second:[]}):disjoint({first:named(['такси']),second:named(['еда вне дома','развлечения и хобби'],true)});
   return {mode:parsed.mode,targetMinor:amount,groups:[...groups.first,...groups.second],period:p};
  }
- const groups=parsed.groups?disjoint(explicit(parsed.groups)):disjoint({first:named(['такси']),second:named(['доставка продуктов','доставка готовой еды'])});
+ const groups=parsed.groups?explicit(parsed.groups):{first:named(['такси']),second:named(['доставка продуктов','доставка готовой еды'])};
  return {mode:parsed.mode,groups,percents:parsed.percents??[20,20],labels:parsed.groups?[parsed.groups.first.join(', '),parsed.groups.second.join(', ')]:['Такси','Доставка'],period:p};
 }

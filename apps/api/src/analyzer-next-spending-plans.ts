@@ -7,6 +7,7 @@ import type {OperationsCatalog,OperationRow,OperationsFilter} from '../../../pac
 import {metricAmount} from '../../../packages/finance-core/src/metrics.ts';
 import {fullCalendarMonths} from '../../../packages/finance-core/src/monthly-flow-evidence.ts';
 import {factDisplay} from '../../../packages/analyzer/src/report.ts';
+import {calculateFinancial} from '../../../packages/analyzer/src/calculators.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
 import type {SpendingPlan} from '../../../packages/analyzer/src/next/spending-plans.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -119,12 +120,30 @@ export function spendingPlan(input:SpendingPlan,env:Environment,dataset:{catalog
   const total=target-remaining;
   return say(span(p)+'. Цель экономии: '+money(target)+'/мес. Условный сценарий: не более 20% каждой выбранной категории. '+(plan.length?plan.join('; ')+'. ':'Нет категорий с достаточной наблюдаемой базой. ')+
    'Доступно в сценарии: '+money(capacity)+'/мес. Предлагаемая экономия: '+money(total)+'/мес. Не покрыто: '+money(remaining)+'/мес. '+(remaining?'Цель не подтверждена выбранным сценарием; оставшийся разрыв не скрываю. ':'Арифметически цель достигается в условном сценарии; проверьте выполнимость сокращений. ')+
-   (skipped.length?'Не включены: '+skipped.join('; ')+'.':'')+basisNote+note,bases.flatMap(b=>b.ids));
+   (skipped.length?'Не включены: '+skipped.join('; ')+'.':'')+basisNote+note,bases.flatMap(b=>b.ids),true);
  }
  const a=baseFor(input.groups.first),b=baseFor(input.groups.second),names=input.labels,percents=input.percents;
  const amount=(x:typeof a,i:number)=>x.base===null?null:x.base*BigInt(Math.round(percents[i]!*100))/10000n;
  const av=amount(a,0),bv=amount(b,1);
  const line=(x:typeof a,i:number,v:bigint|null)=>sanitizeText(names[i]!)+': '+(x.base===null?'база не определена ('+x.reason+')':'база '+money(x.base)+'/мес., сокращение '+percents[i]+'%, условная экономия '+money(v!)+'/мес.')+'. ';
  const decision=av===null||bv===null?'Данных недостаточно для числового сравнения обеих альтернатив.':av===bv?'Условные варианты дают одинаковую экономию.':'При заданных сокращениях больше экономия: '+sanitizeText(names[av>bv?0:1])+'; разница '+money(av>bv?av-bv:bv-av)+'/мес.';
- return say(span(p)+'. '+line(a,0,av)+line(b,1,bv)+decision+' Альтернативы не складываются. Если хотите сравнить число поездок или заказов, нужны их стоимость и частота, а также стоимость замены.'+basisNote+note,[...a.ids,...b.ids]);
+ // Compare overlapping scenarios separately. Only a proven disjoint scope
+ // can be treated as simultaneous monthly savings; never add a parent and
+ // child category or two matches of the same terminal portion.
+ const overlaps=input.groups.first.some(x=>input.groups.second.some(y=>x===y||categories.get(x)?.parentId===y||categories.get(y)?.parentId===x))
+  ||records.some(e=>belongs(e,input.groups.first)&&belongs(e,input.groups.second));
+ const combined=input.combine&&av!==null&&bv!==null&&!overlaps?av+bv:null;
+ let extra=input.combine?(overlaps?' Области сокращения пересекаются; общая экономия не рассчитана, чтобы не учитывать расходы дважды.':combined===null?' Не хватает подтверждённой базы обеих альтернатив; общая экономия не рассчитана.':' Общая условная экономия без пересечения: '+money(combined)+'/мес.'):' Альтернативы не складываются.';
+ if(input.goal){
+  if(combined===null)extra+=' Расчёт вклада этой экономии в цель невозможен без однозначной общей суммы.';
+  else{
+   const projection=calculateFinancial({kind:'bonus_goal',...input.goal});
+   if(projection.kind!=='bonus_goal')throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+   const required=projection.metrics.find(m=>m.metricId==='monthly_addition');
+   if(!required)throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+   const regular=BigInt(required.value),gap=max(0n,regular-combined);
+   extra+=' Цель накоплений: '+money(BigInt(projection.metrics.find(m=>m.metricId==='target')!.value))+'. Минимальный регулярный взнос: '+money(regular)+'/мес. Из условной экономии: '+money(combined)+'/мес. Дополнительно к экономии нужно откладывать: '+money(gap)+'/мес. Премии: '+(input.goal.additions.length?'учтены в заданные месяцы':'не учитываются')+'. Экономия не добавляется к уже рассчитанному взносу повторно; текущие свободные деньги не подтверждены. Ставка задана пользователем, налоги и комиссии не включены.';
+  }
+ }
+ return say(span(p)+'. '+line(a,0,av)+line(b,1,bv)+decision+extra+' Если хотите сравнить число поездок или заказов, нужны их стоимость и частота, а также стоимость замены.'+basisNote+note,[...a.ids,...b.ids],true);
 }
