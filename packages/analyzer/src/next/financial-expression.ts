@@ -155,7 +155,7 @@ export function expressionResultText(raw:ScenarioResult){
  const value=unit==='money'||unit==='monthly_money'?moneyDisplay(scaled(r,100n))+(unit==='monthly_money'?' в месяц':''):input.formulaOutput==='percent'?display(r,2,100n)+'%':display(r)+(unit==='months'?' мес.':unit==='count'?' оп.':'');
  return raw.title+'. Формула: '+input.formulaExpression+'. '+input.formulaVariables.map(v=>v.key.toUpperCase()+' — '+v.label).join('; ')+'. Результат: '+value+'. '+raw.assumptions.join(' ');
 }
-const unitNames:Record<string,Unit>={'рубли':'money','рублей':'money','рубль':'money','рубля':'money','₽':'money','рублей в месяц':'monthly_money','рубли в месяц':'monthly_money','₽ в месяц':'monthly_money','месяцы':'months','месяцев':'months','месяца':'months','месяц':'months','мес':'months','операций':'count','операции':'count','операция':'count','штук':'count','шт':'count','число':'number','%':'percent','процентов':'percent'};
+const unitNames:Record<string,Unit>={'рубли':'money','рублей':'money','рубль':'money','рубля':'money','руб':'money','руб.':'money','р.':'money','₽':'money','рублей в месяц':'monthly_money','рубли в месяц':'monthly_money','₽ в месяц':'monthly_money','месяцы':'months','месяцев':'months','месяца':'months','месяц':'months','мес':'months','мес.':'months','операций':'count','операции':'count','операция':'count','штук':'count','шт':'count','шт.':'count','число':'number','%':'percent','процентов':'percent'};
 function valueLiteral(raw:string,unit:Unit,allowBare:boolean):string|null{
  const q=foldSource(raw).trim(),names=Object.keys(unitNames).filter(n=>unitNames[n]===unit).sort((a,b)=>b.length-a.length);
  const suffix=names.find(n=>q.endsWith(' '+n)||n==='%'&&q.endsWith('%')||n==='₽'&&q.endsWith('₽'));
@@ -179,22 +179,72 @@ function variablesLiteral(raw:string):FormulaVariable[]|null{
 export function expressionDraft(question:string):{kind:'financial_expression';values:Record<string,unknown>}|null{
  const q=foldSource(question).replace(/[.!?]+$/u,'').trim(),name=/^(?:посчитай|рассчитай|вычисли|объясни и посчитай) мой (?:коэффициент|показатель) ([\p{L}][\p{L} -]{0,119})$/u.exec(q);
  if(name&&!/(?:^| )(?:и|затем|потом|удали|измени|переведи|сохрани)(?: |$)/u.test(name[1]!))return {kind:'financial_expression',values:{formulaName:name[1]!}};
- const full=/^(?:посчитай |рассчитай )?пользовательская формула "([^"\r\n]{1,120})":\s*формула (.+?);\s*переменные (.+?)(?:;\s*результат (в процентах|числом))?$/u.exec(q);
+ const full=/^(?:(?:посчитай|рассчитай|вычисли|объясни и посчитай|объясни и рассчитай) )?(?:пользовательская формула|формула|мой показатель|мой коэффициент|показатель|коэффициент) "([^"\r\n]{1,120})"[:;]\s*(?:формула\s*[:=]?\s*)?(.+?);\s*(?:переменные|значения переменных|где)\s*[:=]?\s*(.+?)(?:;\s*результат (в процентах|числом))?$/u.exec(q);
  if(!full)return null;
  const vars=variablesLiteral(full[3]!);if(!vars)return null;
  try{const parsed=parse(full[2]!);if(vars.some(v=>!parsed.keys.has(v.key))||parsed.keys.size!==vars.length)return null;}catch{return null;}
  return {kind:'financial_expression',values:{formulaName:full[1]!,formulaExpression:normalize(full[2]!),formulaVariables:vars,...(full[4]?{formulaOutput:full[4]==='в процентах'?'percent':'number'}:{})}};
 }
+/** The same structural source proof is used for pending, completed and
+ * composed calculations. Existing keys retain their meaning and value unless
+ * the user supplies an explicit replacement. A new key requires its unit. */
+function formulaRevision(q:string,known:Readonly<Record<string,unknown>>):Record<string,unknown>|null|undefined{
+ const prefix=/^(?:(?:а )?(?:теперь|если)|измени(?:те)?|исправь(?:те)?|поменяй(?:те)?|замени(?:те)?|пересчитай(?:те)?(?: по)?)\s+/u;
+ const body=q.replace(prefix,'').replace(/[,;]\s*(?:остальные условия (?:те же|сохрани|не меняй)|остальное (?:оставь|не меняй))$/u,'');
+ const header=/^формул(?:а|у|е)(?:\s+на|\s*[:=])?\s+(.+)$/u.exec(body);
+ if(!header)return undefined;
+ const definition=/^(.+?)(?:;\s*(?:переменные|новые переменные|где)\s*[:=]?\s*(.+?))?(?:;\s*результат (в процентах|числом))?$/u.exec(header[1]!);
+ if(!definition||!Array.isArray(known.formulaVariables))return null;
+ let parsed:ReturnType<typeof parse>;
+ try{parsed=parse(definition[1]!);}catch{return null;}
+ const existing=structuredClone(known.formulaVariables) as FormulaVariable[];
+ const supplied=definition[2]?variablesLiteral(definition[2]!):[];
+ if(!supplied||existing.some(v=>!v||typeof v.key!=='string')||new Set(existing.map(v=>v.key)).size!==existing.length)return null;
+ if(supplied.some(v=>!parsed.keys.has(v.key)))return null;
+ const variables:FormulaVariable[]=[];
+ // Keep historical ordering (and serialization) for unchanged variables.
+ for(const old of existing){
+  if(!parsed.keys.has(old.key))continue;
+  const update=supplied.find(v=>v.key===old.key);
+  if(update&&(update.label!==old.label||update.unit!==old.unit))return null;
+  variables.push(update?.value!==undefined?{...old,value:update.value}:old);
+ }
+ for(const v of supplied)if(!existing.some(old=>old.key===v.key))variables.push(v);
+ if(variables.length!==parsed.keys.size||variables.some(v=>!parsed.keys.has(v.key)))return null;
+ const values:Record<string,unknown>={formulaExpression:normalize(definition[1]!)};
+ if(JSON.stringify(variables)!==JSON.stringify(existing))values.formulaVariables=variables;
+ if(definition[3])values.formulaOutput=definition[3]==='в процентах'?'percent':'number';
+ // Even with missing values, the two branches must have compatible units.
+ // Do not guess missing values or use a dummy value to validate arithmetic.
+ try{
+  const units=new Map(variables.map(v=>[v.key,rat(1n,1n,dims[v.unit])]));
+  const dimension=dimensions(parsed.tree,units),output=values.formulaOutput??known.formulaOutput;
+  if(!Object.values(dims).some(d=>equalDim(d,dimension))||output==='percent'&&!equalDim(dimension,scalarDim))return null;
+ }catch{return null;}
+ return values;
+}
+export function expressionRevisionSignal(question:string){
+ const q=foldSource(question);
+ return /^(?:(?:а )?(?:теперь|если)|измени(?:те)?|исправь(?:те)?|поменяй(?:те)?|замени(?:те)?|пересчитай(?:те)?(?: по)?)\s+формул(?:а|у|е)(?=$|[\s:=])/u.test(q);
+}
 export type ExpressionPatch={kind:'resolved';edits:{field:string;op:'set';value:unknown;quote:string}[]}|{kind:'conflict'}|{kind:'unrecognized'};
 export function expressionPatch(question:string,known:Readonly<Record<string,unknown>>):ExpressionPatch{
  const q=foldSource(question).replace(/[.!?]+$/u,'').trim(),quote=question.trim(),unknown={kind:'unrecognized'} as const,conflict={kind:'conflict'} as const;
  const result=(fields:Record<string,unknown>):ExpressionPatch=>({kind:'resolved',edits:Object.entries(fields).map(([field,value])=>({field,op:'set',value,quote}))});
+ const fresh=expressionDraft(question);
+ if(known.formulaExpression===undefined&&fresh?.values.formulaExpression!==undefined){
+  if(known.formulaName!==undefined&&known.formulaName!==fresh.values.formulaName)return conflict;
+  const values={...fresh.values};if(known.formulaName!==undefined)delete values.formulaName;
+  return result(values);
+ }
  if(known.formulaExpression===undefined){
   if(/^(?:хочу|посчитай|рассчитай|определи) отношение накоплений к обязательным (?:месячным|ежемесячным) расходам$/u.test(q))return result({formulaExpression:'a/b',formulaVariables:[{key:'a',label:'накопления',unit:'money'},{key:'b',label:'обязательные месячные расходы',unit:'monthly_money'}]});
   const definition=/^формула (.+?);\s*переменные (.+)$/u.exec(q);
   if(definition){const vars=variablesLiteral(definition[2]!);if(!vars)return conflict;try{const p=parse(definition[1]!);if(vars.some(v=>!p.keys.has(v.key))||p.keys.size!==vars.length)return conflict;}catch{return conflict;}return result({formulaExpression:normalize(definition[1]!),formulaVariables:vars});}
   return unknown;
  }
+ const revision=formulaRevision(q,known);
+ if(revision!==undefined)return revision===null?conflict:result(revision);
  if(!Array.isArray(known.formulaVariables))return unknown;
  const vars=structuredClone(known.formulaVariables) as FormulaVariable[];
  const format=/^(?:а )?(?:теперь|покажи|вырази) (?:результат )?(в процентах|числом)$/u.exec(q);

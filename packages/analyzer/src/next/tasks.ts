@@ -449,7 +449,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
       try{sections[target.index]=missingLoanFields(draft).length||graph.alternatives&&!draft.payment?{key:section.key,kind:'pending_loan',calculator:'loan',input:draft,presentation:section.presentation,...(graph.alternatives?{requirePayment:true as const}:{})}:{...section,inputs:loanInputs(draft)};}catch(error){if(error instanceof TypeError)return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');throw error;}
      }
     }else{
-     const resolved=calculatorDraft(change.parameters,quote,{kind:'calculation',calculator,input:clone(prior)});
+     const resolved=calculatorDraft(change.parameters,quote,{kind:'calculation',calculator,input:clone(prior)},calculator==='financial_expression'&&body?(structuredEditSignal(body)?body:'измени '+body):quote);
      // The shared compiler may infer defaults for a new task. Revisions
      // may only change explicitly supplied fields, including ordered arrays.
      if(JSON.stringify(resolved.draft.input)!==JSON.stringify(input)||resolved.draft.unresolvedFields?.length)return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');

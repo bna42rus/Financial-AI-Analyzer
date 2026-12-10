@@ -10,6 +10,7 @@ import type {CalculationParameters,Intent,Binding} from './intent.ts';
 import {compositionPendingTarget} from './tasks.ts';
 import type {State} from './tasks.ts';
 import {explicitNewCompositionTask} from './independent-composition.ts';
+import {expressionRevisionSignal} from './financial-expression.ts';
 type Context={calculator:CalculationParameters['calculator'];input:Record<string,unknown>;missing:string[];fields:string[];binding:Binding;pending:boolean};
 function fields(calculator:string){return Object.keys(calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties??{}).filter(f=>f!=='kind');}
 export function scalarContext(state:State,question:string):Context|null{
@@ -33,7 +34,7 @@ export function scalarContext(state:State,question:string):Context|null{
   }
   return null;
  }
- if(state.failure||!scalarCorrectionSignal(question)&&!structuredEditSignal(question))return null;
+ if(state.failure||!scalarCorrectionSignal(question)&&!structuredEditSignal(question)&&!expressionRevisionSignal(question))return null;
  const active=state.history.find(t=>t.handle===state.active);
  if(active?.kind==='loan'&&!active.goal&&!active.unresolvedFields?.length)return {calculator:'loan',input:active.input as Record<string,unknown>,fields:fields('loan'),missing:[],binding:{mode:'continue',conditions:'pin'},pending:false};
  if(active?.kind==='calculation'&&!active.goal&&!active.obligationSource&&!active.unresolvedFields?.length)return {calculator:active.calculator,input:active.input,fields:fields(active.calculator),missing:[],binding:{mode:'continue',conditions:'pin'},pending:false};

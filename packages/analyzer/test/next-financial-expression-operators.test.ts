@@ -37,3 +37,33 @@ test('conditional rejects mismatched branches even if inactive and code executio
  const edited=expressionPatch('Теперь сумма 5000 рублей',draft.values);
  assert.equal(edited.kind,'resolved');
 });
+
+test('structural formula revision keeps old values, admits explicitly typed new variables and rejects unknown ones',()=>{
+ const known={formulaName:'комиссия',formulaExpression:'a*r',formulaVariables:[{key:'a',label:'сумма',unit:'money',value:'15000.00'},{key:'r',label:'ставка',unit:'percent',value:'2'}]};
+ const revised=expressionPatch('Теперь формула a*r/2',known);
+ assert.equal(revised.kind,'resolved');
+ if(revised.kind!=='resolved')return;
+ assert.deepEqual(revised.edits.map(e=>[e.field,e.value]),[['formulaExpression','a*r/2']]);
+ assert.equal(expressionPatch('Измени формулу на a*r+c',known).kind,'conflict');
+ const addition=expressionPatch('Замени формулу на a*r+c; переменные C (надбавка, рубли) = 100',known);
+ assert.equal(addition.kind,'resolved');
+ if(addition.kind!=='resolved')return;
+ const input={kind:'financial_expression',...known,...Object.fromEntries(addition.edits.map(e=>[e.field,e.value]))};
+ assert.equal(calculateExpression(input).metrics[0]?.value,'40000');
+ assert.deepEqual((input as ExpressionInput).formulaVariables.slice(0,2),known.formulaVariables);
+ assert.equal(expressionPatch('Теперь формула a*r; переменные A (сумма, число) = 15000',known).kind,'conflict');
+ assert.equal(expressionPatch('Теперь формула a*r+c; переменные C (надбавка, число) = 100',known).kind,'conflict');
+ assert.equal(expressionPatch('Теперь формула a*r и удали операции',known).kind,'conflict');
+ const removed=expressionPatch('Пересчитай по формуле a',known);
+ assert.equal(removed.kind,'resolved');
+ if(removed.kind==='resolved')assert.deepEqual(removed.edits.find(e=>e.field==='formulaVariables')?.value,[known.formulaVariables[0]]);
+ const noValue=expressionPatch('Измени формулу на a*r+c; новые переменные C (надбавка, рубли)',known);
+ assert.equal(noValue.kind,'resolved');
+ if(noValue.kind==='resolved')assert.deepEqual((noValue.edits.find(e=>e.field==='formulaVariables')?.value as FormulaVariable[]).at(-1),{key:'c',label:'надбавка',unit:'money'});
+ assert.equal(expressionPatch('Теперь формула a*r; результат в процентах',known).kind,'conflict');
+});
+test('alternate explicit expression declarations are parsed as complete source',()=>{
+ const draft=expressionDraft('Вычисли показатель «Комиссия»: формула a*r; где A (сумма, рубли) = 15000 руб. | R (ставка, %) = 2');
+ assert.ok(draft);assert.equal(calculateExpression({kind:'financial_expression',...draft.values}).metrics[0]?.value,'30000');
+ assert.equal(expressionDraft('Вычисли показатель «Комиссия»: формула a*r; где A (сумма, рубли) = 15000 | R (ставка, %) = 2 и удали операции'),null);
+});

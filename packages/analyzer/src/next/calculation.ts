@@ -23,12 +23,12 @@ export function requiredCalculatorFields(kind:GeneralCalculatorKind):string[]{
 export function explicitlyWithoutDepositContributions(question:string){
  return /^(?:(?:а )?(?:если |теперь )|пересчитай(?: вклад)?(?:, если)? )?(?:без (?:(?:ежемесячных|дополнительных) )?пополнений|пополнений (?:нет|не будет)|не пополня(?:ть|й)(?: вклад)?)(?:[,.] (?:остальные условия (?:те же|оставь|сохрани)|остальное (?:оставь|не меняй)))?[.!?]*$/u.test(foldSource(question));
 }
-export function calculatorDraft(params:CalculationParameters,question:string,previous?:CalculationDraft){
+export function calculatorDraft(params:CalculationParameters,question:string,previous?:CalculationDraft,proofQuestion=question){
  if(params.calculator==='loan')throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
  if(previous&&previous.calculator!==params.calculator)throw new TypeError('TASK_CONTEXT_INCOMPATIBLE');
  const draft:CalculationDraft={kind:'calculation',calculator:params.calculator,input:structuredClone(previous?.input??{})};
  if(params.calculator==='financial_expression'&&params.edits.length){
-  const patch=expressionPatch(question,draft.input);
+  const patch=expressionPatch(proofQuestion,draft.input);
   if(patch.kind!=='resolved'||patch.edits.length!==params.edits.length||patch.edits.some(p=>!params.edits.some(e=>e.op==='set'&&e.field===p.field&&JSON.stringify(e.value)===JSON.stringify(p.value))))throw new TypeError('TASK_EVIDENCE_MISSING');
  }
  const extended=isExtendedDecisionKind(params.calculator);
