@@ -396,6 +396,8 @@ test('local proposal registration is complete in both real model transports and 
   revise_rule_merchant:{kind:'revise_rule_merchant',name:'Покупки',merchant:'Магазин'},
   selected_shop_rule:{kind:'selected_shop_rule',category:'Продукты'},
   categorize_purchases:{kind:'categorize_purchases',category:'Продукты',subcategory:null},
+  reduce_budget_limit:{kind:'reduce_budget_limit',name:'Продукты',amountMinor:'200000',applyFrom:'current'},
+  transfer_budget_limit:{kind:'transfer_budget_limit',fromName:'Продукты',toName:'Транспорт',amountMinor:'100000',applyFrom:'next'},
  };
  const i=input('Измени категорию выбранных операций.');
  assert.equal(localChangeSchema.anyOf.length,Object.keys(examples).length);
@@ -406,6 +408,8 @@ test('local proposal registration is complete in both real model transports and 
   if(changeNeedsSelection(change.kind)){
    assert.throws(()=>compileTask(emptyState(scope),{...env,question:i.question},envelope('propose',change)),/TASK_CHANGE_SCOPE_REQUIRED/);
   }
+  if(change.kind==='reduce_budget_limit'||change.kind==='transfer_budget_limit')
+   assert.throws(()=>compileTask(emptyState(scope),{...env,question:i.question},envelope('propose',change)),/TASK_EVIDENCE_MISSING/);
  }
  for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
   const c=build(i),proposal=actions(c).find(a=>a.properties.action.enum[0]==='propose');
