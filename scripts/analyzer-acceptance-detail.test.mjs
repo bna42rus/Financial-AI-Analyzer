@@ -443,6 +443,7 @@ test('remaining public fixtures reproduce independent gold and keep read/proposa
  for(const f of all){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
  assert.equal(all.flatMap(f=>f.scenarios).length,24);
  const ids=new Map();for(const f of all)for(const s of f.scenarios)for(const id of s.links){const variants=ids.get(id)??new Set();variants.add(s.variant);ids.set(id,variants);}
+ assert.deepEqual([...ids.get('X25')],['conversational']);ids.delete('X25');
  assert.equal(ids.size,6);for(const variants of ids.values())assert.equal(variants.size,4);
  const [deposit,recurring,isolated]=all;
  for(const s of deposit.scenarios){const values=t=>Object.fromEntries(t.checks.map(c=>[c.id,c.value]));const a=values(s.turns[0]),b=values(s.turns[1]);for(const k of ['principal','rate','term','addition','contributed'])assert.equal(a[k],b[k]);assert.ok(BigInt(a.interest)>=BigInt(b.interest));}
@@ -691,7 +692,7 @@ test('open dialogue corpus is frozen, substantive, and registered with exact sel
  const {readFile}=await import('node:fs/promises'),{buildOpenDialogueFixtures}=await import('./analyzer-open-dialogue-vectors.mjs');
  const fs=await buildOpenDialogueFixtures();assert.equal(fs.length,10);
  const seen=new Set();for(const f of fs){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);for(const s of f.scenarios){const k=JSON.stringify(s.turns.map(t=>t.text));assert.ok(!seen.has(k));seen.add(k);assert.ok(s.turns.every(t=>t.checks.length>1&&t.route==='server'));if(s.links.some(l=>/^D\d+$/.test(l)))assert.ok(s.turns.length>=4);}}
- assert.equal(seen.size,37);
+ assert.equal(seen.size,38);
  const aggregate=fs.find(f=>f.id==='standard-ledger-isolated-aggregate-reads');
  const parse=f=>parseAcceptanceFixture(JSON.stringify(f));
  for(const mutate of [

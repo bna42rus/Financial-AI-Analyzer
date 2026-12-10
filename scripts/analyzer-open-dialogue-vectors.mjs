@@ -38,6 +38,14 @@ function build(sources){
  standard.push(scenario("strict-friday-evening",["X16"],[
   turn("Покажи платежи после 22 часов, но до полуночи, по пятницам за октябрь 2026",[eq("from","answer.query.filter.from","2026-10-01"),eq("through","answer.query.filter.through","2026-10-31"),eq("time-from","answer.query.filter.timeFrom","22:01"),eq("time-through","answer.query.filter.timeThrough","23:59"),eq("weekday","answer.query.filter.weekdays",[5]),eq("count","answer.analysis.value","0"),eq("unknown-time","answer.analysis.missingTemporalCount",6)],{selection:[]})
  ]));
+ standard.push(scenario("independent-expenses-and-concept",["X46"],[
+  turn("Покажи расходы за октябрь 2026 и расскажи, что такое инфляция",[
+   len("sections","answer.report.sections",2),...section(0,"expenses","2026-10-01","2026-10-31",610000),
+   len("narrative","answer.report.narrative",1),
+   contains("definition","answer.report.narrative.0.text","Инфляция — рост общего уровня цен"),
+   abs("no-education-query","answer.report.sections.1.answer.query")
+  ],{sectionSelections:[sectionSel(0,[1,2,3,4,8])]})
+ ]));
  standard.push(scenario("winter-crosses-calendar-years",["X17"],[
   read("Сколько расходов за зиму 2025–2026?","expenses","2025-12-01","2026-02-28",0,[])
  ]));

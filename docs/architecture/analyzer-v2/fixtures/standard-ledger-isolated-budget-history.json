@@ -260,7 +260,8 @@
     {
       "id": "historical-rule-changed-only-conversational",
       "links": [
-        "N62"
+        "N62",
+        "X25"
       ],
       "variant": "conversational",
       "turns": [
@@ -292,6 +293,9 @@
               "path": "answer.proposal",
               "op": "absent"
             }
+          ],
+          "dependencySelection": [
+            22
           ]
         }
       ]

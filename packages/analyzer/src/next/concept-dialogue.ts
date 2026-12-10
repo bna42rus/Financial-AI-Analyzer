@@ -56,7 +56,7 @@ const reply=(text:string,ds:Concept[]):Reply=>({text,context:{concepts:ds.map(ca
 function singleConceptDialogue(question:string,previous?:EducationContext):Reply|null{
  const q=foldSource(question).replace(/[.!?]+$/u,'').trim();
  if(q.length>400||/\p{N}|[%₽]|https?:|[;:]/u.test(q))return null;
- const direct=/^(?:(?:а|и) )?(?:что (?:такое|значит|означает)|как работает|объясни(?: мне)?|расскажи(?: мне)? (?:о|про))\s+(.+)$/u.exec(q);
+ const direct=/^(?:(?:а|и) )?(?:что (?:такое|значит|означает)|как работает|объясни(?: мне)?|расскажи(?: мне)?(?: (?:о|про)|,? что (?:такое|значит|означает)))\s+(.+)$/u.exec(q);
  if(direct){
   const d=subject(direct[1]!.replace(/^простыми словами\s+/u,'').replace(/[, ]+простыми словами$/u,''));
   if(d)return reply(d.text,[d]);

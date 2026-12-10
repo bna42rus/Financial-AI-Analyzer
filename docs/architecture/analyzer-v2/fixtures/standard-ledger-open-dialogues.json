@@ -1676,6 +1676,86 @@
       ]
     },
     {
+      "id": "independent-expenses-and-concept",
+      "links": [
+        "X46"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Покажи расходы за октябрь 2026 и расскажи, что такое инфляция",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "metric-0",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from-0",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through-0",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "sum-0",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "narrative",
+              "path": "answer.report.narrative",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "definition",
+              "path": "answer.report.narrative.0.text",
+              "op": "contains",
+              "value": "Инфляция — рост общего уровня цен"
+            },
+            {
+              "id": "no-education-query",
+              "path": "answer.report.sections.1.answer.query",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                4,
+                8
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "winter-crosses-calendar-years",
       "links": [
         "X17"
