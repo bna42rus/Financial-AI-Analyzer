@@ -456,3 +456,38 @@ test('mixed contextual understanding fits both transports without losing purchas
   assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(c)}),c);
  }
 });
+
+
+test('both model profiles expose calendar and monthly deposit contracts and pin pending answers to exact missing fields and handle',()=>{
+ const q='Если я расторгну банковский депозит досрочно, сколько выплатят при разных ставках?';
+ const i=input(q);
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(i),calculate=actions(c).find(a=>a.properties.action.enum[0]==='calculate');
+  assert.ok(calculate,'contract calculation schema');
+  const kinds=calculate.properties.parameters.anyOf.flatMap((b:any)=>b.properties.calculator.enum);
+  for(const k of ['deposit_contract_daily','deposit_contract_monthly']){
+   assert.ok(kinds.includes(k),k);
+   const child=envelope('calculate',{calculator:k,edits:[]});
+   assert.doesNotThrow(()=>assertClosedSchema(child,calculate),k);
+   assert.doesNotThrow(()=>parseIntent(child),k);
+  }
+  assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(c)}),c);
+ }
+ const draft=compileTask(emptyState(scope),{...env,requestId:id(2880),question:q},envelope('calculate',{calculator:'deposit_contract_daily',edits:[]})).preparation;
+ assert.equal(draft.status,'waiting');if(draft.status!=='waiting')assert.fail('expected pending contract');
+ const p=input('Уточняю условия договора.',draft.state);
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const call=build(p),calculate=actions(call).find(a=>a.properties.action.enum[0]==='calculate');
+  assert.ok(calculate);
+  const branches=calculate.properties.parameters.anyOf;
+  assert.deepEqual(branches.flatMap((b:any)=>b.properties.calculator.enum),['deposit_contract_daily']);
+  assert.deepEqual(calculate.properties.binding.anyOf[0].properties.clarification.enum,[draft.state.pending!.handle]);
+  const edits=branches[0].properties.edits.items.anyOf;
+  assert.deepEqual(edits.flatMap((e:any)=>e.properties.field.enum).sort(),[...draft.missing].sort());
+  assert.ok(edits.every((e:any)=>e.properties.op.enum[0]==='set'));
+  assert.doesNotThrow(()=>assertClosedSchema(envelope('calculate',{calculator:'deposit_contract_daily',edits:[{field:'principalRubles',op:'set',value:'100000',quote:'100000 рублей'}]},{mode:'answer',clarification:draft.state.pending!.handle,option:null}),calculate));
+  assert.throws(()=>assertClosedSchema(envelope('calculate',{calculator:'deposit_contract_daily',edits:[{field:'principalRubles',op:'set',value:'100000',quote:'100000 рублей'}]},{mode:'new'}),calculate));
+  assert.throws(()=>assertClosedSchema(envelope('calculate',{calculator:'deposit_contract_daily',edits:[{field:'closeRatePercent',op:'set',value:'10',quote:'10%'}]},{mode:'answer',clarification:draft.state.pending!.handle,option:null}),calculate));
+  assert.deepEqual(build(p,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
+ }
+});
