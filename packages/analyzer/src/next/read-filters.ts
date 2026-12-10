@@ -64,9 +64,9 @@ export function exactTemporalRead(question:string,date:string){
  const from=clockFromQuestion(q),weekday=singleWeekday(window[3]!);
  let through='23:59';
  if(window[2]!=='полуночи'){
-  const [h,m]=window[2]!.split(':').map(Number);
-  if(h!>23||m!>59||h!*60+m!===0)return null;
-  const minute=h!*60+m!-1;through=String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
+  const [h=0,m=0]=window[2]!.split(':').map(Number);
+  if(h>23||m>59||h*60+m===0)return null;
+  const minute=h*60+m-1;through=String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
  }
  if(!from||from>through||weekday===null)return null;
  return {kind:'window' as const,amount:window[1]!,period:window[4]!,days:[weekday],clock:{from,through},operationPeriod:periodExpression(window[4]!,window[4]!,date)};

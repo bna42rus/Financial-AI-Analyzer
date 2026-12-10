@@ -514,5 +514,5 @@ test('strict evening and weekday constraints preserve both ends and reject model
 });
 test('event comparison keeps two weeks explicit and requests the actual event date',()=>{
  const initial=eventExpenseDialogue('Сравни расходы за две недели до переезда и после него','2026-12-03');assert.equal(initial?.kind,'waiting');if(initial?.kind!=='waiting')assert.fail();assert.equal(initial.fields.days,14);
- const next=eventExpenseDialogue('2026-11-04','2026-12-03',initial.fields);if(next?.kind!=='ready')assert.fail();assert.deepEqual(next.request.before,{from:'2026-10-21',through:'2026-11-03'});assert.deepEqual(next.request.after,{from:'2026-11-04',through:'2026-11-17'});
+ const next=eventExpenseDialogue('2026-11-04','2026-12-03',initial.fields);if(next?.kind!=='ready'||!('before' in next.request))assert.fail();assert.deepEqual(next.request.before,{from:'2026-10-21',through:'2026-11-03'});assert.deepEqual(next.request.after,{from:'2026-11-04',through:'2026-11-17'});
 });
