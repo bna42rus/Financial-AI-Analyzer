@@ -51,6 +51,7 @@ function effect(preparation:Preparation):unknown{
   if(task.kind==='proposal')return {status:'ready',kind:'proposal',change:task.change,sourceAnswerId:task.sourceAnswerId,presentation:task.presentation};
   if(task.kind==='deposit_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),criterion:task.criterion,objective:task.objective,presentation:task.presentation,...(task.differentTerms?{differentTerms:true}:{})};
   if(task.kind==='calculation_comparison')return {status:'ready',kind:task.kind,scenarios:task.scenarios,inputs:publicFields(task.inputs),presentation:task.presentation,...(task.goalRelated?{goal:publicFields(reviewGoal(task.goalRelated.draft))}:{})};
+  if(task.kind==='savings_review')return {status:'ready',kind:task.kind,request:task.request,prior:task.prior?.handle??null,presentation:task.presentation};
   if(task.kind==='monthly_report')return {status:'ready',kind:task.kind,request:task.request,scope:publicFields(task.global.filter),presentation:task.presentation};
   if(task.kind==='budgets')return {status:'ready',kind:'budgets',request:task.request,presentation:task.presentation};
   if(task.kind==='source')return {status:'ready',kind:'source',request:task.request,presentation:task.presentation};

@@ -73,6 +73,7 @@ export type SimpleIntent =
   | Envelope<'read',{metric:Query['metric']|null; grouping:Query['grouping']|null; comparison:Query['comparison']|null; conditions:ConditionEdit[]; options:AnalysisOptions}>
   | Envelope<'budgets',BudgetTaskRequest>
   | Envelope<'monthly_report',{requestQuote:string}>
+  | Envelope<'savings_review',{requestQuote:string}>
   | Envelope<'calculate',CalculationParameters>
   | Envelope<'compare',{scenarios:string[]; criterion:'interest'|'total_paid'|'payment'|'net_return'|'value'; objective:'min'|'max'}>
   | Envelope<'explain',{subject:{kind:'concept'; question:string}|{kind:'result'; handle:string}|LedgerSubject|RegistryReadSubject|PurchaseSubject}>
@@ -97,6 +98,7 @@ const registryCalendarRuntimeIntentSchema=envelope('calculate',calculatorEdits(c
 export const cashflowCalendarIntentSchema=envelope('calculate',calculatorEdits(cashflowCalendarCapabilities.map(c=>({...c,schema:{...c.schema,properties:Object.fromEntries(Object.entries(c.schema.properties).filter(([field])=>field!=='registrySelection'))}}))));
 export const registryReadIntentSchema=envelope('explain',closed({subject:registryReadSubjectSchema}));
 export const purchaseIntentSchema=envelope('explain',closed({subject:purchaseSubjectSchema}));
+export const savingsReviewIntentSchema=envelope('savings_review',closed({requestQuote:text}));
 export const monthlyReportIntentSchema=envelope('monthly_report',closed({requestQuote:text}));
 export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required:['view'],properties:{names:budgetReadSchema.properties.names,date:budgetReadSchema.properties.date,relatedMonth:text,view:en(budgetViews)}});
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
@@ -172,7 +174,7 @@ export function parseIntent(raw:unknown):Intent {
       }else assertClosedSchema(frame,reportSchema({type:'null'},quoted));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
         assertClosedSchema(step.intent,{anyOf:params?.revision?[...reportRevisionChildSchemas.map(s=>s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:s),depositContractIntentSchema,explicitDecisionIntentSchema]:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema]});
-    } else assertClosedSchema(raw,{anyOf:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,monthlyReportIntentSchema,registryReadIntentSchema,purchaseIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
+    } else assertClosedSchema(raw,{anyOf:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,registryReadIntentSchema,purchaseIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
   if(intent.action!=='report') {checkSimple(intent); return intent;}

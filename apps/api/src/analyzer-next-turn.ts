@@ -50,8 +50,8 @@ import {localExplicitDecisionProof} from '../../../packages/analyzer/src/next/ex
 import {localDepositContractProof} from '../../../packages/analyzer/src/next/deposit-contract-proof.ts';
 import {advancedDepositRequest,presentAdvancedDepositClose} from '../../../packages/analyzer/src/next/advanced-deposit-close.ts';
 import type {MonthlyFinancialReport} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
-import {savingsFollowup} from '../../../packages/analyzer/src/next/savings-followup.ts';
-import type {SavingsFollowup} from '../../../packages/analyzer/src/next/savings-followup.ts';
+import {localSavingsReviewPlan} from '../../../packages/analyzer/src/next/savings-followup.ts';
+import type {SavingsFollowup,SavingsReviewResult} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import {localContextInformation,localResultExplanation,needsDailyDepositTerms,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
@@ -101,7 +101,7 @@ function keepCompositionRead(entry:ReadExecution):boolean{
 type GraphRun=Parameters<import('../../../packages/analyzer/src/next/tasks.ts').GraphReadSnapshot>[0];
 export type NextDiagnosticCode='bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;savingsFollowup?:(request:SavingsFollowup,prior:ReadTask|null)=>Promise<{text:string;dependencyIds:string[];clarification:boolean}>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>)=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;savingsFollowup?:(request:SavingsFollowup,prior:ReadTask|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>)=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
   const routeStarted=performance.now();
   const deadline=additional?.deadline??routeStarted+nextModelDeadlineMs;
   const recordRoutingTime=()=>additional?.observe?.('route',performance.now()-routeStarted);
@@ -137,13 +137,17 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const result:TurnResult=output.clarification?{...base,status:'ambiguous',code:'MEANING_UNCLEAR'}:{...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
    const answer:Answer={registryVersion,mode:output.clarification?'clarification':'deterministic',text:output.text};return {result,answer};
   }
-  const savings=initialState&&!initialState.pending&&!initialState.running&&!initialState.failure&&additional?.savingsFollowup?savingsFollowup(localText):null;
+  const savings=initialState&&additional?.savingsFollowup?localSavingsReviewPlan(env,initialState):null;
   if(savings){
-   const active=initialState!.history.find(t=>t.handle===initialState!.active);
-   recordRoutingTime();await authorize();const output=await additional!.savingsFollowup!(savings,active?.kind==='read'?active:null);await authorize();additional?.reviewDecision?.('local_grammar');
-   const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
-   const result:TurnResult=output.clarification?{...base,status:'ambiguous',code:'MEANING_UNCLEAR'}:{...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
-   const answer:Answer={registryVersion,mode:output.clarification?'clarification':'deterministic',text:output.text};return {result,answer,dependencyIds:output.dependencyIds};
+   recordRoutingTime();
+   const captured:{review?:SavingsReviewResult}={};
+   const result=await session.runLocal(env,savings.intent,{
+    current:()=>env,authorize,observe:additional?.observe,reviewLocal:async()=>{additional?.reviewDecision?.('local_grammar');return true;},
+    tools:{guard:async()=>{await authorize();},read:async()=>{throw new TypeError('TASK_RESULT_KIND_MISMATCH');},
+     savingsReview:async (request,prior)=>{const output=await additional!.savingsFollowup!(request,prior);captured.review=output;return output;}}
+   });
+   if(result.status==='ambiguous'&&result.code==='TASK_SAVINGS_REVIEW_INPUT_REQUIRED'&&captured.review?.clarification)return {result,answer:{registryVersion,mode:'clarification',text:captured.review.text}};
+   return {result,answer:presentNextResult(result,undefined),dependencyIds:result.status==='completed'&&result.outcome.kind==='savings_review'?result.outcome.review.dependencyIds:undefined};
   }
   const correction=initialState?categoryCorrection(localText,initialState,env):null;
   if(correction&&'clarification'in correction){

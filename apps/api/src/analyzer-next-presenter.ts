@@ -54,6 +54,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(result.status==='completed'){
   const out=result.outcome;
   if(out.kind==='monthly_report')return structuredClone(out.answer);
+  if(out.kind==='savings_review')return {registryVersion,mode:'deterministic',text:out.review.text};
   if(out.kind==='read'){
    if(!readAnswer||!isDeepStrictEqual(readAnswer.result,out.result))throw new TypeError('NEXT_RESULT_INVALID');
    return structuredClone(readAnswer);

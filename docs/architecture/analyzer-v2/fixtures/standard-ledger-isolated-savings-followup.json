@@ -53,7 +53,7 @@
         },
         {
           "text": "Почему ты выбрал эту статью для сокращения?",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "checks": [
             {
@@ -157,7 +157,7 @@
         },
         {
           "text": "Объясни основание экономии по категории «Продукты»",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "checks": [
             {
@@ -259,7 +259,7 @@
         },
         {
           "text": "Почему ты выбрал категорию «Еда вне дома» для сокращения?",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "checks": [
             {
@@ -394,7 +394,119 @@
         },
         {
           "text": "Проверь, сработал ли прошлый план экономии через месяц",
-          "status": "explanation",
+          "status": "completed",
+          "route": "server",
+          "dependencySelection": [
+            4,
+            16
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "target",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Целевые расходы: 800,00 ₽"
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённые фактические расходы: 1 200,00 ₽"
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Наблюдаемая экономия относительно исходного плана: −200,00 ₽"
+            },
+            {
+              "id": "variance",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отклонение от плановой экономии: −400,00 ₽"
+            },
+            {
+              "id": "outcome",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "целевое сокращение не достигнуто"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Почему ты выбрал эту статью для сокращения?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "category",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённая статья «Еда вне дома»"
+            },
+            {
+              "id": "base",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "база 1 000,00 ₽, операций 1"
+            },
+            {
+              "id": "percent",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условное сокращение 20%"
+            },
+            {
+              "id": "saving",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "план экономии 200,00 ₽"
+            },
+            {
+              "id": "reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория и процент заданы в исходном запросе"
+            },
+            {
+              "id": "no-necessity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не доказательство регулярности или ненужности"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сравни фактическую экономию с прошлым планом через месяц",
+          "status": "completed",
           "route": "server",
           "dependencySelection": [
             4,
@@ -500,7 +612,7 @@
         },
         {
           "text": "Сравни фактическую экономию с прошлым планом через месяц",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "dependencySelection": [
             4,
@@ -607,7 +719,7 @@
         },
         {
           "text": "Проверь экономию по категории «Продукты» через месяц",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "dependencySelection": [
             1,

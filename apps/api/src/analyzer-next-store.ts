@@ -289,6 +289,7 @@ export async function runNextRequest(pool:Pool,userId:string,value:unknown,provi
    const storedId=completed.kind==='source'?snapshot.lastSource?.requestId:snapshot.history.at(-1)?.requestId;
    if(storedId!==body.id)fail('AI_STATE_CHANGED');
    if(completed.kind==='monthly_report'&&!isDeepStrictEqual(execution.answer,completed.answer))fail('NEXT_RESULT_INVALID');
+   if(completed.kind==='savings_review'&&(execution.answer.text!==completed.review.text||execution.answer.mode!=='deterministic'||!isDeepStrictEqual(execution.dependencyIds??[],completed.review.dependencyIds)))fail('NEXT_RESULT_INVALID');
   }
   if(execution.answer.registryVersion!==registryVersion||typeof execution.answer.text!=='string'||execution.answer.text.length>100000||
    !isDeepStrictEqual(execution.answer.proposal,completed?.kind==='proposal'?completed.proposal:undefined)||

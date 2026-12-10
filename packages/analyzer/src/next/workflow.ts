@@ -226,6 +226,7 @@ export class PrototypeSession {
     read:async (query,prepared)=>{ensureCurrent(prepared);return services.tools.read(query,prepared);},
     readReport:services.tools.readReport?async (queries,goalBudget)=>{ensureCurrent(task!);return services.tools.readReport!(queries,goalBudget);}:undefined,
     readGraph:services.tools.readGraph?async run=>{ensureCurrent(task!);return services.tools.readGraph!(run);}:undefined,
+    savingsReview:services.tools.savingsReview?async (request,prior)=>{ensureCurrent(task!);return services.tools.savingsReview!(request,prior);}:undefined,
     monthlyReport:services.tools.monthlyReport?async request=>{ensureCurrent(task!);return services.tools.monthlyReport!(request);}:undefined,
     budgets:services.tools.budgets?async request=>{ensureCurrent(task!);return services.tools.budgets!(request);}:undefined,
     propose:services.tools.propose?async (change,source)=>{ensureCurrent(task!);return services.tools.propose!(change,source);}:undefined,
@@ -234,6 +235,7 @@ export class PrototypeSession {
    const completed=finishTask(this.state,this.current(env,services),task,outcome);this.state=completed.state;
    if(!completed.applied)return result({status:'discarded',code:'TASK_SUPERSEDED'});
    if(this.state.failure)return result({status:'failed',code:this.state.failure});
+   if(outcome.kind==='savings_review'&&outcome.review.clarification)return result({status:'ambiguous',code:'TASK_SAVINGS_REVIEW_INPUT_REQUIRED'});
    return result({status:'completed',outcome:clone(outcome)});
   }catch(error){
    const code=safeCode(error,phase);
