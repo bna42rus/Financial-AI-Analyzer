@@ -1,4 +1,4 @@
-import {canonicalGlobal,canonicalQuery} from './financial-equality.ts';
+import {canonicalFinancial,canonicalGlobal,canonicalQuery} from './financial-equality.ts';
 import {localOnlyQuestion} from './local-only.ts';
 import {explicitNewTaskBody} from './independent-composition.ts';
 import type {State,Environment} from './tasks.ts';
@@ -6,6 +6,8 @@ import type {GlobalSnapshot} from '../task-context.ts';
 import type {Answer} from '../types.ts';
 import type {SimpleIntent} from './intent.ts';
 import {intentVersion} from './intent.ts';
+import {assertReadResultScope} from './composition-errors.ts';
+import {sectionFacts} from '../report.ts';
 import {parseTool} from '../registry.ts';
 import {foldSource} from './source-literals.ts';
 import {isExactPeriodLiteral,periodExpression} from './period.ts';
@@ -65,15 +67,16 @@ export function localMonthlyReportPlan(env:Environment,state:State){
  * section identity and exact prepared scopes before admitting its outcome. */
 export function validateMonthlyReportAnswer(answer:Answer,request:MonthlyReportRequest,global:GlobalSnapshot){
  const report=answer.report;
- if(answer.mode!=='deterministic'||answer.proposal||answer.calculation||answer.query||answer.result||!report||report.version!=='cashneuro-report/1'||report.sections.length!==3)return false;
+ if(answer.mode!=='deterministic'||answer.proposal||answer.sources||answer.calculation||answer.query||answer.result||!report||report.version!=='cashneuro-report/1'||report.sections.length!==3)return false;
  const {metric:_metric,from:_from,through:_through,...scope}=global.filter;
  for(const [index,metric] of [[0,'expenses'],[2,'loan_payments']] as const){
   const s=report.sections[index]!;
   if(s.index!==index+1||s.budgets||s.calculation||s.sources||s.derived)return false;
   if(s.error){if(s.answer||s.error.code!=='TASK_REPORT_SECTION_UNAVAILABLE')return false;continue;}
   const expected=parseTool({name:'query_finances',metric,grouping:'none',comparison:'none',filter:{...scope,from:request.from,through:request.observedThrough}});
-  if(expected.name!=='query_finances'||!s.answer?.query||!s.answer.result||canonicalQuery(s.answer.query)!==canonicalQuery(expected)||s.asOf!==request.observedThrough)return false;
+  if(expected.name!=='query_finances'||!s.answer?.query||!s.answer.result||canonicalQuery(s.answer.query)!==canonicalQuery(expected)||s.asOf!==request.observedThrough||s.answer.proposal||s.answer.sources||s.answer.calculation||s.answer.report)return false;
+  try{assertReadResultScope(expected,s.answer.result);}catch{return false;}
  }
  const middle=report.sections[1]!;
- return middle.index===2&&!!middle.budgets&&!middle.answer&&!middle.calculation&&!middle.sources&&!middle.derived&&!middle.error&&middle.asOf===request.observedThrough;
+ return middle.index===2&&!!middle.budgets&&!middle.answer&&!middle.calculation&&!middle.sources&&!middle.derived&&!middle.error&&middle.asOf===request.observedThrough&&canonicalFinancial(report.facts)===canonicalFinancial(report.sections.flatMap(sectionFacts));
 }
