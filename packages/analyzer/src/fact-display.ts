@@ -1,0 +1,2 @@
+/** Pure formatting shared by calculators and report presentation. No calculator or report imports. */
+export function factDisplay(value:string,unit:'money'|'count'|'percent'|'text'){if(unit==='text')return value;if(unit==='count')return value;const n=BigInt(value),a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+','+(a%100n).toString().padStart(2,'0')+(unit==='percent'?'%':' ₽');}

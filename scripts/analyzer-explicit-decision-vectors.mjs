@@ -27,5 +27,12 @@ export function buildExplicitDecisionFixtures(){
   formulaTurn('Пользовательская формула «Капитал»: формула '+compound+'; переменные A (капитал, рубли) = 10000 | R (ставка, %) = 1 | N (периоды, число) = 12',compound,future),
   formulaTurn('Теперь периоды 2',compound,1020100),formulaTurn('Теперь ставка 0%',compound,1000000)
  ]});
+ const initial=structuredClone(scenarios.find(s=>s.id==='conditional-bank-formula-dialogue').turns[0]);
+ scenarios.push({id:'formula-structure-revision-dialogue',links:['N45','N54','D19'],variant:'open',turns:[
+  initial,formulaTurn('Теперь формула if(a<=b,c,(a-b)*r)','if(a<=b,c,(a-b)*r)',10000),
+  formulaTurn('Теперь сумма 15000 рублей','if(a<=b,c,(a-b)*r)',10000),
+  formulaTurn('Измени формулу на if(a<=b,c,(a-b)*r+f); переменные F (надбавка, рубли) = 25','if(a<=b,c,(a-b)*r+f)',12500),
+  formulaTurn('Теперь надбавка 50 рублей','if(a<=b,c,(a-b)*r+f)',15000)
+ ]});
  return [{version:'cashneuro-acceptance-fixture/1',id:'empty-explicit-financial-decisions',dataSet:'empty_workspace',corpus:'public_dev',scenarios}];
 }

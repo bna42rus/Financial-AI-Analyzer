@@ -542,3 +542,51 @@ test('dimensioned and bounded calculators are admitted on both model transports,
   assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536));
  }
 });
+
+import {nextReviewVersion,nextReviewCall} from '../src/analyzer-next-review.ts';
+import {independentlyVerified} from '../src/analyzer-next-verification.ts';
+import type {AssistantModel} from '../src/assistant-workflow.ts';
+test('natural tariff translation is admitted on both transports, independently reviewed and replayed without dispatch',async t=>{
+ const q='Рассчитай комиссию. Сумма операции 15 000 рублей; порог 10 000 рублей; ставка 2%. Если сумма не больше порога, комиссия нулевая; иначе процент берётся со всей суммы.';
+ const e={...env,requestId:id(2890),question:q,global:{revision:0,filter:{},touched:{}}};
+ const variables=[{key:'a',label:'сумма операции',unit:'money',value:'15000'},{key:'b',label:'порог',unit:'money',value:'10000'},{key:'r',label:'ставка',unit:'percent',value:'2'}];
+ const candidate=(formula='if(a<=b,a*0,a*r)')=>({relevance:'financial' as const,intent:envelope('calculate',{calculator:'financial_expression',edits:[{field:'formulaName',op:'set',value:'комиссию',quote:q},{field:'formulaExpression',op:'set',value:formula,quote:q},{field:'formulaVariables',op:'set',value:variables,quote:q}]})});
+ const i=input(q),state=emptyState(scope),compiled=compileTask(state,e,candidate().intent);
+ assert.equal(compiled.preparation.status,'ready');
+ assert.equal(independentlyVerified(state,e,compiled),false);
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(i);
+  assert.doesNotThrow(()=>assertClosedSchema(candidate(),c.schema));
+  const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
+  t.diagnostic('SEMANTIC_FORMULA_WIRE '+bytes);
+  assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536));
+  assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(c)}),c);
+ }
+ const review=nextReviewCall(i,{relevance:'financial',intent:compiled.intent},state,e,undefined,compiled);
+ assert.match(review.prompt,/НЕ доказательство смысла формулы/u);
+ assert.deepEqual(nextReviewCall(i,{relevance:'financial',intent:compiled.intent},state,e,{phase:'check_changes',state:'sent',fingerprint:nextCallFingerprint(review)},compiled),review);
+ const weak='openai/gpt-oss-120b',strong='deepseek-ai/DeepSeek-V4-Pro';
+ for(const accepted of [true,false]){
+  const sent:{model:string;phase:string}[]=[],session=new PrototypeSession(scope);
+  const journal:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}};
+  const model=(name:string):AssistantModel=>({bound:{modelVersion:name,inputTokens:131072,outputTokens:2400},async complete(call,before){
+   await before();sent.push({model:name,phase:call.phase});
+   const value=call.phase==='understand'?candidate(accepted?'if(a<=b,a*0,a*r)':'if(a<b,a*0,a*r)'):{version:nextReviewVersion,decision:accepted?'accept':'reject',conditions:[{quote:'Если сумма не больше порога, комиссия нулевая',covered:accepted},{quote:'иначе процент берётся со всей суммы',covered:true}]};
+   return {value,usage:{modelVersion:name,inputTokens:100,outputTokens:50}};
+  }});
+  const run=await executeNextTurn(session,e,()=>model(weak),journal,async()=>{},async()=>assert.fail('no ledger read'),'allow',{strong:()=>model(strong)});
+  assert.equal(run.result.status,accepted?'completed':'failed',JSON.stringify(run.result));
+  assert.deepEqual(sent,[{model:strong,phase:'understand'},{model:weak,phase:'check_changes'}]);
+  if(accepted){
+   assert.equal(run.answer.calculation?.kind,'financial_expression');
+   if(run.answer.calculation?.kind==='financial_expression')assert.equal(run.answer.calculation.metrics[0]?.value,'30000');
+   const replay=await executeNextTurn(new PrototypeSession(scope),e,()=>model(weak),journal,async()=>{},async()=>assert.fail('no ledger read'),'replay_only',{strong:()=>model(strong)});
+   assert.equal(replay.result.status,'completed',JSON.stringify(replay.result));
+   assert.equal(sent.length,2);
+  }else{
+   if(run.result.status==='failed')assert.equal(run.result.code,'SEMANTIC_REVIEW_REJECTED');
+   assert.equal(session.snapshot().history.length,0);
+   assert.equal(run.answer.calculation,undefined);
+  }
+ }
+});

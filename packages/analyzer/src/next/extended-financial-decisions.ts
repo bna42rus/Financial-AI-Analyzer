@@ -3,7 +3,7 @@
 import {assertClosedSchema} from '../closed-schema.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {foldSource} from './source-literals.ts';
-import {factDisplay} from '../report.ts';
+import {factDisplay} from '../fact-display.ts';
 import {sanitizeText} from '../../../privacy/src/text.ts';
 import type {ScenarioResult} from '../scenario-calculators.ts';
 const en=(v:readonly string[])=>({type:'string',enum:v});

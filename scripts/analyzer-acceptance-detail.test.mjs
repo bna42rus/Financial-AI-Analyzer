@@ -625,7 +625,8 @@ test('catalog analysis gold binds rename identity and independent structure evid
 test('explicit salary and custom formula fixtures are frozen and independently checked',async()=>{
  const {readFile}=await import('node:fs/promises'),{buildExplicitDecisionFixtures}=await import('./analyzer-explicit-decision-vectors.mjs');
  const [f]=buildExplicitDecisionFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');
- assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,13);
+ assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,14);
+ assert.equal(f.scenarios.find(s=>s.id==='formula-structure-revision-dialogue').turns.length,5);
  assert.equal(f.scenarios.find(s=>s.id==='dimensioned-formula-dialogue').turns.length,4);
  assert.equal(f.scenarios.find(s=>s.id==='conditional-bank-formula-dialogue').turns.length,4);
  assert.equal(f.scenarios.find(s=>s.id==='power-formula-dialogue').turns.length,3);

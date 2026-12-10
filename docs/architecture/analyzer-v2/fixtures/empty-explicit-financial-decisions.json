@@ -1130,6 +1130,197 @@
           ]
         }
       ]
+    },
+    {
+      "id": "formula-structure-revision-dialogue",
+      "links": [
+        "N45",
+        "N54",
+        "D19"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Пользовательская формула «Комиссия»: формула if(a<=b,c,a*r); переменные A (сумма, рубли) = 15000 | B (порог, рубли) = 10000 | C (нулевая комиссия, рубли) = 0 | R (ставка, %) = 2",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "formula",
+              "path": "answer.calculation.input.formulaExpression",
+              "op": "eq",
+              "value": "if(a<=b,c,a*r)"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "30000"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь формула if(a<=b,c,(a-b)*r)",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "formula",
+              "path": "answer.calculation.input.formulaExpression",
+              "op": "eq",
+              "value": "if(a<=b,c,(a-b)*r)"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь сумма 15000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "formula",
+              "path": "answer.calculation.input.formulaExpression",
+              "op": "eq",
+              "value": "if(a<=b,c,(a-b)*r)"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Измени формулу на if(a<=b,c,(a-b)*r+f); переменные F (надбавка, рубли) = 25",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "formula",
+              "path": "answer.calculation.input.formulaExpression",
+              "op": "eq",
+              "value": "if(a<=b,c,(a-b)*r+f)"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "12500"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь надбавка 50 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "formula",
+              "path": "answer.calculation.input.formulaExpression",
+              "op": "eq",
+              "value": "if(a<=b,c,(a-b)*r+f)"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "15000"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

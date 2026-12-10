@@ -3,7 +3,7 @@
  * implicit allocation priorities, stored financial changes or model calls. */
 import {foldSource} from './source-literals.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
-import {factDisplay} from '../report.ts';
+import {factDisplay} from '../fact-display.ts';
 import {sanitizeText} from '../../../privacy/src/text.ts';
 export type ExplicitDecisionInput=
  |{kind:'allocation';income:bigint;essential:bigint;reserve:bigint;goal:bigint;leisure:bigint}
