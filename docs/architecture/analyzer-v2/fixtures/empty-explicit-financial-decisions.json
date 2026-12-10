@@ -858,6 +858,278 @@
           ]
         }
       ]
+    },
+    {
+      "id": "conditional-bank-formula-dialogue",
+      "links": [
+        "N45",
+        "N54"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Пользовательская формула «Комиссия»: формула if(a<=b,c,a*r); переменные A (сумма, рубли) = 15000 | B (порог, рубли) = 10000 | C (нулевая комиссия, рубли) = 0 | R (ставка, %) = 2",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "formula",
+              "path": "answer.calculation.input.formulaExpression",
+              "op": "eq",
+              "value": "if(a<=b,c,a*r)"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "30000"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь сумма 10000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "formula",
+              "path": "answer.calculation.input.formulaExpression",
+              "op": "eq",
+              "value": "if(a<=b,c,a*r)"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь сумма 10000,01 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "formula",
+              "path": "answer.calculation.input.formulaExpression",
+              "op": "eq",
+              "value": "if(a<=b,c,a*r)"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь ставка 3%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "formula",
+              "path": "answer.calculation.input.formulaExpression",
+              "op": "eq",
+              "value": "if(a<=b,c,a*r)"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "30000"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "power-formula-dialogue",
+      "links": [
+        "N54",
+        "D19"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Пользовательская формула «Капитал»: формула a*(1+r)^n; переменные A (капитал, рубли) = 10000 | R (ставка, %) = 1 | N (периоды, число) = 12",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "formula",
+              "path": "answer.calculation.input.formulaExpression",
+              "op": "eq",
+              "value": "a*(1+r)^n"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1126825"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь периоды 2",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "formula",
+              "path": "answer.calculation.input.formulaExpression",
+              "op": "eq",
+              "value": "a*(1+r)^n"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1020100"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь ставка 0%",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "formula",
+              "path": "answer.calculation.input.formulaExpression",
+              "op": "eq",
+              "value": "a*(1+r)^n"
+            },
+            {
+              "id": "amount",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "money"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

@@ -94,7 +94,7 @@ function dimensions(node:Node,variables:Map<string,Rat>):Dim{
   // Dimensionful powers require a literal integer exponent; the unit of
   // a result must not change with a user-entered period or branch.
   const exponent=node.right,sign=exponent.kind==='negate'?-1n:1n,number=exponent.kind==='negate'?exponent.child:exponent;
-  if(number.kind!=='number'||number.percent)bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
+  if(number.kind!=='number'||number.percent)return bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
   return exponentDimensions(a,sign*integerPower(numeric(number.value)));
  }
  const sign=node.op==='*'?1:-1,d=a.map((x,i)=>x+sign*b[i]!) as Dim;if(d.some(x=>Math.abs(x)>4))bad();return d;
