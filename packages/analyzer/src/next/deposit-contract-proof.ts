@@ -20,5 +20,6 @@ export function localDepositContractProof(question:string,state:State){
  const binding:Binding=parent?{mode:'reference',handle:parent,conditions:'pin'}:{mode:'new'};
  const intent:SimpleIntent={version:intentVersion,action:'calculate',binding,parameters:{calculator:parsed.kind,edits:[]},presentation:{format:'auto',detail:'normal'}};
  const resolved=calculatorDraft(intent.parameters,question,{kind:'calculation',calculator:parsed.kind,input:parsed.input});
- return {input:resolved.input,draft:resolved.draft,missing:resolved.missing,intent,parent};
+ const missing:string[]=resolved.missing;
+ return {input:resolved.input,draft:resolved.draft,missing,intent,parent};
 }
