@@ -609,6 +609,255 @@
           ]
         }
       ]
+    },
+    {
+      "id": "dimensioned-formula-dialogue",
+      "links": [
+        "D19"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Посчитай мой коэффициент финансовой свободы.",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "definition",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Определение вашего показателя не задано"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Хочу отношение накоплений к обязательным месячным расходам.",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "значения и единицы переменных"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Накопления 120000, расходы 30000 в месяц.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "financial_expression"
+            },
+            {
+              "id": "name",
+              "path": "answer.calculation.input.formulaName",
+              "op": "eq",
+              "value": "финансовой свободы"
+            },
+            {
+              "id": "duration",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "4"
+            },
+            {
+              "id": "unit",
+              "path": "answer.calculation.metrics.0.unit",
+              "op": "eq",
+              "value": "count"
+            },
+            {
+              "id": "answer",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Результат: 4 мес."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Теперь в процентах.",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "dimension",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нельзя просто выразить в процентах"
+            },
+            {
+              "id": "base",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Укажите базу сравнения"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bounded-tariff-dialogue",
+      "links": [
+        "N45"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Проверь комиссии по этому тарифу: 1% от суммы, минимум 100.",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "ask",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сумма операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Добавь ограничение 500 на одну операцию.",
+          "status": "waiting",
+          "route": "server",
+          "checks": [
+            {
+              "id": "ask",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сумма операции"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сумма операции 100000 рублей.",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "fee_tariff_bounded"
+            },
+            {
+              "id": "expected",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "50000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А если сумма операции 500 рублей?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "fee_tariff_bounded"
+            },
+            {
+              "id": "expected",
+              "path": "answer.calculation.metrics.0.value",
+              "op": "eq",
+              "value": "10000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "arbitrary-priority-allocation",
+      "links": [
+        "A08-04"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Распределение по приоритетам: чистый доход 100000 рублей; обязательные расходы 60000 рублей; приоритеты «Отдых» = 30000 рублей | «Ремонт» = 20000 рублей | «Резерв» = 10000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "priority_allocation"
+            },
+            {
+              "id": "first",
+              "path": "answer.calculation.metrics.3.value",
+              "op": "eq",
+              "value": "3000000"
+            },
+            {
+              "id": "second",
+              "path": "answer.calculation.metrics.5.value",
+              "op": "eq",
+              "value": "1000000"
+            },
+            {
+              "id": "third",
+              "path": "answer.calculation.metrics.7.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

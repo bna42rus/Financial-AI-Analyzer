@@ -33,7 +33,7 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  }
  const extended=isExtendedDecisionKind(params.calculator);
  const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===params.calculator)?.schema.properties??{}).filter(f=>f!=='kind');
- const scalarProof=extended&&params.edits.length?resolveScalarClarification(question,fields,calculationMissing(draft.calculator,draft.input),draft.input,draft.calculator):null;
+ const scalarProof=extended&&params.edits.length?resolveScalarClarification(question,fields,[...calculationMissing(draft.calculator,draft.input),...previous?.unresolvedFields??[]],draft.input,draft.calculator):null;
  if(scalarProof?.kind==='conflict')throw new TypeError('TASK_EVIDENCE_MISSING');
  if(scalarProof?.kind==='resolved'&&(scalarProof.edits.length!==params.edits.length||scalarProof.edits.some(p=>!params.edits.some(e=>e.op==='set'&&e.field===p.field&&sameScalar(p.field,p.value,e.value)))))throw new TypeError('TASK_EVIDENCE_MISSING');
  for(const edit of params.edits){if(edit.op==='clear')delete draft.input[edit.field];else{

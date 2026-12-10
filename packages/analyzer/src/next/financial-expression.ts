@@ -78,7 +78,7 @@ function checked(raw:unknown){
  if(!input.formulaName.trim()||sanitizeText(input.formulaName)!==input.formulaName)bad();
  const {tree,keys}=parse(input.formulaExpression),vars=new Map<string,Rat>();
  for(const v of input.formulaVariables){
-  if(!keys.has(v.key)||vars.has(v.key)||!v.label.trim()||sanitizeText(v.label)!==v.label||v.value===undefined)bad();
+  if(!keys.has(v.key)||vars.has(v.key)||!v.label.trim()||sanitizeText(v.label)!==v.label||v.value===undefined)return bad();
   vars.set(v.key,numeric(v.value,v.unit));
  }
  if(vars.size!==keys.size)bad();
@@ -107,7 +107,7 @@ const unitNames:Record<string,Unit>={'рубли':'money','рублей':'money'
 function valueLiteral(raw:string,unit:Unit,allowBare:boolean):string|null{
  const q=foldSource(raw).trim(),names=Object.keys(unitNames).filter(n=>unitNames[n]===unit).sort((a,b)=>b.length-a.length);
  const suffix=names.find(n=>q.endsWith(' '+n)||n==='%'&&q.endsWith('%')||n==='₽'&&q.endsWith('₽'));
- const literal=suffix?q.slice(0,-suffix.length).trim():q;
+ const literal=suffix?q.slice(0,-suffix.length).trim():unit==='monthly_money'?q.replace(/ в месяц$/u,''):q;
  if(!suffix&&!allowBare)return null;
  try{let value:string;if(unit==='money'||unit==='monthly_money'){const n=BigInt(parseMoneyLiteral(literal)),a=abs(n);value=(n<0n?'-':'')+(a/100n).toString()+'.'+(a%100n).toString().padStart(2,'0');}
  else value=literal.replace(',','.');numeric(value,unit);return value;}catch{return null;}
@@ -126,7 +126,7 @@ function variablesLiteral(raw:string):FormulaVariable[]|null{
 }
 export function expressionDraft(question:string):{kind:'financial_expression';values:Record<string,unknown>}|null{
  const q=foldSource(question).replace(/[.!?]+$/u,'').trim(),name=/^(?:посчитай|рассчитай|вычисли|объясни и посчитай) мой (?:коэффициент|показатель) ([\p{L}][\p{L} -]{0,119})$/u.exec(q);
- if(name&&!/\b(?:удали|измени|переведи)\b/u.test(name[1]!))return {kind:'financial_expression',values:{formulaName:name[1]!}};
+ if(name&&!/(?:^| )(?:и|затем|потом|удали|измени|переведи|сохрани)(?: |$)/u.test(name[1]!))return {kind:'financial_expression',values:{formulaName:name[1]!}};
  const full=/^(?:посчитай |рассчитай )?пользовательская формула "([^"\r\n]{1,120})":\s*формула (.+?);\s*переменные (.+?)(?:;\s*результат (в процентах|числом))?$/u.exec(q);
  if(!full)return null;
  const vars=variablesLiteral(full[3]!);if(!vars)return null;

@@ -512,3 +512,23 @@ test('registered salary and custom formula are offered to both model profiles an
   }
  }
 });
+
+
+test('dimensioned and bounded calculators are admitted on both model transports, including mixed requests',async t=>{
+ for(const [q,kind] of [['Проверь комиссию с минимальным и максимальным ограничением тарифа','fee_tariff_bounded'],['Хочу рассчитать показатель отношения накоплений к месячным расходам','custom_formula_duration'],['Распредели зарплату по моей очередности приоритетов','priority_allocation'],['Посчитай мой коэффициент по пользовательской формуле','financial_expression']] as const){
+  const i=input(q);
+  for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+   const c=build(i),a=actions(c).filter(a=>a.properties.action.enum[0]==='calculate');
+   assert.ok(a.some(s=>s.properties.parameters.anyOf.some((b:any)=>b.properties.calculator.enum.includes(kind))),kind);
+   const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
+   assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536),kind+' '+bytes);
+   assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(c)}),c);
+  }
+ }
+ const q='Рассчитай комиссию по тарифу с минимумом и максимумом; рассчитай мой показатель по пользовательской формуле; посчитай досрочное закрытие вклада по меняющимся ставкам';
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(input(q)),bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
+  t.diagnostic('EXTENDED_MIXED_BYTES '+bytes);
+  assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536));
+ }
+});
