@@ -1,3 +1,5 @@
+import {isExtendedDecisionKind,verifyExtendedDecisionEdit} from './extended-financial-decisions.ts';
+import {resolveScalarClarification,sameScalar} from './clarification-scalars.ts';
 /** Shared non-loan draft contract, backed by the existing closed calculators. */
 import {isExplicitDecisionKind,verifyExplicitDecisionEdit} from './explicit-decision-calculator.ts';
 import {isDepositContractKind,contractMissing,verifyDepositContractEdit} from '../deposit-contract-calculator.ts';
@@ -24,8 +26,14 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  if(params.calculator==='loan')throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
  if(previous&&previous.calculator!==params.calculator)throw new TypeError('TASK_CONTEXT_INCOMPATIBLE');
  const draft:CalculationDraft={kind:'calculation',calculator:params.calculator,input:structuredClone(previous?.input??{})};
+ const extended=isExtendedDecisionKind(params.calculator);
+ const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===params.calculator)?.schema.properties??{}).filter(f=>f!=='kind');
+ const scalarProof=extended&&params.edits.length?resolveScalarClarification(question,fields,calculationMissing(draft.calculator,draft.input),draft.input,draft.calculator):null;
+ if(scalarProof?.kind==='conflict')throw new TypeError('TASK_EVIDENCE_MISSING');
+ if(scalarProof?.kind==='resolved'&&(scalarProof.edits.length!==params.edits.length||scalarProof.edits.some(p=>!params.edits.some(e=>e.op==='set'&&e.field===p.field&&sameScalar(p.field,p.value,e.value)))))throw new TypeError('TASK_EVIDENCE_MISSING');
  for(const edit of params.edits){if(edit.op==='clear')delete draft.input[edit.field];else{
   if(!sourceOccurrences(edit.quote,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
+  if(extended&&scalarProof?.kind!=='resolved')verifyExtendedDecisionEdit(edit.field,edit.value,edit.quote);
   if(isExplicitDecisionKind(params.calculator))verifyExplicitDecisionEdit(edit.field,edit.value,edit.quote);
   if(isDepositContractKind(params.calculator))verifyDepositContractEdit(params.calculator,edit.field,edit.value,edit.quote);
   if(params.calculator==='cashflow_calendar'&&edit.field==='registrySelection')checkRegistrySelection(edit.value as RegistrySelection,edit.quote,question);

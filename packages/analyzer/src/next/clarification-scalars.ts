@@ -10,21 +10,21 @@ import {foldSource} from './source-literals.ts';
 import {spokenDurationMonths,spokenMoneyLiteral,spokenPercentLiteral} from './spoken-numbers.ts';
 export type ScalarEdit={field:string;op:'set';value:string|number|boolean;quote:string};
 const aliases:Record<string,string[]>={
- monthlyCashExpensesRubles:['кассовые ежемесячные расходы','кассовые расходы в месяц'],monthlyOtherCommitmentsRubles:['дополнительные обязательства в месяц'],deliveryRubles:['стоимость доставки'],replacementRubles:['стоимость замены'],taxiRubles:['такси в месяц'],transitRubles:['проездной в месяц'],residualTaxiRubles:['оставшееся такси в месяц'],reserveTargetRubles:['взнос в резерв'],goalTargetRubles:['взнос на цель'],fixedFeeRubles:['фиксированная комиссия'],actualFeeRubles:['фактическая комиссия'],weeklyCount:['доставок в неделю'],weeks:['недель'],percentA:['первый процент'],percentB:['второй процент'],percentC:['третий процент'],
+ monthlyCashExpensesRubles:['кассовые ежемесячные расходы','кассовые расходы в месяц'],monthlyOtherCommitmentsRubles:['дополнительные обязательства в месяц'],deliveryRubles:['стоимость доставки'],replacementRubles:['стоимость замены'],taxiRubles:['такси в месяц'],transitRubles:['проездной в месяц'],residualTaxiRubles:['оставшееся такси в месяц'],reserveTargetRubles:['взнос в резерв'],goalTargetRubles:['взнос на цель'],fixedFeeRubles:['фиксированная комиссия'],minimumFeeRubles:['минимальная комиссия','минимум'],maximumFeeRubles:['максимальная комиссия','максимум','ограничение на одну операцию','ограничение'],actualFeeRubles:['фактическая комиссия'],weeklyCount:['доставок в неделю'],weeks:['недель'],percentA:['первый процент'],percentB:['второй процент'],percentC:['третий процент'],
  principalRubles:['сумма кредита','сумма займа','сумма вклада','сумма депозита','основной долг','начальная сумма','сумма'],
- targetRubles:['целевая сумма','сумма цели','цель'],initialRubles:['уже накоплено','накоплено','начальный капитал','начальный остаток','начальная сумма'],
+ targetRubles:['целевая сумма','сумма цели','цель'],initialRubles:['накопления','уже накоплено','накоплено','начальный капитал','начальный остаток','начальная сумма'],
  priceRubles:['стоимость покупки','цена покупки','цена'],downPaymentRubles:['первоначальный взнос'],
  monthlyIncomeRubles:['ежемесячные доходы','ежемесячный доход','доход в месяц','зарплата','зп','чистый доход'],
  leisureRubles:['отдых','на отдых','сумма на отдых'],
  operandARubles:['a','операнд a'],operandBRubles:['b','операнд b'],operandACount:['a','операнд a'],operandBCount:['b','операнд b'],formulaOperation:['формула'],formulaName:['название показателя'],
- monthlyExpensesRubles:['ежемесячные расходы','расходы в месяц','расходы на жизнь','обязательные расходы'],
+ monthlyExpensesRubles:['обязательные месячные расходы','расходы','ежемесячные расходы','расходы в месяц','расходы на жизнь','обязательные расходы'],
  monthlyAdditionRubles:['ежемесячное пополнение','пополнение в месяц','ежемесячный взнос','пополнение'],
  monthlyPaymentRubles:['ежемесячный платеж','платеж в месяц'],monthlyBudgetRubles:['бюджет на месяц'],
  availableRubles:['доступная сумма','доступно'],reserveRubles:['сохраняемый резерв','резерв'],
  annualRatePercent:['ставка кредита','ставка вклада','ставка накоплений','годовая ставка','процентная ставка','ставка','под'],months:['срок кредита','срок вклада','срок накопления','срок','горизонт','на'],
  reserveMonths:['срок резерва','запас','горизонт резерва'],capitalization:['капитализация'],
  payment:['тип платежа','схема платежей','схема'],currentRatePercent:['текущая ставка'],newRatePercent:['новая ставка'],
- currentMonths:['оставшийся срок'],newMonths:['новый срок'],baseRubles:['исходная сумма','сумма'],percent:['процент'],
+ currentMonths:['оставшийся срок'],newMonths:['новый срок'],baseRubles:['сумма операции','исходная сумма','сумма'],percent:['процент комиссии','процент'],
  feesRubles:['комиссия','комиссии','издержки'],taxRubles:['налог','сумма налога'],
  paidInterestRubles:['выплачено','выплачено процентов','уже выплаченные проценты','ранее выплаченные проценты'],closeRatePercent:['ставка при закрытии','ставка пересчета','ставка при досрочном закрытии'],
  openingDate:['дата открытия','открытие'],maturityDate:['дата окончания','плановое окончание'],closingDate:['дата закрытия','дата досрочного закрытия'],dayBasis:['база дней','дневная база','база начисления'],
@@ -72,6 +72,8 @@ function aliasAllowed(calculator:string|undefined,field:string,label:string){
  return true;
 }
 export function scalarValue(field:string,literal:string,explicit:boolean):ScalarEdit['value']|null{
+ if(field==='maximumFeeRubles'&&explicit&&/^(?:нет|без ограничения|без максимума)$/u.test(literal))return 'none';
+ if(field==='monthlyExpensesRubles'&&explicit)literal=literal.replace(/ в месяц$/u,'');
  if(field==='formulaOperation')return explicitFormulaOperation(literal);
  if(field==='formulaName')return explicit&&/^"[^"\r\n]{1,120}"$/u.test(literal)?literal.slice(1,-1):null;
  if(field==='operandACount'||field==='operandBCount'){const m=/^(\d{1,10})\s*(?:операци(?:й|я|и)|шт\.?)$/u.exec(literal);return m&&Number(m[1])<=1000000000?Number(m[1]):null;}
@@ -142,7 +144,7 @@ export function sameScalar(field:string,a:unknown,b:unknown){
  }
  return JSON.stringify(a)===JSON.stringify(b);
 }
-const correction=/^(?:(?:а )?(?:теперь|если)|исправь(?:те)?|измени(?:те)?|поменяй(?:те)?|замени(?:те)?|поправка|на самом деле)[:, ]+/u;
+const correction=/^(?:(?:а )?(?:теперь|если)|исправь(?:те)?|измени(?:те)?|поменяй(?:те)?|замени(?:те)?|добавь(?:те)?|поправка|на самом деле)[:, ]+/u;
 export function scalarCorrectionSignal(question:string){const q=foldSource(question);return correction.test(q)||/^не\s+.+?,\s*а\s+/u.test(q);}
 type Candidate={field:string;value:ScalarEdit['value']};
 /** Preserve a contrast pair as one clause instead of treating its negated
@@ -229,6 +231,7 @@ export function resolveScalarClarification(question:string,fields:readonly strin
    let literal=clause.slice(label.length).replace(/^\s*[:=]?\s*/u,'');
    const inlineCorrection=correction.exec(literal);
    if(inlineCorrection)literal=literal.slice(inlineCorrection[0].length);
+   if(calculator==='fee_tariff_bounded'&&field==='maximumFeeRubles')literal=literal.replace(/ на одну операцию$/u,'');
    literal=literal.replace(/^(?:будет|составит|составляет|равен|равна|равно)\s+/u,'').replace(/^на\s+/u,'');
    const contrast=scalarContrast(field,literal,true,calculator),value=contrast?.value??registeredScalarValue(calculator,field,literal,true);
    if(value===null){

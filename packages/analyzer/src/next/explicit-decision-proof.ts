@@ -1,3 +1,4 @@
+import {extendedDecisionDraft} from './extended-financial-decisions.ts';
 /** Reproduce complete local decision from the authenticated turn text. */
 import {explicitFinancialDecision} from './explicit-financial-decisions.ts';
 import {literalExplicitDecisionInput,partialExplicitDecisionInput} from './explicit-decision-calculator.ts';
@@ -12,7 +13,7 @@ export function localExplicitDecisionProof(question:string,state:State){
  const text=localOnlyQuestion(question)??question,fresh=explicitNewTaskBody(text);
  if(fresh===null&&state.pending)return null;
  const parsed=explicitFinancialDecision(fresh??text),complete=parsed?literalExplicitDecisionInput(parsed):null;
- const partial=complete?null:partialExplicitDecisionInput(fresh??text);
+ const partial=complete?null:partialExplicitDecisionInput(fresh??text)??extendedDecisionDraft(fresh??text);
  if(!complete&&!partial&&parsed?.kind==='missing'&&parsed.subject==='allocation'){
   const intent:SimpleIntent={version:intentVersion,action:'calculate',binding:{mode:'new'},parameters:{calculator:'salary_allocation',edits:[]},presentation:{format:'auto',detail:'normal'}};
   const resolved=calculatorDraft(intent.parameters,question);const missing:string[]=resolved.missing;return {input:resolved.input,draft:resolved.draft,missing,intent};

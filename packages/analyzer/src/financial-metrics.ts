@@ -40,8 +40,13 @@ export const explicitDecisionMetricInventory={
  custom_formula_money:{formula_money:registered(1,'Результат пользовательской формулы','money','money'),formula_percentage:registered(2,'Отношение A к B в процентах','percent','percent')},
  custom_formula_count:{formula_count:registered(1,'Результат пользовательской формулы','count'),formula_percentage:registered(2,'Отношение A к B в процентах','percent','percent')},
 };
+export const extendedDecisionMetricInventory={
+ fee_tariff_bounded:{expected:registered(1,'Расчётная комиссия','money','money'),unbounded:registered(2,'Комиссия до применения ограничений','money','money'),actual:registered(3,'Указанная фактическая комиссия','money','money'),difference:registered(4,'Фактическая минус расчётная','money','money')},
+ custom_formula_duration:{months:registered(1,'Полных месяцев покрытия','count','duration'),remaining:registered(2,'Остаток после полных месяцев','money','money')},
+ priority_allocation:{monthly_income:registered(1,'Чистый доход за месяц','money','monthly_income'),monthly_expenses:registered(2,'Обязательные расходы за месяц','money','monthly_expenses'),available:registered(3,'Доступно после обязательств за месяц','money','monthly_money'),remaining:registered(4,'Нераспределено за месяц','money','monthly_money'),deficit:registered(5,'Дефицит обязательств за месяц','money','monthly_money')},
+};
 export const financialMetrics:Readonly<Record<string,Readonly<Record<string,Definition>>>>={
- ...registeredScenarioMetrics,...depositContractMetricInventory,...explicitDecisionMetricInventory,
+ ...registeredScenarioMetrics,...depositContractMetricInventory,...explicitDecisionMetricInventory,...extendedDecisionMetricInventory,
  reserve:{target:metric(1,"Целевой резерв"),shortfall:metric(3,"Осталось накопить")},
  savings_goal:{target:metric(1,"Цель"),monthly_addition:metric(2,"Пополнение в конце месяца"),months:metric(3,"Срок, месяцев","count"),ending:metric(4,"Итог накоплений")},
  loan_capacity:{principal:metric(1,"Расчётная сумма кредита"),payment:metric(2,"Обычный платёж"),interest:metric(3,"Проценты")},

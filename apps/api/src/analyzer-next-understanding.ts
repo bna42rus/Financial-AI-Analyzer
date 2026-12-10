@@ -1,3 +1,4 @@
+import {extendedDecisionUnderstanding} from './analyzer-next-extended-decision-contract.ts';
 import {specialReportUnderstanding} from './analyzer-next-special-report-contract.ts';
 import {explicitDecisionUnderstanding} from './analyzer-next-explicit-decision-contract.ts';
 import {depositContractUnderstanding} from './analyzer-next-deposit-contract.ts';
@@ -110,7 +111,9 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
    if(matches(deposits))return deposits;
    const decisions=explicitDecisionUnderstanding(deposits,input);
    if(matches(decisions))return decisions;
-   return specialReportUnderstanding(decisions,input);
+   const special=specialReportUnderstanding(decisions,input);
+   if(matches(special))return special;
+   return extendedDecisionUnderstanding(special,input);
  };
  if(input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return registered(current);
  const schema=structuredClone(current.schema) as any;

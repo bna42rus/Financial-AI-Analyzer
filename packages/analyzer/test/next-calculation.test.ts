@@ -477,3 +477,45 @@ test('zero-denominator draft survives correction without inventing a formula or 
  if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error(JSON.stringify(r));
  assert.equal(financialMetric(r.outcome.result,'formula_percentage','percent'),'30000');
 });
+
+
+test('bounded fee applies a minimum and a maximum to the exact total and supports no actual value',()=>{
+ const input={kind:'fee_tariff_bounded',baseRubles:'500',percent:'1',fixedFeeRubles:'0',minimumFeeRubles:'100',maximumFeeRubles:'500'};
+ assert.equal(financialMetric(calculateFinancial(input),'expected','money'),'10000');
+ assert.equal(financialMetric(calculateFinancial({...input,baseRubles:'20000'}),'expected','money'),'20000');
+ assert.equal(financialMetric(calculateFinancial({...input,baseRubles:'100000',actualFeeRubles:'600'}),'difference','money'),'10000');
+ assert.equal(financialMetric(calculateFinancial({...input,baseRubles:'100000',maximumFeeRubles:'none'}),'expected','money'),'100000');
+ assert.equal(financialMetric(calculateFinancial(input),'actual','money'),null);
+ assert.throws(()=>calculateFinancial({...input,maximumFeeRubles:'50'}));
+});
+test('bounded tariff draft preserves minimum, added maximum and percentage across a checkpoint',async()=>{
+ const q='Проверь комиссии по этому тарифу: 1% от суммы, минимум 100';
+ let s=new PrototypeSession(scope),proof=localExplicitDecisionProof(q,s.snapshot());assert.ok(proof);assert.deepEqual(proof.missing,['baseRubles']);
+ assert.equal((await run(s,8980,q,proof.intent)).status,'waiting');
+ s=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(s.snapshot())));
+ const cap='Добавь ограничение 500 на одну операцию';
+ let r=await run(s,8981,cap,intent('fee_tariff_bounded',[{field:'maximumFeeRubles',op:'set',value:'500',quote:cap}],{mode:'answer',clarification:s.snapshot().pending!.handle,option:null}));
+ assert.equal(r.status,'waiting');
+ const answer='Сумма операции 100000 рублей';
+ r=await run(s,8982,answer,intent('fee_tariff_bounded',[{field:'baseRubles',op:'set',value:'100000',quote:answer}],{mode:'answer',clarification:s.snapshot().pending!.handle,option:null}));
+ if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error(JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'expected','money'),'50000');
+});
+test('stock divided by monthly flow is a duration, with fractional remainder and no percentage metric',async()=>{
+ let s=new PrototypeSession(scope),q='Хочу отношение накоплений к обязательным месячным расходам',proof=localExplicitDecisionProof(q,s.snapshot());assert.ok(proof);assert.deepEqual(proof.missing,['initialRubles','monthlyExpensesRubles']);
+ assert.equal((await run(s,8983,q,proof.intent)).status,'waiting');
+ s=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(s.snapshot())));
+ q='Накопления 120000, расходы 30000 в месяц';
+ const r=await run(s,8984,q,intent('custom_formula_duration',[{field:'initialRubles',op:'set',value:'120000',quote:'Накопления 120000'},{field:'monthlyExpensesRubles',op:'set',value:'30000',quote:'расходы 30000 в месяц'}],{mode:'answer',clarification:s.snapshot().pending!.handle,option:null}));
+ if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error(JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'months','count'),'4');
+ assert.equal(financialMetric(r.outcome.result,'formula_percentage','percent'),null);
+ assert.equal(financialMetric(calculateFinancial({kind:'custom_formula_duration',formulaName:'покрытие',initialRubles:'125000',monthlyExpensesRubles:'30000'}),'remaining','money'),'500000');
+ assert.throws(()=>calculateFinancial({kind:'custom_formula_duration',formulaName:'покрытие',initialRubles:'1',monthlyExpensesRubles:'0'}),/CUSTOM_FORMULA_ZERO_DENOMINATOR/);
+});
+test('priority allocation uses arbitrary ordered targets without inventing their amounts',()=>{
+ const input={kind:'priority_allocation',monthlyIncomeRubles:'100000',monthlyExpensesRubles:'60000',allocationTargets:[{label:'отдых',amountRubles:'30000'},{label:'ремонт',amountRubles:'20000'},{label:'резерв',amountRubles:'10000'}]};
+ const r=calculateFinancial(input);assert.ok('metrics'in r);assert.equal(r.metrics.find(m=>m.metricId==='allocation_1')?.value,'3000000');assert.equal(r.metrics.find(m=>m.metricId==='allocation_2')?.value,'1000000');assert.equal(r.metrics.find(m=>m.metricId==='allocation_3')?.value,'0');
+ assert.equal(financialMetric(r,'remaining','money'),'0');
+ assert.throws(()=>calculateFinancial({...input,allocationTargets:[input.allocationTargets[0],input.allocationTargets[0]]}));
+});

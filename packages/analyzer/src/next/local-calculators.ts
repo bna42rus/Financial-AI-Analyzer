@@ -1,3 +1,4 @@
+import {isExtendedDecisionKind,extendedDecisionLabels} from './extended-financial-decisions.ts';
 import {decisionCalculatorKinds,decisionScenarioMetadata} from './decision-scenario-calculators.ts';
 import {scalarContextIntent} from './scalar-context.ts';
 import {independentReportClauses,explicitNewTaskBody,freshTaskParsingState,maxCompositionSections} from './independent-composition.ts';
@@ -340,6 +341,7 @@ export function calculatorGrammarInventory(){
  });
 }
 export function calculatorFieldLabel(kind:string,field:string){
+ if(isExtendedDecisionKind(kind))return extendedDecisionLabels[field];
  if(isExplicitDecisionKind(kind))return explicitDecisionLabels[field];
  if(isDepositContractKind(kind))return depositContractLabels[field];
  return decisionScenarioMetadata[kind]?.fields[field]?.[0]??calculators.find(c=>c.kind===kind)?.fields.find(f=>f[0]===field)?.[1];

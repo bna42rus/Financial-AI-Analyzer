@@ -3,7 +3,7 @@
  * destination roles are deliberately narrower than the set of money fields. */
 import type {GeneralCalculatorKind} from './calculation.ts';
 import type {Fact} from '../report.ts';
-import {registeredScenarioMetrics,depositContractMetricInventory,explicitDecisionMetricInventory} from '../financial-metrics.ts';
+import {registeredScenarioMetrics,depositContractMetricInventory,explicitDecisionMetricInventory,extendedDecisionMetricInventory} from '../financial-metrics.ts';
 import type {FinancialFactRole} from '../financial-metrics.ts';
 export type CompositionFactDescriptor={key:string;label:string;unit:Exclude<Fact['unit'],'text'>;role:FinancialFactRole;monthly?:true};
 type D=CompositionFactDescriptor;
@@ -102,8 +102,10 @@ export const explicitDecisionFacts:Partial<Record<GeneralCalculatorKind,Record<s
  definition.bindRole?[[key,{key:'semantic:'+key,label:definition.labels[0]!,unit:definition.unit,role:definition.bindRole}]]:[]))])
 );
 export const explicitDecisionFactKeys=[...new Set(Object.values(explicitDecisionFacts).flatMap(f=>Object.keys(f??{})))];
+export const extendedDecisionFacts:Partial<Record<GeneralCalculatorKind,Record<string,D>>>=Object.fromEntries(Object.entries(extendedDecisionMetricInventory).map(([kind,entries])=>[kind,Object.fromEntries(Object.entries(entries).flatMap(([key,d])=>d.bindRole?[[key,{key:'semantic:'+key,label:d.labels[0]!,unit:d.unit,role:d.bindRole}]]:[]))]));
+export const extendedDecisionFactKeys=[...new Set(Object.values(extendedDecisionFacts).flatMap(f=>Object.keys(f??{})))];
 export function calculatorCompositionFacts(kind:GeneralCalculatorKind):Record<string,D>|undefined{
- return compositionCalculatorFacts[kind]??standaloneInvestmentFacts[kind]??investmentDiagnosticFacts[kind]??cashflowCalendarFacts[kind]??registeredScenarioFacts[kind]??depositContractFacts[kind]??explicitDecisionFacts[kind];
+ return compositionCalculatorFacts[kind]??standaloneInvestmentFacts[kind]??investmentDiagnosticFacts[kind]??cashflowCalendarFacts[kind]??registeredScenarioFacts[kind]??depositContractFacts[kind]??explicitDecisionFacts[kind]??extendedDecisionFacts[kind];
 }
 /** Explicitly selected capital is a hypothetical next scenario input, not
  * a confirmed account balance. The new destination roles are deliberately

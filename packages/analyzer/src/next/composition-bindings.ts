@@ -1,5 +1,5 @@
 import {specialReportFacts} from './special-report-facts.ts';
-import {specialReportFactDescriptors} from './composition-fact-registry.ts';
+import {extendedDecisionFactKeys,specialReportFactDescriptors} from './composition-fact-registry.ts';
 import {financialMetric} from '../financial-metrics.ts';
 /** Bounded report fact dependencies. The model names a semantic fact;
  * only the existing financial executor supplies its value. No inferred
@@ -49,7 +49,7 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
   return field==='baseRubles'&&d?d:null;
  }
  if(![...compositionBindingFields,...compositionLoanBindingFields,...compositionExtraBindingFields,...explicitCapitalFields].includes(field as never)||
-    ![...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys,...registeredScenarioFactKeys,...depositContractFactKeys,...explicitDecisionFactKeys].includes(fact))return null;
+    ![...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys,...registeredScenarioFactKeys,...depositContractFactKeys,...explicitDecisionFactKeys,...extendedDecisionFactKeys].includes(fact))return null;
  if(section.kind==='pending_read'||section.kind==='explanation')return null;
  if(section.kind==='read'){
   const q=section.query;
