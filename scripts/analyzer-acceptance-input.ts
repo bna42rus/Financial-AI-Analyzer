@@ -30,17 +30,20 @@ export function readAcceptanceBytes(path:string,max:number,code:string){
   // a subsequently swapped pathname. Linux is the supported staging host.
   const canonical=realpathSync('/proc/self/fd/'+fd);
   const bytesRead=bytes.subarray(0,length);
-  const text=new TextDecoder('utf-8',{fatal:true}).decode(bytesRead);
+  const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytesRead);
   return {text,bytes:bytesRead,canonical,mode:after.mode,uid:after.uid};
  }catch{return fail();}finally{closeSync(fd);}
 }
 export function readAcceptanceFixtureInput(path:string,{requirePrivate=false,sourceRoot}:{requirePrivate?:boolean;sourceRoot?:string}={}){
  const fail=():never=>{throw Error('ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED');};
  const data=readAcceptanceBytes(path,2_000_000,requirePrivate?'ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED':'ACCEPTANCE_FIXTURE_INVALID');
- const fixture=parseAcceptanceFixture(data.text);
- if(requirePrivate||fixture.corpus!=='public_dev'){
-  if(fixture.corpus==='public_dev'||(data.mode&0o077n)!==0n||typeof process.getuid!=='function'||data.uid!==BigInt(process.getuid())||
+ const checkPrivate=()=>{
+  if((data.mode&0o077n)!==0n||typeof process.getuid!=='function'||data.uid!==BigInt(process.getuid())||
    !outside(repository,data.canonical)||sourceRoot&&!outside(sourceRoot,data.canonical))return fail();
- }
+ };
+ if(requirePrivate)checkPrivate();
+ const fixture=parseAcceptanceFixture(data.text);
+ if(requirePrivate&&fixture.corpus==='public_dev')return fail();
+ if(fixture.corpus!=='public_dev'&&!requirePrivate)checkPrivate();
  return fixture;
 }
