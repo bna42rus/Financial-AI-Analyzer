@@ -37,7 +37,7 @@ export function explicitDependencyIntent(state:State,env:Environment):Extract<In
   }else{
    const special=localMonthlyReportPlan({...env,question},isolated)??localSavingsReviewPlan({...env,question},explicitNewTaskBody(env.question)!==null?isolated:state);
    const intent=special?.intent??localReportIntent({...env,question},isolated)??localLoanIntent(question,isolated)??localCalculatorIntent(question,isolated);
-   if(!intent||intent.binding.mode!=='new'&&intent.action!=='savings_review'||!['read','calculate','monthly_report','savings_review'].includes(intent.action)||intent.presentation.format!=='auto'||intent.presentation.detail!=='normal')return null;
+   if(!intent||intent.binding.mode!=='new'&&intent.action!=='savings_review'||intent.action!=='read'&&intent.action!=='calculate'&&intent.action!=='monthly_report'&&intent.action!=='savings_review'||intent.presentation.format!=='auto'||intent.presentation.detail!=='normal')return null;
    steps.push({key,sourceQuote:question,after:[],bindings:[],intent});
   }
  }
