@@ -356,3 +356,55 @@ export function boundedMixedUnderstandingContract(call:CompletionInput,input:Pro
  const candidate={...call,schema,prompt:prompt+'\nДопустимые поля calculator в объединённой схеме: '+[...inventory].map(([k,fields])=>k+':'+[...fields].join(',')).join('; ')+'. Не смешивай поля разных формул; сервер проверяет точный вид.'};
  return [call,best,candidate].reduce((a,b)=>understandingEnvelopeBytes(a)<=understandingEnvelopeBytes(b)?a:b);
 }
+
+
+/** Compress the complete current model-only schema after all extensions.
+ * Preserve every action, binding, field type and calculator kind. Grouping
+ * equivalent edit branches does not change the closed runtime contract.
+ * Historical receipts continue to match their original logical envelope. */
+export function boundedExtendedUnderstandingContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ const limit=deepSeekStrongPilotProfile.maxRequestBytes-(call.protocol==='cashneuro-strong-direct/1'?0:512);
+ if(understandingEnvelopeBytes(call)<=limit)return call;
+ const schema=structuredClone(call.schema) as Schema,actions=financialIntent(schema)?.anyOf;
+ if(!actions)return call;
+ const lists=[actions,...actions.flatMap(a=>action(a)==='report'&&a.properties?.parameters?.properties?.steps?.items?.properties?.intent?.anyOf?[a.properties.parameters.properties.steps.items.properties.intent.anyOf]:[])];
+ for(const list of lists)for(const a of list)if(action(a)==='calculate'){
+  const params=a.properties?.parameters;
+  if(params?.anyOf)params.anyOf=params.anyOf.map(b=>b.properties?.calculator?.enum&&b.properties?.edits?.items?.anyOf?.every(e=>e.properties?.field?.enum?.length)?groupEdits(b):b);
+ }
+ const perKind={...call,schema};
+ if(understandingEnvelopeBytes(perKind)<=limit)return perKind;
+ // Do not widen a pinned clarification: it carries one exact calculator,
+ // handle and missing-field list. The runtime still checks those fields.
+ if(input.context.pending)return understandingEnvelopeBytes(perKind)<understandingEnvelopeBytes(call)?perKind:call;
+ const merged=structuredClone(perKind),mergedActions=financialIntent(merged.schema as Schema)?.anyOf??[];
+ const mergedLists=[mergedActions,...mergedActions.flatMap(a=>action(a)==='report'&&a.properties?.parameters?.properties?.steps?.items?.properties?.intent?.anyOf?[a.properties.parameters.properties.steps.items.properties.intent.anyOf]:[])];
+ const inventory=new Map<string,Set<string>>();
+ for(const list of mergedLists)for(const a of list)if(action(a)==='calculate'){
+  const params=a.properties?.parameters;if(!params?.anyOf)continue;
+  const exact:Schema[]=[],groups=new Map<string,{template:Schema;edits:Map<string,Schema>}>();
+  for(const branch of params.anyOf){
+   const kinds=branch.properties?.calculator?.enum,items=branch.properties?.edits?.items?.anyOf;
+   if(!kinds?.length||!items?.length||items.some(e=>!e.properties?.field?.enum?.length)){
+    exact.push(branch);continue;
+   }
+   const template=structuredClone(branch);template.properties!.calculator!.enum=[];template.properties!.edits!.items!.anyOf=[];
+   const key=JSON.stringify(template);let group=groups.get(key);
+   if(!group){group={template,edits:new Map()};groups.set(key,group);}
+   group.template.properties!.calculator!.enum=[...new Set([...group.template.properties!.calculator!.enum!,...kinds])];
+   for(const kind of kinds.map(String)){
+    const fields=inventory.get(kind)??new Set<string>();
+    for(const e of items)for(const field of e.properties!.field!.enum!)fields.add(String(field));
+    inventory.set(kind,fields);
+   }
+   for(const e of items){
+    const field=e.properties!.field!,key=JSON.stringify({...e,properties:{...e.properties,field:{...field,enum:[]}}});
+    const old=group.edits.get(key);
+    if(old)old.properties!.field!.enum=[...new Set([...old.properties!.field!.enum!,...field.enum!])];else group.edits.set(key,structuredClone(e));
+   }
+  }
+  params.anyOf=[...exact,...[...groups.values()].map(({template,edits})=>{template.properties!.edits!.items!.anyOf=[...edits.values()];return template;})];
+ }
+ merged.prompt+='\nОбъединённые calculator: используй только поля выбранной формулы, не смешивай их. Допустимые поля: '+[...inventory].map(([k,fields])=>k+':'+[...fields].join(',')).join('; ')+'. Сервер проверяет исходную закрытую схему.';
+ return [call,perKind,merged].reduce((a,b)=>understandingEnvelopeBytes(a)<=understandingEnvelopeBytes(b)?a:b);
+}

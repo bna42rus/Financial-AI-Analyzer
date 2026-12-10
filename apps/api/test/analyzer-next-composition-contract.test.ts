@@ -520,6 +520,7 @@ test('dimensioned and bounded calculators are admitted on both model transports,
   for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
    const c=build(i),a=actions(c).filter(a=>a.properties.action.enum[0]==='calculate');
    assert.ok(a.some(s=>s.properties.parameters.anyOf.some((b:any)=>b.properties.calculator.enum.includes(kind))),kind);
+   t.diagnostic('EXTENDED_KIND '+kind+' '+(build===nextUnderstandingCall?'weak':'strong'));
    const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
    assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536),kind+' '+bytes);
    assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(c)}),c);
