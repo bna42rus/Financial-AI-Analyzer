@@ -21,7 +21,7 @@ export function buildSpendingPlanFixtures(){
  // Standard S-A excluding phone plus synthetic delivery/pharmacy purchases.
  // Oct net: 4000+600+1000+500+200=6300; Nov net:
  // 4600+900+1200+200+700+800=8400.
- add('necessity-partition','N09',0,[partition('Разнеси на обязательные и необязательные, сам выбери критерий за октябрь 2026'.replace('Разнеси на','Разнеси расходы на'),oct,4500,1000,800,'necessity',has('method','Условный критерий по категориям'))]);
+ add('necessity-partition','N09',0,[partition('Разнеси на обязательные и необязательные, сам выбери критерий за октябрь 2026',oct,4500,1000,800,'necessity',has('method','Условный критерий по категориям'))]);
  add('necessity-partition','N09',1,[partition('Раздели мои траты на обязательные и необязательные за ноябрь 2026',nov,5300,1200,1900)]);
  add('necessity-partition','N09',2,[partition('Распредели расходы на обязательные и необязательные, считая «Такси» обязательными, а «Продукты» необязательными за октябрь 2026',oct,600,4500,1200,'necessity',has('method','Критерий задан вами'))]);
  add('necessity-partition','N09',3,[partition('Разнеси расходы на обязательные и необязательные за январь 2025',[],0,0,0)]);

@@ -29,7 +29,7 @@ const pct=(s:string)=>{const n=Number(s.replace(',','.'));return Number.isFinite
 export function parseSpendingPlan(question:string):ParsedSpendingPlan|null{
  const q=foldSource(question).trim().replace(/[.!?]+$/u,'');
  if(q.length>1000)return null;
- const split=new RegExp('^(?:раздели|разнеси|распредели) (?:мои )?(?:траты|расходы) на (обязательные и необязательные|работу и личные|рабочие и личные)(?:,? (?:считая|считай) ('+quotedList+') (обязательными|рабочими),? а ('+quotedList+') (необязательными|личными))?(?:,? (сам выбери критерий|самостоятельно выбери критерий|сохрани эту группу|в будущем запомни группу|запомни группы))?'+optionalPeriod,'u').exec(q);
+ const split=new RegExp('^(?:раздели|разнеси|распредели) (?:(?:мои )?(?:траты|расходы) )?на (обязательные и необязательные|работу и личные|рабочие и личные)(?:,? (?:считая|считай) ('+quotedList+') (обязательными|рабочими),? а ('+quotedList+') (необязательными|личными))?(?:,? (сам выбери критерий|самостоятельно выбери критерий|сохрани эту группу|в будущем запомни группу|запомни группы))?'+optionalPeriod,'u').exec(q);
  if(split){
   const purpose=split[1]!=='обязательные и необязательные';
   if(split[2]&&((purpose&&!(split[3]==='рабочими'&&split[5]==='личными'))||(!purpose&&!(split[3]==='обязательными'&&split[5]==='необязательными'))))return null;
@@ -125,8 +125,8 @@ export function resolveSpendingPlan(parsed:ParsedSpendingPlan,env:Environment):S
   if(normalized===undefined)throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
   const amount=calculatorRublesMinor(normalized);
   if(BigInt(amount)<=0n)throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
-  const groups=parsed.labels?disjoint({first:parsed.labels.map(category),second:[]}).first:disjoint({first:named(['такси']),second:named(['еда вне дома','развлечения и хобби'],true)}); 
-  return {mode:parsed.mode,targetMinor:amount,groups:Array.isArray(groups)?groups:[...groups.first,...groups.second],period:p};
+  const groups=parsed.labels?disjoint({first:parsed.labels.map(category),second:[]}):disjoint({first:named(['такси']),second:named(['еда вне дома','развлечения и хобби'],true)});
+  return {mode:parsed.mode,targetMinor:amount,groups:[...groups.first,...groups.second],period:p};
  }
  const groups=parsed.groups?disjoint(explicit(parsed.groups)):disjoint({first:named(['такси']),second:named(['доставка продуктов','доставка готовой еды'])});
  return {mode:parsed.mode,groups,percents:parsed.percents??[20,20],labels:parsed.groups?[parsed.groups.first.join(', '),parsed.groups.second.join(', ')]:['Такси','Доставка'],period:p};

@@ -64,17 +64,17 @@ export function spendingPlan(input:SpendingPlan,env:Environment,dataset:{catalog
   if(b.through>env.date||a.through>=b.from)return say('Выберите два завершённых непересекающихся периода.'+note);
   const aggregate=(period:{from:string;through:string})=>{
    const records=read(period).filter(e=>belongs(e,input.categories));
-   const totals=new Map<string,bigint>(),merchants=new Map<string,{name:string;amount:bigint;count:number}>();
+   const totals=new Map<string,{row:OperationRow;amount:bigint}>(),merchants=new Map<string,{name:string;amount:bigint;count:number}>();
    for(const e of records){
     if(e.row.classification.kind.value!=='purchase'||e.amount<=0n)continue;
-    totals.set(e.row.id,(totals.get(e.row.id)??0n)+e.amount);
+    const item=totals.get(e.row.id)??{row:e.row,amount:0n};item.amount+=e.amount;totals.set(e.row.id,item);
    }
-   for(const [id,amount] of totals){
-    const row=records.find(e=>e.row.id===id)!.row,key=row.classification.merchant.value.trim()||'Без названия';
+   for(const {row,amount} of totals.values()){
+    const key=row.classification.merchant.value.trim()||'Без названия';
     const current=merchants.get(key)??{name:sanitizeText(key),amount:0n,count:0};
     current.amount+=amount;current.count++;merchants.set(key,current);
    }
-   const gross=sum(totals.values()),net=sum(records.map(e=>e.amount));
+   const gross=sum([...totals.values()].map(e=>e.amount)),net=sum(records.map(e=>e.amount));
    return {records,net,gross,count:totals.size,merchants:[...merchants.values()].sort((x,y)=>cmp(x.amount,y.amount)||x.name.localeCompare(y.name,'ru'))};
   };
   const x=aggregate(a),y=aggregate(b),delta=y.net-x.net;
