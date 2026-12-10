@@ -34,5 +34,13 @@ export function buildExplicitDecisionFixtures(){
   formulaTurn('Измени формулу на if(a<=b,c,(a-b)*r+f); переменные F (надбавка, рубли) = 25','if(a<=b,c,(a-b)*r+f)',12500),
   formulaTurn('Теперь надбавка 50 рублей','if(a<=b,c,(a-b)*r+f)',15000)
  ]});
+ const graphFormula='Пользовательская формула «Комиссия»: формула a*r; переменные A (сумма, рубли) = 15000 | R (ставка, %) = 2';
+ const graphTurn=(text,formula,value)=>({text,status:'completed',route:'server',checks:[{id:'sections',path:'answer.report.sections',op:'length',value:2},{id:'formula-kind',path:'answer.report.sections.0.calculation.kind',op:'eq',value:'financial_expression'},{id:'formula',path:'answer.report.sections.0.calculation.input.formulaExpression',op:'eq',value:formula},{id:'amount',path:'answer.report.sections.0.calculation.metrics.0.value',op:'eq',value:String(value)},{id:'other-kind',path:'answer.report.sections.1.calculation.kind',op:'eq',value:'percentage'},{id:'other-amount',path:'answer.report.sections.1.calculation.metrics.0.value',op:'eq',value:'20000'},{id:'no-write',path:'answer.proposal',op:'absent'}]});
+ scenarios.push({id:'composed-formula-revision-dialogue',links:['N54','D19'],variant:'open',turns:[
+  graphTurn(graphFormula+'; Посчитай 10% от 2000 рублей.','a*r',30000),
+  graphTurn('В разделе 1 измени формулу на a*r+f; переменные F (надбавка, рубли) = 25','a*r+f',32500),
+  graphTurn('В разделе 1 теперь надбавка 50 рублей','a*r+f',35000),
+  graphTurn('В разделе 1 измени формулу на a*r','a*r',30000)
+ ]});
  return [{version:'cashneuro-acceptance-fixture/1',id:'empty-explicit-financial-decisions',dataSet:'empty_workspace',corpus:'public_dev',scenarios}];
 }

@@ -13,6 +13,7 @@ import {analyzerLexicon} from './lexicon.ts';
 import {independentReportClauses,sourceQuotedClauses,maxCompositionSections,mergeProvenClauses} from './independent-composition.ts';
 import {resolveContextEdits,structuredEditSignal} from './local-calculators.ts';
 import {expressionPatch,expressionRevisionSignal} from './financial-expression.ts';
+import {scalarCorrectionSignal} from './clarification-scalars.ts';
 
 export type SavedCompositionGraph={sections:CompositionSection[];savingsSources?:SavedGraphSavingsSource[];presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;accessRevision:string;errors:{key:string;code:CompositionErrorCode}[];alternatives?:true;scenarioCriterion?:import('./fresh-scenarios.ts').ScenarioCriterionSelection};
 export type CompositionRevisionInfo={mode:'edit'|'retry';edited:number[];affected:number[];refreshed:boolean};
@@ -128,7 +129,7 @@ export function selectedRevisionGraph(state:State,handle:string|null){
 /** Use the same scalar role matcher as ordinary clarification. If any part
  * is not fully proven, defer the whole edit to semantic understanding. */
 export function revisionProofQuestion(calculator:string,body:string){
- return structuredEditSignal(body)||calculator==='financial_expression'&&expressionRevisionSignal(body)?body:'измени '+body;
+ return structuredEditSignal(body)||calculator==='financial_expression'&&(expressionRevisionSignal(body)||scalarCorrectionSignal(body))?body:'измени '+body;
 }
 function formulaRevisionParts(question:string,graph:SavedCompositionGraph,limit:number){
  const parts=independentReportClauses(question,limit*3);if(!parts)return null;

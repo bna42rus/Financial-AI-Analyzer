@@ -276,7 +276,7 @@ export function semanticExpressionSignal(question:string){
  if(/(?<!\p{L})(?:удали|удалите|переведи|переведите|оплати|оплатите|сохрани|сохраните|спиши|спишите|подтверди|запусти|оформи)(?!\p{L})/u.test(outside))return false;
  return /(?:рассч|посч|вычисл|сколько|проверь|формул|показател|коэффициент)/u.test(outside)&&
   /(?:формул|показател|коэффициент|комисси|тариф|договорн)/u.test(outside)&&
-  /(?:если|иначе|при |порог|сверх|превыш|до \d|процент|%|отношени|умнож|раздел|вычти|прибав|формул|ставк)/u.test(outside);
+  /(?:если|иначе|при |порог|сверх|превыш|до \d|процент|%|отношени|умнож|раздел|вычти|прибав|слож|суммир|разност|разниц|формул|ставк)/u.test(outside);
 }
 type LiteralEvidence={start:number;end:number;unit:Unit;value:string};
 function expressionLiterals(source:string):LiteralEvidence[]{

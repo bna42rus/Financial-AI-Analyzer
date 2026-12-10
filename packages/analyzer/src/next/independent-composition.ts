@@ -169,8 +169,9 @@ export function mergeProvenClauses(question:string,parts:readonly string[],compl
  return changed?out:null;
 }
 export function formulaAwareReportClauses(question:string):string[]|null{
- const source=explicitNewTaskBody(question)??question,parts=independentReportClauses(source,24);
- if(!parts)return null;
+ const source=explicitNewTaskBody(question)??question;
+ if(source.length>2000||!source.includes(';')||!/формул|переменн|где/iu.test(source))return null;
+ const parts=independentReportClauses(source,24);if(!parts)return null;
  const complete=(q:string)=>expressionDraft(q)?.values.formulaExpression!==undefined;
  const merged=mergeProvenClauses(source,parts,complete);
  return merged&&merged.length>=2&&merged.every(q=>complete(q)||explicitFinancialAction(q))?merged:null;
