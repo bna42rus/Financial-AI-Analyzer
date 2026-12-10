@@ -13,7 +13,7 @@
       "turns": [
         {
           "text": "Распредели зарплату: чистый доход 100000 рублей в месяц; обязательные расходы 60000 рублей; резерв 10000 рублей; цель 15000 рублей; отдых 10000 рублей",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "checks": [
             {
@@ -74,6 +74,12 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "registered-kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "salary_allocation"
             }
           ]
         }
@@ -88,7 +94,7 @@
       "turns": [
         {
           "text": "Как поделить зарплату: зарплата 60000 рублей, обязательные расходы 45000 рублей, взнос в резерв 10000 рублей, взнос на цель 10000 рублей, на отдых 5000 рублей",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "checks": [
             {
@@ -149,6 +155,12 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "registered-kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "salary_allocation"
             }
           ]
         }
@@ -163,7 +175,7 @@
       "turns": [
         {
           "text": "Распредели доход: доход 50000 рублей; обязательные расходы 65000 рублей; резерв 5000 рублей; цель 5000 рублей; отдых 5000 рублей",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "checks": [
             {
@@ -224,6 +236,12 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "registered-kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "salary_allocation"
             }
           ]
         }
@@ -277,7 +295,7 @@
       "turns": [
         {
           "text": "Объясни и посчитай мой коэффициент «Мой индекс»: формула A / B; A = 1500 рублей; B = 600 рублей",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "checks": [
             {
@@ -308,6 +326,12 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "registered-kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "custom_formula_money"
             }
           ]
         }
@@ -322,7 +346,7 @@
       "turns": [
         {
           "text": "Объясни и рассчитай показатель «Доля покупок»: формула A / B * 100%; A = 3 операции; B = 8 операций",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "checks": [
             {
@@ -353,6 +377,12 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "registered-kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "custom_formula_count"
             }
           ]
         }
@@ -367,7 +397,7 @@
       "turns": [
         {
           "text": "Что означает и чему равен показатель «Разница»: формула A − B; A = 1200,50 рублей; B = 1700 рублей",
-          "status": "explanation",
+          "status": "completed",
           "route": "server",
           "checks": [
             {
@@ -392,6 +422,12 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            },
+            {
+              "id": "registered-kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "custom_formula_money"
             }
           ]
         }

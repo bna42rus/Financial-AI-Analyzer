@@ -2,6 +2,8 @@ import {decisionCalculatorKinds,decisionScenarioMetadata} from './decision-scena
 import {scalarContextIntent} from './scalar-context.ts';
 import {independentReportClauses,explicitNewTaskBody,freshTaskParsingState,maxCompositionSections} from './independent-composition.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
+import {localExplicitDecisionProof} from './explicit-decision-proof.ts';
+import {isExplicitDecisionKind,explicitDecisionLabels} from './explicit-decision-calculator.ts';
 import {localDepositContractProof} from './deposit-contract-proof.ts';
 import {depositContractLabels,isDepositContractKind} from '../deposit-contract-calculator.ts';
 import {calculateFinancial,calculatorCapabilities,calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
@@ -338,6 +340,7 @@ export function calculatorGrammarInventory(){
  });
 }
 export function calculatorFieldLabel(kind:string,field:string){
+ if(isExplicitDecisionKind(kind))return explicitDecisionLabels[field];
  if(isDepositContractKind(kind))return depositContractLabels[field];
  return decisionScenarioMetadata[kind]?.fields[field]?.[0]??calculators.find(c=>c.kind===kind)?.fields.find(f=>f[0]===field)?.[1];
 }
@@ -741,6 +744,7 @@ export function localCalculatorClarification(question:string,state:State):Simple
 }
 
 export function localCalculatorIntent(question:string,state:State):SimpleIntent|null{
+ const decision=localExplicitDecisionProof(question,state);if(decision)return decision.intent;
  const contract=localDepositContractProof(question,state);if(contract)return contract.intent;
  const fresh=explicitNewTaskBody(question);
  if(fresh!==null){

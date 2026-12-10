@@ -3,7 +3,7 @@
  * destination roles are deliberately narrower than the set of money fields. */
 import type {GeneralCalculatorKind} from './calculation.ts';
 import type {Fact} from '../report.ts';
-import {registeredScenarioMetrics,depositContractMetricInventory} from '../financial-metrics.ts';
+import {registeredScenarioMetrics,depositContractMetricInventory,explicitDecisionMetricInventory} from '../financial-metrics.ts';
 import type {FinancialFactRole} from '../financial-metrics.ts';
 export type CompositionFactDescriptor={key:string;label:string;unit:Exclude<Fact['unit'],'text'>;role:FinancialFactRole;monthly?:true};
 type D=CompositionFactDescriptor;
@@ -97,8 +97,13 @@ export const depositContractFacts:Partial<Record<GeneralCalculatorKind,Record<st
  definition.bindRole?[[key,{key:'semantic:'+key,label:definition.labels[0]!,unit:definition.unit,role:definition.bindRole}]]:[]))])
 );
 export const depositContractFactKeys=['contributed','interest','ending','tax'];
+export const explicitDecisionFacts:Partial<Record<GeneralCalculatorKind,Record<string,D>>>=Object.fromEntries(
+ Object.entries(explicitDecisionMetricInventory).map(([kind,metrics])=>[kind,Object.fromEntries(Object.entries(metrics).flatMap(([key,definition])=>
+ definition.bindRole?[[key,{key:'semantic:'+key,label:definition.labels[0]!,unit:definition.unit,role:definition.bindRole}]]:[]))])
+);
+export const explicitDecisionFactKeys=[...new Set(Object.values(explicitDecisionFacts).flatMap(f=>Object.keys(f??{})))];
 export function calculatorCompositionFacts(kind:GeneralCalculatorKind):Record<string,D>|undefined{
- return compositionCalculatorFacts[kind]??standaloneInvestmentFacts[kind]??investmentDiagnosticFacts[kind]??cashflowCalendarFacts[kind]??registeredScenarioFacts[kind]??depositContractFacts[kind];
+ return compositionCalculatorFacts[kind]??standaloneInvestmentFacts[kind]??investmentDiagnosticFacts[kind]??cashflowCalendarFacts[kind]??registeredScenarioFacts[kind]??depositContractFacts[kind]??explicitDecisionFacts[kind];
 }
 /** Explicitly selected capital is a hypothetical next scenario input, not
  * a confirmed account balance. The new destination roles are deliberately

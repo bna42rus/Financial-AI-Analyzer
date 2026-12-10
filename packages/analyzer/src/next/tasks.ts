@@ -1,3 +1,4 @@
+import {localExplicitDecisionProof} from './explicit-decision-proof.ts';
 import {localDepositContractProof} from './deposit-contract-proof.ts';
 import {readRefreshRequest,localReadRefresh,exactReadRefreshIntent,canOpenUnresolvedRead} from './read-refresh.ts';
 import {explicitDependencyIntent} from './explicit-dependencies.ts';
@@ -789,6 +790,11 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
  // A fully consumed local contract is independently reproduced from the
  // original request and authenticated state, never from unquoted model edits.
+ const decisionProof=localExplicitDecisionProof(env.question,state);
+ if(decisionProof&&intent.action!=='clarify'){
+  if(canonical(intent)!==canonical(decisionProof.intent))fail('TASK_EVIDENCE_MISSING');
+  return start(state,env,{kind:'calculation',input:decisionProof.input},intent.presentation,null);
+ }
  const contractProof=localDepositContractProof(env.question,state);
  if(contractProof&&intent.action!=='clarify'){
   if(canonical(intent)!==canonical(contractProof.intent))fail('TASK_EVIDENCE_MISSING');

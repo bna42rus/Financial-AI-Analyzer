@@ -1,4 +1,5 @@
 /** Shared non-loan draft contract, backed by the existing closed calculators. */
+import {isExplicitDecisionKind,verifyExplicitDecisionEdit} from './explicit-decision-calculator.ts';
 import {isDepositContractKind,contractMissing,verifyDepositContractEdit} from '../deposit-contract-calculator.ts';
 import {calculatorCapabilities,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,CalculatorResult,LoanInput} from '../calculators.ts';
@@ -25,6 +26,7 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  const draft:CalculationDraft={kind:'calculation',calculator:params.calculator,input:structuredClone(previous?.input??{})};
  for(const edit of params.edits){if(edit.op==='clear')delete draft.input[edit.field];else{
   if(!sourceOccurrences(edit.quote,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
+  if(isExplicitDecisionKind(params.calculator))verifyExplicitDecisionEdit(edit.field,edit.value,edit.quote);
   if(isDepositContractKind(params.calculator))verifyDepositContractEdit(params.calculator,edit.field,edit.value,edit.quote);
   if(params.calculator==='cashflow_calendar'&&edit.field==='registrySelection')checkRegistrySelection(edit.value as RegistrySelection,edit.quote,question);
   draft.input[edit.field]=structuredClone(edit.value);

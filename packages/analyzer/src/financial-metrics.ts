@@ -35,8 +35,13 @@ export const depositContractMetricInventory={
  deposit_contract_monthly:depositContractMetrics,
  deposit_contract_daily:{...depositContractMetrics,withdrawn:registered(12,"Частично снято","money"),days:registered(13,"Дней начисления","count"),planned_withdrawn:registered(14,"Плановые снятия","money")},
 };
+export const explicitDecisionMetricInventory={
+ salary_allocation:{monthly_income:registered(1,'Чистый доход за месяц','money','monthly_income'),monthly_expenses:registered(2,'Обязательные расходы за месяц','money','monthly_expenses'),available:registered(3,'После обязательств доступно за месяц','money','monthly_money'),reserve:registered(4,'В резерв за месяц','money','monthly_money'),goal:registered(5,'На цель за месяц','money','monthly_addition'),leisure:registered(6,'На отдых за месяц','money','monthly_money'),remaining:registered(7,'Нераспределено за месяц','money','monthly_money'),deficit:registered(8,'Дефицит обязательств за месяц','money','monthly_money'),reserve_shortfall:registered(9,'Не хватает до взноса в резерв','money','monthly_money'),goal_shortfall:registered(10,'Не хватает до взноса на цель','money','monthly_money'),leisure_shortfall:registered(11,'Не хватает до суммы на отдых','money','monthly_money')},
+ custom_formula_money:{formula_money:registered(1,'Результат пользовательской формулы','money','money'),formula_percentage:registered(2,'Отношение A к B в процентах','percent','percent')},
+ custom_formula_count:{formula_count:registered(1,'Результат пользовательской формулы','count'),formula_percentage:registered(2,'Отношение A к B в процентах','percent','percent')},
+};
 export const financialMetrics:Readonly<Record<string,Readonly<Record<string,Definition>>>>={
- ...registeredScenarioMetrics,...depositContractMetricInventory,
+ ...registeredScenarioMetrics,...depositContractMetricInventory,...explicitDecisionMetricInventory,
  reserve:{target:metric(1,"Целевой резерв"),shortfall:metric(3,"Осталось накопить")},
  savings_goal:{target:metric(1,"Цель"),monthly_addition:metric(2,"Пополнение в конце месяца"),months:metric(3,"Срок, месяцев","count"),ending:metric(4,"Итог накоплений")},
  loan_capacity:{principal:metric(1,"Расчётная сумма кредита"),payment:metric(2,"Обычный платёж"),interest:metric(3,"Проценты")},

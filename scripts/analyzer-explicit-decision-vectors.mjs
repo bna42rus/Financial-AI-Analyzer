@@ -12,5 +12,6 @@ export function buildExplicitDecisionFixtures(){
  add('custom-financial-formula','N54',1,'Объясни и рассчитай показатель «Доля покупок»: формула A / B * 100%; A = 3 операции; B = 8 операций',false,has('formula','A / B × 100%'),has('answer','Результат: 37,50%.'),has('meaning','доля A относительно B'));
  add('custom-financial-formula','N54',2,'Что означает и чему равен показатель «Разница»: формула A − B; A = 1200,50 рублей; B = 1700 рублей',false,has('formula','A − B — разность'),has('answer','Результат: '+fmt(-499.5)));
  add('custom-financial-formula','N54',3,'Объясни и посчитай коэффициент «Мой индекс»: формула A / B; A = 1500 рублей; B = 0 рублей',true,has('zero','Деление на ноль: результат не определён'),has('no-guess','ноль или бесконечность не подставляю'));
+ for(const s of scenarios){const t=s.turns[0];if(t.status==='explanation'){t.status='completed';t.checks.push({id:'registered-kind',path:'answer.calculation.kind',op:'eq',value:s.id.startsWith('salary')?'salary_allocation':s.id.endsWith('conversational')?'custom_formula_count':'custom_formula_money'});}}
  return [{version:'cashneuro-acceptance-fixture/1',id:'empty-explicit-financial-decisions',dataSet:'empty_workspace',corpus:'public_dev',scenarios}];
 }

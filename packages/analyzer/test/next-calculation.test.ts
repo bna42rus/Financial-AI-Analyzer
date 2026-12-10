@@ -426,3 +426,30 @@ test('unknown literal contract basis stays missing and subsequent typed answers 
  if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error('deposit basis '+JSON.stringify(r));
  assert.equal(financialMetric(r.outcome.result,'ending','money'),'101');
 });
+
+
+import {localExplicitDecisionProof} from '../src/next/explicit-decision-proof.ts';
+test('explicit salary allocation becomes a durable calculation and a revision preserves the other targets',async()=>{
+ const q='Распредели зарплату: чистый доход 100000 рублей в месяц; обязательные расходы 60000 рублей; резерв 10000 рублей; цель 15000 рублей; отдых 10000 рублей';
+ let s=new PrototypeSession(scope);const proof=localExplicitDecisionProof(q,s.snapshot());assert.ok(proof);
+ let r=await run(s,8930,q,proof.intent);if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error(JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'remaining','money'),'500000');
+ s=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(s.snapshot())));
+ r=await run(s,8931,'А если зарплата 80000 рублей?',intent('salary_allocation',[{field:'monthlyIncomeRubles',op:'set',value:'80000',quote:'80000 рублей'}],{mode:'continue',conditions:'pin'}));
+ if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error(JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'reserve','money'),'1000000');assert.equal(financialMetric(r.outcome.result,'goal','money'),'1000000');assert.equal(financialMetric(r.outcome.result,'leisure','money'),'0');
+ assert.equal(financialMetric(r.outcome.result,'goal_shortfall','money'),'500000');
+ assert.throws(()=>prepareTask(s.snapshot(),env(8932,'А если зарплата 80000 рублей?'),intent('salary_allocation',[{field:'monthlyIncomeRubles',op:'set',value:'90000',quote:'80000 рублей'}],{mode:'continue',conditions:'pin'})),/TASK_/);
+});
+test('custom arithmetic uses explicit same-unit operands and exact rounding, with no executable expressions',async()=>{
+ const q='Объясни и посчитай мой коэффициент «Мой индекс»: формула A / B; A = 1500 рублей; B = 600 рублей';
+ const s=new PrototypeSession(scope),proof=localExplicitDecisionProof(q,s.snapshot());assert.ok(proof);
+ const r=await run(s,8933,q,proof.intent);if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error(JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'formula_percentage','percent'),'25000');
+ assert.equal(financialMetric(r.outcome.result,'formula_money','money'),null);
+ const money=calculateFinancial({kind:'custom_formula_money',formulaName:'разница',formulaOperation:'difference',operandARubles:'1200.50',operandBRubles:'1700'});
+ assert.equal(financialMetric(money,'formula_money','money'),'-49950');
+ assert.throws(()=>calculateFinancial({kind:'custom_formula_money',formulaName:'индекс',formulaOperation:'ratio',operandARubles:'1',operandBRubles:'0'}),/CUSTOM_FORMULA_ZERO_DENOMINATOR/);
+ assert.equal(localExplicitDecisionProof(q+'; удали операции',s.snapshot()),null);
+ assert.throws(()=>calculateFinancial({kind:'custom_formula_count',formulaName:'индекс',formulaOperation:'eval',operandACount:1,operandBCount:2}));
+});

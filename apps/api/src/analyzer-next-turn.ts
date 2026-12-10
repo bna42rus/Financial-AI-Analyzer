@@ -46,6 +46,7 @@ import {explicitFinancialDecision,evaluateExplicitFinancialDecision} from '../..
 import {categoryCorrection} from '../../../packages/analyzer/src/next/category-correction.ts';
 import {monthlyFinancialReport} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
 import {localOnlyQuestion} from '../../../packages/analyzer/src/next/local-only.ts';
+import {localExplicitDecisionProof} from '../../../packages/analyzer/src/next/explicit-decision-proof.ts';
 import {localDepositContractProof} from '../../../packages/analyzer/src/next/deposit-contract-proof.ts';
 import {advancedDepositRequest,presentAdvancedDepositClose} from '../../../packages/analyzer/src/next/advanced-deposit-close.ts';
 import type {MonthlyFinancialReport} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
@@ -129,7 +130,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const result:TurnResult={...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
    return {result,...output};
   }
-  const decision=initialState&&!initialState.running&&!initialState.pending?explicitFinancialDecision(localText):null;
+  const decisionProof=initialState?localExplicitDecisionProof(env.question,initialState):null;
+  const decision=!decisionProof&&initialState&&!initialState.running&&!initialState.pending?explicitFinancialDecision(localText):null;
   if(decision){
    recordRoutingTime();await authorize();const output=evaluateExplicitFinancialDecision(decision);await authorize();additional?.reviewDecision?.('local_grammar');
    const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
@@ -152,7 +154,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }
    const refreshLocal=initialState?localReadRefresh(localText,initialState):null;
    const refreshPrior=refreshLocal?initialState?.history.find((t):t is ReadTask=>t.kind==='read'&&t.handle===initialState.active):undefined;
-  const explicitCalculatorLocal=initialState&&!initialState.running&&!initialState.failure&&(!initialState.pending||explicitNewCompositionTask(localText))?(contractProof?.intent??localExplicitCalculatorIntent(localText)):null;
+  const explicitCalculatorLocal=initialState&&!initialState.running&&!initialState.failure&&(!initialState.pending||explicitNewCompositionTask(localText))?(contractProof?.intent??decisionProof?.intent??localExplicitCalculatorIntent(localText)):null;
   const dependent=!explicitCalculatorLocal&&runtimeDependencySignal(localText);
   const extended=explicitCalculatorLocal?null:longReportClauses(localText);
   const registryTask=!explicitCalculatorLocal&&registryReferenceSignal(localText);
