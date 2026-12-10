@@ -74,13 +74,13 @@ export function verifyOfflineAcceptanceEvidence(fixtures,report,commit){
  for(const f of fixtures)for(const s of f.scenarios)for(const [i,t] of s.turns.entries()){
   const name=s.id+'-t'+String(i+1).padStart(2,'0'),key=f.sha256+'/'+name;
   if(expected.has(key))fail();
-  expected.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1,...(t.calendarOracle?{calendarOracle:t.calendarOracle}:{}),...(f.execution!==undefined?{execution:f.execution}:{}),...(t.proposalOracle?{proposalOracle:t.proposalOracle}:{})});
+  expected.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1,...(t.calendarOracle?{calendarOracle:t.calendarOracle}:{}),...(f.execution!==undefined?{execution:f.execution}:{}),...(t.proposalOracle?{proposalOracle:t.proposalOracle}:{}),...(t.revisionMutation?{revisionMutation:t.revisionMutation}:{})});
  }
  if(!expected.size||report.planned!==expected.size||report.rows.length!==expected.size||
     report.counts?.PASS!==expected.size||['FAIL','BLOCKED','NOT_RUN'].some(k=>report.counts?.[k]!==0))fail();
  for(const row of report.rows){
   const key=row?.sha256+'/'+row?.case,want=expected.get(key);
-  if(!want||Object.keys(want).some(k=>JSON.stringify(row[k])!==JSON.stringify(want[k]))||row.status!=='PASS'||row.reason!==null||
+  if(!want||Object.keys(want).some(k=>JSON.stringify(row[k])!==JSON.stringify(want[k]))||row.status!=='PASS'||row.reason!==null||JSON.stringify(row.revisionMutation)!==JSON.stringify(want.revisionMutation)||
      want.calendarOracle&&!validOracleDay(row.calendarAnchor)||
      (want.execution!==undefined?row.isolatedUnchanged!==true:row.isolatedUnchanged!==undefined)||!proposalEvidenceMatches(want.proposalOracle,row.proposalObservation)||!revisionEvidenceMatches(want.revisionMutation,row.mutationObservation)||!Array.isArray(row.failedAssertions)||row.failedAssertions.length||!fixtureRouteMatches(want.expectedRoute,row.actualRoute)||
      !Object.hasOwn(routeCallCounts,row.actualRoute)||!routeCallCounts[row.actualRoute].includes(row.calls)||
