@@ -406,7 +406,7 @@ test('disposable staging HTTP selector covers every registered fixture and rejec
  const registrations=publicAcceptanceHttpTests(fixtures,source),regex=new RegExp(publicAcceptanceHttpPattern(fixtures,source),'u');
  assert.equal(registrations.length,fixtures.length);
  assert.ok(registrations.every(r=>regex.test(r.name)&&!regex.test(r.name+' extra')));
- const actual=source.split('\n').filter(l=>l.startsWith("test('")&&/run(?:LocalLedgerFixture|EmptyAcceptanceFixture|PopulatedAcceptanceFixture)\(t/.test(l)&&l.endsWith('));'));
+ const actual=source.split('\n').filter(l=>l.startsWith("test('")&&/run(?:LocalLedgerFixture|EmptyAcceptanceFixture|PopulatedAcceptanceFixture|RevisionAcceptanceFixture)\(t/.test(l)&&l.endsWith('));'));
  assert.equal(actual.length,fixtures.length);
  for(const line of actual)assert.throws(()=>publicAcceptanceHttpTests(fixtures,source.replace(line,'')),/ACCEPTANCE_HTTP_REGISTRATION_INVALID/);
  assert.throws(()=>publicAcceptanceHttpTests(fixtures,source+'\n'+actual[0]),/ACCEPTANCE_HTTP_REGISTRATION_INVALID/);
@@ -582,8 +582,8 @@ test('vehicle cash cost and actual transport comparison gold is reproducible',as
 test('revision acceptance fixture requires isolated execution and exact frozen mutations',async()=>{
  const {readFile}=await import('node:fs/promises'),{buildReadRefreshFixture}=await import('./analyzer-read-refresh-vectors.mjs');const f=buildReadRefreshFixture(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');
  assert.deepEqual(JSON.parse(bytes),f);const parsed=parseAcceptanceFixture(bytes);
- assert.equal(parsed.execution,'isolated_revision');assert.equal(parsed.scenarios.length,12);
- for(const id of ['N11','N47','N48'])assert.deepEqual(parsed.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant).sort(),['baseline','boundary','conversational','structural']);
+ assert.equal(parsed.execution,'isolated_revision');assert.equal(parsed.scenarios.length,16);
+ for(const id of ['N11','N47','N48','A06-09'])assert.deepEqual(parsed.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant).sort(),['baseline','boundary','conversational','structural']);
  const invalid=structuredClone(f);delete invalid.execution;assert.throws(()=>parseAcceptanceFixture(JSON.stringify(invalid)),/ACCEPTANCE_FIXTURE_INVALID/);
  const early=structuredClone(f);early.scenarios[0].turns[0].revisionMutation=early.scenarios[0].turns[1].revisionMutation;assert.throws(()=>parseAcceptanceFixture(JSON.stringify(early)),/ACCEPTANCE_FIXTURE_INVALID/);
 });

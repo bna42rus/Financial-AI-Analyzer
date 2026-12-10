@@ -4536,6 +4536,7 @@ test('R11 revision read refresh uses current data, keeps historical answer and r
  * still be read-only. The independent mutation manifest is never sent. */
 async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fixtureName:string){
  const {readFileSync}=await import('node:fs'),{parseAcceptanceFixture,evaluateFixtureTurn}=await import('../../../scripts/analyzer-acceptance-fixture.ts');
+ const {previewFinance,commitFinance}=await import('../src/finance.ts');
  const fixture=parseAcceptanceFixture(readFileSync(new URL('../../../docs/architecture/analyzer-v2/fixtures/'+fixtureName+'.json',import.meta.url),'utf8'));
  assert.equal(fixture.execution,'isolated_revision');
  await pg.owner.query("DELETE FROM finance.transaction WHERE user_id='first'");
@@ -4560,22 +4561,23 @@ async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fi
       restore=async()=>{const reset=await request('/finance/analyzer-context',{generation,change:{id:randomUUID(),revision:b.globalRevision,filter:{},touched:[]}});assert.equal(reset.statusCode,200,reset.body);};
      }else await within(async db=>{
       const current=await financeView(db,'first');
+      const command=async(intent:unknown)=>{const state=await financeView(db,'first'),actionId=randomUUID();await previewFinance(db,'first',{actionId,generation:state.generation,revision:state.revision,intent});await commitFinance(db,'first',{actionId});};
       if(before.kind==='category'||before.kind==='amount'){
        const id=labels.get(before.label)!;
        const old=(await db.query('SELECT semantics,corrections,review_reasons FROM finance.transaction WHERE user_id=$1 AND id=$2',['first',id])).rows[0];assert.ok(old);
        const category=before.kind==='category'?current.categories.find(c=>c.name===before.name&&c.parentId===null):undefined;
        if(before.kind==='category')assert.ok(category);
        const patch=before.kind==='category'?{categoryId:category!.id,subcategoryId:null}:{corrections:{amountMinor:before.minor}};
-       await editFinance(db,'first',{actionId:randomUUID(),generation:current.generation,revision:current.revision,intent:{kind:'operation',id,patch}});
+       await command({kind:'operation',id,patch});
        const applied=(await db.query('SELECT semantics,corrections FROM finance.transaction WHERE user_id=$1 AND id=$2',['first',id])).rows[0];
        if(before.kind==='category')assert.equal(applied.semantics.category.value,category!.id);else assert.equal(applied.corrections.amountMinor,before.minor);
        // Test-only reset after scenario; never bypass the real mutation under test.
        restore=async()=>{await pg.owner.query("UPDATE finance.transaction SET semantics=$2,corrections=$3,review_reasons=$4 WHERE user_id='first' AND id=$1",[id,JSON.stringify(old.semantics),JSON.stringify(old.corrections),JSON.stringify(old.review_reasons)]);await pg.owner.query("UPDATE finance.workspace SET revision=revision+1 WHERE user_id='first'");};
       }else if(before.kind==='rename_category'){
        const category=current.categories.find(c=>c.name===before.name&&c.parentId===null);assert.ok(category);
-       await editFinance(db,'first',{actionId:randomUUID(),generation:current.generation,revision:current.revision,intent:{kind:'category',id:category.id,patch:{name:before.newName}}});
+       await command({kind:'category',id:category.id,patch:{name:before.newName}});
        assert.equal((await financeView(db,'first')).categories.find(c=>c.id===category.id)?.name,before.newName);
-       restore=async()=>{await within(async resetDb=>{const state=await financeView(resetDb,'first');await editFinance(resetDb,'first',{actionId:randomUUID(),generation:state.generation,revision:state.revision,intent:{kind:'category',id:category.id,patch:{name:before.name}}});});};
+       restore=async()=>{await within(async resetDb=>{const state=await financeView(resetDb,'first'),actionId=randomUUID();await previewFinance(resetDb,'first',{actionId,generation:state.generation,revision:state.revision,intent:{kind:'category',id:category.id,patch:{name:before.name}}});await commitFinance(resetDb,'first',{actionId});});};
       }else if(before.kind==='append_purchase'){
        assert.equal(scenario,fixture.scenarios.at(-1),'append fixture must execute last');
        const accountId=current.accounts.find(a=>a.name==='Учебный счёт Т-Банка')!.id,date={precision:'day' as const,date:before.day};

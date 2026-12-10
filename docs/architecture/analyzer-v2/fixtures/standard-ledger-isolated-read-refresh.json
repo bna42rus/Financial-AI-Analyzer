@@ -1318,6 +1318,539 @@
       ]
     },
     {
+      "id": "revision-category-correction-increase",
+      "links": [
+        "A06-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Продукты» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            1,
+            3
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Что изменилось в расчёте после исправления категории?",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            1,
+            2,
+            3
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "previous",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Было: 4 000,00 ₽"
+            },
+            {
+              "id": "current",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сейчас: 4 600,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: 600,00 ₽"
+            },
+            {
+              "id": "cause",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Причина изменения по одному сравнению итогов не доказана"
+            },
+            {
+              "id": "archive",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Старый ответ сохранён отдельно."
+            },
+            {
+              "id": "journal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "выборки, — 1;"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "revisionMutation": {
+            "kind": "category",
+            "label": 2,
+            "name": "Продукты"
+          }
+        }
+      ]
+    },
+    {
+      "id": "revision-category-correction-empty",
+      "links": [
+        "A06-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Транспорт» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            2
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Что изменилось в отчёте после изменения категории?",
+          "status": "completed",
+          "route": "server",
+          "selection": [],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "previous",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Было: 600,00 ₽"
+            },
+            {
+              "id": "current",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сейчас: 0,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: −600,00 ₽"
+            },
+            {
+              "id": "cause",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Причина изменения по одному сравнению итогов не доказана"
+            },
+            {
+              "id": "archive",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Старый ответ сохранён отдельно."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "revisionMutation": {
+            "kind": "category",
+            "label": 2,
+            "name": "Продукты"
+          }
+        }
+      ]
+    },
+    {
+      "id": "revision-category-correction-partition",
+      "links": [
+        "A06-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи расходы за ноябрь 2026 по категориям",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Что изменилось в результате после исправления категории?",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            10,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "740000"
+            },
+            {
+              "id": "previous",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Было: 7 400,00 ₽"
+            },
+            {
+              "id": "current",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сейчас: 7 400,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: 0,00 ₽"
+            },
+            {
+              "id": "cause",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Причина изменения по одному сравнению итогов не доказана"
+            },
+            {
+              "id": "archive",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Старый ответ сохранён отдельно."
+            },
+            {
+              "id": "grouping",
+              "path": "answer.query.grouping",
+              "op": "eq",
+              "value": "category"
+            },
+            {
+              "id": "food-change",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Продукты — 200,00 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "revisionMutation": {
+            "kind": "category",
+            "label": 17,
+            "name": "Продукты"
+          }
+        }
+      ]
+    },
+    {
+      "id": "revision-category-correction-unrelated",
+      "links": [
+        "A06-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Продукты» за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            1,
+            3
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А что изменилось в расчёте после изменения категории?",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            1,
+            3
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "total",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "previous",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Было: 4 000,00 ₽"
+            },
+            {
+              "id": "current",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сейчас: 4 000,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение: 0,00 ₽"
+            },
+            {
+              "id": "cause",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Причина изменения по одному сравнению итогов не доказана"
+            },
+            {
+              "id": "archive",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Старый ответ сохранён отдельно."
+            },
+            {
+              "id": "journal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "выборки, — 0;"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "revisionMutation": {
+            "kind": "category",
+            "label": 2,
+            "name": "Мобильная связь"
+          }
+        }
+      ]
+    },
+    {
       "id": "revision-import-new-operation",
       "links": [
         "N47"
