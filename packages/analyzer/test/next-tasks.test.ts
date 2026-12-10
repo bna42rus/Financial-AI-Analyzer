@@ -813,7 +813,7 @@ test('fresh task parsing keeps source-only semantic proofs while isolating local
 
 // Regression: exact cardinality is a typed source parameter, not a hard-coded top three.
 test('category-share cardinality is source-bound across ordinary forms and validated by the compiler',()=>{
- for(const [phrase,n] of [['Какая доля расходов приходится на 2 крупнейшие категории',2],['Какая доля расходов приходится на три крупнейшие категории',3],['Посчитай долю пяти крупнейших категорий во всех расходах',5],['Покажи долю 12 крупнейших категорий в общих расходах',12],['Какая доля расходов приходится на 50 крупнейших категорий',50]] as const){
+ for(const [phrase,n] of [['Какая доля расходов приходится на одну крупнейшую категорию',1],['Покажи долю одной крупнейшей категории в общих расходах',1],['Какая доля расходов приходится на 2 крупнейшие категории',2],['Какая доля расходов приходится на три крупнейшие категории',3],['Посчитай долю пяти крупнейших категорий во всех расходах',5],['Покажи долю 12 крупнейших категорий в общих расходах',12],['Какая доля расходов приходится на 50 крупнейших категорий',50]] as const){
   const h=harness(),question=phrase+' за октябрь 2026',env={...h.env,question};
   const spec=analyticalReadSpec(question,env.date);assert.equal(spec?.parameters.options.topN,n,question);
   const intent=localReportIntent(env,h.state);assert.equal(intent?.action,'read',question);if(intent?.action!=='read')assert.fail(question);

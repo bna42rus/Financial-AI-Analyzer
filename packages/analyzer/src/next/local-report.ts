@@ -216,7 +216,7 @@ export function weekdayDailyMeanSpec(question:string,date:string){
 }
 export function analyticalReadSpec(question:string,date:string):{mode:'calendar_daily_mean'|'category_declines'|'expense_month_ranking'|'top_category_share';parameters:Parameters;combined?:true;purchaseQuote?:string;weekdayGroups?:number[][];defaultPeriod?:'previous_month'|'last_twelve_complete'}|null{
  const phrase=foldSource(question).replace(/[?!.]+$/u,'').trim();
- const share=/^(?:какая доля (?:всех |общих )?расходов приходится на (\d{1,2}|одну|две|три|четыре|пять|шесть|семь|восемь|девять|десять) крупнейши(?:е категории|х категорий|ую категорию)|(?:покажи|посчитай|рассчитай) долю (\d{1,2}|одной|двух|трех|четырех|пяти|шести|семи|восьми|девяти|десяти) крупнейших категорий (?:в общих|во всех|в всех) расходах)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
+ const share=/^(?:какая доля (?:всех |общих )?расходов приходится на (\d{1,2}|одну|две|три|четыре|пять|шесть|семь|восемь|девять|десять) крупнейш(?:ие категории|их категорий|ую категорию)|(?:покажи|посчитай|рассчитай) долю (\d{1,2}|одной|двух|трех|четырех|пяти|шести|семи|восьми|девяти|десяти) крупнейш(?:их категорий|ей категории) (?:в общих|во всех|в всех) расходах)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  if(share){
   const literal=share[1]??share[2]!,period=share[3];
   const n=({одну:1,одной:1,две:2,двух:2,три:3,трех:3,четыре:4,четырех:4,пять:5,пяти:5,шесть:6,шести:6,семь:7,семи:7,восемь:8,восьми:8,девять:9,девяти:9,десять:10,десяти:10} as Record<string,number>)[literal]??Number(literal);

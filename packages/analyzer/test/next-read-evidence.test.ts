@@ -457,3 +457,17 @@ test('debit reconciliation accepts inflected exclusion and parenthetical inclusi
   const e={...env(q),date:'2026-12-09'},intent=localReportIntent(e,emptyState(scope));assert.equal(intent?.action,'report',q);assert.equal(prepareTask(emptyState(scope),e,intent).status,'ready',q);
  }
 });
+
+// Use a separately known ledger total and known category amounts. Taking a
+// larger rank than the available groups must never change the denominator.
+test('category share evaluates the requested rank against the complete expense denominator',()=>{
+ const filter={from:'2025-10-01',through:'2025-10-31',accountIds:[account]};
+ for(const [n,top,total,bps,count] of [[1,'15000','16800','8929',1],[2,'16800','16800','10000',2],[50,'16800','16800','10000',2]] as const){
+  const query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter,options:{analysisMode:'top_category_share',statistic:'sum',topN:n}};
+  const widget=parseWidget({id:id(995),name:'Тест доли',metrics:['expenses'],grouping:'category',filter,period:'fixed',comparison:{kind:'none'},chart:'table',topN:n});
+  const result=calculateWidget(widget,rows,catalog,{},new Date('2025-11-01T00:00:00Z'),'Europe/Moscow',true);
+  const analysis=decorateAnalysis(query,rows,catalog,result);
+  assert.deepEqual(analysis.categoryShare,{topMinor:top,totalMinor:total,percentageBps:bps,count});
+  assert.equal(analysis.value,total);assert.equal(result.points.length,count);assert.equal(result.totals.expenses,total);
+ }
+});
