@@ -7,6 +7,7 @@ import {resolveEducationSection} from './education-composition.ts';
 /** Explicit, audited input/domain failures only. Database, transport,
  * access, stale revisions, invariant failures and unknown errors stay atomic. */
 const calculatorErrors={
+ CUSTOM_FORMULA_ZERO_DENOMINATOR:'Деление на ноль не определено.',
  DEPOSIT_CONTRACT_CONDITIONS_INVALID:'Проверьте даты, остаток, ставки, график движения средств и условия досрочного закрытия вклада.',
  CALCULATOR_INPUT_INVALID:'Условия расчёта несовместимы или выходят за допустимые пределы.',
  CALCULATOR_TAX_YEAR_UNVERIFIED:'Нет подтверждённой версии налоговых правил и необлагаемого минимума для указанного года. Налог не рассчитан.',

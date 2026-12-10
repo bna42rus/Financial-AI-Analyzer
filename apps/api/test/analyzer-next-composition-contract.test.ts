@@ -491,3 +491,24 @@ test('both model profiles expose calendar and monthly deposit contracts and pin 
   assert.deepEqual(build(p,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
  }
 });
+
+
+test('registered salary and custom formula are offered to both model profiles and preserve an exact pending handle',()=>{
+ for(const [q,kind] of [['Как распределить доход с учётом обязательных расходов и целей?','salary_allocation'],['Посчитай мой коэффициент по формуле A / B.','custom_formula_money']] as const){
+  const i=input(q);
+  for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+   const call=build(i),calculate=actions(call).find(a=>a.properties.action.enum[0]==='calculate');
+   assert.ok(calculate,kind);assert.ok(calculate.properties.parameters.anyOf.flatMap((b:any)=>b.properties.calculator.enum).includes(kind),kind);
+   assert.doesNotThrow(()=>assertClosedSchema(envelope('calculate',{calculator:kind,edits:[]}),calculate));
+   assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);
+  }
+  const prepared=compileTask(emptyState(scope),{...env,requestId:id(2885),question:q},envelope('calculate',{calculator:kind,edits:[]})).preparation;
+  assert.equal(prepared.status,'waiting');if(prepared.status!=='waiting')assert.fail();
+  const p=input('Уточняю условия.',prepared.state);
+  for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+   const call=build(p),calculate=actions(call).find(a=>a.properties.action.enum[0]==='calculate');
+   assert.ok(calculate);assert.deepEqual(calculate.properties.parameters.anyOf.flatMap((b:any)=>b.properties.calculator.enum),[kind]);
+   assert.deepEqual(calculate.properties.binding.anyOf[0].properties.clarification.enum,[prepared.state.pending!.handle]);
+  }
+ }
+});

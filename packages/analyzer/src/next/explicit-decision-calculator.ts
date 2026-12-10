@@ -69,13 +69,13 @@ export function explicitDecisionResultText(result:ScenarioResult){
 }
 const decimal=(n:bigint)=>{const a=n<0n?-n:n;return (n<0n?'-':'')+(a/100n).toString()+'.'+(a%100n).toString().padStart(2,'0');};
 export function literalExplicitDecisionInput(p:ExplicitDecisionInput):ExplicitCalculatorInput|null{
- if(p.kind==='missing'||p.kind==='formula'&&(p.operation==='ratio'||p.operation==='percent')&&p.b===0n)return null;
+ if(p.kind==='missing')return null;
  if(p.kind==='allocation')return {kind:'salary_allocation',monthlyIncomeRubles:decimal(p.income),monthlyExpensesRubles:decimal(p.essential),reserveTargetRubles:decimal(p.reserve),goalTargetRubles:decimal(p.goal),leisureRubles:decimal(p.leisure)};
  const common={formulaName:p.name,formulaOperation:p.operation};
  return p.unit==='money'?{kind:'custom_formula_money',...common,operandARubles:decimal(p.a),operandBRubles:decimal(p.b)}:{kind:'custom_formula_count',...common,operandACount:Number(p.a),operandBCount:Number(p.b)};
 }
 export function explicitFormulaOperation(q:string){
- const t=foldSource(q).replace(/^формула\s*/u,'').replace(/\s+/gu,'').replaceAll('−','-').replaceAll('×','*');
+ const t=foldSource(q).replace(/[.!?]+$/u,'').replace(/^(?:(?:а )?(?:если|теперь)|измени|исправь|поменяй|замени)\s+/u,'').replace(/^формула\s*[:=]?\s*/u,'').replace(/\s+/gu,'').replaceAll('−','-').replaceAll('×','*');
  return t==='a/b'?'ratio':t==='a/b*100%'?'percent':t==='a+b'?'sum':t==='a-b'?'difference':null;
 }
 /** Literal proof for semantic edits. Role-sensitive interpretation remains
@@ -96,4 +96,47 @@ export function verifyExplicitDecisionEdit(field:string,value:unknown,quote:stri
   // A completely consumed bare scalar may answer an explicit typed role.
   if(!/^[+-]?\d+(?:[.,]\d{1,2})?$/u.test(q)||minor(q)!==minor(value))return bad();
  }
+}
+
+
+/** Fully consumed labelled partial input. This never supplies a default
+ * target, amount, unit or formula. Alternative allocation priorities and
+ * arbitrary expressions stay outside the local grammar. */
+export function partialExplicitDecisionInput(question:string):{kind:ExplicitCalculatorInput['kind'];values:Record<string,unknown>}|null{
+ const q=foldSource(question).replace(/[.!?]+$/u,'');
+ if(q.length>1000)return null;
+ const allocation=/^(?:распредели зарплату|распредели доход|как поделить зарплату|как распределить доход)\s*:\s*(.+)$/u.exec(q);
+ if(allocation){
+  const values:Record<string,unknown>={},roles:Record<string,string>={'чистый доход':'monthlyIncomeRubles','доход':'monthlyIncomeRubles','зарплата':'monthlyIncomeRubles','обязательные расходы':'monthlyExpensesRubles','резерв':'reserveTargetRubles','взнос в резерв':'reserveTargetRubles','цель':'goalTargetRubles','взнос на цель':'goalTargetRubles','отдых':'leisureRubles','на отдых':'leisureRubles'};
+  for(const clause of allocation[1]!.split(/\s*(?:;|,\s+)\s*/u)){
+   const label=Object.keys(roles).sort((a,b)=>b.length-a.length).find(k=>clause.startsWith(k+' ')||clause.startsWith(k+':')||clause.startsWith(k+'='));
+   if(!label)return null;
+   const field=roles[label]!,literal=clause.slice(label.length).replace(/^\s*[:=]?\s*/u,'').replace(/ в месяц$/u,'');
+   if(Object.hasOwn(values,field))return null;
+   if(/^(?:не знаю|неизвестно|уточню)$/u.test(literal)){values[field]=undefined;continue;}
+   if(!/(?:руб(?:лей|ля|ль)?\.?|₽)$/u.test(literal))return null;
+   try{const n=minor(literal);if(n<0n)return null;values[field]=decimal(n);}catch{return null;}
+  }
+  return {kind:'salary_allocation',values:Object.fromEntries(Object.entries(values).filter(([,v])=>v!==undefined))};
+ }
+ const header=/^(?:объясни и посчитай|объясни и рассчитай|что означает и чему равен) (?:мой )?(?:коэффициент|показатель) "([^"\r\n]{1,120})"[:;]\s*(.+)$/u.exec(q);
+ if(!header)return null;
+ const values:Record<string,unknown>={formulaName:header[1]!};let unit:'money'|'count'|null=null;
+ for(const clause of header[2]!.split(/\s*(?:;|,\s+)\s*/u)){
+  if(/^формула\s/u.test(clause)){
+   if(Object.hasOwn(values,'formulaOperation'))return null;
+   const op=explicitFormulaOperation(clause);if(!op)return null;values.formulaOperation=op;continue;
+  }
+  const m=/^([ab])\s*=\s*(.+)$/u.exec(clause);if(!m)return null;
+  const key=m[1]==='a'?'operandA':'operandB';
+  if(Object.keys(values).some(k=>k.startsWith(key)))return null;
+  const literal=m[2]!;
+  if(/^(?:не знаю|неизвестно|уточню)$/u.test(literal)){values[key+'Unknown']=undefined;continue;}
+  const moneyUnit=/(?:руб(?:лей|ля|ль)?\.?|₽)$/u.test(literal),countUnit=/^(\d{1,10})\s*(?:операци(?:й|я|и)|шт\.?)$/u.exec(literal);
+  if(!moneyUnit&&!countUnit)return null;
+  const next=moneyUnit?'money':'count';if(unit&&unit!==next)return null;unit=next;
+  try{const n=moneyUnit?minor(literal):BigInt(countUnit![1]!);if(!moneyUnit&&n>1000000000n)return null;values[key+(moneyUnit?'Rubles':'Count')]=moneyUnit?decimal(n):Number(n);}catch{return null;}
+ }
+ if(!unit)return null; // No explicit operand unit: never choose money by default.
+ return {kind:unit==='money'?'custom_formula_money':'custom_formula_count',values:Object.fromEntries(Object.entries(values).filter(([,v])=>v!==undefined))};
 }

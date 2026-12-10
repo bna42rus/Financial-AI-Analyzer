@@ -5,6 +5,7 @@ import {decisionMetadata,decisionFieldSchema} from './decision-scenario-calculat
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {localLoanRate} from '../loan-rate-literal.ts';
 import {calculatorRublesMinor} from '../calculators.ts';
+import {explicitFormulaOperation} from './explicit-decision-calculator.ts';
 import {foldSource} from './source-literals.ts';
 import {spokenDurationMonths,spokenMoneyLiteral,spokenPercentLiteral} from './spoken-numbers.ts';
 export type ScalarEdit={field:string;op:'set';value:string|number|boolean;quote:string};
@@ -15,6 +16,7 @@ const aliases:Record<string,string[]>={
  priceRubles:['стоимость покупки','цена покупки','цена'],downPaymentRubles:['первоначальный взнос'],
  monthlyIncomeRubles:['ежемесячные доходы','ежемесячный доход','доход в месяц','зарплата','зп','чистый доход'],
  leisureRubles:['отдых','на отдых','сумма на отдых'],
+ operandARubles:['a','операнд a'],operandBRubles:['b','операнд b'],operandACount:['a','операнд a'],operandBCount:['b','операнд b'],formulaOperation:['формула'],formulaName:['название показателя'],
  monthlyExpensesRubles:['ежемесячные расходы','расходы в месяц','расходы на жизнь','обязательные расходы'],
  monthlyAdditionRubles:['ежемесячное пополнение','пополнение в месяц','ежемесячный взнос','пополнение'],
  monthlyPaymentRubles:['ежемесячный платеж','платеж в месяц'],monthlyBudgetRubles:['бюджет на месяц'],
@@ -70,6 +72,13 @@ function aliasAllowed(calculator:string|undefined,field:string,label:string){
  return true;
 }
 export function scalarValue(field:string,literal:string,explicit:boolean):ScalarEdit['value']|null{
+ if(field==='formulaOperation')return explicitFormulaOperation(literal);
+ if(field==='formulaName')return explicit&&/^"[^"\r\n]{1,120}"$/u.test(literal)?literal.slice(1,-1):null;
+ if(field==='operandACount'||field==='operandBCount'){const m=/^(\d{1,10})\s*(?:операци(?:й|я|и)|шт\.?)$/u.exec(literal);return m&&Number(m[1])<=1000000000?Number(m[1]):null;}
+ if(field==='operandARubles'||field==='operandBRubles'){
+  if(!/(?:руб(?:лей|ля|ль)?\.?|₽)$/u.test(literal))return null;
+  try{const n=BigInt(parseMoneyLiteral(literal)),a=n<0n?-n:n;return a<=1000000000000000n?(n<0n?'-':'')+(a/100n).toString()+(a%100n?'.'+(a%100n).toString().padStart(2,'0'):''):null;}catch{return null;}
+ }
  if(field.endsWith('Rubles')){
   if(field==='monthlyAdditionRubles'&&(/^(?:без (?:ежемесячных |дополнительных )?пополнений|пополнений (?:нет|не будет))$/u.test(literal)||explicit&&/^(?:нет|не будет)$/u.test(literal)))return '0';
   const spoken=spokenMoneyLiteral(literal,explicit);

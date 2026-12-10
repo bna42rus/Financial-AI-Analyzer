@@ -793,6 +793,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  const decisionProof=localExplicitDecisionProof(env.question,state);
  if(decisionProof&&intent.action!=='clarify'){
   if(canonical(intent)!==canonical(decisionProof.intent))fail('TASK_EVIDENCE_MISSING');
+  if(!decisionProof.input)return wait(state,env,decisionProof.draft,null,decisionProof.missing.includes('calculation_conditions')?'TASK_CALCULATION_CONDITION_CONFLICT':'TASK_INPUT_REQUIRED',decisionProof.missing);
   return start(state,env,{kind:'calculation',input:decisionProof.input},intent.presentation,null);
  }
  const contractProof=localDepositContractProof(env.question,state);

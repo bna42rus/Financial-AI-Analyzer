@@ -453,3 +453,27 @@ test('custom arithmetic uses explicit same-unit operands and exact rounding, wit
  assert.equal(localExplicitDecisionProof(q+'; удали операции',s.snapshot()),null);
  assert.throws(()=>calculateFinancial({kind:'custom_formula_count',formulaName:'индекс',formulaOperation:'eval',operandACount:1,operandBCount:2}));
 });
+
+
+test('partially known allocation keeps exact fields and unknown targets through durable clarification',async()=>{
+ const q='Распредели зарплату: обязательные расходы 60000 рублей; зарплата 100000 рублей; резерв 10000 рублей; цель 15000 рублей';
+ let s=new PrototypeSession(scope),proof=localExplicitDecisionProof(q,s.snapshot());assert.ok(proof);assert.deepEqual(proof.missing,['leisureRubles']);
+ assert.equal((await run(s,8940,q,proof.intent)).status,'waiting');
+ s=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(s.snapshot())));
+ const r=await run(s,8941,'10000 рублей',intent('salary_allocation',[{field:'leisureRubles',op:'set',value:'10000',quote:'10000 рублей'}],{mode:'answer',clarification:s.snapshot().pending!.handle,option:null}));
+ if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error(JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'remaining','money'),'500000');
+});
+test('zero-denominator draft survives correction without inventing a formula or changing units',async()=>{
+ const q='Объясни и посчитай коэффициент «Мой индекс»: формула A / B; A = 1500 рублей; B = 0 рублей';
+ let s=new PrototypeSession(scope),proof=localExplicitDecisionProof(q,s.snapshot());assert.ok(proof);assert.deepEqual(proof.missing,['calculation_conditions']);
+ assert.equal((await run(s,8942,q,proof.intent)).status,'waiting');
+ s=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(s.snapshot())));
+ const q2='А если B = 600 рублей?';
+ let r=await run(s,8943,q2,intent('custom_formula_money',[{field:'operandBRubles',op:'set',value:'600',quote:q2}],{mode:'answer',clarification:s.snapshot().pending!.handle,option:null}));
+ if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error(JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'formula_percentage','percent'),'25000');
+ r=await run(s,8944,'А если A = 1800 рублей?',intent('custom_formula_money',[{field:'operandARubles',op:'set',value:'1800',quote:'1800 рублей'}],{mode:'continue',conditions:'pin'}));
+ if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error(JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'formula_percentage','percent'),'30000');
+});

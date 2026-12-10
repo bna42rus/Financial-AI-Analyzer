@@ -82,6 +82,87 @@
               "value": "salary_allocation"
             }
           ]
+        },
+        {
+          "text": "А если зарплата 80000 рублей?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "salary_allocation"
+            },
+            {
+              "id": "goal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на цель: 10 000,00 ₽"
+            },
+            {
+              "id": "reserve",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "В резерв: 10 000,00 ₽"
+            },
+            {
+              "id": "leisure",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на отдых: 0,00 ₽"
+            }
+          ]
+        },
+        {
+          "text": "А если на отдых 0 рублей?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "salary_allocation"
+            },
+            {
+              "id": "goal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на цель: 10 000,00 ₽"
+            },
+            {
+              "id": "leisure",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на отдых: 0,00 ₽"
+            }
+          ]
+        },
+        {
+          "text": "А если обязательные расходы 50000 рублей?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "salary_allocation"
+            },
+            {
+              "id": "goal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на цель: 15 000,00 ₽"
+            },
+            {
+              "id": "left",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нераспределено: 5 000,00 ₽"
+            }
+          ]
         }
       ]
     },
@@ -256,7 +337,7 @@
       "turns": [
         {
           "text": "Как разумно поделить зарплату между обязательствами и отдыхом?",
-          "status": "ambiguous",
+          "status": "waiting",
           "route": "server",
           "checks": [
             {
@@ -442,7 +523,7 @@
       "turns": [
         {
           "text": "Объясни и посчитай коэффициент «Мой индекс»: формула A / B; A = 1500 рублей; B = 0 рублей",
-          "status": "ambiguous",
+          "status": "waiting",
           "route": "server",
           "checks": [
             {
@@ -467,6 +548,63 @@
               "id": "no-write",
               "path": "answer.proposal",
               "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А если B = 600 рублей?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "custom_formula_money"
+            },
+            {
+              "id": "result",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Результат: 2,5000."
+            }
+          ]
+        },
+        {
+          "text": "А если A = 1800 рублей?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "custom_formula_money"
+            },
+            {
+              "id": "result",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Результат: 3,0000."
+            }
+          ]
+        },
+        {
+          "text": "А если формула A / B * 100%?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "custom_formula_money"
+            },
+            {
+              "id": "result",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Результат: 300,00%."
             }
           ]
         }

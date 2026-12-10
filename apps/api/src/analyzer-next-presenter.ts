@@ -315,6 +315,8 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if(goalMessage)return unavailable(goalMessage,code,true);
   if(code==='TASK_LOAN_INTEREST_TREATMENT_REQUIRED')return unavailable(interestTreatmentMessage+' Остальные условия сохранены.',code,true);
   const calculator=composition&&'calculator' in composition?composition.calculator:pendingCalculator;
+  if(calculator==='salary_allocation'&&missing.length===5)return unavailable('Укажите чистый ежемесячный доход, обязательные расходы, желаемые взносы в резерв и на цель, а также сумму на отдых. Без сумм не назначаю произвольные доли. Условия сохраняются в расчётном черновике.',code,true);
+  if((calculator==='custom_formula_money'||calculator==='custom_formula_count')&&missing.includes('calculation_conditions'))return unavailable('Проверьте определение и значения A и B. Деление на ноль: результат не определён; ноль или бесконечность не подставляю. Укажите исправленное условие. Остальные параметры сохранены.',code,true);
   const metadata=calculator?decisionMetadata(calculator):undefined;
   // Preserve domain-specific clarification constraints (notably supported tax years).
   const label=missing.map(f=>metadata?.fields[f]?.[0]??fields[f]??(calculator?calculatorFieldLabel(calculator,f):undefined)??'условие расчёта').join(', ');
