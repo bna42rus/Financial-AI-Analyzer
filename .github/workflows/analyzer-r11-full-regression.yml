@@ -67,6 +67,17 @@ jobs:
           node scripts/analyzer-v2-coverage.mjs --r11-manifest > "$RUNNER_TEMP/r11-acceptance-manifest.json"
           node --test scripts/analyzer-acceptance-readiness.test.mjs
           node scripts/analyzer-acceptance-readiness.mjs --report > "$RUNNER_TEMP/r11-acceptance-readiness.json"
+          node --input-type=module -e 'import {readFileSync} from "node:fs"; const r=JSON.parse(readFileSync(process.argv[1],"utf8")); console.log(JSON.stringify({status:r.status,blockers:r.blockers,missingTaskSlots:r.missingTaskSlots.length,dialogueGaps:r.dialogueGaps.length,standardMissing:r.standardMissing,standardDialogueMissing:r.standardDialogueMissing,openMissing:r.openMissing,independent:r.independent},null,2));' "$RUNNER_TEMP/r11-acceptance-readiness.json"
+      - name: Retain public acceptance inventory (not live evidence)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: r11-acceptance-inventory-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/r11-acceptance-manifest.json
+            ${{ runner.temp }}/r11-acceptance-readiness.json
+          if-no-files-found: error
+          retention-days: 7
   postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -113,7 +124,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   admin-browser:
-    runs-on: ubuntu-latest
+    # Pin a supported Chromium dependency base rather than follow rolling runner images.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -136,7 +148,8 @@ jobs:
       - name: Run admin desktop and mobile browser suite
         run: pnpm --filter @finance/admin run test:e2e
   obligations-browser:
-    runs-on: ubuntu-latest
+    # Pin a supported Chromium dependency base rather than follow rolling runner images.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -159,7 +172,8 @@ jobs:
         run: pnpm --filter @finance/api exec node --import tsx --test --test-concurrency=1 --test-name-pattern='obligations panel' test/analyzer-browser.test.ts
 
   analyzer-browser:
-    runs-on: ubuntu-latest
+    # Pin a supported Chromium dependency base rather than follow rolling runner images.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
