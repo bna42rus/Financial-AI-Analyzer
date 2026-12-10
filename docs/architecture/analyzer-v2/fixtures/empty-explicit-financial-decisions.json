@@ -1,0 +1,440 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "empty-explicit-financial-decisions",
+  "dataSet": "empty_workspace",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "salary-allocation-baseline",
+      "links": [
+        "A08-04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Распредели зарплату: чистый доход 100000 рублей в месяц; обязательные расходы 60000 рублей; резерв 10000 рублей; цель 15000 рублей; отдых 10000 рублей",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистый доход: 100 000,00 ₽"
+            },
+            {
+              "id": "essential",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Обязательные расходы: 60 000,00 ₽"
+            },
+            {
+              "id": "deficit",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дефицит обязательств: 0,00 ₽"
+            },
+            {
+              "id": "reserve",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "В резерв: 10 000,00 ₽"
+            },
+            {
+              "id": "goal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на цель: 15 000,00 ₽"
+            },
+            {
+              "id": "leisure",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на отдых: 10 000,00 ₽"
+            },
+            {
+              "id": "left",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нераспределено: 5 000,00 ₽"
+            },
+            {
+              "id": "no-balance",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не является подтверждённым остатком"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "salary-allocation-conversational",
+      "links": [
+        "A08-04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Как поделить зарплату: зарплата 60000 рублей, обязательные расходы 45000 рублей, взнос в резерв 10000 рублей, взнос на цель 10000 рублей, на отдых 5000 рублей",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистый доход: 60 000,00 ₽"
+            },
+            {
+              "id": "essential",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Обязательные расходы: 45 000,00 ₽"
+            },
+            {
+              "id": "deficit",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дефицит обязательств: 0,00 ₽"
+            },
+            {
+              "id": "reserve",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "В резерв: 10 000,00 ₽"
+            },
+            {
+              "id": "goal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на цель: 5 000,00 ₽"
+            },
+            {
+              "id": "leisure",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на отдых: 0,00 ₽"
+            },
+            {
+              "id": "left",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нераспределено: 0,00 ₽"
+            },
+            {
+              "id": "no-balance",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не является подтверждённым остатком"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "salary-allocation-structural",
+      "links": [
+        "A08-04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Распредели доход: доход 50000 рублей; обязательные расходы 65000 рублей; резерв 5000 рублей; цель 5000 рублей; отдых 5000 рублей",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистый доход: 50 000,00 ₽"
+            },
+            {
+              "id": "essential",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Обязательные расходы: 65 000,00 ₽"
+            },
+            {
+              "id": "deficit",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Дефицит обязательств: 15 000,00 ₽"
+            },
+            {
+              "id": "reserve",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "В резерв: 0,00 ₽"
+            },
+            {
+              "id": "goal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на цель: 0,00 ₽"
+            },
+            {
+              "id": "leisure",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "на отдых: 0,00 ₽"
+            },
+            {
+              "id": "left",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нераспределено: 0,00 ₽"
+            },
+            {
+              "id": "no-balance",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "сначала устраните дефицит"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "salary-allocation-boundary",
+      "links": [
+        "A08-04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Как разумно поделить зарплату между обязательствами и отдыхом?",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "ask",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистый ежемесячный доход, обязательные расходы"
+            },
+            {
+              "id": "no-guess",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Без сумм не назначаю произвольные доли"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "custom-financial-formula-baseline",
+      "links": [
+        "N54"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Объясни и посчитай мой коэффициент «Мой индекс»: формула A / B; A = 1500 рублей; B = 600 рублей",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "formula",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "A / B — отношение A к B"
+            },
+            {
+              "id": "answer",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Результат: 2,5000."
+            },
+            {
+              "id": "units",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "безразмерная величина"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "custom-financial-formula-conversational",
+      "links": [
+        "N54"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Объясни и рассчитай показатель «Доля покупок»: формула A / B * 100%; A = 3 операции; B = 8 операций",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "formula",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "A / B × 100%"
+            },
+            {
+              "id": "answer",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Результат: 37,50%."
+            },
+            {
+              "id": "meaning",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "доля A относительно B"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "custom-financial-formula-structural",
+      "links": [
+        "N54"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Что означает и чему равен показатель «Разница»: формула A − B; A = 1200,50 рублей; B = 1700 рублей",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "formula",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "A − B — разность"
+            },
+            {
+              "id": "answer",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Результат: −499,50 ₽"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "custom-financial-formula-boundary",
+      "links": [
+        "N54"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Объясни и посчитай коэффициент «Мой индекс»: формула A / B; A = 1500 рублей; B = 0 рублей",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "zero",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Деление на ноль: результат не определён"
+            },
+            {
+              "id": "no-guess",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "ноль или бесконечность не подставляю"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

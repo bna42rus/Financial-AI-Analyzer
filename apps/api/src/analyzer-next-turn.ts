@@ -42,6 +42,7 @@ import {classificationDialogRequest} from '../../../packages/analyzer/src/next/c
 import type {ClassificationDialogRequest} from '../../../packages/analyzer/src/next/classification-dialog.ts';
 import {localLedgerEvidenceIntent} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
 import {localScopedSelectionIntent} from '../../../packages/analyzer/src/next/scoped-selection.ts';
+import {explicitFinancialDecision,evaluateExplicitFinancialDecision} from '../../../packages/analyzer/src/next/explicit-financial-decisions.ts';
 import {localContextInformation,localResultExplanation,needsDailyDepositTerms,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
@@ -111,6 +112,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A source-span affordance must not suppress a complete existing local grammar.
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const initialState=hasRoute?null:session.snapshot();
+  const decision=initialState&&!initialState.running&&!initialState.pending?explicitFinancialDecision(localText):null;
+  if(decision){
+   recordRoutingTime();await authorize();const output=evaluateExplicitFinancialDecision(decision);await authorize();additional?.reviewDecision?.('local_grammar');
+   const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
+   const result:TurnResult=output.clarification?{...base,status:'ambiguous',code:'MEANING_UNCLEAR'}:{...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
+   return {result,answer:{registryVersion,mode:output.clarification?'clarification' as const:'deterministic' as const,text:output.text}};
+  }
    const refreshLocal=initialState?localReadRefresh(localText,initialState):null;
    const refreshPrior=refreshLocal?initialState?.history.find((t):t is ReadTask=>t.kind==='read'&&t.handle===initialState.active):undefined;
   const explicitCalculatorLocal=initialState&&!initialState.running&&!initialState.failure&&(!initialState.pending||explicitNewCompositionTask(localText))?localExplicitCalculatorIntent(localText):null;

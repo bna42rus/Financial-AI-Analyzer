@@ -1,0 +1,3 @@
+# Explicit financial decisions
+
+A08-04: five explicit amounts, priority obligations → reserve → goal → leisure, exact integer allocations, deficit and all three shortfalls; missing inputs requested, no invented budget percentages. N54: typed user-defined two-operand formula (sum, difference, ratio or percentage), same unit, exact signed rational rounding, zero denominator and unsupported formulas fail closed. Both are local read-only explanations, not persisted calculation tasks; arbitrary continuation, formulas beyond this grammar and model interpretation remain unproved. Eight frozen HTTP scenarios and additional pure unit cases. No paid calls or production changes.

@@ -4677,3 +4677,5 @@ test('R11 spending plan partition, target and comparisons preserve exact ledger 
 test('R11 budget decisions reconcile exact facts and preview atomic limit changes',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-budget-decisions'));
 
 test('R11 catalog history verifies stable party identity and non-mutating category structure',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-catalog-analysis'));
+
+test('R11 explicit allocation and custom financial formula decisions use exact arithmetic without model or writes',async t=>runEmptyAcceptanceFixture(t,'empty-explicit-financial-decisions'));
