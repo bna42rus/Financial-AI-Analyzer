@@ -97,7 +97,14 @@ test('unknown fields are rejected at every wire boundary, even alongside an inva
  const issue=await prepare([file([row({amountMinor:undefined})])]);(issue.files[0]!.issues[0] as any).fragment='Private sentinel';assert.throws(()=>validatePreparedBatch(issue),/INVALID_IMPORT_PAYLOAD/);
 });
 test('technical response contains no source money, dates, identifiers, HMAC or key',async()=>{
- const batch=await prepare(),report=validatePreparedBatch(batch).report,json=JSON.stringify(report);for(const secret of ['-100','2026-09-01',batch.files[0]!.fileHmac,batch.files[0]!.rows[0]!.account.hmac,key])assert.equal(json.includes(secret),false);assert.equal(report.stage,'validation_only');
+ const batch=await prepare([file([row()],{fileId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'})]);
+ // The report intentionally echoes correlation UUIDs. Keep these deterministic so
+ // a random UUID segment starting with 100 cannot resemble the source amount -100.
+ batch.batchId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const report=validatePreparedBatch(batch).report,json=JSON.stringify(report);
+ assert.equal(report.batchId,batch.batchId);assert.equal(report.files[0]!.fileId,batch.files[0]!.fileId);
+ for(const [kind,secret] of [['amount','-100'],['date','2026-09-01'],['account',account],['reference','Synthetic-Ref-1'],['fileHmac',batch.files[0]!.fileHmac],['accountHmac',batch.files[0]!.rows[0]!.account.hmac],['key',key]])assert.equal(json.includes(secret),false,`unexpected source ${kind} in technical response`);
+ assert.equal(report.stage,'validation_only');
 });
 test('unsupported schemas and all processing version mismatches are rejected',async()=>{
  const original=await prepare();for(const k of Object.keys(versions)){const batch=structuredClone(original);(batch.versions as any)[k]='other/1';assert.throws(()=>validatePreparedBatch(batch),/INVALID_IMPORT_PAYLOAD/);}const b=structuredClone(original);(b as any).schemaVersion=2;assert.throws(()=>validatePreparedBatch(b),/INVALID_IMPORT_PAYLOAD/);
