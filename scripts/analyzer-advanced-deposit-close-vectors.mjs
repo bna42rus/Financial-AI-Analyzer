@@ -13,5 +13,193 @@ export function buildAdvancedDepositCloseFixtures(){
  {id:'early-variable-structural',links:['N42'],variant:'structural',turns:[{text:'Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация ежемесячно; пополнение 1000 рублей',status:'completed',route:'server',checks:[eq('kind','answer.calculation.kind','deposit'),eq('addition','answer.calculation.input.monthlyAdditionRubles','1000'),no]},answer('Рассчитай досрочное закрытие предыдущего вклада по месячной модели: прошло 2 месяца; условие закрытия пересчёт по 6%; капитализация при закрытии ежемесячно; уже выплаченные проценты 0 рублей; комиссии 0 рублей; налог 0 рублей',10200000,202000,100750,0,0,0,10300750,10300750,...third)]},
  {id:'early-variable-boundary',links:['N42'],variant:'boundary',turns:[{text:'Что выйдет при закрытии вклада раньше, если ставка менялась и были пополнения?',status:'ambiguous',route:'server',checks:[eq('mode','answer.mode','clarification'),has('missing','Условия договора, график ставок и пополнений не указаны'),has('daily','Для ежедневного договора нужны реальные даты и правила банка'),no]}]}
  ];
+ scenarios.push(...[
+  {
+    "id": "daily-deposit-leap-and-flows",
+    "links": [
+      "N42"
+    ],
+    "variant": "open",
+    "turns": [
+      {
+        "text": "Сколько получу при досрочном закрытии вклада по фактическим датам: сумма вклада: 36600 рублей; открытие 28.02.2024; плановое окончание 04.03.2024; досрочное закрытие 02.03.2024; дневная база ACT/ACT; округление при капитализации и выплате; график ставок 28.02.2024: 10% / 02.03.2024: 20%; график пополнений 29.02.2024: 3660 рублей; частичные снятия 01.03.2024: 3660 рублей; капитализация нет; правило закрытия пересчёт по 5%; капитализация при закрытии нет; выплачено процентов 5 рублей; комиссия 1 рубль; налог 0,50 рубля",
+        "status": "explanation",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "deterministic"
+          },
+          {
+            "id": "days",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "3 дн. База ACT/ACT"
+          },
+          {
+            "id": "contributed",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Внесено к закрытию: 40 260,00 ₽"
+          },
+          {
+            "id": "withdrawn",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Частично снято: 3 660,00 ₽"
+          },
+          {
+            "id": "normal",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Начислено по обычным условиям к этой дате: 31,00 ₽"
+          },
+          {
+            "id": "early",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Проценты по условию закрытия: 15,50 ₽"
+          },
+          {
+            "id": "payout",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "К выплате при закрытии: 36 609,00 ₽"
+          },
+          {
+            "id": "total",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Всего получено с учётом прошлых выплат и снятий: 40 274,00 ₽"
+          },
+          {
+            "id": "planned",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "остаток с процентами до налога и комиссий 36 671,00 ₽"
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "daily-deposit-rounding-at-credit",
+    "links": [
+      "N42"
+    ],
+    "variant": "open",
+    "turns": [
+      {
+        "text": "Рассчитай досрочное закрытие вклада по дневной модели: начальная сумма 1 рубль; дата открытия 2025-01-01; дата окончания 2025-01-12; дата закрытия 2025-01-11; база дней ACT/365; округление при капитализации и выплате; ставки 2025-01-01: 36,5%; пополнения нет; снятия нет; капитализация нет; условие закрытия сохраняются начисленные проценты; уже выплаченные проценты 0 рублей; комиссии 0 рублей; налог 0 рублей",
+        "status": "explanation",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "deterministic"
+          },
+          {
+            "id": "normal",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Начислено по обычным условиям к этой дате: 0,01 ₽"
+          },
+          {
+            "id": "payout",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "К выплате при закрытии: 1,01 ₽"
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "daily-deposit-rounding-per-day",
+    "links": [
+      "N42"
+    ],
+    "variant": "open",
+    "turns": [
+      {
+        "text": "Рассчитай досрочное закрытие вклада по дневной модели: начальная сумма 1 рубль; дата открытия 2025-01-01; дата окончания 2025-01-12; дата закрытия 2025-01-11; база дней ACT/365; округление ежедневно; ставки 2025-01-01: 36,5%; пополнения нет; снятия нет; капитализация нет; условие закрытия сохраняются начисленные проценты; уже выплаченные проценты 0 рублей; комиссии 0 рублей; налог 0 рублей",
+        "status": "explanation",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "deterministic"
+          },
+          {
+            "id": "normal",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Начислено по обычным условиям к этой дате: 0,00 ₽"
+          },
+          {
+            "id": "payout",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "К выплате при закрытии: 1,00 ₽"
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "daily-deposit-unknown-contract",
+    "links": [
+      "N42"
+    ],
+    "variant": "open",
+    "turns": [
+      {
+        "text": "Сколько получу при досрочном закрытии вклада по фактическим датам: сумма вклада: 36600 рублей; открытие 28.02.2024; плановое окончание 04.03.2024; досрочное закрытие 02.03.2024; дневная база неизвестна; округление при капитализации и выплате; график ставок 28.02.2024: 10% / 02.03.2024: 20%; график пополнений 29.02.2024: 3660 рублей; частичные снятия 01.03.2024: 3660 рублей; капитализация нет; правило закрытия пересчёт по 5%; капитализация при закрытии нет; выплачено процентов 5 рублей; комиссия 1 рубль; налог 0,50 рубля",
+        "status": "ambiguous",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "clarification"
+          },
+          {
+            "id": "missing",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Условия ежедневного расчёта не все указаны или несовместимы"
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ]
+      }
+    ]
+  }
+]);
  return [{version:'cashneuro-acceptance-fixture/1',id:'empty-advanced-deposit-close',dataSet:'empty_workspace',corpus:'public_dev',scenarios}];
 }
