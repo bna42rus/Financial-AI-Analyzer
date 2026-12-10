@@ -3635,6 +3635,28 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const current=await financeView(db,'first');
    await db.query("INSERT INTO finance.classification_dispatch(user_id,generation,state) VALUES('first',$1,'queued') ON CONFLICT(user_id) DO UPDATE SET state='queued'",[current.generation]);
   }
+  if(fixture.id==='standard-ledger-isolated-catalog-analysis'){
+   const {previewFinance,commitFinance}=await import('../src/finance.ts');
+   const party=randomUUID(),state=await financeView(db,'first'),accountId=state.accounts.find(a=>a.name==='Учебный счёт Т-Банка')!.id;
+   await db.query("INSERT INTO finance.counterparty(user_id,id,name,state) VALUES('first',$1,'Учебный старый получатель','registered')",[party]);
+   const actionId=randomUUID(),before=await financeView(db,'first');
+   await previewFinance(db,'first',{actionId,generation:before.generation,revision:before.revision,intent:{kind:'counterparty',id:party,patch:{name:'Учебный новый получатель'}}});
+   await commitFinance(db,'first',{actionId});
+   // Move the real committed test action to a fixed historical date. No
+   // synthetic change-set metadata is inserted in place of the real rename.
+   await db.query("UPDATE finance.action SET committed_at='2026-03-05T12:00:00Z' WHERE user_id='first' AND id=$1",[actionId]);
+   for(const [label,day,kind,rubles] of [[21,'2026-03-01','transfer_out',-1500],[22,'2026-03-05','transfer_out',-500],[23,'2026-03-09','transfer_out',-2000],[24,'2026-03-09','transfer_in',700]] as const){
+    const w=await financeView(db,'first'),date={precision:'day' as const,date:day};
+    const row=await acceptObservation(db,'first',importEpoch(w),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:String(rubles*100),currency:'RUB',merchantText:'Учебный исторический перевод',description:'Учебная история',bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-catalog-history',normalizer:'1',sanitizer:'1'}},kind);
+    transactions.set(label,row.transactionId);
+    await db.query("UPDATE finance.transaction SET semantics=jsonb_set(semantics,'{counterparty}',jsonb_build_object('value',$2::uuid,'source','user','confidence',100,'userVerified',true)) WHERE user_id='first' AND id=$1",[row.transactionId,party]);
+   }
+   const transport=state.categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
+   const action=randomUUID(),current=await financeView(db,'first');
+   await previewFinance(db,'first',{actionId:action,generation:current.generation,revision:current.revision,intent:{kind:'category',id:randomUUID(),create:true,patch:{name:'Такси',role:'expense',parentId:null,hidden:false}}});
+   await commitFinance(db,'first',{actionId:action});
+   assert.ok(transport);
+  }
   if(fixture.id==='standard-ledger-isolated-budget-decisions'){
    const state=await financeView(db,'first'),transport=state.categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
    for(const [name,categoryId,basis,period,from,minor] of [
@@ -4653,3 +4675,5 @@ test('R11 revision read refresh full isolated mutation acceptance',async t=>runR
 test('R11 spending plan partition, target and comparisons preserve exact ledger evidence',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-spending-plans'));
 
 test('R11 budget decisions reconcile exact facts and preview atomic limit changes',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-budget-decisions'));
+
+test('R11 catalog history verifies stable party identity and non-mutating category structure',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-catalog-analysis'));

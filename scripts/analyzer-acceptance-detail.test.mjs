@@ -614,3 +614,10 @@ test('budget decision fixtures have exact proposal IDs, two-item preservation an
  for(const id of ['N66','N63','A08-06'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
  for(const s of f.scenarios.filter(s=>s.links.includes('N63'))){const t=s.turns[0];assert.equal(t.proposalOracle.references.length,2);assert.equal(Number(t.checks.find(c=>c.id==='first-limit').value)+Number(t.checks.find(c=>c.id==='second-limit').value),800000);}
 });
+
+test('catalog analysis gold binds rename identity and independent structure evidence',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildCatalogAnalysisFixtures}=await import('./analyzer-catalog-analysis-vectors.mjs');
+ const [f]=buildCatalogAnalysisFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');
+ assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,8);
+ for(const id of ['A04-09','N08'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
+});

@@ -1,0 +1,577 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-catalog-analysis",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "party-rename-history-baseline",
+      "links": [
+        "A04-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сколько переводил контрагенту «Учебный новый получатель» до и после изменения его имени за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            22,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "rename",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждённое переименование «Учебный старый получатель» → «Учебный новый получатель», дата 2026-03-05"
+            },
+            {
+              "id": "stable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по одному сохранённому идентификатору контрагента"
+            },
+            {
+              "id": "before",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "До даты переименования: 1 500,00 ₽"
+            },
+            {
+              "id": "after",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "После даты переименования: 2 000,00 ₽"
+            },
+            {
+              "id": "boundary",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "В день переименования (отдельно): 500,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "party-rename-history-conversational",
+      "links": [
+        "A04-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сравни исходящие переводы контрагенту «Учебный новый получатель» до и после переименования за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            21,
+            22,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "rename",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждённое переименование «Учебный старый получатель» → «Учебный новый получатель», дата 2026-03-05"
+            },
+            {
+              "id": "stable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по одному сохранённому идентификатору контрагента"
+            },
+            {
+              "id": "before",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "До даты переименования: 1 500,00 ₽"
+            },
+            {
+              "id": "after",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "После даты переименования: 2 000,00 ₽"
+            },
+            {
+              "id": "boundary",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "В день переименования (отдельно): 500,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "party-rename-history-structural",
+      "links": [
+        "A04-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи исходящие переводы контрагенту «Учебный новый получатель» до и после переименования с 5 по 9 марта 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            22,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "rename",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "подтверждённое переименование «Учебный старый получатель» → «Учебный новый получатель», дата 2026-03-05"
+            },
+            {
+              "id": "stable",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по одному сохранённому идентификатору контрагента"
+            },
+            {
+              "id": "before",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "До даты переименования: 0,00 ₽"
+            },
+            {
+              "id": "after",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "После даты переименования: 2 000,00 ₽"
+            },
+            {
+              "id": "boundary",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "В день переименования (отдельно): 500,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "party-rename-history-boundary",
+      "links": [
+        "A04-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сколько я переводил контрагенту «Учебная карточка» до и после переименования за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённой даты переименования этой карточки нет."
+            },
+            {
+              "id": "no-guess",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "По похожим названиям границу сравнения не определяю."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-structure-baseline",
+      "links": [
+        "N08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Предложи новую структуру категорий за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "project",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Проект структуры расходных категорий."
+            },
+            {
+              "id": "root-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Используемые корневые категории: 3."
+            },
+            {
+              "id": "duplicates",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Такси"
+            },
+            {
+              "id": "path",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Транспорт / Такси"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неразмеченные расходные операции: 0"
+            },
+            {
+              "id": "preserve",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранить существующие идентификаторы и полные пути"
+            },
+            {
+              "id": "food",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Продукты: 4 000,00 ₽"
+            },
+            {
+              "id": "no-merge",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не объединять автоматически"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-structure-conversational",
+      "links": [
+        "N08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Предложи более удобную структуру моих категорий за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            10,
+            11,
+            12,
+            13,
+            16,
+            17
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "project",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Проект структуры расходных категорий."
+            },
+            {
+              "id": "root-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Используемые корневые категории: 3."
+            },
+            {
+              "id": "duplicates",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Такси"
+            },
+            {
+              "id": "path",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Транспорт / Такси"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неразмеченные расходные операции: 1"
+            },
+            {
+              "id": "preserve",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранить существующие идентификаторы и полные пути"
+            },
+            {
+              "id": "food",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Продукты: 4 600,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-structure-structural",
+      "links": [
+        "N08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи проект новой структуры категорий с 1 по 5 октября 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            2
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "project",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Проект структуры расходных категорий."
+            },
+            {
+              "id": "root-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Используемые корневые категории: 2."
+            },
+            {
+              "id": "duplicates",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Такси"
+            },
+            {
+              "id": "path",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Транспорт / Такси"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неразмеченные расходные операции: 0"
+            },
+            {
+              "id": "preserve",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранить существующие идентификаторы и полные пути"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-structure-boundary",
+      "links": [
+        "N08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Как улучшить мою структуру категорий за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "project",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Проект структуры расходных категорий."
+            },
+            {
+              "id": "root-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Используемые корневые категории: 0."
+            },
+            {
+              "id": "duplicates",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Такси"
+            },
+            {
+              "id": "path",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Транспорт / Такси"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неразмеченные расходные операции: 0"
+            },
+            {
+              "id": "preserve",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранить существующие идентификаторы и полные пути"
+            },
+            {
+              "id": "empty",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нет наблюдаемых корневых категорий."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
