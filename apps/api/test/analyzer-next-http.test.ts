@@ -3679,9 +3679,9 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
    const observations=[
     ['2026-04-01',tbank,'transfer_out',-1000,'Учебный неизвестный перевод',false,['user_requested_review']],
-    ['2026-04-02',tbank,'purchase',-200,'Учебный повтор',true,['possible_duplicate','user_requested_review']],
-    ['2026-04-03',tbank,'purchase',-200,'Учебный повтор',true,['possible_duplicate','user_requested_review']],
-    ['2026-04-04',sber,'purchase',-300,'Учебный без категории',false,['user_requested_review']],
+    ['2026-04-02',tbank,'purchase',-200,'Учебный повтор',true,['possible_duplicate','user_requested_review','category_conflict']],
+    ['2026-04-03',tbank,'purchase',-200,'Учебный повтор',true,['possible_duplicate','user_requested_review','low_category_confidence']],
+    ['2026-04-04',sber,'purchase',-300,'Учебный без категории',false,['user_requested_review','category_not_defined']],
     ['2026-04-05',sber,'transfer_in',400,'Учебный неизвестный входящий',false,['user_requested_review']],
     ['2026-04-06',sber,'purchase',-500,'Учебный проверенный',true,[]],
     ['2026-04-07',tbank,'purchase',-600,'Учебный исключённый',true,['user_requested_review']],

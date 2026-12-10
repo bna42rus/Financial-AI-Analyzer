@@ -1510,6 +1510,912 @@
           ]
         }
       ]
+    },
+    {
+      "id": "transfer-meaning-baseline",
+      "links": [
+        "N03"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Сам определи финансовый смысл переводов за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Переводов в выбранной области: 2."
+            },
+            {
+              "id": "in",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Входящий оборот: 400,00 ₽"
+            },
+            {
+              "id": "out",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходящий оборот: 1 000,00 ₽"
+            },
+            {
+              "id": "own",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённые связи своих переводов: входящие 0,00 ₽, исходящие 0,00 ₽"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Назначенная роль дохода: входящие 0,00 ₽, исходящие 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённый смысл: входящие 400,00 ₽, исходящие 1 000,00 ₽"
+            },
+            {
+              "id": "unknown-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с неопределённым остатком: 2."
+            },
+            {
+              "id": "not-inferred",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не угадываю по имени, знаку или сумме."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-meaning-conversational",
+      "links": [
+        "N03"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Разбери, что означают мои переводы за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Переводов в выбранной области: 2."
+            },
+            {
+              "id": "in",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Входящий оборот: 400,00 ₽"
+            },
+            {
+              "id": "out",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходящий оборот: 1 000,00 ₽"
+            },
+            {
+              "id": "own",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённые связи своих переводов: входящие 0,00 ₽, исходящие 0,00 ₽"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Назначенная роль дохода: входящие 0,00 ₽, исходящие 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённый смысл: входящие 400,00 ₽, исходящие 1 000,00 ₽"
+            },
+            {
+              "id": "unknown-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с неопределённым остатком: 2."
+            },
+            {
+              "id": "not-inferred",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не угадываю по имени, знаку или сумме."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Переводов в выбранной области: 1."
+            },
+            {
+              "id": "in",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Входящий оборот: 0,00 ₽"
+            },
+            {
+              "id": "out",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходящий оборот: 1 000,00 ₽"
+            },
+            {
+              "id": "own",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённые связи своих переводов: входящие 0,00 ₽, исходящие 0,00 ₽"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Назначенная роль дохода: входящие 0,00 ₽, исходящие 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённый смысл: входящие 0,00 ₽, исходящие 1 000,00 ₽"
+            },
+            {
+              "id": "unknown-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с неопределённым остатком: 1."
+            },
+            {
+              "id": "not-inferred",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не угадываю по имени, знаку или сумме."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-meaning-structural",
+      "links": [
+        "N03"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Разбери смысл входящих и исходящих переводов за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Переводов в выбранной области: 3."
+            },
+            {
+              "id": "in",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Входящий оборот: 50 000,00 ₽"
+            },
+            {
+              "id": "out",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходящий оборот: 5 000,00 ₽"
+            },
+            {
+              "id": "own",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённые связи своих переводов: входящие 5 000,00 ₽, исходящие 5 000,00 ₽"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Назначенная роль дохода: входящие 45 000,00 ₽, исходящие 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённый смысл: входящие 0,00 ₽, исходящие 0,00 ₽"
+            },
+            {
+              "id": "unknown-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с неопределённым остатком: 0."
+            },
+            {
+              "id": "not-inferred",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не угадываю по имени, знаку или сумме."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-meaning-boundary",
+      "links": [
+        "N03"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Что известно о смысле переводов за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Переводов в выбранной области: 0."
+            },
+            {
+              "id": "in",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Входящий оборот: 0,00 ₽"
+            },
+            {
+              "id": "out",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходящий оборот: 0,00 ₽"
+            },
+            {
+              "id": "own",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Подтверждённые связи своих переводов: входящие 0,00 ₽, исходящие 0,00 ₽"
+            },
+            {
+              "id": "income",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Назначенная роль дохода: входящие 0,00 ₽, исходящие 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённый смысл: входящие 0,00 ₽, исходящие 0,00 ₽"
+            },
+            {
+              "id": "unknown-count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с неопределённым остатком: 0."
+            },
+            {
+              "id": "not-inferred",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не угадываю по имени, знаку или сумме."
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-audit-baseline",
+      "links": [
+        "N07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Проверь, нет ли странных назначений категорий за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "conflict",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с сохранённым конфликтом назначения: 1. Их сумма: 200,00 ₽"
+            },
+            {
+              "id": "candidates",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Других кандидатов на проверку категории: 2. Их сумма: 500,00 ₽"
+            },
+            {
+              "id": "unique",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций с признаками: 3."
+            },
+            {
+              "id": "not-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённый конфликт не доказывает ошибку."
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ручные назначения не переопределяются"
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не изменено."
+            },
+            {
+              "id": "conflict-reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "конфликт категории"
+            },
+            {
+              "id": "low-reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "низкая уверенность в категории"
+            },
+            {
+              "id": "missing-reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не определена категория"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-audit-conversational",
+      "links": [
+        "N07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Проверь, где категории выглядят странно за апрель 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "conflict",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с сохранённым конфликтом назначения: 1. Их сумма: 200,00 ₽"
+            },
+            {
+              "id": "candidates",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Других кандидатов на проверку категории: 2. Их сумма: 500,00 ₽"
+            },
+            {
+              "id": "unique",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций с признаками: 3."
+            },
+            {
+              "id": "not-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённый конфликт не доказывает ошибку."
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ручные назначения не переопределяются"
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Сберу",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "conflict",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с сохранённым конфликтом назначения: 0. Их сумма: 0,00 ₽"
+            },
+            {
+              "id": "candidates",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Других кандидатов на проверку категории: 1. Их сумма: 300,00 ₽"
+            },
+            {
+              "id": "unique",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций с признаками: 1."
+            },
+            {
+              "id": "not-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённый конфликт не доказывает ошибку."
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ручные назначения не переопределяются"
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-audit-structural",
+      "links": [
+        "N07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи конфликты и кандидатов на проверку категорий с 2 по 3 апреля 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "conflict",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с сохранённым конфликтом назначения: 1. Их сумма: 200,00 ₽"
+            },
+            {
+              "id": "candidates",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Других кандидатов на проверку категории: 1. Их сумма: 200,00 ₽"
+            },
+            {
+              "id": "unique",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций с признаками: 2."
+            },
+            {
+              "id": "not-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённый конфликт не доказывает ошибку."
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ручные назначения не переопределяются"
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-audit-boundary",
+      "links": [
+        "N07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Найди сомнительные назначения категорий за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "conflict",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций с сохранённым конфликтом назначения: 0. Их сумма: 0,00 ₽"
+            },
+            {
+              "id": "candidates",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Других кандидатов на проверку категории: 0. Их сумма: 0,00 ₽"
+            },
+            {
+              "id": "unique",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уникальных операций с признаками: 0."
+            },
+            {
+              "id": "not-proof",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённый конфликт не доказывает ошибку."
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ручные назначения не переопределяются"
+            },
+            {
+              "id": "unchanged",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-conflict-explain-baseline",
+      "links": [
+        "N06"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему покупка в магазине «Учебный повтор» неверно отнесена к категории «Продукты» за 2 апреля 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "source",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "назначена вручную"
+            },
+            {
+              "id": "conflict",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранён конфликт назначения категории или правил."
+            },
+            {
+              "id": "caveat",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не доказанная ошибка"
+            },
+            {
+              "id": "manual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ручное подтверждение сохранено."
+            },
+            {
+              "id": "no-guess",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Без достаточного основания другую категорию не назначаю."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-conflict-explain-conversational",
+      "links": [
+        "N06"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Объясни, почему покупка в магазине «Учебный повтор» ошибочно отнесена к категории «Продукты» за 3 апреля 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "source",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "назначена вручную"
+            },
+            {
+              "id": "low",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранён признак низкой уверенности в категории."
+            },
+            {
+              "id": "no-guess",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Без достаточного основания другую категорию не назначаю."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-conflict-explain-structural",
+      "links": [
+        "N06"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Почему покупка в магазине «Магазин A» неверно отнесена к категории «Продукты» за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "source",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "назначена вручную"
+            },
+            {
+              "id": "caveat",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нет доказательства неправильности категории"
+            },
+            {
+              "id": "no-guess",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Без достаточного основания другую категорию не назначаю."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "category-conflict-explain-boundary",
+      "links": [
+        "N06"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Почему покупка в магазине «Магазин A» ошибочно отнесена к категории «Транспорт» за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не нашёл однозначного списания с таким получателем и категорией."
+            },
+            {
+              "id": "not-inferred",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "По совпадению названий причину назначения установить нельзя."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

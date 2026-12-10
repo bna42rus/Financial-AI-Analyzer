@@ -56,6 +56,10 @@ export function ledgerEvidence(input:LedgerEvidence,env:Environment,dataset:{cat
  const row=operations.length===1?operations[0]:undefined;
  if(!row)return say('Не нашёл однозначного списания с таким получателем и категорией. По совпадению названий причину назначения установить нельзя.');
  const selected=target.parentId?row.classification.subcategory:row.classification.category;
+ const conflict=row.reviewReasons.some(r=>r==='category_conflict'||r==='conflicting_rules');
+ const low=row.reviewReasons.includes('low_category_confidence');
+ const quality=conflict?' Сохранён конфликт назначения категории или правил. Это повод для проверки, а не доказанная ошибка.':low?' Сохранён признак низкой уверенности в категории. Это кандидат на проверку, а не доказанная ошибка.':' По сохранённому источнику нет доказательства неправильности категории.';
  return say('В операции от '+operationDay(row.date)+' категория «'+target.name+'» назначена '+names[selected.source]+
-  '. Это сохранённый источник назначения. Подробное условие правила по одной операции не видно.',[row.id]);
+  '. Это сохранённый источник назначения. Подробное условие правила по одной операции не видно.'+quality+
+  (selected.userVerified?' Ручное подтверждение сохранено.':'')+' Без достаточного основания другую категорию не назначаю.',[row.id]);
 }
