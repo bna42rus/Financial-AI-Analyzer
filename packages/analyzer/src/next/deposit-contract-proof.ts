@@ -3,7 +3,6 @@
  * No generated edits or quotes purport to be previously supplied conditions. */
 import {advancedDepositRequest} from './advanced-deposit-close.ts';
 import {parseCalculatorInput} from '../calculators.ts';
-import {isDepositContractKind} from '../deposit-contract-calculator.ts';
 import {foldSource} from './source-literals.ts';
 import {localOnlyQuestion} from './local-only.ts';
 import {explicitNewTaskBody} from './independent-composition.ts';
@@ -37,7 +36,7 @@ export function localDepositContractProof(question:string,state:State){
    ...(request.input.early.kind==='recalculate'?{closeRatePercent:decimal(request.input.early.annualRateBps),closeCapitalization:request.input.early.capitalization}:{}),
   };
   const input=parseCalculatorInput(raw);
-  if(!isDepositContractKind(input.kind))return null;
+  if(input.kind!=='deposit_contract_daily'&&input.kind!=='deposit_contract_monthly')return null;
   const parent=prior?state.active:null;
   const binding:Binding=parent?{mode:'reference',handle:parent,conditions:'pin'}:{mode:'new'};
   const intent:SimpleIntent={version:intentVersion,action:'calculate',binding,parameters:{calculator:input.kind,edits:[]},presentation:{format:'auto',detail:'normal'}};
