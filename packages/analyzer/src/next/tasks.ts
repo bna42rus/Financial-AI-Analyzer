@@ -23,6 +23,7 @@ import type {PurchaseAnalyticsRequest,PurchaseContext,PurchasePeriod,PurchaseSub
  * State/env are server-owned values, not a deserialization or authorization API.
  */
 import {changeNeedsSelection,parseNextChange} from './change.ts';
+import {parseBudgetLimitChange} from './budget-decisions.ts';
 import type {NextChange} from './change.ts';
 import type {AssistantProposal} from '../assistant-changes.ts';
 import {parseIntent} from './intent.ts';
@@ -1177,6 +1178,10 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(intent.binding.mode==='answer')fail('TASK_CONTEXT_INCOMPATIBLE');
   const prior=selected(state,intent.binding);
   const change=parseNextChange(intent.parameters);
+  if(change.kind==='reduce_budget_limit'||change.kind==='transfer_budget_limit'){
+   const source=parseBudgetLimitChange(env.question);
+   if(!source||canonical(source)!==canonical(change))fail('TASK_EVIDENCE_MISSING');
+  }
   const scoped=changeNeedsSelection(change.kind);
   if(scoped&&prior?.kind!=='read')fail('TASK_CHANGE_SCOPE_REQUIRED');
   return start(state,env,{kind:'proposal',change,sourceAnswerId:scoped?prior!.requestId:null},intent.presentation,prior?.handle??null);

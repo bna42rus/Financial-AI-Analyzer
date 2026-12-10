@@ -1,0 +1,833 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-budget-decisions",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "budget-fact-reconcile-baseline",
+      "links": [
+        "N66"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Почему расходы по категории «Продукты» отличаются от факта бюджета «Продукты 11.2026» за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "category",
+              "path": "answer.text",
+              "op": "contains",
+              "value": ": 4 600,00 ₽. Бюджет"
+            },
+            {
+              "id": "budget",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "факт 4 600,00 ₽."
+            },
+            {
+              "id": "difference",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница (категория минус бюджет): 0,00 ₽"
+            },
+            {
+              "id": "reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "факты совпадают"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-fact-reconcile-conversational",
+      "links": [
+        "N66"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Почему траты по категории «Продукты» отличаются от факта бюджета «Учебный факт брутто» за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "category",
+              "path": "answer.text",
+              "op": "contains",
+              "value": ": 4 600,00 ₽. Бюджет"
+            },
+            {
+              "id": "budget",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "факт 5 000,00 ₽."
+            },
+            {
+              "id": "difference",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница (категория минус бюджет): −400,00 ₽"
+            },
+            {
+              "id": "reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "разная база"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-fact-reconcile-structural",
+      "links": [
+        "N66"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сравни расходы по категории «Продукты» с фактом бюджета «Учебный факт транспорта» за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "category",
+              "path": "answer.text",
+              "op": "contains",
+              "value": ": 4 600,00 ₽. Бюджет"
+            },
+            {
+              "id": "budget",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "факт 900,00 ₽."
+            },
+            {
+              "id": "difference",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница (категория минус бюджет): 3 700,00 ₽"
+            },
+            {
+              "id": "reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "различаются фильтры"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-fact-reconcile-boundary",
+      "links": [
+        "N66"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Сверь расходы по категории «Продукты» и факт бюджета «Продукты 11.2026» за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "category",
+              "path": "answer.text",
+              "op": "contains",
+              "value": ": 0,00 ₽. Бюджет"
+            },
+            {
+              "id": "budget",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "факт 4 600,00 ₽."
+            },
+            {
+              "id": "difference",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница (категория минус бюджет): −4 600,00 ₽"
+            },
+            {
+              "id": "reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "разные периоды"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-reduce-preview-baseline",
+      "links": [
+        "A08-06"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Уменьши лимит бюджета «Учебный лимит A» до 4000 рублей с текущего периода, сначала покажи последствия",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "set_budget_limit"
+            },
+            {
+              "id": "limit",
+              "path": "answer.proposal.intent.limitMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "when",
+              "path": "answer.proposal.intent.applyFrom",
+              "op": "eq",
+              "value": "current"
+            },
+            {
+              "id": "old-new",
+              "path": "answer.proposal.description.0",
+              "op": "contains",
+              "value": "5 000,00 ₽ → 4 000,00 ₽"
+            },
+            {
+              "id": "period",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "Период применения:"
+            },
+            {
+              "id": "effects",
+              "path": "answer.proposal.description.2",
+              "op": "contains",
+              "value": "Превышение после:"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "budget",
+                "name": "Учебный лимит A"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-reduce-preview-conversational",
+      "links": [
+        "A08-06"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Снизь лимит бюджета «Учебный лимит A» до 3500 рублей со следующего месяца с предпросмотром",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "set_budget_limit"
+            },
+            {
+              "id": "limit",
+              "path": "answer.proposal.intent.limitMinor",
+              "op": "eq",
+              "value": "350000"
+            },
+            {
+              "id": "when",
+              "path": "answer.proposal.intent.applyFrom",
+              "op": "eq",
+              "value": "next"
+            },
+            {
+              "id": "old-new",
+              "path": "answer.proposal.description.0",
+              "op": "contains",
+              "value": "5 000,00 ₽ → 3 500,00 ₽"
+            },
+            {
+              "id": "period",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "Период применения:"
+            },
+            {
+              "id": "effects",
+              "path": "answer.proposal.description.2",
+              "op": "contains",
+              "value": "Будущие расходы неизвестны"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "budget",
+                "name": "Учебный лимит A"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-reduce-preview-structural",
+      "links": [
+        "A08-06"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Подготовь уменьшение лимита бюджета «Учебный лимит A» до 4250,50 рублей со следующего периода после показа последствий",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "set_budget_limit"
+            },
+            {
+              "id": "limit",
+              "path": "answer.proposal.intent.limitMinor",
+              "op": "eq",
+              "value": "425050"
+            },
+            {
+              "id": "when",
+              "path": "answer.proposal.intent.applyFrom",
+              "op": "eq",
+              "value": "next"
+            },
+            {
+              "id": "old-new",
+              "path": "answer.proposal.description.0",
+              "op": "contains",
+              "value": "5 000,00 ₽ → 4 250,50 ₽"
+            },
+            {
+              "id": "period",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "Период применения:"
+            },
+            {
+              "id": "effects",
+              "path": "answer.proposal.description.2",
+              "op": "contains",
+              "value": "Будущие расходы неизвестны"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "budget",
+                "name": "Учебный лимит A"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-reduce-preview-boundary",
+      "links": [
+        "A08-06"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Уменьши лимит бюджета «Учебный лимит A» до 1 рубля с текущего периода с предпросмотром",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "set_budget_limit"
+            },
+            {
+              "id": "limit",
+              "path": "answer.proposal.intent.limitMinor",
+              "op": "eq",
+              "value": "100"
+            },
+            {
+              "id": "when",
+              "path": "answer.proposal.intent.applyFrom",
+              "op": "eq",
+              "value": "current"
+            },
+            {
+              "id": "old-new",
+              "path": "answer.proposal.description.0",
+              "op": "contains",
+              "value": "5 000,00 ₽ → 1,00 ₽"
+            },
+            {
+              "id": "period",
+              "path": "answer.proposal.description.1",
+              "op": "contains",
+              "value": "Период применения:"
+            },
+            {
+              "id": "effects",
+              "path": "answer.proposal.description.2",
+              "op": "contains",
+              "value": "Превышение после:"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.id",
+                "kind": "budget",
+                "name": "Учебный лимит A"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-transfer-preview-baseline",
+      "links": [
+        "N63"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Перенеси 1000 рублей лимита из бюджета «Учебный лимит A» в бюджет «Учебный лимит B» с текущего периода, сначала покажи результат",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "compound"
+            },
+            {
+              "id": "two",
+              "path": "answer.proposal.intent.items",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "first-kind",
+              "path": "answer.proposal.intent.items.0.kind",
+              "op": "eq",
+              "value": "set_budget_limit"
+            },
+            {
+              "id": "second-kind",
+              "path": "answer.proposal.intent.items.1.kind",
+              "op": "eq",
+              "value": "set_budget_limit"
+            },
+            {
+              "id": "first-limit",
+              "path": "answer.proposal.intent.items.0.limitMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "second-limit",
+              "path": "answer.proposal.intent.items.1.limitMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "first-period",
+              "path": "answer.proposal.intent.items.0.applyFrom",
+              "op": "eq",
+              "value": "current"
+            },
+            {
+              "id": "second-period",
+              "path": "answer.proposal.intent.items.1.applyFrom",
+              "op": "eq",
+              "value": "current"
+            },
+            {
+              "id": "sum",
+              "path": "answer.proposal.description.6",
+              "op": "contains",
+              "value": "Сумма лимитов сохраняется: 8 000,00 ₽"
+            },
+            {
+              "id": "atomic",
+              "path": "answer.proposal.description.7",
+              "op": "contains",
+              "value": "после единого подтверждения"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.items.0.id",
+                "kind": "budget",
+                "name": "Учебный лимит A"
+              },
+              {
+                "path": "answer.proposal.intent.items.1.id",
+                "kind": "budget",
+                "name": "Учебный лимит B"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-transfer-preview-conversational",
+      "links": [
+        "N63"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Перераспредели 500 рублей из бюджета «Учебный лимит A» в бюджет «Учебный лимит B» со следующего месяца с предпросмотром",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "compound"
+            },
+            {
+              "id": "two",
+              "path": "answer.proposal.intent.items",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "first-kind",
+              "path": "answer.proposal.intent.items.0.kind",
+              "op": "eq",
+              "value": "set_budget_limit"
+            },
+            {
+              "id": "second-kind",
+              "path": "answer.proposal.intent.items.1.kind",
+              "op": "eq",
+              "value": "set_budget_limit"
+            },
+            {
+              "id": "first-limit",
+              "path": "answer.proposal.intent.items.0.limitMinor",
+              "op": "eq",
+              "value": "450000"
+            },
+            {
+              "id": "second-limit",
+              "path": "answer.proposal.intent.items.1.limitMinor",
+              "op": "eq",
+              "value": "350000"
+            },
+            {
+              "id": "first-period",
+              "path": "answer.proposal.intent.items.0.applyFrom",
+              "op": "eq",
+              "value": "next"
+            },
+            {
+              "id": "second-period",
+              "path": "answer.proposal.intent.items.1.applyFrom",
+              "op": "eq",
+              "value": "next"
+            },
+            {
+              "id": "sum",
+              "path": "answer.proposal.description.6",
+              "op": "contains",
+              "value": "Сумма лимитов сохраняется: 8 000,00 ₽"
+            },
+            {
+              "id": "atomic",
+              "path": "answer.proposal.description.7",
+              "op": "contains",
+              "value": "после единого подтверждения"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.items.0.id",
+                "kind": "budget",
+                "name": "Учебный лимит A"
+              },
+              {
+                "path": "answer.proposal.intent.items.1.id",
+                "kind": "budget",
+                "name": "Учебный лимит B"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-transfer-preview-structural",
+      "links": [
+        "N63"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Подготовь перенос 300 рублей из бюджета «Учебный лимит B» в бюджет «Учебный лимит A» со следующего периода, сначала покажи последствия",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "compound"
+            },
+            {
+              "id": "two",
+              "path": "answer.proposal.intent.items",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "first-kind",
+              "path": "answer.proposal.intent.items.0.kind",
+              "op": "eq",
+              "value": "set_budget_limit"
+            },
+            {
+              "id": "second-kind",
+              "path": "answer.proposal.intent.items.1.kind",
+              "op": "eq",
+              "value": "set_budget_limit"
+            },
+            {
+              "id": "first-limit",
+              "path": "answer.proposal.intent.items.0.limitMinor",
+              "op": "eq",
+              "value": "270000"
+            },
+            {
+              "id": "second-limit",
+              "path": "answer.proposal.intent.items.1.limitMinor",
+              "op": "eq",
+              "value": "530000"
+            },
+            {
+              "id": "first-period",
+              "path": "answer.proposal.intent.items.0.applyFrom",
+              "op": "eq",
+              "value": "next"
+            },
+            {
+              "id": "second-period",
+              "path": "answer.proposal.intent.items.1.applyFrom",
+              "op": "eq",
+              "value": "next"
+            },
+            {
+              "id": "sum",
+              "path": "answer.proposal.description.6",
+              "op": "contains",
+              "value": "Сумма лимитов сохраняется: 8 000,00 ₽"
+            },
+            {
+              "id": "atomic",
+              "path": "answer.proposal.description.7",
+              "op": "contains",
+              "value": "после единого подтверждения"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.items.0.id",
+                "kind": "budget",
+                "name": "Учебный лимит B"
+              },
+              {
+                "path": "answer.proposal.intent.items.1.id",
+                "kind": "budget",
+                "name": "Учебный лимит A"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "budget-transfer-preview-boundary",
+      "links": [
+        "N63"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Перенеси 5000 рублей лимита из бюджета «Учебный лимит A» в бюджет «Учебный лимит B» с текущего периода с предпросмотром",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "compound"
+            },
+            {
+              "id": "two",
+              "path": "answer.proposal.intent.items",
+              "op": "length",
+              "value": 2
+            },
+            {
+              "id": "first-kind",
+              "path": "answer.proposal.intent.items.0.kind",
+              "op": "eq",
+              "value": "set_budget_limit"
+            },
+            {
+              "id": "second-kind",
+              "path": "answer.proposal.intent.items.1.kind",
+              "op": "eq",
+              "value": "set_budget_limit"
+            },
+            {
+              "id": "first-limit",
+              "path": "answer.proposal.intent.items.0.limitMinor",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "second-limit",
+              "path": "answer.proposal.intent.items.1.limitMinor",
+              "op": "eq",
+              "value": "800000"
+            },
+            {
+              "id": "first-period",
+              "path": "answer.proposal.intent.items.0.applyFrom",
+              "op": "eq",
+              "value": "current"
+            },
+            {
+              "id": "second-period",
+              "path": "answer.proposal.intent.items.1.applyFrom",
+              "op": "eq",
+              "value": "current"
+            },
+            {
+              "id": "sum",
+              "path": "answer.proposal.description.6",
+              "op": "contains",
+              "value": "Сумма лимитов сохраняется: 8 000,00 ₽"
+            },
+            {
+              "id": "atomic",
+              "path": "answer.proposal.description.7",
+              "op": "contains",
+              "value": "после единого подтверждения"
+            }
+          ],
+          "proposalOracle": {
+            "source": "none",
+            "references": [
+              {
+                "path": "answer.proposal.intent.items.0.id",
+                "kind": "budget",
+                "name": "Учебный лимит A"
+              },
+              {
+                "path": "answer.proposal.intent.items.1.id",
+                "kind": "budget",
+                "name": "Учебный лимит B"
+              }
+            ],
+            "impact": []
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import {assertClosedSchema} from '../closed-schema.ts';
 import {parseAssistantChange} from '../assistant-changes.ts';
 import type {AssistantChange} from '../assistant-changes.ts';
 import {safeText} from '../../../privacy/src/text.ts';
+import type {BudgetLimitChange} from './budget-decisions.ts';
 
 const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
 const kind=(value:string)=>({type:'string',enum:[value]});
@@ -17,6 +18,8 @@ export const localChangeCapabilities={
  revise_rule_merchant:{schema:closed({kind:kind('revise_rule_merchant'),name,merchant:name}),needsSelection:false,guide:'Изменить точное совпадение магазина у названного правила; остальные условия и назначения сохранить.'},
  selected_shop_rule:{schema:closed({kind:kind('selected_shop_rule'),category:name}),needsSelection:true,guide:'Создать будущее правило категории для единственного магазина выбранных покупок; не применять задним числом.'},
  categorize_purchases:{schema:closed({kind:kind('categorize_purchases'),category:name,subcategory:{anyOf:[name,{type:'null'}]}}),needsSelection:true,guide:'Категория выбранных покупок, subcategory=null если не задана; не включать переводы, доходы и возвраты.'},
+ reduce_budget_limit:{schema:closed({kind:kind('reduce_budget_limit'),name,amountMinor:{type:'string',pattern:'^(?:0|[1-9][0-9]{0,15})$'},applyFrom:{type:'string',enum:['current','next']}}),needsSelection:false,guide:'Уменьшить конкретный лимит до явно заданной суммы; текущий или следующий период.'},
+ transfer_budget_limit:{schema:closed({kind:kind('transfer_budget_limit'),fromName:name,toName:name,amountMinor:minor,applyFrom:{type:'string',enum:['current','next']}}),needsSelection:false,guide:'Перенести указанную сумму между двумя названными бюджетами в одном периоде, только связанный предпросмотр.'},
 } satisfies Record<LocalChange['kind'],{schema:ReturnType<typeof closed>;needsSelection:boolean;guide:string}>;
 export const localChangeSchema={anyOf:Object.values(localChangeCapabilities).map(c=>c.schema)};
 function isLocalChangeKind(value:string):value is LocalChange['kind']{
@@ -29,7 +32,8 @@ export type LocalChange=
  |{kind:'undo_chat_counterparty_merge'}
  |{kind:'revise_rule_merchant';name:string;merchant:string}
  |{kind:'selected_shop_rule';category:string}
- |{kind:'categorize_purchases';category:string;subcategory:string|null};
+ |{kind:'categorize_purchases';category:string;subcategory:string|null}
+ |BudgetLimitChange;
 export type NextChange=AssistantChange|LocalChange;
 
 export function parseNextChange(raw:NextChange):NextChange{
@@ -40,6 +44,8 @@ export function parseNextChange(raw:NextChange):NextChange{
  if(change.kind==='revise_rule_merchant'){safeText(change.name,160);safeText(change.merchant,160);}
  if(change.kind==='selected_shop_rule'||change.kind==='categorize_purchases')safeText(change.category,160);
  if(change.kind==='categorize_purchases'&&change.subcategory!==null)safeText(change.subcategory,160);
+ if(change.kind==='reduce_budget_limit')safeText(change.name,160);
+ if(change.kind==='transfer_budget_limit'){safeText(change.fromName,160);safeText(change.toName,160);}
  return change;
 }
 

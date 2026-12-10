@@ -14,7 +14,7 @@ type RouteClass=typeof requiredRouteClasses[number];
 type RouteExpectation=RouteClass|'weak'|'strong'|'any_safe';
 type Check={id:string;path:string;op:'eq'|'absent'|'length'|'contains'|'point_values';value?:unknown};
 type SectionSelection={path:string;labels:number[]};
-type ProposalReference={path:string;kind:'category'|'counterparty'|'rule';name:string};
+type ProposalReference={path:string;kind:'category'|'counterparty'|'rule'|'budget';name:string};
 type ProposalOracle={source:'previous_read'|'none';labels?:number[];references?:ProposalReference[];impact?:number[]};
 export type RevisionMutation={kind:'category';label:number;name:string}|{kind:'amount';label:number;minor:string}|{kind:'append_purchase';label:number;day:string;minor:string}|{kind:'rename_category';name:string;newName:string}|{kind:'global_selection';labels:number[]};
 type Turn={revisionMutation?:RevisionMutation;text:string;status:string;route:RouteExpectation;checks:Check[];selection?:number[];dependencySelection?:number[];sectionSelections?:SectionSelection[];rowSelections?:SectionSelection[];calendarOracle?:CalendarOracle;proposalOracle?:ProposalOracle};
@@ -147,7 +147,7 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
     const labelList=(v:unknown,min:number)=>{const a=list(v,min,labelCount).map(n=>{if(typeof n!=='number'||!Number.isSafeInteger(n)||n<1||n>labelCount)return invalid();return n;});if(new Set(a).size!==a.length)invalid();return a;};
     const references=p.references===undefined?undefined:list(p.references,1,20).map(v=>{
      const r=obj(v,['path','kind','name']),path=str(r.path,/^answer\.proposal\.intent(?:\.(?:[A-Za-z][A-Za-z0-9_]*|0|[1-9]\d?)){1,10}$/u);
-     if(path.split('.').some(p=>['__proto__','constructor','prototype'].includes(p))||r.kind!=='category'&&r.kind!=='counterparty'&&r.kind!=='rule')return invalid();
+     if(path.split('.').some(p=>['__proto__','constructor','prototype'].includes(p))||r.kind!=='category'&&r.kind!=='counterparty'&&r.kind!=='rule'&&r.kind!=='budget')return invalid();
      const name=str(r.name,/^[^\r\n]{1,160}$/u);
      return {path,kind:r.kind,name} as ProposalReference;
     });

@@ -605,3 +605,12 @@ test('spending decision fixtures are independently reproducible and exact',async
  for(const id of ['A07-04','A07-08','A07-10','N09','N10'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
  assert.ok(f.scenarios.every(s=>s.turns.every(t=>t.route==='server'&&Array.isArray(t.dependencySelection)&&t.checks.some(c=>c.id==='no-write'))));
 });
+
+test('budget decision fixtures have exact proposal IDs, two-item preservation and independent facts',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildBudgetDecisionFixtures}=await import('./analyzer-budget-decision-vectors.mjs');
+ const [f]=buildBudgetDecisionFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');
+ assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
+ assert.equal(f.scenarios.length,12);
+ for(const id of ['N66','N63','A08-06'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
+ for(const s of f.scenarios.filter(s=>s.links.includes('N63'))){const t=s.turns[0];assert.equal(t.proposalOracle.references.length,2);assert.equal(Number(t.checks.find(c=>c.id==='first-limit').value)+Number(t.checks.find(c=>c.id==='second-limit').value),800000);}
+});

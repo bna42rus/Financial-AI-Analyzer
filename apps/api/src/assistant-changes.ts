@@ -20,6 +20,8 @@ import {queryOperations} from '../../../packages/finance-core/src/operations.ts'
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import {operationsDataset} from './operations.ts';
 import {parseIntent,prepareFinance} from './finance.ts';
+import {budgetRows} from './budgets.ts';
+import {budgetLimitProposal} from './analyzer-next-budget-decisions.ts';
 
 export async function currentAssistantAnswer(db:PoolClient,userId:string,sourceAnswerId:string|null,state:{generation:string;revision:string}){
  if(!sourceAnswerId)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
@@ -46,7 +48,10 @@ export async function prepareAssistantChange(db:PoolClient,userId:string,request
  if(Object.values(catalog).some(rows=>rows.length>1000))throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
  const operationIds=changeNeedsSelection(change.kind)?await currentAssistantSelection(db,userId,sourceAnswerId,state):undefined;
  let proposal:AssistantProposal;
- if(change.kind==='split_purchase'||change.kind==='link_refund'){
+ if(change.kind==='reduce_budget_limit'||change.kind==='transfer_budget_limit'){
+  const data=await operationsDataset(db,userId),budgets=await budgetRows(db,userId),now=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
+  proposal=budgetLimitProposal(change,budgets,{catalog:data.state,rows:data.operations},now,requestId);
+ }else if(change.kind==='split_purchase'||change.kind==='link_refund'){
   const count=change.kind==='split_purchase'?1:2;
   if(operationIds?.length!==count)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
   const {graph}=await loadFinance(db,userId);

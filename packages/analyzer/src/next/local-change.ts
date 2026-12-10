@@ -5,6 +5,7 @@ import type {State} from './tasks.ts';
 import type {Catalog} from '../yandex-contract.ts';
 import {foldSource} from './source-literals.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
+import {parseBudgetLimitChange} from './budget-decisions.ts';
 import type {PurchaseAnalyticsRequest,PurchaseExecution} from './purchase-analytics.ts';
 
 function propose(parameters:NextChange,binding:Binding={mode:'new'}):SimpleIntent{
@@ -57,6 +58,7 @@ export function localChangeIntent(question:string,state:State,catalog:Catalog):S
  if(state.running||state.pending)return null;
  const source=question.trim().replace(/[.!?]+$/u,'').trimEnd();
  const phrase=foldSource(source);
+ const budgetDecision=parseBudgetLimitChange(question);if(budgetDecision)return propose(budgetDecision);
  if(/^отмени последнее подтвержденное изменение(?: в этом чате)?$/u.test(phrase))return propose({kind:'undo_chat_change'});
  if(/^(?:раздели ошибочно объединенного контрагента|отмени последнее объединение контрагентов в этом чате)$/u.test(phrase))
   return propose({kind:'undo_chat_counterparty_merge'});

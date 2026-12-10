@@ -14,6 +14,7 @@ import {spendingPlan} from './analyzer-next-spending-plans.ts';
 const money=(n:bigint)=>factDisplay(n.toString(),'money');
 const say=(text:string,dependencyIds:string[]=[])=>({text,dependencyIds:[...new Set(dependencyIds)]});
 export function scopedSelection(input:ScopedSelection,env:Environment,dataset:{catalog:OperationsCatalog;rows:OperationRow[]}){
+ if(input.mode==='budget_compare')throw new TypeError('BUDGET_EVIDENCE_REQUIRED');
  if(input.mode==='spending_partition'||input.mode==='spending_target'||input.mode==='spending_alternatives'||input.mode==='spending_comparison')return spendingPlan(input,env,dataset);
  if(input.mode==='approximate_purchase'&&input.amountFrom===undefined)return say('Уточните допустимый диапазон суммы и точные даты поиска (включая год). Укажите обе границы суммы и периода. Автоматический допуск не выбран; совпадения пока не искал.');
  const global=env.global.filter;

@@ -1,0 +1,3 @@
+# Budget decisions
+
+N66: canonical category/budget fact comparison, with period, filter and gross/net differences. A08-06: explicit reduction of a named limit, old/new, window, current fact and overage before confirmation. N63: transfer between distinct budgets in the same window and timezone, nonnegative source, conserved sum, one compound proposal. All names, amounts and period choices checked against source. Twelve independently fixed scenarios and exact proposal references. Future fact is not invented; overlapping budgets are not summed as expenses. Context-only unnamed budget references and arbitrary follow-ups remain unproved. No live model calls or staging changes.

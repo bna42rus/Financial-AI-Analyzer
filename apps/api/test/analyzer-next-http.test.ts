@@ -3635,6 +3635,15 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const current=await financeView(db,'first');
    await db.query("INSERT INTO finance.classification_dispatch(user_id,generation,state) VALUES('first',$1,'queued') ON CONFLICT(user_id) DO UPDATE SET state='queued'",[current.generation]);
   }
+  if(fixture.id==='standard-ledger-isolated-budget-decisions'){
+   const state=await financeView(db,'first'),transport=state.categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
+   for(const [name,categoryId,basis,period,from,minor] of [
+    ['Учебный лимит A',category.id,'net',{kind:'month'},'2026-01-01','500000'],
+    ['Учебный лимит B',transport.id,'net',{kind:'month'},'2026-01-01','300000'],
+    ['Учебный факт брутто',category.id,'gross',{kind:'fixed',from:'2026-11-01',through:'2026-11-30'},'2026-11-01','450000'],
+    ['Учебный факт транспорта',transport.id,'net',{kind:'fixed',from:'2026-11-01',through:'2026-11-30'},'2026-11-01','150000']
+   ] as const)await db.query('INSERT INTO finance.budget(user_id,id,name,definition,limits) VALUES($1,$2,$3,$4,$5)',['first',randomUUID(),name,JSON.stringify({filter:{categoryIds:[categoryId]},basis,period,timezone:'Europe/Moscow'}),JSON.stringify([{from,limitMinor:minor}])]);
+  }
   if(fixture.id==='standard-ledger-isolated-budget-history'){
    // Deliberately overlapping visible root and leaf, plus unverified raw
    // observations for the changed-only historical-rule oracle.
@@ -4642,3 +4651,5 @@ async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fi
 test('R11 revision read refresh full isolated mutation acceptance',async t=>runRevisionAcceptanceFixture(t,'standard-ledger-isolated-read-refresh'));
 
 test('R11 spending plan partition, target and comparisons preserve exact ledger evidence',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-spending-plans'));
+
+test('R11 budget decisions reconcile exact facts and preview atomic limit changes',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-budget-decisions'));
