@@ -3,7 +3,7 @@ import type {ScenarioInput,ScenarioResult} from './scenario-calculators.ts';
 import {assertClosedSchema} from './closed-schema.ts';
 import {cashflowCalendarSchema,cashflowCalendarRuntimeSchema,parseCashflowCalendar,calculateCashflowCalendar} from './cashflow-calendar.ts';
 import {parseInvestmentTrajectory,calculateInvestmentTrajectory} from './planning-calculators.ts';
-import {depositContractSchemas,isDepositContractKind,parseDepositContract,calculateDepositContract} from './deposit-contract-calculator.ts';
+import {depositContractSchemas,isDepositContractKind,parseDepositContract,calculateDepositContract,depositContractResultText} from './deposit-contract-calculator.ts';
 import {standaloneInvestmentSchemas,standaloneInvestmentRuntimeSchemas,standaloneInvestmentKinds,parseStandaloneInvestment,calculateStandaloneInvestment} from './standalone-investments.ts';
 
 export const calculatorVersion='cashneuro-calculator/1';
@@ -162,6 +162,7 @@ function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule
 }
 function rubles(s:string){const n=BigInt(s),a=n<0n?-n:n;return (n<0n?'-':'')+(a/100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,' ')+','+(a%100n).toString().padStart(2,'0')+' ₽';}
 export function calculatorText(r:CalculatorResult){
+ if('metrics'in r&&isDepositContractKind(r.kind))return depositContractResultText(r);
  if('metrics'in r)return r.title+': '+r.metrics.map(m=>m.label+' — '+(m.unit==='money'?rubles(m.value):m.unit==='percent'?((BigInt(m.value)<0n?'-':'')+(BigInt(m.value)<0n?-BigInt(m.value):BigInt(m.value))/100n+'.'+((BigInt(m.value)<0n?-BigInt(m.value):BigInt(m.value))%100n).toString().padStart(2,'0')+'%'):m.value)).join('; ')+'.';
  if(r.kind==='real_return')return `Реальная доходность по введённым условиям: ${r.realReturnPercent.replace('.',',')}%. Это расчётная модель, а не прогноз.`;
  if(r.kind==='deposit')return `По введённым условиям за ${r.input.months} мес.: внесено ${rubles(r.contributedMinor)}, проценты ${rubles(r.interestMinor)}, всего ${rubles(r.endingMinor)}. Расчётная модель без налогов и комиссий.`;

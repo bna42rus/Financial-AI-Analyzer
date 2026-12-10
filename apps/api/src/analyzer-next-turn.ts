@@ -45,6 +45,8 @@ import {localScopedSelectionIntent} from '../../../packages/analyzer/src/next/sc
 import {explicitFinancialDecision,evaluateExplicitFinancialDecision} from '../../../packages/analyzer/src/next/explicit-financial-decisions.ts';
 import {categoryCorrection} from '../../../packages/analyzer/src/next/category-correction.ts';
 import {monthlyFinancialReport} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
+import {localOnlyQuestion} from '../../../packages/analyzer/src/next/local-only.ts';
+import {localDepositContractProof} from '../../../packages/analyzer/src/next/deposit-contract-proof.ts';
 import {advancedDepositRequest,presentAdvancedDepositClose} from '../../../packages/analyzer/src/next/advanced-deposit-close.ts';
 import type {MonthlyFinancialReport} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
 import {savingsFollowup} from '../../../packages/analyzer/src/next/savings-followup.ts';
@@ -72,17 +74,6 @@ import {registryReferenceSignal} from '../../../packages/analyzer/src/obligation
 
 // Interpret explicit instructions about this turn outside quoted labels.
 // Keep the original question for source evidence and the durable request.
-const modelName=String.raw`(?:ИИ|нейросет(?:ь|и)|искусственн(?:ый|ого) интеллект(?:а)?|языков(?:ую|ой) модел(?:ь|и))`;
-const noAiDirective=new RegExp(String.raw`(?:^|(?<=[\s,;:.!?]))(?:без (?:обращения к )?${modelName}|не +(?:используй(?:те)? +${modelName}|обращай(?:ся|тесь) +к +(?:ИИ|нейросети|языковой модели)))(?=$|[\s,;:.!?])`,'giu');
-
-function localOnlyQuestion(question:string):string|null{
- const visible=question.replace(/«[^»]*»|“[^”]*”|"[^"]*"|'[^']*'/gu,quote=>'#'.repeat(quote.length));
- const directives=[...visible.matchAll(noAiDirective)];
- if(!directives.length)return null;
- let text=question;
- for(const directive of directives.reverse())text=text.slice(0,directive.index)+text.slice(directive.index+directive[0].length);
- return text.replace(/^[\s,;:.!?]+|[\s,;:.!?]+$/gu,'').replace(/\s{2,}/gu,' ');
-}
 
 /** A bare quantitative reference has no subject in a fresh conversation.
  * Never intercept a contextual continuation, pending field or source result. */
@@ -118,9 +109,10 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A source-span affordance must not suppress a complete existing local grammar.
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const initialState=hasRoute?null:session.snapshot();
-  const advancedDeposit=initialState&&!initialState.running&&!initialState.pending?advancedDepositRequest(localText,initialState):null;
+  const contractProof=initialState?localDepositContractProof(env.question,initialState):null;
+  const advancedDeposit=!contractProof&&initialState&&!initialState.running&&!initialState.pending?advancedDepositRequest(localText,initialState):null;
   if(advancedDeposit){
-   recordRoutingTime();await authorize();const output=presentAdvancedDepositClose(advancedDeposit);await authorize();additional?.reviewDecision?.('local_grammar');
+   recordRoutingTime();await authorize();const output=presentAdvancedDepositClose(advancedDeposit.kind==='missing'?advancedDeposit:{kind:'missing',reason:'Условия договора не удалось безопасно перенести в расчёт.'});await authorize();additional?.reviewDecision?.('local_grammar');
    const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
    const result:TurnResult=output.clarification?{...base,status:'ambiguous',code:'MEANING_UNCLEAR'}:{...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
    const answer:Answer={registryVersion,mode:output.clarification?'clarification':'deterministic',text:output.text};return {result,answer};
@@ -160,7 +152,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   }
    const refreshLocal=initialState?localReadRefresh(localText,initialState):null;
    const refreshPrior=refreshLocal?initialState?.history.find((t):t is ReadTask=>t.kind==='read'&&t.handle===initialState.active):undefined;
-  const explicitCalculatorLocal=initialState&&!initialState.running&&!initialState.failure&&(!initialState.pending||explicitNewCompositionTask(localText))?localExplicitCalculatorIntent(localText):null;
+  const explicitCalculatorLocal=initialState&&!initialState.running&&!initialState.failure&&(!initialState.pending||explicitNewCompositionTask(localText))?(contractProof?.intent??localExplicitCalculatorIntent(localText)):null;
   const dependent=!explicitCalculatorLocal&&runtimeDependencySignal(localText);
   const extended=explicitCalculatorLocal?null:longReportClauses(localText);
   const registryTask=!explicitCalculatorLocal&&registryReferenceSignal(localText);

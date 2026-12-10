@@ -2,6 +2,7 @@ import {decisionCalculatorKinds,decisionScenarioMetadata} from './decision-scena
 import {scalarContextIntent} from './scalar-context.ts';
 import {independentReportClauses,explicitNewTaskBody,freshTaskParsingState,maxCompositionSections} from './independent-composition.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
+import {localDepositContractProof} from './deposit-contract-proof.ts';
 import {depositContractLabels,isDepositContractKind} from '../deposit-contract-calculator.ts';
 import {calculateFinancial,calculatorCapabilities,calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
@@ -740,6 +741,7 @@ export function localCalculatorClarification(question:string,state:State):Simple
 }
 
 export function localCalculatorIntent(question:string,state:State):SimpleIntent|null{
+ const contract=localDepositContractProof(question,state);if(contract)return contract.intent;
  const fresh=explicitNewTaskBody(question);
  if(fresh!==null){
   const result=localCalculatorIntent(fresh,freshTaskParsingState(state));

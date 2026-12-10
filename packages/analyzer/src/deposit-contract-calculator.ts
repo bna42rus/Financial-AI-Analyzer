@@ -5,6 +5,8 @@ import {calculateAdvancedDepositClose,calculateDailyDepositClose} from './next/a
 import type {AdvancedDepositCloseInput,DailyDepositCloseInput} from './next/advanced-deposit-close.ts';
 import type {ScenarioResult} from './scenario-calculators.ts';
 import {foldSource,sourceOccurrences} from './next/source-literals.ts';
+import {factDisplay} from './report.ts';
+import {requiredFinancialMetric} from './financial-metrics.ts';
 import {parseMoneyLiteral} from './money-literals.ts';
 import {spokenDurationMonths,spokenMoneyLiteral,spokenPercentLiteral} from './next/spoken-numbers.ts';
 
@@ -13,12 +15,12 @@ const en=(v:readonly string[])=>({type:'string',enum:v});
 const amount={type:'string',minLength:1,maxLength:40,pattern:'^(0|[1-9][0-9]*)([.,][0-9]{1,2})?$'};
 const date={type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$'};
 const month={type:'integer',minimum:1,maximum:600};
-const events=(items:unknown)=>({type:'array',maxItems:120,items});
+const events=(items:unknown,maxItems=120)=>({type:'array',maxItems,items});
 const common={principalRubles:amount,closePolicy:en(['preserve','recalculate']),closeRatePercent:amount,paidInterestRubles:amount,feesRubles:amount,taxRubles:amount};
 const optional=['closeRatePercent','closeCapitalization'];
 const capMonthly=en(['none','monthly']),capDaily=en(['none','daily','monthly']);
-const monthly={kind:en(['deposit_contract_monthly']),...common,months:month,elapsedMonths:month,capitalizationType:capMonthly,closeCapitalization:capMonthly,rateSchedule:events(closed({month,annualRatePercent:amount})),contributionSchedule:events(closed({month,amountRubles:amount}))};
-const daily={kind:en(['deposit_contract_daily']),...common,openingDate:date,maturityDate:date,closingDate:date,dayBasis:en(['act365','actact']),accrualRounding:en(['daily','at_credit']),capitalizationType:capDaily,closeCapitalization:capDaily,rateSchedule:events(closed({date,annualRatePercent:amount})),contributionSchedule:events(closed({date,amountRubles:amount})),withdrawalSchedule:events(closed({date,amountRubles:amount}))};
+const monthly={kind:en(['deposit_contract_monthly']),...common,months:month,elapsedMonths:month,capitalizationType:capMonthly,closeCapitalization:capMonthly,rateSchedule:events(closed({month,annualRatePercent:amount})),contributionSchedule:events(closed({month,amountRubles:amount}),600)};
+const daily={kind:en(['deposit_contract_daily']),...common,openingDate:date,maturityDate:date,closingDate:date,dayBasis:en(['act365','actact']),accrualRounding:en(['daily','at_credit']),capitalizationType:capDaily,closeCapitalization:capDaily,rateSchedule:events(closed({date,annualRatePercent:amount}),600),contributionSchedule:events(closed({date,amountRubles:amount}),600),withdrawalSchedule:events(closed({date,amountRubles:amount}),600)};
 export const depositContractSchemas=[closed(monthly,Object.keys(monthly).filter(k=>!optional.includes(k))),closed(daily,Object.keys(daily).filter(k=>!optional.includes(k)))];
 type Capital='none'|'daily'|'monthly';
 type Common={principalRubles:string;closePolicy:'preserve'|'recalculate';closeRatePercent?:string;paidInterestRubles:string;feesRubles:string;taxRubles:string};
@@ -133,4 +135,18 @@ export function verifyDepositContractEdit(kind:DepositContractInput['kind'],fiel
  }
  // Omitted source events are not evidence of a complete schedule.
  if(seen.size!==fragments.length)return bad();
+}
+
+export function depositContractResultText(result:ScenarioResult):string{
+ const input=result.input;
+ if(input.kind!=='deposit_contract_daily'&&input.kind!=='deposit_contract_monthly')throw new TypeError('TASK_RESULT_KIND_MISMATCH');
+ const get=(key:string,unit:'money'|'count'='money')=>factDisplay(requiredFinancialMetric(result,key,unit),unit);
+ const daily=input.kind==='deposit_contract_daily';
+ const capital={none:'нет',daily:'ежедневно',monthly:'ежемесячно'};
+ const common='Внесено к закрытию: '+get('contributed')+'. '+(daily?'Частично снято: '+get('withdrawn')+'. ':'')+'Начислено по обычным условиям к этой дате: '+get('normal_interest')+'. Проценты по условию закрытия: '+get('interest')+'. Изменение начисленных процентов (обычные минус досрочные): '+get('interest_reduction')+'.';
+ const paid='Уже выплаченные проценты: '+get('previous_interest')+'. Комиссия: '+get('fees')+'. Налог: '+get('tax')+'. К выплате при закрытии: '+get('ending')+'. Всего получено с учётом прошлых выплат'+(daily?' и снятий':'')+': '+get('total_received')+'.';
+ const plan=daily?'Плановое окончание '+input.maturityDate+': внесено '+get('planned_contributed')+', снято '+get('planned_withdrawn')+', остаток с процентами до налога и комиссий '+get('planned_maturity')+'.':'Плановое окончание: внесено '+get('planned_contributed')+', итог до налога и комиссий '+get('planned_maturity')+'. Будущие пополнения не являются потерянными процентами.';
+ const terms=daily?'Начисление с '+input.openingDate+' включительно до '+input.closingDate+' не включительно: '+get('days','count')+' дн. База '+(input.dayBasis==='act365'?'ACT/365 Fixed':'ACT/ACT')+', капитализация '+capital[input.capitalizationType]+', округление '+(input.accrualRounding==='daily'?'ежедневно':'при капитализации и выплате')+'.':
+ 'Ставки исходного графика: '+input.rateSchedule.slice().sort((a,b)=>a.month-b.month).map(r=>r.month+'-й месяц: '+r.annualRatePercent.replace('.',',')+'%').join('; ')+'.';
+ return ['Досрочное закрытие вклада — '+(daily?'расчёт по заданной дневной модели':'месячная модель по заданным условиям')+', не банковский расчёт.',terms,common,paid,plan,...result.assumptions].join('\n\n');
 }

@@ -387,3 +387,16 @@ test('a later percentage reads the actual contract payout, not the original capi
  const calculated=calculateFinancial(r.input);assert.equal(financialMetric(calculated,'share','money'),'366090');
  assert.equal(supportsCompositionBinding(src,{field:'monthlyExpensesRubles',step:'deposit',fact:'ending'},bindingDate),false);
 });
+
+
+import {localDepositContractProof} from '../src/next/deposit-contract-proof.ts';
+test('local contract compiler re-derives a complete request and rejects a different model action, amount or source',()=>{
+ const q='Рассчитай досрочное закрытие вклада по месячной модели: начальная сумма 100000 рублей; срок 6 месяцев; ставки 1: 12% / 3: 6%; пополнения 1: 10000 рублей / 3: 5000 рублей / 5: 20000 рублей; капитализация ежемесячно; прошло 3 месяца; условие закрытия пересчёт по 0%; капитализация при закрытии нет; уже выплаченные проценты 0 рублей; комиссии 100 рублей; налог 0 рублей';
+ const s=new PrototypeSession(scope).snapshot(),proof=localDepositContractProof(q,s);
+ assert.ok(proof);assert.equal(financialMetric(calculateFinancial(proof.input),'ending','money'),'11490000');
+ const prepared=prepareTask(s,env(8915,q),proof.intent);assert.equal(prepared.status,'ready');
+ assert.throws(()=>prepareTask(s,env(8916,q),intent('percentage',[])),/TASK_EVIDENCE_MISSING/);
+ assert.throws(()=>prepareTask(s,env(8917,q),intent('deposit_contract_monthly',[{field:'principalRubles',op:'set',value:'100',quote:'100000 рублей'}])),/TASK_EVIDENCE_MISSING/);
+ assert.equal(localDepositContractProof(q+'; удали операции',s),null);
+ assert.equal(localDepositContractProof('Рассчитай досрочное закрытие предыдущего вклада по месячной модели: прошло 2 месяца; условие закрытия сохраняются начисленные проценты; уже выплаченные проценты 0 рублей; комиссии 0 рублей; налог 0 рублей',s),null);
+});

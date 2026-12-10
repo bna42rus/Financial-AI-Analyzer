@@ -745,3 +745,24 @@ test('only a complete explicit capitalization choice resolves a matching draft w
  assert.equal(denied.result.status,'failed');
  assert.equal(h.value.receipt.calls.length,0);
 });
+
+
+test('full local deposit contract uses the shared executor, saves inputs, and recalculates without provider or ledger reads',async()=>{
+ const q='Рассчитай досрочное закрытие вклада по дневной модели: начальная сумма 1 рубль; дата открытия 2025-01-01; дата окончания 2025-01-12; дата закрытия 2025-01-11; база дней ACT/365; округление при капитализации и выплате; ставки 2025-01-01: 36,5%; пополнения нет; снятия нет; капитализация нет; условие закрытия сохраняются начисленные проценты; уже выплаченные проценты 0 рублей; комиссии 0 рублей; налог 0 рублей';
+ const no=()=>assert.fail('provider or ledger access');
+ let session=new PrototypeSession(scope);
+ const first=await executeNextTurn(session,environment(9810,q),no,journal().value,async()=>{},no);
+ assert.equal(first.result.status,'completed');
+ assert.equal(first.answer.calculation?.kind,'deposit_contract_daily');
+ assert.equal(first.result.understandingCalls,0);
+ assert.equal(session.snapshot().history.at(-1)?.kind,'calculation');
+ session=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(session.snapshot())));
+ const second=await executeNextTurn(session,environment(9811,'А если комиссия 0,01 рубля?'),no,journal().value,async()=>{},no);
+ assert.equal(second.result.status,'completed');
+ assert.equal(second.result.understandingCalls,0);
+ assert.equal(second.answer.calculation?.kind,'deposit_contract_daily');
+ assert.match(second.answer.text,/К выплате при закрытии: 1,00 ₽/u);
+ const next=await executeNextTurn(session,environment(9812,'Без ИИ. '+q),no,journal().value,async()=>{},no);
+ assert.equal(next.result.status,'completed');assert.equal(next.result.understandingCalls,0);
+ assert.match(next.answer.text,/К выплате при закрытии: 1,01 ₽/u);
+});

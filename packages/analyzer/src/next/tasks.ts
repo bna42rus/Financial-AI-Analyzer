@@ -1,3 +1,4 @@
+import {localDepositContractProof} from './deposit-contract-proof.ts';
 import {readRefreshRequest,localReadRefresh,exactReadRefreshIntent,canOpenUnresolvedRead} from './read-refresh.ts';
 import {explicitDependencyIntent} from './explicit-dependencies.ts';
 import {runtimeExplicitGraphSignal,runtimeDependencySignal,maxCompositionSections,longReportClauses,runtimeReportClauses,independentActionClauses,sourceDependentCompositionSignal} from './independent-composition.ts';
@@ -786,6 +787,13 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  try{intent=normalizeReadBinding(intent,active?.kind==='read'?active.node.query:null,env.question,env.date,!!(state.pending||state.running),{accounts:env.catalog.accounts.map(v=>v.name),categories:env.catalog.categories.map(v=>v.name),counterparties:env.catalog.counterparties.map(v=>v.name),merchant:active?.kind==='read'?(active.node.query.grouping==='merchant'?active.result.points.map(p=>p.label):active.node.query.filter.merchant?[active.node.query.filter.merchant]:[]):[]});}
  catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
+ // A fully consumed local contract is independently reproduced from the
+ // original request and authenticated state, never from unquoted model edits.
+ const contractProof=localDepositContractProof(env.question,state);
+ if(contractProof&&intent.action!=='clarify'){
+  if(canonical(intent)!==canonical(contractProof.intent))fail('TASK_EVIDENCE_MISSING');
+  return start(state,env,{kind:'calculation',input:contractProof.input},intent.presentation,contractProof.parent);
+ }
  const refresh=readRefreshRequest(env.question);
  if(refresh&&localReadRefresh(env.question,state)){
   if(!exactReadRefreshIntent(intent)||state.pending||state.running||state.failure)fail('TASK_READ_REFRESH_CONTEXT_REQUIRED');

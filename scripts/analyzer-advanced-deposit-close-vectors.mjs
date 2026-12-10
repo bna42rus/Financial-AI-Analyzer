@@ -201,5 +201,10 @@ export function buildAdvancedDepositCloseFixtures(){
     ]
   }
 ]);
+ // A complete proven contract is now an ordinary saved calculation.
+ for(const s of scenarios)for(const t of s.turns)if(t.status==='explanation'){
+  t.status='completed';
+  t.checks.push(eq('registered-kind','answer.calculation.kind',/по (?:дневной|ежедневной|календарной) модели|по фактическим датам/u.test(t.text)?'deposit_contract_daily':'deposit_contract_monthly'));
+ }
  return [{version:'cashneuro-acceptance-fixture/1',id:'empty-advanced-deposit-close',dataSet:'empty_workspace',corpus:'public_dev',scenarios}];
 }
