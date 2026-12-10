@@ -11,7 +11,7 @@ type Period={from:string;through:string};
 type Labels={first:string[];second:string[]};
 type CategoryGroups={first:string[];second:string[]};
 export type SpendingPlan =
- |{mode:'spending_partition';partition:'necessity'|'purpose';groups:CategoryGroups;method:'illustrative'|'explicit'|'unknown';period:Period}
+ |{mode:'spending_partition';partition:'necessity'|'purpose';groups:CategoryGroups;method:'illustrative'|'explicit'|'unknown'|'mixed';period:Period;overrides?:{categoryId:string;group:'first'|'second'|'unknown'}[];view?:'first'|'second'|'unknown'}
  |{mode:'spending_target';targetMinor:string;groups:string[];period:Period}
  |{mode:'spending_alternatives';groups:CategoryGroups;percents:[number,number];labels:[string,string];period:Period}
  |{mode:'spending_comparison';categories:string[];period:Period;previous:Period;label:string};

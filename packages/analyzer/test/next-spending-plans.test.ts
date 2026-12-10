@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseSpendingPlan} from '../src/next/spending-plans.ts';
+import {resolveScopedSelection,newScopedReadContext,scopedReadPatch,applyScopedReadPatch,isContextualScopedRead} from '../src/next/scoped-selection.ts';
+import {scope,catalog,id} from './fixtures/next-finances.ts';
 test('spending plan language consumes the whole question and keeps distinct amount and category roles',()=>{
  assert.deepEqual(parseSpendingPlan('Как освободить десять тысяч в месяц с 1 октября по 30 ноября 2026'),{mode:'spending_target',target:'десять тысяч',period:'с 1 октября по 30 ноября 2026'});
  assert.deepEqual(parseSpendingPlan('Сравни экономию на такси и доставках, если сократить такси на 10% и доставки на 30% за октябрь 2026'),{mode:'spending_alternatives',percents:[10,30],period:'за октябрь 2026'});
@@ -10,4 +12,17 @@ test('spending plan language consumes the whole question and keeps distinct amou
 
 test('delegated partition supports the short request without inventing personal facts',()=>{
  assert.deepEqual(parseSpendingPlan('Разнеси на обязательные и необязательные, сам выбери критерий за октябрь 2026'),{mode:'spending_partition',partition:'necessity',period:'за октябрь 2026'});
+});
+
+test('temporary partition patch preserves criteria, period and exact source evidence',()=>{
+ const question='Раздели траты на обязательные и необязательные, считая «Продукты» обязательными, а «Такси» необязательными за октябрь 2026';
+ const env={scope,requestId:id(944),question,date:'2026-11-25',global:{revision:0,filter:{},touched:{}},accessRevision:'synthetic/1',dataRevision:'synthetic/1',catalog};
+ const initial=resolveScopedSelection({kind:'scoped_selection',questionQuote:question},env);assert.ok(isContextualScopedRead(initial));if(initial.mode!=='spending_partition')assert.fail();
+ const ctx=newScopedReadContext(initial,env),q='Такси считай обязательными',patch=scopedReadPatch(q,ctx,env.date);assert.ok(patch);
+ const amended=applyScopedReadPatch(ctx,patch,{...env,question:q});assert.equal(amended.mode,'spending_partition');if(amended.mode!=='spending_partition')assert.fail();
+ assert.deepEqual(amended.groups,initial.groups);assert.deepEqual(amended.period,initial.period);assert.deepEqual(amended.overrides,[{categoryId:catalog.categories.find(c=>c.name==='Такси')!.id,group:'first'}]);
+ const next=newScopedReadContext(amended,env),show=scopedReadPatch('Покажи теперь только обязательные',next,env.date);assert.ok(show);
+ const selected=applyScopedReadPatch(next,show,env);assert.equal(selected.mode,'spending_partition');if(selected.mode==='spending_partition')assert.equal(selected.view,'first');
+ assert.equal(scopedReadPatch('Такси считай обязательными и удали операции',next,env.date),null);
+ assert.throws(()=>applyScopedReadPatch(next,show,{...env,accessRevision:'changed'}),/TASK_SCOPED_UNION_STALE/);
 });

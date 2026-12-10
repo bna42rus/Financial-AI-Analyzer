@@ -158,7 +158,11 @@ function resolveOwnedCategory(label:string,env:Environment,implicit=false){
 
 export type ExpenseUnion=Extract<ScopedSelection,{mode:'expense_union'}>;
 /** Only resolved server-owned IDs are checkpointed. */
-export type ScopedUnionContext={request:ExpenseUnion;generation:string;accessRevision:string;dataRevision:string;globalKey:string};
+export type SpendingPartition=Extract<ScopedSelection,{mode:'spending_partition'}>;
+export type ContextualScopedRead=ExpenseUnion|SpendingPartition;
+export type ScopedReadContext<T extends ContextualScopedRead=ContextualScopedRead>={request:T;generation:string;accessRevision:string;dataRevision:string;globalKey:string};
+export type ScopedUnionContext=ScopedReadContext<ExpenseUnion>;
+export function isContextualScopedRead(request:ScopedSelection):request is ContextualScopedRead{return request.mode==='expense_union'||request.mode==='spending_partition';}
 export type ScopedUnionPatch={kind:'add'|'remove';category:string;bank:string}|{kind:'clear_delivery'}|{kind:'clear_exclusion'}|{kind:'merchant'}|{kind:'period';period:string};
 export function scopedUnionPatch(question:string,date?:string,previous:Period={}):ScopedUnionPatch|null{
  const q=clean(question);
@@ -170,12 +174,17 @@ export function scopedUnionPatch(question:string,date?:string,previous:Period={}
  const period=/^(?:(?:а )?теперь |а |и )?(за .+|с .+|в .+)$/u.exec(q);
  return period&&date&&isExactPeriodLiteral(period[1]!,date,previous)?{kind:'period',period:period[1]!}:null;
 }
-export function newScopedUnionContext(request:ExpenseUnion,env:Environment):ScopedUnionContext{
+export function newScopedReadContext<T extends ContextualScopedRead>(request:T,env:Environment):ScopedReadContext<T>{
  const through=request.period.through??env.global.filter.through??env.date;
- return {request:{...structuredClone(request),period:{from:request.period.from??env.global.filter.from,through:through>env.date?env.date:through}},generation:env.scope.generation,accessRevision:env.accessRevision,dataRevision:env.dataRevision,globalKey:canonicalGlobal(env.global)};
+ return {request:{...structuredClone(request),period:{from:request.period.from??env.global.filter.from,through:through>env.date?env.date:through}} as T,generation:env.scope.generation,accessRevision:env.accessRevision,dataRevision:env.dataRevision,globalKey:canonicalGlobal(env.global)};
 }
-export function applyScopedUnionPatch(context:ScopedUnionContext,patch:ScopedUnionPatch,env:Environment):ExpenseUnion{
+export function newScopedUnionContext(request:ExpenseUnion,env:Environment):ScopedUnionContext{return newScopedReadContext(request,env);}
+function assertScopedContext(context:ScopedReadContext,env:Environment){
  if(context.generation!==env.scope.generation||context.accessRevision!==env.accessRevision||context.dataRevision!==env.dataRevision||context.globalKey!==canonicalGlobal(env.global))throw new TypeError('TASK_SCOPED_UNION_STALE');
+}
+export function applyScopedUnionPatch(context:ScopedReadContext,patch:ScopedUnionPatch,env:Environment):ExpenseUnion{
+ assertScopedContext(context,env);
+ if(context.request.mode!=='expense_union')throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
  const request=structuredClone(context.request);
  if(patch.kind==='add'||patch.kind==='remove'){
   const categoryId=resolveOwnedCategory(patch.category,env),bankId=literalReadFilter('bank',patch.bank)?.bankId;
@@ -200,5 +209,55 @@ export function applyScopedUnionPatch(context:ScopedUnionContext,patch:ScopedUni
   if(!period.from||!period.through||period.from>env.date)throw new TypeError('TASK_PERIOD_UNSUPPORTED');
   request.period={from:period.from,through:period.through>env.date?env.date:period.through};
  }
+ return request;
+}
+
+type PartitionGroup='first'|'second'|'unknown';
+type PartitionPatch={kind:'partition_assign';label:string;group:PartitionGroup;partition?:'necessity'|'purpose'}|{kind:'partition_view';group:PartitionGroup;partition?:'necessity'|'purpose'}|{kind:'partition_all'}|{kind:'partition_read_only'};
+export type ScopedReadPatch=ScopedUnionPatch|PartitionPatch;
+function partitionGroup(word:string):{group:PartitionGroup;partition?:'necessity'|'purpose'}|null{
+ if(/^обязательн/u.test(word))return {group:'first',partition:'necessity'};
+ if(/^необязательн/u.test(word))return {group:'second',partition:'necessity'};
+ if(/^рабочи/u.test(word))return {group:'first',partition:'purpose'};
+ if(/^личн/u.test(word))return {group:'second',partition:'purpose'};
+ if(/^неопределенн/u.test(word))return {group:'unknown'};
+ return null;
+}
+export function scopedReadPatch(question:string,context:ScopedReadContext,date:string):ScopedReadPatch|null{
+ const request=context.request;
+ if(request.mode==='expense_union')return scopedUnionPatch(question,date,request.period);
+ const q=clean(question),assign=/^(?:(?:а )?теперь )?(?:"([^"\r\n]{1,160})"|([\p{L}\p{N} -]{1,160}?)) считай (обязательн\p{L}*|необязательн\p{L}*|рабочи\p{L}*|личн\p{L}*|неопределенн\p{L}*)(?: для меня)?$/u.exec(q);
+ const target=assign?partitionGroup(assign[3]!):null;
+ if(assign&&target)return {kind:'partition_assign',label:assign[1]??assign[2]!,...target};
+ const show=/^(?:(?:а )?теперь )?(?:покажи|выведи) (?:теперь )?только (обязательные|необязательные|рабочие|личные|неопределенные)(?: расходы| траты)?$/u.exec(q),view=show?partitionGroup(show[1]!):null;
+ if(view)return {kind:'partition_view',...view};
+ if(/^(?:теперь )?(?:покажи|выведи) (?:снова )?все группы$/u.test(q))return {kind:'partition_all'};
+ if(/^(?:нет,? )?(?:категории в приложении не меняй|не меняй категории в приложении|ничего не сохраняй)$/u.test(q))return {kind:'partition_read_only'};
+ const period=scopedUnionPatch(question,date,request.period);return period?.kind==='period'?period:null;
+}
+export function applyScopedReadPatch(context:ScopedReadContext,patch:ScopedReadPatch,env:Environment):ContextualScopedRead{
+ assertScopedContext(context,env);
+ if(context.request.mode==='expense_union'){
+  if(patch.kind==='partition_assign'||patch.kind==='partition_view'||patch.kind==='partition_all'||patch.kind==='partition_read_only')throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+  return applyScopedUnionPatch(context,patch,env);
+ }
+ const request=structuredClone(context.request);
+ if(patch.kind==='partition_assign'||patch.kind==='partition_view'){
+  if(patch.partition&&patch.partition!==request.partition)throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+  if(patch.kind==='partition_assign'){
+   const categoryId=resolveOwnedCategory(patch.label,env);
+   const overrides=(request.overrides??[]).filter(o=>o.categoryId!==categoryId);
+   if(overrides.length>=50)throw new TypeError('TASK_SCOPED_UNION_LIMIT');
+   request.overrides=[...overrides,{categoryId,group:patch.group}];
+   if(request.method!=='explicit')request.method='mixed';
+   delete request.view;
+  }else request.view=patch.group;
+ }else if(patch.kind==='partition_all')delete request.view;
+ else if(patch.kind==='period'){
+  if(!isExactPeriodLiteral(patch.period,env.date,request.period))throw new TypeError('TASK_PERIOD_UNSUPPORTED');
+  const p=periodExpression(patch.period,env.question,env.date,request.period);
+  if(!p.from||!p.through||p.from>env.date)throw new TypeError('TASK_PERIOD_UNSUPPORTED');
+  request.period={from:p.from,through:p.through>env.date?env.date:p.through};
+ }else if(patch.kind!=='partition_read_only')throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
  return request;
 }

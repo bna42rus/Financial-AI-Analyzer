@@ -183,7 +183,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     savingsFollowup:(request,prior)=>within(db=>inspectSavingsFollowup(db,userId,env,request,prior)),
     ledgerEvidence:request=>within(async db=>{
      const dataset=await timed('readMs',()=>operationsDataset(db,userId));
-     if(request.kind==='scoped_selection'&&request.mode==='expense_union'){
+     if(request.kind==='scoped_selection'&&(request.mode==='expense_union'||request.mode==='spending_partition')){
       if(dataset.state.generation!==env.scope.generation||dataset.state.revision!==env.dataRevision)throw new TypeError('TASK_SCOPED_UNION_STALE');
       await assertReferences(db,userId,env.global.filter);
      }

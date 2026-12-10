@@ -41,7 +41,7 @@ import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/anal
 import {classificationDialogRequest} from '../../../packages/analyzer/src/next/classification-dialog.ts';
 import type {ClassificationDialogRequest} from '../../../packages/analyzer/src/next/classification-dialog.ts';
 import {localLedgerEvidenceIntent} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
-import {localScopedSelectionIntent,parseScopedSelection,resolveScopedSelection,scopedUnionPatch,applyScopedUnionPatch,newScopedUnionContext} from '../../../packages/analyzer/src/next/scoped-selection.ts';
+import {localScopedSelectionIntent,parseScopedSelection,resolveScopedSelection,scopedReadPatch,applyScopedReadPatch,newScopedReadContext,isContextualScopedRead} from '../../../packages/analyzer/src/next/scoped-selection.ts';
 import {explicitFinancialDecision,evaluateExplicitFinancialDecision} from '../../../packages/analyzer/src/next/explicit-financial-decisions.ts';
 import {categoryCorrection} from '../../../packages/analyzer/src/next/category-correction.ts';
 import {localMonthlyReportPlan} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
@@ -79,7 +79,7 @@ import {registryReferenceSignal} from '../../../packages/analyzer/src/obligation
 /** A bare quantitative reference has no subject in a fresh conversation.
  * Never intercept a contextual continuation, pending field or source result. */
 function missingQuantitativeSubject(state:State,question:string){
- if(state.history.length||state.active||state.pending||state.running||state.failure||state.lastSource||state.purchaseContext||state.eventExpenseDraft||state.scopedUnionContext)return false;
+ if(state.history.length||state.active||state.pending||state.running||state.failure||state.lastSource||state.purchaseContext||state.eventExpenseDraft||state.scopedReadContext)return false;
  const phrase=foldSource(question).replace(/[.!?…]+$/u,'').trimEnd();
  return /^(?:(?:а |и )?сколько(?: всего| в итоге| получилось| получится)?|на сколько|каков итог|какой итог|какая сумма)$/u.test(phrase);
 }
@@ -110,30 +110,35 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A source-span affordance must not suppress a complete existing local grammar.
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const initialState=hasRoute?null:session.snapshot();
-  const scopedPrior=initialState?.scopedUnionContext;
+  const scopedPrior=initialState?.scopedReadContext;
   const scopedReady=initialState&&!initialState.pending&&!initialState.running&&!initialState.failure&&additional?.ledgerEvidence;
-  const scopedFresh=scopedReady&&parseScopedSelection(localText)?.mode==='expense_union';
-  const scopedPatch=scopedReady&&scopedPrior&&!scopedFresh?scopedUnionPatch(localText,env.date,scopedPrior.request.period):null;
+  const scopedParsed=scopedReady?parseScopedSelection(localText):null;
+  const scopedFresh=scopedParsed?.mode==='expense_union'||scopedParsed?.mode==='spending_partition';
+  const scopedPatch=scopedReady&&scopedPrior&&!scopedFresh?scopedReadPatch(localText,scopedPrior,env.date):null;
   if(scopedReady&&(scopedFresh||scopedPatch&&scopedPrior)){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
    try{
     const localEnv={...env,question:localText};
-    const request=scopedFresh?resolveScopedSelection({kind:'scoped_selection',questionQuote:localText},localEnv):applyScopedUnionPatch(scopedPrior!,scopedPatch!,localEnv);
-    if(request.mode!=='expense_union')throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+    const request=scopedFresh?resolveScopedSelection({kind:'scoped_selection',questionQuote:localText},localEnv):applyScopedReadPatch(scopedPrior!,scopedPatch!,localEnv);
+    if(!isContextualScopedRead(request))throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+    if(scopedPatch?.kind==='partition_read_only'){
+     const result:TurnResult={...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
+     return {result,answer:{registryVersion,mode:'deterministic' as const,text:'Категории и правила в приложении не изменены. Разделение действует только в текущем расчёте.'},dependencyIds:[]};
+    }
     const inspected=await additional!.ledgerEvidence!(request);
     await authorize();
-    if(inspected.scopedContextAccepted)session.rememberScopedUnionContext(newScopedUnionContext(request,localEnv));
+    if(inspected.scopedContextAccepted)session.rememberScopedReadContext(newScopedReadContext(request,localEnv));
     const result:TurnResult={...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
     return {result,answer:{registryVersion,mode:'deterministic' as const,text:inspected.text},dependencyIds:inspected.dependencyIds};
    }catch(error){
     if(!(error instanceof TypeError)||!/^TASK_|^INVALID_/.test(error.message))throw error;
     const result:TurnResult={...base,status:'ambiguous',code:'MEANING_UNCLEAR'};
-    const text=error.message==='TASK_SCOPED_UNION_STALE'?'Изменилась область финансовых данных. Повторите полный запрос с нужными категориями и банками; прежняя выборка не расширена.':'Не удалось однозначно изменить связанные условия. Укажите точную категорию, банк или период; прежние условия сохранены.';
+    const text=error.message==='TASK_SCOPED_UNION_STALE'?'Изменилась область финансовых данных. Повторите полный запрос с нужными категориями и банками; прежняя выборка не расширена.':'Не удалось однозначно изменить связанные условия. Укажите точную категорию, группу, банк или период; прежние условия сохранены.';
     return {result,answer:{registryVersion,mode:'clarification' as const,text}};
    }
   }
-  if(scopedPrior&&!courtesyText(localText)){await authorize();session.clearScopedUnionContext();}
+  if(scopedPrior&&!courtesyText(localText)){await authorize();session.clearScopedReadContext();}
   const contractProof=initialState?localDepositContractProof(env.question,initialState):null;
   const advancedDeposit=!contractProof&&initialState&&!initialState.running&&!initialState.pending?advancedDepositRequest(localText,initialState):null;
   if(advancedDeposit){

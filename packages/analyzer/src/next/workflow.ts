@@ -98,18 +98,18 @@ export class PrototypeSession {
   * task stays in history but is no longer the implicit continuation target. */
  rememberPurchaseContext(context:NonNullable<State['purchaseContext']>){
   if(this.state.running||this.state.pending||context.generation!==this.state.scope.generation)fail('TASK_CONTEXT_INCOMPATIBLE');
-  this.state.purchaseContext=clone(context);delete this.state.scopedUnionContext;delete this.state.eventExpenseDraft;this.state.active=null;this.state.failure=null;this.state.revision++;
+  this.state.purchaseContext=clone(context);delete this.state.scopedReadContext;delete this.state.eventExpenseDraft;this.state.active=null;this.state.failure=null;this.state.revision++;
  }
  clearPurchaseContext(){if(this.state.purchaseContext||this.state.eventExpenseDraft){delete this.state.purchaseContext;delete this.state.eventExpenseDraft;this.state.revision++;}}
  rememberEventExpenseDraft(draft:NonNullable<State['eventExpenseDraft']>){
   if(this.state.running||this.state.pending||draft.generation!==this.state.scope.generation)fail('TASK_CONTEXT_INCOMPATIBLE');
-  this.state.eventExpenseDraft=clone(draft);delete this.state.scopedUnionContext;delete this.state.purchaseContext;this.state.active=null;this.state.failure=null;this.state.revision++;
+  this.state.eventExpenseDraft=clone(draft);delete this.state.scopedReadContext;delete this.state.purchaseContext;this.state.active=null;this.state.failure=null;this.state.revision++;
  }
- rememberScopedUnionContext(context:NonNullable<State['scopedUnionContext']>){
+ rememberScopedReadContext(context:NonNullable<State['scopedReadContext']>){
   if(this.state.running||this.state.pending||context.generation!==this.state.scope.generation)fail('TASK_CONTEXT_INCOMPATIBLE');
-  this.state.scopedUnionContext=clone(context);delete this.state.purchaseContext;delete this.state.eventExpenseDraft;delete this.state.education;this.state.active=null;this.state.failure=null;this.state.revision++;
+  this.state.scopedReadContext=clone(context);delete this.state.purchaseContext;delete this.state.eventExpenseDraft;delete this.state.education;this.state.active=null;this.state.failure=null;this.state.revision++;
  }
- clearScopedUnionContext(){if(this.state.scopedUnionContext){delete this.state.scopedUnionContext;this.state.revision++;}}
+ clearScopedReadContext(){if(this.state.scopedReadContext){delete this.state.scopedReadContext;this.state.revision++;}}
  /** Server-only provenance for a successfully committed registry calculation. */
  rememberObligationSource(requestId:string,source:import('./tasks.ts').ObligationSourceSnapshot){
   const task=this.state.history.at(-1);
@@ -212,7 +212,7 @@ export class PrototypeSession {
    const preparation=compiled!.preparation;
    this.state=preparation.state;
    // A new task supersedes the last educational subject, not the calculation history.
-   delete this.state.education;delete this.state.scopedUnionContext;
+   delete this.state.education;delete this.state.scopedReadContext;
    if(!(reply.intent?.action==='explain'&&reply.intent.parameters.subject.kind==='purchase_analysis')){delete this.state.purchaseContext;delete this.state.eventExpenseDraft;}
    if(preparation.status!=='ready'){
     // The mutable server state is never part of a client/provider result.

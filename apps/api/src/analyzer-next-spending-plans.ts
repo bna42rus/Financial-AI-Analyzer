@@ -16,7 +16,7 @@ const max=(a:bigint,b:bigint)=>a>b?a:b;
 const min=(a:bigint,b:bigint)=>a<b?a:b;
 const cmp=(a:bigint,b:bigint)=>a>b?-1:a<b?1:0;
 const note=' Расчёт по сохранённой истории; полнота выписок не подтверждена. Никаких изменений не сделано.';
-const say=(text:string,ids:Iterable<string>=[])=>({text,dependencyIds:[...new Set(ids)]});
+const say=(text:string,ids:Iterable<string>=[],scopedContextAccepted?:true):{text:string;dependencyIds:string[];scopedContextAccepted?:true}=>({text,dependencyIds:[...new Set(ids)],...(scopedContextAccepted?{scopedContextAccepted}:{})});
 const span=(p:{from:string;through:string})=>p.from+' — '+p.through;
 const uncertainty=new Set(['possible_duplicate','category_conflict','conflicting_rules','low_category_confidence','category_not_defined','unresolved_role','dependency_conflict','component_conflict']);
 const protectedKind=new Set(['loan_payment','credit_card_repayment','interest','fee','insurance']);
@@ -40,13 +40,17 @@ export function spendingPlan(input:SpendingPlan,env:Environment,dataset:{catalog
  const belongs=(e:Entry,ids:string[])=>ids.some(id=>e.part.categoryId===id||e.part.subcategoryId===id);
  const dubious=(e:Entry)=>e.row.reviewReasons.some(r=>uncertainty.has(r));
  if(input.mode==='spending_partition'){
-  const records=read(p),groups=[0n,0n,0n],gross=[0n,0n,0n],reductions=[0n,0n,0n];
+  const records=read(p),groups=[0n,0n,0n],gross=[0n,0n,0n],reductions=[0n,0n,0n],selected:Entry[][]=[[],[],[]];
+  const overrides=new Map((input.overrides??[]).map(o=>[o.categoryId,o.group]));
   for(const e of records){
    const first=belongs(e,input.groups.first),second=belongs(e,input.groups.second);
    // A parent-level warning or unmatched category stays unknown; never
    // force a purchase purpose from a merchant name.
-   const i=dubious(e)||first===second?2:first?0:1;
-   groups[i]!+=e.amount;
+   // A selected subcategory has precedence over its parent. Warnings
+   // remain unknown even if the category has a user-chosen group.
+   const override=overrides.get(e.part.subcategoryId??'')??overrides.get(e.part.categoryId??'');
+   const i=dubious(e)?2:override?override==='first'?0:override==='second'?1:2:first===second?2:first?0:1;
+   selected[i]!.push(e);groups[i]!+=e.amount;
    gross[i]!+=max(0n,e.amount);reductions[i]!+=max(0n,-e.amount);
   }
   const total=sum(records.map(e=>e.amount));
@@ -54,10 +58,15 @@ export function spendingPlan(input:SpendingPlan,env:Environment,dataset:{catalog
   const captions=input.partition==='purpose'?['Рабочие по заданному критерию','Личные по заданному критерию','Назначение не подтверждено']:['Условно обязательные','Условно необязательные','Неопределённые'];
   const first=input.groups.first.map(label).join(', ')||'нет выбранных категорий',second=input.groups.second.map(label).join(', ')||'нет выбранных категорий';
   const lines=groups.map((amount,i)=>captions[i]+': '+money(amount)+' (до возвратов '+money(gross[i]!)+', уменьшения '+money(reductions[i]!)+').');
-  return say(span(p)+'. '+(input.method==='illustrative'?'Условный критерий по категориям, а не установленные личные обязательства. ':input.method==='explicit'?'Критерий задан вами; это временный разрез, а не подтверждение назначения каждой покупки. ':'Рабочую или личную цель по выписке установить нельзя. Укажите категории или подтверждённые операции для каждой группы. ')+
-   'Первая группа: '+first+'. Вторая группа: '+second+'. '+lines.join(' ')+' Всего чистых расходов: '+money(total)+'. Каждая выбранная часть учтена один раз. Группы и неопределённый остаток в сумме равны итогу.'+
+  const overrideText=(input.overrides??[]).map(o=>label(o.categoryId)+' — '+captions[o.group==='first'?0:o.group==='second'?1:2]).join('; ');
+  if(input.view){
+   const i=input.view==='first'?0:input.view==='second'?1:2,entries=selected[i]!;
+   return say(span(p)+'. '+lines[i]+' Операций в выбранной группе: '+new Set(entries.map(e=>e.row.id)).size+'. Выборка ограничена выбранной группой; категории не изменены. '+(overrideText?'Уточнения временного критерия: '+overrideText+'. ':'')+note,entries.map(e=>e.row.id),true);
+  }
+  return say(span(p)+'. '+(input.method==='mixed'?'Часть критерия задана вами; остальные группы условные. ':input.method==='illustrative'?'Условный критерий по категориям, а не установленные личные обязательства. ':input.method==='explicit'?'Критерий задан вами; это временный разрез, а не подтверждение назначения каждой покупки. ':'Рабочую или личную цель по выписке установить нельзя. Укажите категории или подтверждённые операции для каждой группы. ')+
+   'Первая группа: '+first+'. Вторая группа: '+second+'. '+(overrideText?'Уточнения временного критерия: '+overrideText+'. ':'')+lines.join(' ')+' Всего чистых расходов: '+money(total)+'. Каждая выбранная часть учтена один раз. Группы и неопределённый остаток в сумме равны итогу.'+
    (input.partition==='purpose'?' Постоянные группы такого типа не сохраняю: сначала нужен согласованный критерий и поддерживаемый механизм сохранения. Категории и правила не созданы.':' Необходимость отдельного платежа зависит от ваших обстоятельств; кредитные обязательства не отменяются.')+
-   (p.through>env.date?' Будущие даты не включены.':'')+note,records.map(e=>e.row.id));
+   (p.through>env.date?' Будущие даты не включены.':'')+note,records.map(e=>e.row.id),true);
  }
  if(input.mode==='spending_comparison'){
   const a=input.previous,b=p,days=(x:{from:string;through:string})=>Math.round((Date.parse(x.through)-Date.parse(x.from))/86400000)+1;

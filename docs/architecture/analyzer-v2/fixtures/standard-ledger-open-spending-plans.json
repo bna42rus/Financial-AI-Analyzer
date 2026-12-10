@@ -149,6 +149,352 @@
           ]
         }
       ]
+    },
+    {
+      "id": "temporary-partition-dialogue",
+      "links": [
+        "D16",
+        "N09"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Раздели мои расходы на обязательные и необязательные, самостоятельно выбери критерий за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            2,
+            3,
+            4,
+            21,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно обязательные: 4 500,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно необязательные: 1 000,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 800,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 6 300,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "method",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условный критерий по категориям"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "«Еда вне дома» считай обязательной для меня",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            2,
+            3,
+            4,
+            21,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно обязательные: 5 500,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно необязательные: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 800,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 6 300,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "method",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Часть критерия задана вами"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Такси считай необязательными",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            2,
+            3,
+            4,
+            21,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно обязательные: 5 500,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно необязательные: 600,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 200,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 6 300,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "method",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Часть критерия задана вами"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Покажи теперь только необязательные",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "group",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно необязательные: 600,00 ₽"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций в выбранной группе: 1."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "категории не изменены"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            2
+          ]
+        },
+        {
+          "text": "Нет, категории в приложении не меняй",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категории и правила в приложении не изменены"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": []
+        },
+        {
+          "text": "Покажи снова все группы",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            2,
+            3,
+            4,
+            21,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно обязательные: 5 500,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно необязательные: 600,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 200,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 6 300,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "method",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Часть критерия задана вами"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

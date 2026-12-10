@@ -68,6 +68,17 @@ function build(sources){
  const purchase=[scenario("merchant-amount-up-count-down",["X09"],[rename(get("standard-ledger-isolated-purchase-analysis","merchant-increase-baseline")[0],"Где покупаю реже, но трачу больше с 1 по 5 марта 2026 и с 10 по 15 марта 2026")])];
  const mixed=[scenario("mixed-purchase-selected-part-versus-parent",["X22"],[...get("standard-ledger-isolated-extended-analytics","mixed-parts-baseline"),...get("standard-ledger-isolated-extended-analytics","mixed-parts-structural")])];
  const spending=[scenario("necessity-partition-read-only",["X44"],[rename(get("standard-ledger-isolated-spending-plans","necessity-partition-baseline")[0],"Раздели мои расходы на обязательные и необязательные, самостоятельно выбери критерий за октябрь 2026"),...get("standard-ledger-isolated-spending-plans","necessity-partition-structural")])];
+ const initialPartition=copy(spending[0].turns[0]);
+ const changePartition=(text,first,second,unknown)=>{const t=rename(initialPartition,text);for(const [id,n,label] of [["first",first,"Условно обязательные"],["second",second,"Условно необязательные"],["unknown",unknown,"Неопределённые"]])t.checks.find(c=>c.id===id).value=label+": "+n.toLocaleString("ru-RU")+",00 ₽";t.checks.find(c=>c.id==="method").value="Часть критерия задана вами";return t;};
+ spending.push(scenario("temporary-partition-dialogue",["D16","N09"],[
+  initialPartition,
+  changePartition('«Еда вне дома» считай обязательной для меня',5500,0,800),
+  changePartition('Такси считай необязательными',5500,600,200),
+  turn('Покажи теперь только необязательные',[eq("mode","answer.mode","deterministic"),contains("group","answer.text","Условно необязательные: 600,00 ₽"),contains("count","answer.text","Операций в выбранной группе: 1."),contains("read-only","answer.text","категории не изменены")],{dependencySelection:[2]},"explanation"),
+  turn('Нет, категории в приложении не меняй',[eq("mode","answer.mode","deterministic"),contains("read-only","answer.text","Категории и правила в приложении не изменены")],{dependencySelection:[]},"explanation"),
+  changePartition('Покажи снова все группы',5500,600,200)
+ ]));
+
  return [fixture("standard-ledger-open-dialogues","standard_ledger",standard),fixture("empty-open-dialogues","empty_workspace",empty),fixture("credit-ledger-open-dialogues","credit_ledger",credit),...[[ "classification",classify],["context-selection",context],["scoped-union",scoped],["purchase-analysis",purchase],["extended-analytics",mixed],["spending-plans",spending]].map(([k,s])=>fixture("standard-ledger-open-"+k,"standard_ledger",s,"isolated_proposal"))];
 }
 export async function buildOpenDialogueFixtures(){const ids=["standard-ledger-isolated-classification","standard-ledger-isolated-context-selection","empty-explicit-financial-decisions","empty-advanced-deposit-close","standard-ledger-purchase-context","standard-ledger-analytical-comparison","standard-ledger-isolated-scoped-union","standard-ledger-isolated-purchase-analysis","standard-ledger-isolated-extended-analytics","standard-ledger-isolated-spending-plans"];const sources=Object.fromEntries(await Promise.all(ids.map(async id=>[id,JSON.parse(await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+id+'.json',import.meta.url),'utf8'))])));return build(sources);}
