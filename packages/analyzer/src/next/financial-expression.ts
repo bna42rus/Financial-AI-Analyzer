@@ -37,7 +37,7 @@ function numeric(raw:string,unit:Unit='number'):Rat{
  return rat(n,d*(unit==='percent'?100n:1n),dims[unit]);
 }
 type CompareOp='<'|'<='|'>'|'>='|'=='|'!=';
-type Node={kind:'number';value:string;percent:boolean}|{kind:'variable';key:string}|{kind:'negate'|'absolute';child:Node}|{kind:'binary';op:'+'|'-'|'*'|'/'|'min'|'max'|'^';left:Node;right:Node}|{kind:'conditional';op:CompareOp;left:Node;right:Node;yes:Node;no:Node};
+type Node={kind:'number';value:string;percent:boolean}|{kind:'variable';key:string}|{kind:'negate';child:Node}|{kind:'absolute';child:Node}|{kind:'binary';op:'+'|'-'|'*'|'/'|'min'|'max'|'^';left:Node;right:Node}|{kind:'conditional';op:CompareOp;left:Node;right:Node;yes:Node;no:Node};
 function normalize(s:string){return s.toLowerCase().replaceAll('−','-').replaceAll('×','*').replaceAll('÷','/').replaceAll('≤','<=').replaceAll('≥','>=').replaceAll('≠','!=').replace(/\s+/gu,'');}
 function parse(raw:string):{tree:Node;keys:Set<string>}{
  if(typeof raw!=='string'||raw.length>240)bad();
