@@ -1,3 +1,4 @@
+import {savingsPlanSnapshot} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
 import {calculatorFieldLabel} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {financialMetric} from '../../../packages/analyzer/src/financial-metrics.ts';
@@ -56,7 +57,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   if(out.kind==='monthly_report')return structuredClone(out.answer);
   if(out.kind==='savings_review')return {registryVersion,mode:'deterministic',text:out.review.text};
   if(out.kind==='read'){
-   if(!readAnswer||!isDeepStrictEqual(readAnswer.result,out.result))throw new TypeError('NEXT_RESULT_INVALID');
+   if(!readAnswer||!isDeepStrictEqual(readAnswer.result,out.result)||out.savingsPlan&&!isDeepStrictEqual(out.savingsPlan,savingsPlanSnapshot(readAnswer.analysis?.savings)))throw new TypeError('NEXT_RESULT_INVALID');
    return structuredClone(readAnswer);
   }
   if(out.kind==='read_report'){

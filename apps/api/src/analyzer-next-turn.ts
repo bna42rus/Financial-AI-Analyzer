@@ -50,7 +50,7 @@ import {localExplicitDecisionProof} from '../../../packages/analyzer/src/next/ex
 import {localDepositContractProof} from '../../../packages/analyzer/src/next/deposit-contract-proof.ts';
 import {advancedDepositRequest,presentAdvancedDepositClose} from '../../../packages/analyzer/src/next/advanced-deposit-close.ts';
 import type {MonthlyFinancialReport} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
-import {localSavingsReviewPlan} from '../../../packages/analyzer/src/next/savings-followup.ts';
+import {localSavingsReviewPlan,savingsPlanSnapshot} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import type {SavingsFollowup,SavingsReviewResult} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import {localContextInformation,localResultExplanation,needsDailyDepositTerms,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
@@ -500,6 +500,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    tools:{guard:async task=>{await authorize();prepared=task;},read:async(query,task)=>{
     read=await readTool(query,task,interpretedBy);
     return read.answer.result!;
+   },readSavings:(query,result)=>{
+    if(!read?.answer.query||canonicalQuery(read.answer.query)!==canonicalQuery(query)||!isDeepStrictEqual(read.answer.result,result))throw new TypeError('TASK_RESULT_KIND_MISMATCH');
+    return savingsPlanSnapshot(read.answer.analysis?.savings);
    },readReport:additional?.readReport?async (queries,goalBudget)=>{
     const entries=await additional.readReport!(queries,interpretedBy,goalBudget);
     report=prepared?.kind==='composed_report'?entries.filter(keepCompositionRead):entries;

@@ -1,5 +1,5 @@
-import {localSavingsReviewPlan,validateSavingsReviewResult} from './savings-followup.ts';
-import type {SavingsFollowup,SavingsReviewResult,StoredSavingsReview} from './savings-followup.ts';
+import {localSavingsReviewPlan,validateSavingsReviewResult,validateSavingsPlanSnapshot} from './savings-followup.ts';
+import type {SavingsFollowup,SavingsReviewBaseline,SavingsReviewResult,StoredSavingsReview} from './savings-followup.ts';
 import {localMonthlyReportPlan,validateMonthlyReportAnswer} from './monthly-financial-report.ts';
 import type {MonthlyReportRequest,StoredMonthlyReport} from './monthly-financial-report.ts';
 import type {Answer} from '../types.ts';
@@ -100,7 +100,7 @@ function missingLoanFields(input:LoanDraft){return requiredLoanFields.filter(fie
 type ReadDraft={kind:'read';metric:Query['metric']|null;grouping:Query['grouping'];comparison:Query['comparison'];filter:OperationsFilter;options:NonNullable<Query['options']>;global:GlobalSnapshot};
 type Draft=ReadDraft|{kind:'loan';input:LoanDraft;unresolvedFields?:string[]}|CalculationDraft|CompositionDraft|GoalDraft;
 type Base={handle:string;requestId:string;dataRevision:string};
-export type ReadTask=Base&{kind:'read';node:TaskNode;result:WidgetResult};
+export type ReadTask=Base&{kind:'read';node:TaskNode;result:WidgetResult;savingsPlan?:SavingsReviewBaseline[]};
 export type LoanTask=Base&{kind:'loan';input:LoanDraft;results:LoanResult[];unresolvedFields?:string[];comparison?:Extract<Outcome,{kind:'loan_comparison'}>;goal?:GoalDraft};
 export type ObligationSourceSnapshot=RegistrySource;
 export type CalculationTask=Base&CalculationDraft&{result:GeneralCalculatorResult;goal?:GoalDraft;obligationSource?:ObligationSourceSnapshot;scenarioOrigin?:'manual'};
@@ -138,7 +138,7 @@ export type CompositionResult={key:string}&(
  {kind:'error';code:CompositionErrorCode}|{kind:'explanation';text:string}|
  {kind:'read';result:WidgetResult;query?:Query;facts?:Fact[]}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]}|
  {kind:'bound_calculation';result:GeneralCalculatorResult;facts:Fact[]}|{kind:'bound_loan';result:LoanResult;facts:Fact[]});
-export type Outcome={kind:'read';result:WidgetResult}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
+export type Outcome={kind:'read';result:WidgetResult;savingsPlan?:SavingsReviewBaseline[]}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
   {kind:'source';result:FinancialSourcesResult;application?:{kind:'missing';message:string}|{kind:'loan';results:LoanResult[]}|{kind:'calculation_comparison';results:GeneralCalculatorResult[]}}|{kind:'calculation_comparison';results:GeneralCalculatorResult[]}|
   {kind:'read_report';results:WidgetResult[];unavailable?:ReadReportFailure[]}|{kind:'composed_report';sections:CompositionResult[]}|
   {kind:'proposal';proposal:AssistantProposal}|{kind:'budgets';result:BudgetReadResult}|{kind:'monthly_report';answer:Answer}|{kind:'savings_review';review:SavingsReviewResult}|({kind:'loan_comparison';results:LoanResult[]}&RankedValues)|({kind:'deposit_comparison';results:DepositResult[]}&RankedValues);
@@ -1394,7 +1394,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
 /** Caller must authorize before exposing state/aliases; guard also checks the
  * expected access/data revisions at execution. A future DB adapter must make
  * that check and its read one consistent snapshot. No permissive default. */
-type ExecutionServices={guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;readGraph?:GraphReadSnapshot;monthlyReport?:(request:MonthlyReportRequest)=>Promise<Answer>;savingsReview?:(request:SavingsFollowup,prior:ReadTask|null)=>Promise<SavingsReviewResult>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>};
+type ExecutionServices={guard:(task:Prepared)=>Promise<void>;read:(query:Query,task:Prepared)=>Promise<WidgetResult>;readSavings?:(query:Query,result:WidgetResult)=>SavingsReviewBaseline[];readReport?:(queries:ReportRead[],goalBudget?:boolean)=>Promise<WidgetResult[]>;readGraph?:GraphReadSnapshot;monthlyReport?:(request:MonthlyReportRequest)=>Promise<Answer>;savingsReview?:(request:SavingsFollowup,prior:ReadTask|null)=>Promise<SavingsReviewResult>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadResult>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<AssistantProposal>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>};
 const executedOutcomes=new WeakMap<Outcome,{task:string;outcome:string}>();
 /** A successful result can enter state only after this exact prepared plan
  * has executed. Seal all ordered inputs, results, graphs and adapter output
@@ -1412,7 +1412,9 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
  if(task.kind==='calculation')return {kind:'calculation',result:calculateFinancial(task.input) as GeneralCalculatorResult};
  if(task.kind==='read'){
   const result=await services.read(clone(task.node.query),clone(task));assertReadResultScope(task.node.query,result);await services.guard(clone(task));
-  return {kind:'read',result:clone(result)};
+  const savingsPlan=task.node.query.options?.purpose==='savings'&&services.readSavings?services.readSavings(clone(task.node.query),clone(result)):undefined;
+  if(savingsPlan&&!validateSavingsPlanSnapshot(savingsPlan,task.node.query,result))fail('TASK_RESULT_KIND_MISMATCH');
+  return {kind:'read',result:clone(result),...(savingsPlan?{savingsPlan:clone(savingsPlan)}:{})};
  }
  if(task.kind==='read_report'){
   if(!services.readReport)fail('TASK_ADAPTER_NOT_IN_PILOT');
@@ -1614,7 +1616,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
  let stored:StoredTask;
  if(task.kind==='read'&&outcome.kind==='read'){
   next.book=acceptTaskResult(next.book,{status:'resolved',query:task.node.query,node:task.node,inheritedFrom:task.node.parent});
-  stored={...common,kind:'read',node:clone(task.node),result:clone(outcome.result)};
+  stored={...common,kind:'read',node:clone(task.node),result:clone(outcome.result),...(outcome.savingsPlan?{savingsPlan:clone(outcome.savingsPlan)}:{})};
  }else if(task.kind==='read_report'&&outcome.kind==='read_report'){
   if(!readReportResultsValid(task.queries,outcome.results,outcome.unavailable))fail('TASK_RESULT_KIND_MISMATCH');
   // Preserve all requested scopes, including unavailable ones, for explicit retry.

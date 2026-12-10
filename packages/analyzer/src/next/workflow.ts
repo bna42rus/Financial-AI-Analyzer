@@ -224,6 +224,7 @@ export class PrototypeSession {
    const outcome=await executeTask(task,{
     guard:async prepared=>{ensureCurrent(prepared);await services.tools.guard(prepared);ensureCurrent(prepared);},
     read:async (query,prepared)=>{ensureCurrent(prepared);return services.tools.read(query,prepared);},
+    readSavings:services.tools.readSavings?(query,result)=>{ensureCurrent(task!);return services.tools.readSavings!(query,result);}:undefined,
     readReport:services.tools.readReport?async (queries,goalBudget)=>{ensureCurrent(task!);return services.tools.readReport!(queries,goalBudget);}:undefined,
     readGraph:services.tools.readGraph?async run=>{ensureCurrent(task!);return services.tools.readGraph!(run);}:undefined,
     savingsReview:services.tools.savingsReview?async (request,prior)=>{ensureCurrent(task!);return services.tools.savingsReview!(request,prior);}:undefined,

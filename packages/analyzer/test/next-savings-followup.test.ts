@@ -23,3 +23,23 @@ test('savings review compiles the original request but cannot select a foreign o
  assert.equal(validateSavingsReviewResult({text:'Нужен сохранённый план',dependencyIds:[],clarification:true},plan.request,null,env.date),true);
  assert.equal(validateSavingsReviewResult({text:'Экономия 1000',dependencyIds:[],clarification:false},plan.request,null,env.date),false);
 });
+
+
+import {validateSavingsPlanSnapshot} from '../src/next/savings-followup.ts';
+import type {SavingsReviewBaseline} from '../src/next/savings-followup.ts';
+import type {Query} from '../src/registry.ts';
+import type {ReadTask} from '../src/next/tasks.ts';
+import type {WidgetResult} from '../../finance-core/src/overview.ts';
+test('hidden plan categories survive the chart limit without admitting a substituted amount, scope or fake observed zero',()=>{
+ const filter={from:'2026-10-01',through:'2026-10-31'},query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter,options:{purpose:'savings',reductionPercent:20}};
+ const baseline:SavingsReviewBaseline={label:'Продукты',filter:{...filter,categoryIds:[id(8961)]},baseMinor:'100000',plannedMinor:'20000',reductionPercent:20,operationCount:2};
+ const result={filter,points:[],groupCount:12,operationCount:30} as unknown as WidgetResult;
+ assert.equal(validateSavingsPlanSnapshot([baseline],query,result),true);
+ assert.equal(validateSavingsPlanSnapshot([{...baseline,filter:{...baseline.filter,through:'2026-11-30'}}],query,result),false);
+ const prior={node:{query},result,savingsPlan:[baseline]} as unknown as ReadTask;
+ const review={text:'Сравнение',clarification:false,dependencyIds:[],evidence:{kind:'comparison' as const,baseline,from:'2026-11-01',through:'2026-11-30',currentBaseMinor:'100000',actualCount:0,actualMinor:null,achievedMinor:null,varianceMinor:null}};
+ assert.equal(validateSavingsReviewResult(review,{kind:'compare'},prior,'2026-12-10'),true);
+ assert.equal(validateSavingsReviewResult({...review,evidence:{...review.evidence,actualMinor:'0',achievedMinor:'100000',varianceMinor:'80000'}},{kind:'compare'},prior,'2026-12-10'),false);
+ assert.equal(validateSavingsReviewResult({...review,evidence:{...review.evidence,baseline:{...baseline,baseMinor:'200000',plannedMinor:'40000'}}},{kind:'compare'},prior,'2026-12-10'),false);
+ assert.equal(validateSavingsReviewResult(review,{kind:'compare'},{...prior,savingsPlan:undefined},'2026-12-10'),false);
+});

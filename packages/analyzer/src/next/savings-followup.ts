@@ -1,9 +1,11 @@
-import {canonicalFilter,canonicalGlobal} from './financial-equality.ts';
+import {canonicalFinancial,canonicalFilter,canonicalGlobal} from './financial-equality.ts';
 import {localOnlyQuestion} from './local-only.ts';
 import {explicitNewTaskBody} from './independent-composition.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import type {State,Environment,ReadTask} from './tasks.ts';
+import type {WidgetResult} from '../../../finance-core/src/overview.ts';
+import type {AnalysisResult} from '../analysis.ts';
 import type {Query} from '../registry.ts';
 import {foldSource} from './source-literals.ts';
 import {fullCalendarMonths} from '../../../finance-core/src/monthly-flow-evidence.ts';
@@ -45,18 +47,38 @@ export function localSavingsReviewPlan(env:Environment,state:State){
 }
 const minor=(v:unknown):v is string=>typeof v==='string'&&/^-?(?:0|[1-9]\d{0,30})$/u.test(v);
 const count=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
+export function savingsPlanSnapshot(savings:AnalysisResult['savings']):SavingsReviewBaseline[]{
+ return (savings??[]).map(s=>({label:s.label,filter:structuredClone(s.filter),baseMinor:s.baseMinor,plannedMinor:s.savingMinor,reductionPercent:s.reductionPercent,operationCount:s.operationCount??null}));
+}
+function validBaseline(b:SavingsReviewBaseline,query:Query,result:WidgetResult){
+ if(!b||typeof b.label!=='string'||!b.label||!minor(b.baseMinor)||!minor(b.plannedMinor)||BigInt(b.baseMinor)<=0n||!count(b.reductionPercent)||b.reductionPercent>100||b.reductionPercent!==(query.options?.reductionPercent??10)||BigInt(b.plannedMinor)!==(BigInt(b.baseMinor)*BigInt(b.reductionPercent)+50n)/100n||b.operationCount!==null&&(!count(b.operationCount)||b.operationCount>result.operationCount))return false;
+ const {categoryIds:ids,uncategorized:unc,...scope}=result.filter,{categoryIds:selected,uncategorized:un,...selectedScope}=b.filter;
+ if(canonicalFilter(scope)!==canonicalFilter(selectedScope)||ids&&(!selected||!selected.length||selected.some(id=>!ids.includes(id)))||unc===true&&un!==true||!selected?.length&&un!==true)return false;
+ const points=result.tablePoints??result.points,matching=points.filter(p=>canonicalFilter(p.filter)===canonicalFilter(b.filter));
+ if(matching.length)return matching.length===1&&matching[0]!.label===b.label&&matching[0]!.values.expenses===b.baseMinor;
+ // The server calculation may have more groups than the visible table.
+ // The exact full-table-derived plan is sealed on the original read, not
+ // reconstructed by a later model from the truncated UI response.
+ return !result.tablePoints&&result.groupCount>result.points.length;
+}
+export function validateSavingsPlanSnapshot(plan:SavingsReviewBaseline[],query:Query,result:WidgetResult){
+ return query.options?.purpose==='savings'&&query.metric==='expenses'&&query.grouping==='category'&&Array.isArray(plan)&&plan.length<=5&&new Set(plan.map(b=>canonicalFilter(b.filter))).size===plan.length&&plan.every(b=>validBaseline(b,query,result));
+}
 export function validateSavingsReviewResult(result:SavingsReviewResult,request:SavingsFollowup,prior:ReadTask|null,date:string){
  if(typeof result.text!=='string'||!result.text||result.text.length>30000||typeof result.clarification!=='boolean'||!Array.isArray(result.dependencyIds)||result.dependencyIds.some(id=>typeof id!=='string'))return false;
  if(result.clarification)return result.evidence===undefined&&!result.dependencyIds.length;
  const evidence=result.evidence;
  if(!prior||prior.node.query.options?.purpose!=='savings'||!evidence||evidence.kind!==(request.kind==='explain'?'rationale':'comparison'))return false;
  const b=evidence.baseline;
- if(!b||typeof b.label!=='string'||!b.label||request.category&&foldSource(b.label)!==foldSource(request.category)||!minor(b.baseMinor)||!minor(b.plannedMinor)||BigInt(b.baseMinor)<=0n||!count(b.reductionPercent)||b.reductionPercent>100||
- b.reductionPercent!==(prior.node.query.options.reductionPercent??10)||BigInt(b.plannedMinor)!==(BigInt(b.baseMinor)*BigInt(b.reductionPercent)+50n)/100n||b.operationCount!==null&&!count(b.operationCount))return false;
- // The selected category is backed by the exact prior result, not a label
- // from a model or a fresh query with different filters.
- const points=prior.result.tablePoints??prior.result.points;
- if(points.filter(p=>foldSource(p.label)===foldSource(b.label)&&p.values.expenses===b.baseMinor&&canonicalFilter(p.filter)===canonicalFilter(b.filter)).length!==1)return false;
+ if(!b||request.category&&foldSource(b.label)!==foldSource(request.category)||!validBaseline(b,prior.node.query,prior.result))return false;
+ if(prior.savingsPlan){
+  if(prior.savingsPlan.filter(p=>canonicalFinancial(p)===canonicalFinancial(b)).length!==1)return false;
+ }else{
+  // Legacy checkpoint: use the visible exact point only. Older hidden
+  // suggestions must be regenerated to establish a durable plan snapshot.
+  const points=prior.result.tablePoints??prior.result.points;
+  if(points.filter(p=>p.label===b.label&&p.values.expenses===b.baseMinor&&canonicalFilter(p.filter)===canonicalFilter(b.filter)).length!==1)return false;
+ }
  if(evidence.kind==='rationale')return result.dependencyIds.length===0;
  const next=nextComparableSavingsMonth(b.filter.from,b.filter.through,date);
  if(!next?.complete||next.from!==evidence.from||next.through!==evidence.through||!minor(evidence.currentBaseMinor)||!count(evidence.actualCount))return false;

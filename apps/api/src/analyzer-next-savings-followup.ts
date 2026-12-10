@@ -5,7 +5,7 @@ import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {Environment,ReadTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {SavingsFollowup,SavingsReviewBaseline,SavingsReviewEvidence,SavingsReviewResult} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import {nextComparableSavingsMonth} from '../../../packages/analyzer/src/next/savings-followup.ts';
-import {canonicalGlobal,canonicalQuery} from '../../../packages/analyzer/src/next/financial-equality.ts';
+import {canonicalFinancial,canonicalFilter,canonicalGlobal,canonicalQuery} from '../../../packages/analyzer/src/next/financial-equality.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {factDisplay} from '../../../packages/analyzer/src/report.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
@@ -24,8 +24,10 @@ export async function inspectSavingsFollowup(db:PoolClient,userId:string,env:Env
  const matches=request.category?savings.filter(s=>foldSource(s.label)===foldSource(request.category!)):savings;
  if(matches.length!==1)return say(matches.length?'В сохранённом плане несколько статей: '+matches.map(s=>sanitizeText(s.label)).join('; ')+'. Укажите одну для проверки или объяснения.':'В сохранённом плане нет подходящей статьи экономии; другую статью не подставляю.',[],true);
  const s=matches[0]!,base=BigInt(s.baseMinor),planned=BigInt(s.savingMinor);
+ if(!prior.savingsPlan&&!(prior.result.tablePoints??prior.result.points).some(p=>p.label===s.label&&p.values.expenses===s.baseMinor&&canonicalFilter(p.filter)===canonicalFilter(s.filter)))return say('Сохранённый план создан до фиксации всех статей. Повторите исходный расчёт экономии, чтобы подтвердить выбранную статью.',[],true);
  if(base<=0n||planned<0n||planned>base||!Number.isInteger(s.reductionPercent)||s.reductionPercent<0||s.reductionPercent>100)return say('Параметры сохранённого сценария не подтверждены.',[],true);
- const label=sanitizeText(s.label),baseline:SavingsReviewBaseline={label,filter:s.filter,baseMinor:base.toString(),plannedMinor:planned.toString(),reductionPercent:s.reductionPercent,operationCount:s.operationCount??null},header='Сохранённая статья «'+label+'»: база '+money(base)+', операций '+(s.operationCount??'не сохранено')+', условное сокращение '+s.reductionPercent+'%, план экономии '+money(planned)+'. ';
+ const label=sanitizeText(s.label),baseline:SavingsReviewBaseline={label:s.label,filter:s.filter,baseMinor:base.toString(),plannedMinor:planned.toString(),reductionPercent:s.reductionPercent,operationCount:s.operationCount??null},header='Сохранённая статья «'+label+'»: база '+money(base)+', операций '+(s.operationCount??'не сохранено')+', условное сокращение '+s.reductionPercent+'%, план экономии '+money(planned)+'. ';
+ if(prior.savingsPlan&&prior.savingsPlan.filter(p=>canonicalFinancial(p)===canonicalFinancial(baseline)).length!==1)return say('Сохранённые условия плана не подтверждены. Повторите исходный расчёт экономии.',[],true);
  if(request.kind==='explain')return say(header+
   (prior.node.query.options?.reductionPercent!==undefined?'Категория и процент заданы в исходном запросе. ':'Статья входит в сохранённую подборку категорий для проверки по наблюдаемой сумме расходов. ')+
   'Количество операций — наблюдаемая частота за период, не доказательство регулярности или ненужности покупки. Необходимость отдельных платежей определяется вами. Указанная экономия условна; полнота выписок не подтверждена. Никаких изменений не сделано.',[],false,{kind:'rationale',baseline});

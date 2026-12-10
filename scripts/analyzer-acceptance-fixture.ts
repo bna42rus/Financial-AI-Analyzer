@@ -108,7 +108,7 @@ export function parseAcceptanceFixture(bytes:string):AcceptanceFixture{
    }
    let dependencySelection:number[]|undefined;
    if(t.dependencySelection!==undefined){
-    if(x.execution!=='isolated_proposal'||t.status!=='explanation'||t.route!=='server'||t.selection!==undefined||t.sectionSelections!==undefined||t.rowSelections!==undefined||t.calendarOracle!==undefined||t.proposalOracle!==undefined)invalid();
+    if(x.execution!=='isolated_proposal'||!['explanation','completed'].includes(String(t.status))||t.route!=='server'||!checks.some(c=>c.path==='answer.proposal'&&c.op==='absent')||t.selection!==undefined||t.sectionSelections!==undefined||t.rowSelections!==undefined||t.calendarOracle!==undefined||t.proposalOracle!==undefined)invalid();
     dependencySelection=list(t.dependencySelection,0,labelCount).map(v=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>labelCount)return invalid();return v;});
     if(new Set(dependencySelection).size!==dependencySelection.length)invalid();
    }
