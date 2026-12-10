@@ -13,3 +13,8 @@ An unrecognized natural-language financial rule may enter the ordinary model int
 ## Composition and independent evidence audit
 
 A complete typed formula declaration can span internal semicolons without becoming several report actions. The source splitter merges only exact original spans independently proven by the full expression parser; other actions remain separate. Structural revisions use the same normalized correction body while retaining the complete original quote, including added variable declarations. The semantic reviewer now receives separately required source clauses for model-translated fresh expressions; an accept verdict with missing or reused coverage cannot execute. Unicode minus is preserved during source-literal admission. Added model-transport, rejection, replay and checkpointed mixed-graph tests. No real model calls.
+
+
+### Public acceptance inventory audit (2026-12-10, baseline `234291a`)
+
+All 59 public fixture files were read: 1,436 executable scenario definitions, 2,092 turns. Four of 30 required D dialogue families (D02, D12, D19, D28) have linked scenarios of at least four turns; 26 families lack this evidence. Five of 60 X examples are linked (X13, X31, X35, X36, X50); 55 remain. All 60 standard questions have links, and all eight SD families have scenarios of at least three turns (the distinct SD02 four-turn threshold was not separately checked in this inventory). These are fixture inventory counts, not a passed acceptance run. The authored casebook and generated candidates are not independent acceptance evidence; independent unseen validation remains outstanding.

@@ -10,7 +10,7 @@ import {explicitDependencyIntent} from './explicit-dependencies.ts';
 import {runtimeExplicitGraphSignal,runtimeDependencySignal,maxCompositionSections,longReportClauses,runtimeReportClauses,independentActionClauses,sourceDependentCompositionSignal} from './independent-composition.ts';
 import {explicitCapitalFields} from './composition-fact-registry.ts';
 import {sameScalar} from './clarification-scalars.ts';
-import {resolveContextEdits,structuredEditSignal,matchesContextEdits} from './local-calculators.ts';
+import {resolveContextEdits,matchesContextEdits} from './local-calculators.ts';
 import {scenarioRequest,scenarioPlan,scenarioSections,scenarioKey,scenarioVariant,independentScenario,savedScenarioInputs} from './scenario-alternatives.ts';
 import {freshScenarioSignal,freshScenarioCandidate,localFreshChild,freshChildParameters} from './fresh-scenarios.ts';
 import type {ScenarioCriterionSelection} from './fresh-scenarios.ts';
