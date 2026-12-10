@@ -1,3 +1,4 @@
+import {readRefreshRequest,localReadRefresh,exactReadRefreshIntent} from './read-refresh.ts';
 import {explicitDependencyIntent} from './explicit-dependencies.ts';
 import {runtimeExplicitGraphSignal,runtimeDependencySignal,maxCompositionSections,longReportClauses,runtimeReportClauses,independentActionClauses,sourceDependentCompositionSignal} from './independent-composition.ts';
 import {explicitCapitalFields} from './composition-fact-registry.ts';
@@ -770,6 +771,17 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  try{intent=normalizeReadBinding(intent,active?.kind==='read'?active.node.query:null,env.question,env.date,!!(state.pending||state.running),{accounts:env.catalog.accounts.map(v=>v.name),categories:env.catalog.categories.map(v=>v.name),counterparties:env.catalog.counterparties.map(v=>v.name),merchant:active?.kind==='read'?(active.node.query.grouping==='merchant'?active.result.points.map(p=>p.label):active.node.query.filter.merchant?[active.node.query.filter.merchant]:[]):[]});}
  catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
+ const refresh=readRefreshRequest(env.question);
+ if(refresh&&localReadRefresh(env.question,state)){
+  if(!exactReadRefreshIntent(intent)||state.pending||state.running||state.failure)fail('TASK_READ_REFRESH_CONTEXT_REQUIRED');
+  if(active?.kind!=='read'||refresh.metric&&active.node.query.metric!==refresh.metric)fail('TASK_READ_REFRESH_CONTEXT_REQUIRED');
+  // A refresh is exact semantic replay, not merge_ui. Never widen a fixed
+  // selection or silently carry an old scope across a changed UI revision.
+  if(canonicalGlobal(active.node.global)!==canonicalGlobal(env.global))fail('TASK_READ_REFRESH_SCOPE_CHANGED');
+  const node=readBase(state,env,active,true,active.node.query.metric,active.node.query.grouping,active.node.query.comparison,[]);
+  node.query=clone(active.node.query);
+  return start(state,env,{kind:'read',node},intent.presentation,active.handle);
+ }
  const open=state.pending?.draft;
  const metricReply=localComposedReadClarification(env.question,state);
  if(metricReply?.action==='read'&&intent.action!=='clarify'&&

@@ -366,6 +366,9 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='TASK_COMPOSITION_FACT_UNAVAILABLE'||code==='TASK_COMPOSITION_VALUE_INVALID')
   return unavailable('Не удалось получить подходящее подтверждённое значение для следующего расчёта. Уточните исходные данные или период; связанный расчёт не выполнен.',code,true);
  if(code==='TASK_OBLIGATION_SELECTION_UNRESOLVED')return unavailable('Не удалось однозначно выбрать сохранённые обязательства. Уточните названия, область и учёт фактических платежей. Проверьте записи в панели «Обязательства».',code,true);
+ if(code==='TASK_READ_REFRESH_CONTEXT_REQUIRED')return unavailable('Нужен сохранённый однозначный отчёт по этому показателю. Сначала покажите исходный отчёт или завершите ожидающее уточнение. Ничего не пересчитано.',code,true);
+ if(code==='TASK_READ_REFRESH_SCOPE_CHANGED')return unavailable('Изменились общие фильтры или выборка. Для сопоставления верните исходные условия либо задайте новый отчёт; прежний итог не перезаписан.',code,true);
+ if(code==='TASK_READ_REFRESH_REFERENCE_CHANGED')return unavailable('Одна из записей исходной выборки удалена или объединена. Уточните актуальную категорию, счёт или операции; выборка автоматически не расширена.',code,true);
  if(code==='TASK_RESULT_STALE')return unavailable('Исходные финансовые данные изменились. Выполните новый расчёт по актуальным условиям; ранее сохранённый сценарий не обновляется автоматически.',code,true);
  if(code==='TASK_COMPOSITION_REVISION_UNAVAILABLE')return unavailable('Не найден сохранённый план составного отчёта для продолжения. Выполните исходный расчёт заново, затем укажите номер раздела.',code,true);
  if(code==='TASK_COMPOSITION_REVISION_TARGET')return unavailable('Укажите номер раздела составного отчёта и его новое условие, например: «В разделе 2: ставка 12%». Исходный отчёт не изменён.',code,true);

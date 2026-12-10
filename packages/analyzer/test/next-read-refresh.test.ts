@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readRefreshRequest,localReadRefresh,exactReadRefreshIntent,readRefreshSummary} from '../src/next/read-refresh.ts';
+import {emptyState} from '../src/next/tasks.ts';
+import type {ReadTask} from '../src/next/tasks.ts';
+import type {Query} from '../src/registry.ts';
+import type {WidgetResult} from '../../finance-core/src/overview.ts';
+const scope={ownerId:'owner',chatId:'00000000-0000-4000-8000-000000000001',chatEpoch:'00000000-0000-4000-8000-000000000002',generation:'00000000-0000-4000-8000-000000000003'};
+test('explicit revision requests preserve the original report rather than reading a new period',()=>{
+ const state=emptyState(scope);
+ for(const q of ['Пересчитай предыдущий ответ после распределения категорий','Сколько изменился мой итог после разбора?','Почему выросли расходы после импорта?','Обнови сохранённый отчёт по актуальным данным, без ИИ']){
+  const i=localReadRefresh(q,state);assert.ok(i);assert.ok(exactReadRefreshIntent(i));
+ }
+ assert.deepEqual(readRefreshRequest('Почему снизились доходы после исправления?'),{kind:'cause',metric:'income'});
+ for(const q of ['Не пересчитывай предыдущий ответ','Пересчитай предыдущий ответ за январь','Почему выросли расходы после импорта и сколько потрачено на такси?','Пересчитай кредит после распределения категорий'])assert.equal(readRefreshRequest(q),null);
+});
+test('revision comparison never substitutes a raw sum for another statistic or compares different scope',()=>{
+ const query:Query={name:'query_finances',metric:'expenses',grouping:'none',comparison:'none',filter:{from:'2026-10-01',through:'2026-10-31'}};
+ const widget=(q:Query,n:string,count:number)=>({filter:q.filter,comparisonFilter:null,totals:{expenses:n},operationCount:count}) as WidgetResult;
+ const prior={node:{query},result:widget(query,'400000',2)} as ReadTask;
+ assert.match(readRefreshSummary(prior,query,widget(query,'460000',3)),/Изменение: 600,00 ₽/u);
+ const mean={...query,options:{statistic:'mean' as const}};
+ assert.match(readRefreshSummary({...prior,node:{...prior.node,query:mean}},mean,widget(mean,'460000',3)),/разницу не вычисляю/u);
+ assert.throws(()=>readRefreshSummary(prior,{...query,filter:{}},widget(query,'460000',3)),/TASK_READ_REFRESH_SCOPE_CHANGED/u);
+});

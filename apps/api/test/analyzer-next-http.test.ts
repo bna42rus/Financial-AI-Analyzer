@@ -4498,3 +4498,33 @@ test('R11 goal budget binds two actual historical monthly facts without treating
 });
 
 test('R11 explicit financial decision scenarios verify independent costs, liquidity, dates and comparison schedules',async t=>runEmptyAcceptanceFixture(t,'empty-decision-scenario-adapters'));
+
+test('R11 revision read refresh uses current data, keeps historical answer and records only verified action evidence',async()=>{
+ const labels=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b=await body();
+ const ask=async(text:string)=>{
+  const response=await run({...b,id:randomUUID(),text});assert.equal(response.statusCode,200,response.body);return response.json();
+ };
+ const before=await ask('Покажи расходы по категории «Продукты» за октябрь 2026');
+ assert.equal(before.answer.analysis.value,'400000');
+ await within(async db=>{
+  const current=await financeView(db,'first'),food=current.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
+  await editFinance(db,'first',{actionId:randomUUID(),generation:current.generation,revision:current.revision,intent:{kind:'operation',id:labels.get(2)!,patch:{categoryId:food.id,subcategoryId:null}}});
+ });
+ const revision=await within(async db=>(await financeView(db,'first')).revision);
+ const updated=await ask('Пересчитай предыдущий ответ после распределения категорий');
+ assert.equal(updated.result.status,'completed',JSON.stringify(updated));assert.equal(updated.answer.analysis.value,'460000');
+ assert.deepEqual(updated.answer.query,before.answer.query);
+ assert.match(updated.answer.text,/Было: 4\s000,00 ₽\. Сейчас: 4\s600,00 ₽\. Изменение: 600,00 ₽/u);
+ assert.match(updated.answer.text,/выборки, — 1;/u);
+ assert.match(updated.answer.text,/Причина изменения по одному сравнению итогов не доказана/u);
+ const stored=(await pg.owner.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',['first',before.id])).rows[0].answer;
+ assert.equal(stored.analysis.value,'400000');
+ assert.equal(await within(async db=>(await financeView(db,'first')).revision),revision);
+ const same=await ask('Сколько изменился мой итог после разбора?');
+ assert.equal(same.result.status,'completed',JSON.stringify(same));assert.match(same.answer.text,/Изменение: 0,00 ₽/u);
+ assert.match(same.answer.text,/выборки, — 0;/u);
+ assert.equal(calls,0);
+ const fresh=await run({...await body(),text:'Почему выросли расходы после импорта?'});
+ assert.equal(fresh.json().result.code,'TASK_READ_REFRESH_CONTEXT_REQUIRED',fresh.body);assert.equal(calls,0);
+});

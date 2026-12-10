@@ -1,3 +1,6 @@
+import {readRefreshRequest} from '../../../packages/analyzer/src/next/read-refresh.ts';
+import {assertReferences} from './operations.ts';
+import {HttpError} from './types.ts';
 import {reportRevisionSignal,revisionReportHandle,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {merchantDictionaryRevision} from '../../../packages/finance-core/src/merchant-dictionary.ts';
 import {NextReadCache,nextReadCacheKey} from './analyzer-next-read-cache.ts';
@@ -56,6 +59,10 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    return {localOnly,cache:new NextReadCache(()=>performance.now(),null),dataset:()=>promise??=timed('readMs',()=>operationsDataset(db,userId))};
   };
   const read=async(db:PoolClient,query:Query,modelVersion:string|null,followUp:boolean,snapshot?:ReturnType<typeof reportSnapshot>,monthlyEvidence?:true)=>{
+   if(readRefreshRequest(env.question)&&followUp){
+    try{await assertReferences(db,userId,query.filter);}
+    catch(error){if(error instanceof HttpError&&error.code==='VIEW_DEPENDENCY_CHANGED')throw new PreparationError('TASK_READ_REFRESH_REFERENCE_CHANGED');throw error;}
+   }
    const dictionary=merchantDictionaryRevision();
    const periodFromQuestion=query.filter.from!==env.global.filter.from||query.filter.through!==env.global.filter.through;
    // The guarded transaction already checked authorization, workspace,
@@ -108,6 +115,25 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
   if(pendingRegistry||revisionRegistry||localRegistryRequest?.kind==='plan'||registryReferenceSignal(env.question)&&!localRegistryRequest)env.registrySnapshot=await within(db=>timed('readMs',()=>obligationRegistrySnapshot(db,userId,env.dataRevision)));
   const execution=await executeNextTurn(session,env,()=>observed(provider.forNextRequest()),journal,()=>within(async()=>{}),
    (query,task,modelVersion)=>within(db=>read(db,query,modelVersion,task.parent!==null)), 'allow',{
+    refreshEvidence:(previous,currentIds)=>within(async db=>{
+     // The old answer and dependencies belong to the authenticated chat.
+     // Return only aggregate journal evidence; no private fields, IDs or
+     // model-supplied causal attribution. Imports/classifier may have no
+     // finance.action record, so this is deliberately not a monetary bridge.
+     const rows=await db.query<{actions:string;settings:string}>(`WITH relevant AS (
+       SELECT d.transaction_id AS id FROM finance.analyzer_dependency d JOIN finance.analyzer_message m
+        ON (m.user_id,m.id)=(d.user_id,d.message_id)
+       WHERE d.user_id=$1 AND d.message_id=$2 AND m.chat_id=$3
+       UNION SELECT unnest($4::uuid[])
+      )
+      SELECT count(*) FILTER(WHERE affected_operation_ids && ARRAY(SELECT id FROM relevant))::text AS actions,
+       count(*) FILTER(WHERE intent->'canonical'->>'kind' IN ('analytics','account','account_settings','set_exclusion','merge_accounts','split_account','merge_categories','delete_category','migrate_category'))::text AS settings
+      FROM finance.action WHERE user_id=$1 AND generation=$5 AND status='committed'
+       AND committed_revision>$6::bigint AND committed_revision<=$7::bigint`,
+      [userId,previous.requestId,env.scope.chatId,currentIds,env.scope.generation,previous.dataRevision,env.dataRevision]);
+     const evidence=rows.rows[0]!;
+     return 'В журнале за интервал между расчётами: подтверждённых действий, затронувших операции исходной или новой выборки, — '+evidence.actions+'; изменений настроек или структуры — '+evidence.settings+'. Это не денежный вклад этих действий. Причина изменения по одному сравнению итогов не доказана: импорт, классификация и другие изменения могут пересекаться. Старый ответ сохранён отдельно.';
+    }),
     classification:request=>within(db=>readAnalyzerClassification(db,userId,provider,request)),
     obligations:request=>within(db=>obligationDialog(db,userId,env,request)),
     registryRead:request=>within(db=>registryDialogRead(db,userId,env,request)),
