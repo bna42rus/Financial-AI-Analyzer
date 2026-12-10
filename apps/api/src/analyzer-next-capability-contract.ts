@@ -271,14 +271,14 @@ export function compactScopedSourceGraphContract(call:CompletionInput,input:Prov
 /** Expose all registered local proposals wherever the existing model contract
  * already permits a top-level proposal. No pending or report-child widening.
  * The compiler and authenticated preview/commit remain authoritative. */
-export function registeredProposalContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+export function registeredProposalContract(call:CompletionInput,input:ProviderInput,legacyBeforeSimilar=false):CompletionInput{
  if(input.context.pending)return call;
  const schema=structuredClone(call.schema) as Schema;
  const propose=financialIntent(schema)?.anyOf?.find(a=>action(a)==='propose');
  const params=propose?.properties?.parameters;
  if(!params?.anyOf)return call;
  const known=new Set(params.anyOf.flatMap(b=>b.properties?.kind?.enum??[]));
- const additions=Object.entries(localChangeCapabilities).filter(([k])=>!known.has(k));
+ const additions=Object.entries(localChangeCapabilities).filter(([k])=>!known.has(k)&&(!legacyBeforeSimilar||k!=='similar_purchase_category'));
  if(!additions.length)return call;
  params.anyOf.push(...additions.map(([,c])=>structuredClone(c.schema) as unknown as Schema));
  const guide=additions.map(([k,c])=>k+': '+c.guide+(c.needsSelection?' Нужен выбранный read.':'')).join('\n');

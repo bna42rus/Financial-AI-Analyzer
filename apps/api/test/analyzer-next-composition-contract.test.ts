@@ -122,8 +122,13 @@ test('both model roles reconstruct exact pre-optimization and new fingerprints',
    const legacy=old(i);
    assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(legacy)}),legacy);
    const prior=registeredGraphContract(registeredCalculatorContract(legacy,i),i);
-   assert.deepEqual(build(i),registeredProposalContract(prior,i));
+   const current=registeredProposalContract(prior,i);
+   assert.deepEqual(build(i),boundedMixedUnderstandingContract(current,i));
    assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(prior)}),prior);
+   const beforeSimilar=registeredProposalContract(prior,i,true);
+   for(const historical of [beforeSimilar,boundedMixedUnderstandingContract(beforeSimilar,i),current,build(i)])for(const state of ['sent','received','unknown'] as const){
+    assert.deepEqual(build(i,{phase:'understand',state,fingerprint:nextCallFingerprint(historical)}),historical);
+   }
   }
  }
 });
@@ -240,7 +245,7 @@ test('composed correction retains one calculator, preserves missing fields and r
 
 import {registeredExtensionCapabilities,baseWireCalculatorCapabilities} from '../../../packages/analyzer/src/calculators.ts';
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
-import {compactRegisteredCalculatorBranch,registeredCalculatorCatalog,registeredCalculatorContract,registeredGraphContract,registeredProposalContract,understandingEnvelopeBytes} from '../src/analyzer-next-capability-contract.ts';
+import {compactRegisteredCalculatorBranch,registeredCalculatorCatalog,registeredCalculatorContract,registeredGraphContract,registeredProposalContract,boundedMixedUnderstandingContract,understandingEnvelopeBytes} from '../src/analyzer-next-capability-contract.ts';
 
 test('registration-driven semantic wire offers every current extension without a task-specific phrase and preserves strict runtime validation',async t=>{
  const q='Хочу сравнить возможные денежные решения на заданных условиях, но сначала проверь каких данных не хватает.';

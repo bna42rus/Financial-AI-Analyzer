@@ -23,6 +23,8 @@ export const localChangeCapabilities={
  transfer_budget_limit:{schema:closed({kind:kind('transfer_budget_limit'),fromName:name,toName:name,amountMinor:minor,applyFrom:{type:'string',enum:['current','next']}}),needsSelection:false,guide:'Перенести указанную сумму между двумя названными бюджетами в одном периоде, только связанный предпросмотр.'},
 } satisfies Record<LocalChange['kind'],{schema:ReturnType<typeof closed>;needsSelection:boolean;guide:string}>;
 export const localChangeSchema={anyOf:Object.values(localChangeCapabilities).map(c=>c.schema)};
+/** Frozen wire preceding N12; runtime acceptance remains the complete schema. */
+export const legacyLocalChangeSchema={anyOf:Object.entries(localChangeCapabilities).filter(([k])=>k!=='similar_purchase_category').map(([,c])=>c.schema)};
 function isLocalChangeKind(value:string):value is LocalChange['kind']{
  return Object.hasOwn(localChangeCapabilities,value);
 }

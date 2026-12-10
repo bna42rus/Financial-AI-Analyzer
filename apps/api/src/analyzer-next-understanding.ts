@@ -95,6 +95,10 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
   if(matches(scoped))return scoped;
   const compact=compactScopedSourceGraphContract(scoped,input);
    if(matches(compact))return compact;
+   const legacyProposal=registeredProposalContract(compact,input,true);
+   if(matches(legacyProposal))return legacyProposal;
+   const legacyBounded=boundedMixedUnderstandingContract(legacyProposal,input);
+   if(matches(legacyBounded))return legacyBounded;
    const proposal=registeredProposalContract(compact,input);
    if(matches(proposal))return proposal;
    return boundedMixedUnderstandingContract(proposal,input);

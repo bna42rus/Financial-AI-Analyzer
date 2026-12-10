@@ -8,7 +8,7 @@ import {assertClosedSchema} from '../closed-schema.ts';
 import {legacyCalculatorCapabilities,baseWireCalculatorCapabilities,standaloneInvestmentCapabilities,standaloneInvestmentRuntimeCapabilities,cashflowCalendarCapabilities,cashflowCalendarRuntimeCapabilities} from '../calculators.ts';
 import type {CalculatorInput} from '../calculators.ts';
 import {assistantChangeSchema} from '../assistant-changes.ts';
-import {localChangeSchema} from './change.ts';
+import {localChangeSchema,legacyLocalChangeSchema} from './change.ts';
 import type {NextChange} from './change.ts';
 import {financialSourceSchema,marketReferenceSchema,bankOfferSchema} from '../financial-sources.ts';
 import type {FinancialSourceRequest} from '../financial-sources.ts';
@@ -106,6 +106,7 @@ export const ledgerSubjectSchemas=[
   closed({kind:en(['category_origin']),merchantQuote:text,categoryQuote:text,periodQuote:text}),
   closed({kind:en(['refund_origin']),purchaseQuote:text,refundQuote:text}),
 ];
+const legacyLocalProposalIntentSchema=envelope('propose',legacyLocalChangeSchema);
 const simpleSchemas = [
   readSchema,
   budgetIntentSchema,
@@ -114,14 +115,14 @@ const simpleSchemas = [
   envelope('explain',closed({subject:{anyOf:[closed({kind:en(['concept']),question:text}),closed({kind:en(['result']),handle:alias}),...ledgerSubjectSchemas]}})),
   envelope('advise',closed({goal:text, constraints:list(text,20), evidence:list(alias,20)})),
   proposalIntentSchema,
-  envelope('propose',localChangeSchema),
+  legacyLocalProposalIntentSchema,
   sourceIntentSchema,
   // command is parsed only by the existing finite interfaceAction registry.
   envelope('interface',closed({command:text})),
   envelope('clarify',closed({question:text, missing:list(text,20,1)})),
   envelope('unrelated',closed({message:text})),
 ];
-const runtimeSimpleSchemas=simpleSchemas.map(schema=>schema===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:schema);
+const runtimeSimpleSchemas=simpleSchemas.map(schema=>schema===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:schema===legacyLocalProposalIntentSchema?envelope('propose',localChangeSchema):schema);
 const reportSchema = (stepIntent:unknown,quoted=false) => envelope('report',closed({steps:list(closed({
   key:alias, after:list(alias,12), intent:stepIntent, bindings:list(closed({field:fieldName,step:alias,fact:fieldName}),20),...(quoted?{sourceQuote:text}:{}) ,
 }),12,1)}));
