@@ -51,3 +51,18 @@ it('preserves the server-selected comparison conclusion and suppresses the extra
  expect(text(html)).toContain('Критерий: первый платёж. Лучшее значение — вариант 1.');
  expect(html).not.toContain('Сравнение кредитных расчётов');expect(html).not.toContain('role="img"');expect(text(html)).not.toContain('Наименьшая сумма процентов');
 });
+
+
+it('shows contract conditions and monthly interest with correct labels instead of presenting it as contributions or loan principal',()=>{
+ const value=calculateFinancial({kind:'deposit_contract_monthly',principalRubles:'100000',months:6,elapsedMonths:3,capitalizationType:'monthly',rateSchedule:[{month:1,annualRatePercent:'12'},{month:3,annualRatePercent:'6'}],contributionSchedule:[{month:1,amountRubles:'10000'}],closePolicy:'recalculate',closeRatePercent:'3',closeCapitalization:'none',paidInterestRubles:'0',feesRubles:'100',taxRubles:'0'});
+ const html=renderToStaticMarkup(createElement(CalculatorDetails,{value})),content=text(html);
+ expect(content).toContain('Начальная сумма вклада, ₽');expect(content).toContain('График годовых ставок');expect(content).toContain('Месяц 1: 12% годовых');expect(content).toContain('Месяц 3: 6% годовых');
+ expect(content).toContain('Проценты по условию закрытия');expect(content).toContain('Остаток вклада без отдельно выплачиваемых процентов');expect(content).toContain('Без капитализации');expect(content).toContain('Остаток вклада по условию досрочного закрытия');
+ expect(content).not.toContain('Платёж / пополнение');expect(content).not.toContain('Сумма кредита, ₽');expect(content).not.toContain('rateSchedule');expect(content).not.toContain('Не задано');
+});
+it('shows dates and basis for the daily contract and never invents a monthly chart',()=>{
+ const value=calculateFinancial({kind:'deposit_contract_daily',principalRubles:'36600',openingDate:'2024-02-28',closingDate:'2024-03-02',maturityDate:'2024-03-04',dayBasis:'actact',accrualRounding:'at_credit',capitalizationType:'none',rateSchedule:[{date:'2024-02-28',annualRatePercent:'10'},{date:'2024-03-02',annualRatePercent:'20'}],contributionSchedule:[{date:'2024-02-29',amountRubles:'3660'}],withdrawalSchedule:[{date:'2024-03-01',amountRubles:'3660'}],closePolicy:'recalculate',closeRatePercent:'5',closeCapitalization:'none',paidInterestRubles:'5',feesRubles:'1',taxRubles:'0.50'});
+ const html=renderToStaticMarkup(createElement(CalculatorDetails,{value})),content=text(html);
+ expect(content).toContain('ACT/ACT');expect(content).toContain('График снятий');expect(content).toContain('2024-03-01: 3660 ₽');expect(content).toContain('К выплате при закрытии');expect(content).toContain('При капитализации и выплате');
+ expect(content).not.toContain('withdrawalSchedule');expect(content).not.toContain('Не задано');expect(html).not.toContain('role="img"');
+});
