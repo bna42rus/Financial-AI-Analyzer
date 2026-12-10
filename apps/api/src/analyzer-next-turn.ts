@@ -125,7 +125,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const result=await session.runLocal(env,monthly.intent,{
     current:()=>env,authorize,observe:additional?.observe,reviewLocal:async()=>{additional?.reviewDecision?.('local_grammar');return true;},
     tools:{guard:async()=>{await authorize();},read:async()=>{throw new TypeError('TASK_RESULT_KIND_MISMATCH');},
-     monthlyReport:async request=>{const output=await additional!.monthlyReport!(request);dependencyIds=output.dependencyIds;return output.answer;}}
+     monthlyReport:async request=>{const output=await additional!.monthlyReport!(request);dependencyIds=output.dependencyIds;
+      if(monthly.scopeChanged)output.answer.text='Отчёт пересчитан с текущими фильтрами интерфейса; прежний отчёт сохранён отдельно. '+output.answer.text;
+      return output.answer;}}
    });
    return {result,answer:presentNextResult(result,undefined),dependencyIds:result.status==='completed'?dependencyIds:undefined};
   }

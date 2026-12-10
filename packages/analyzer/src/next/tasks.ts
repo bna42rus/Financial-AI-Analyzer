@@ -796,7 +796,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  const monthly=localMonthlyReportPlan(env,state);
  if(monthly&&intent.action!=='clarify'){
   if(canonical(intent)!==canonical(monthly.intent))fail('TASK_EVIDENCE_MISSING');
-  if(monthly.scopeChanged||monthly.incompatible||monthly.request.kind==='clarify')return {status:'unsupported',state:clone(state),code:monthly.scopeChanged?'TASK_MONTHLY_REPORT_SCOPE_CHANGED':'TASK_MONTHLY_REPORT_PERIOD_REQUIRED'};
+  if(monthly.incompatible||monthly.request.kind==='clarify')return {status:'unsupported',state:clone(state),code:'TASK_MONTHLY_REPORT_PERIOD_REQUIRED'};
   return start(state,env,{kind:'monthly_report',request:monthly.request,global:clone(env.global)},intent.presentation,monthly.parent);
  }
  if(intent.action==='monthly_report')fail('TASK_EVIDENCE_MISSING');
@@ -1646,6 +1646,7 @@ export function finishTask(state:State,env:Environment,task:Prepared,outcome:Out
  }
  else if(task.kind==='savings_review'&&outcome.kind==='savings_review'){
   if(!task.prior||!outcome.review.evidence)fail('TASK_RESULT_KIND_MISMATCH');
+  if(outcome.review.legacyPlan){const previous=next.history.find(t=>t.handle===task.prior!.handle);if(previous?.kind!=='read'||previous.savingsPlan!==undefined)fail('TASK_RESULT_KIND_MISMATCH');previous.savingsPlan=clone(outcome.review.legacyPlan);}
   stored={...common,kind:'read_report',count:outcome.review.evidence.kind==='comparison'?2:1,savingsReview:{planHandle:task.prior.handle,request:clone(task.request),evidence:clone(outcome.review.evidence)}};
  }
  else if(task.kind==='monthly_report'&&outcome.kind==='monthly_report')stored={...common,kind:'read_report',count:3,monthly:{request:clone(task.request),global:clone(task.global)},...(outcome.answer.report?.sections.some(s=>s.error)?{partial:true as const}:{})};

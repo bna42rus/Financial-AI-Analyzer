@@ -1,4 +1,4 @@
-import {canonicalFinancial,canonicalFilter,canonicalGlobal} from './financial-equality.ts';
+import {canonicalFinancial,canonicalFilter} from './financial-equality.ts';
 import {localOnlyQuestion} from './local-only.ts';
 import {explicitNewTaskBody} from './independent-composition.ts';
 import {intentVersion} from './intent.ts';
@@ -33,7 +33,7 @@ export type SavingsReviewBaseline={label:string;filter:Query['filter'];baseMinor
 export type SavingsReviewEvidence=
  |{kind:'rationale';baseline:SavingsReviewBaseline}
  |{kind:'comparison';baseline:SavingsReviewBaseline;from:string;through:string;currentBaseMinor:string;actualCount:number;actualMinor:string|null;achievedMinor:string|null;varianceMinor:string|null};
-export type SavingsReviewResult={text:string;dependencyIds:string[];clarification:boolean;evidence?:SavingsReviewEvidence};
+export type SavingsReviewResult={text:string;dependencyIds:string[];clarification:boolean;evidence?:SavingsReviewEvidence;legacyPlan?:SavingsReviewBaseline[]};
 export type StoredSavingsReview={planHandle:string;request:SavingsFollowup;evidence:SavingsReviewEvidence};
 
 export function localSavingsReviewPlan(env:Environment,state:State){
@@ -41,7 +41,7 @@ export function localSavingsReviewPlan(env:Environment,state:State){
  const text=localOnlyQuestion(env.question)??env.question,fresh=explicitNewTaskBody(text),request=savingsFollowup(fresh??text);
  if(!request)return null;
  const active=fresh===null?state.history.find(t=>t.handle===state.active):undefined;
- const prior=active?.kind==='read'&&active.node.query.options?.purpose==='savings'&&canonicalGlobal(active.node.global)===canonicalGlobal(env.global)?active:null;
+ const prior=active?.kind==='read'&&active.node.query.options?.purpose==='savings'?active:null;
  const intent:SimpleIntent={version:intentVersion,action:'savings_review',binding:prior?{mode:'continue',conditions:'pin'}:{mode:'new'},parameters:{requestQuote:env.question},presentation:{format:'auto',detail:'normal'}};
  return {intent,request,prior,parent:prior?.handle??null};
 }
@@ -52,7 +52,10 @@ export function savingsPlanSnapshot(savings:AnalysisResult['savings']):SavingsRe
 }
 function validBaseline(b:SavingsReviewBaseline,query:Query,result:WidgetResult){
  if(!b||typeof b.label!=='string'||!b.label||!minor(b.baseMinor)||!minor(b.plannedMinor)||BigInt(b.baseMinor)<=0n||!count(b.reductionPercent)||b.reductionPercent>100||b.reductionPercent!==(query.options?.reductionPercent??10)||BigInt(b.plannedMinor)!==(BigInt(b.baseMinor)*BigInt(b.reductionPercent)+50n)/100n||b.operationCount!==null&&(!count(b.operationCount)||b.operationCount>result.operationCount))return false;
- const {categoryIds:ids,uncategorized:unc,...scope}=result.filter,{categoryIds:selected,uncategorized:un,...selectedScope}=b.filter;
+ const {categoryIds:ids,uncategorized:unc,metric:baseMetric,...scope}=result.filter,{categoryIds:selected,uncategorized:un,metric:pointMetric,...selectedScope}=b.filter;
+ // Overview point filters carry the drill-down metric; the encompassing
+ // widget filter intentionally does not. This is not a scope difference.
+ if(baseMetric!==undefined&&baseMetric!=='expenses'||pointMetric!==undefined&&pointMetric!=='expenses')return false;
  if(canonicalFilter(scope)!==canonicalFilter(selectedScope)||ids&&(!selected||!selected.length||selected.some(id=>!ids.includes(id)))||unc===true&&un!==true||!selected?.length&&un!==true)return false;
  const points=result.tablePoints??result.points,matching=points.filter(p=>canonicalFilter(p.filter)===canonicalFilter(b.filter));
  if(matching.length)return matching.length===1&&matching[0]!.label===b.label&&matching[0]!.values.expenses===b.baseMinor;
@@ -66,16 +69,16 @@ export function validateSavingsPlanSnapshot(plan:SavingsReviewBaseline[],query:Q
 }
 export function validateSavingsReviewResult(result:SavingsReviewResult,request:SavingsFollowup,prior:ReadTask|null,date:string){
  if(typeof result.text!=='string'||!result.text||result.text.length>30000||typeof result.clarification!=='boolean'||!Array.isArray(result.dependencyIds)||result.dependencyIds.some(id=>typeof id!=='string'))return false;
- if(result.clarification)return result.evidence===undefined&&!result.dependencyIds.length;
+ if(result.clarification)return result.evidence===undefined&&result.legacyPlan===undefined&&!result.dependencyIds.length;
  const evidence=result.evidence;
  if(!prior||prior.node.query.options?.purpose!=='savings'||!evidence||evidence.kind!==(request.kind==='explain'?'rationale':'comparison'))return false;
  const b=evidence.baseline;
  if(!b||request.category&&foldSource(b.label)!==foldSource(request.category)||!validBaseline(b,prior.node.query,prior.result))return false;
- if(prior.savingsPlan){
-  if(prior.savingsPlan.filter(p=>canonicalFinancial(p)===canonicalFinancial(b)).length!==1)return false;
+ if(prior.savingsPlan&&result.legacyPlan!==undefined)return false;
+ const plan=prior.savingsPlan??result.legacyPlan;
+ if(plan){
+  if(!validateSavingsPlanSnapshot(plan,prior.node.query,prior.result)||plan.filter(p=>canonicalFinancial(p)===canonicalFinancial(b)).length!==1)return false;
  }else{
-  // Legacy checkpoint: use the visible exact point only. Older hidden
-  // suggestions must be regenerated to establish a durable plan snapshot.
   const points=prior.result.tablePoints??prior.result.points;
   if(points.filter(p=>p.label===b.label&&p.values.expenses===b.baseMinor&&canonicalFilter(p.filter)===canonicalFilter(b.filter)).length!==1)return false;
  }

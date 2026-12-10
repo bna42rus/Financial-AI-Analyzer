@@ -25,6 +25,8 @@ test('monthly report compiler independently reconstructs the plan and protects a
  assert.equal(prepared.status,'ready');if(prepared.status!=='ready'||prepared.task.kind!=='monthly_report')assert.fail();
  assert.equal(prepared.task.request.from,'2026-11-01');
  const other={...next,global:{...next.global,revision:1,filter:{amountFrom:'1000'}}};
- assert.equal(compileTask(state,other,changed.intent).preparation.status,'unsupported');
+ const updated=compileTask(state,other,changed.intent).preparation;
+ assert.equal(updated.status,'ready');if(updated.status!=='ready'||updated.task.kind!=='monthly_report')assert.fail();
+ assert.equal(updated.task.global.filter.amountFrom,'1000');assert.equal(localMonthlyReportPlan(other,state)?.scopeChanged,true);
  assert.equal(localMonthlyReportPlan(env('А теперь за ноябрь и удали операции'),state),null);
 });

@@ -103,7 +103,7 @@ test('technical response contains no source money, dates, identifiers, HMAC or k
  batch.batchId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
  const report=validatePreparedBatch(batch).report,json=JSON.stringify(report);
  assert.equal(report.batchId,batch.batchId);assert.equal(report.files[0]!.fileId,batch.files[0]!.fileId);
- for(const [kind,secret] of [['amount','-100'],['date','2026-09-01'],['account',account],['reference','Synthetic-Ref-1'],['fileHmac',batch.files[0]!.fileHmac],['accountHmac',batch.files[0]!.rows[0]!.account.hmac],['key',key]])assert.equal(json.includes(secret),false,`unexpected source ${kind} in technical response`);
+ for(const [kind,secret] of ([['amount','-100'],['date','2026-09-01'],['account',account],['reference','Synthetic-Ref-1'],['fileHmac',batch.files[0]!.fileHmac],['accountHmac',batch.files[0]!.rows[0]!.account.hmac],['key',key]] as const))assert.equal(json.includes(secret),false,`unexpected source ${kind} in technical response`);
  assert.equal(report.stage,'validation_only');
 });
 test('unsupported schemas and all processing version mismatches are rejected',async()=>{

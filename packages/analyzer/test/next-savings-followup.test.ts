@@ -32,7 +32,7 @@ import type {ReadTask} from '../src/next/tasks.ts';
 import type {WidgetResult} from '../../finance-core/src/overview.ts';
 test('hidden plan categories survive the chart limit without admitting a substituted amount, scope or fake observed zero',()=>{
  const filter={from:'2026-10-01',through:'2026-10-31'},query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter,options:{purpose:'savings',reductionPercent:20}};
- const baseline:SavingsReviewBaseline={label:'Продукты',filter:{...filter,categoryIds:[id(8961)]},baseMinor:'100000',plannedMinor:'20000',reductionPercent:20,operationCount:2};
+ const baseline:SavingsReviewBaseline={label:'Продукты',filter:{...filter,categoryIds:[id(8961)],metric:'expenses'},baseMinor:'100000',plannedMinor:'20000',reductionPercent:20,operationCount:2};
  const result={filter,points:[],groupCount:12,operationCount:30} as unknown as WidgetResult;
  assert.equal(validateSavingsPlanSnapshot([baseline],query,result),true);
  assert.equal(validateSavingsPlanSnapshot([{...baseline,filter:{...baseline.filter,through:'2026-11-30'}}],query,result),false);
@@ -43,3 +43,4 @@ test('hidden plan categories survive the chart limit without admitting a substit
  assert.equal(validateSavingsReviewResult({...review,evidence:{...review.evidence,baseline:{...baseline,baseMinor:'200000',plannedMinor:'40000'}}},{kind:'compare'},prior,'2026-12-10'),false);
  assert.equal(validateSavingsReviewResult(review,{kind:'compare'},{...prior,savingsPlan:undefined},'2026-12-10'),false);
 });
+
