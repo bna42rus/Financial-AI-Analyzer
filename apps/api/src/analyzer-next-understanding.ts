@@ -3,7 +3,7 @@ import {extendedDecisionUnderstanding} from './analyzer-next-extended-decision-c
 import {specialReportUnderstanding} from './analyzer-next-special-report-contract.ts';
 import {explicitDecisionUnderstanding} from './analyzer-next-explicit-decision-contract.ts';
 import {depositContractUnderstanding} from './analyzer-next-deposit-contract.ts';
-import {registeredPendingContract,registeredCalculatorContract,registeredGraphContract,scopedSourceGraphContract,compactScopedSourceGraphContract,registeredProposalContract,boundedMixedUnderstandingContract,boundedExtendedUnderstandingContract,boundedIndependentActionContract} from './analyzer-next-capability-contract.ts';
+import {registeredPendingContract,registeredCalculatorContract,registeredGraphContract,scopedSourceGraphContract,compactScopedSourceGraphContract,registeredProposalContract,boundedMixedUnderstandingContract,boundedExtendedUnderstandingContract,boundedIndependentActionContract,completeIndependentActionContract} from './analyzer-next-capability-contract.ts';
 import {freshScenarioContract,unlabelledScenarioContract} from './analyzer-next-fresh-scenario-contract.ts';
 import {scalarContinuationContract} from './analyzer-next-scalar-contract.ts';
 import {compositionRevisionContract,expandedRevisionContract} from './analyzer-next-revision-contract.ts';
@@ -120,7 +120,10 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
    if(matches(expression))return expression;
    const previousBounded=boundedExtendedUnderstandingContract(expression,input);
    if(matches(previousBounded))return previousBounded;
-   return boundedIndependentActionContract(previousBounded,input);
+   const previousIndependent=boundedIndependentActionContract(previousBounded,input);
+   if(matches(previousIndependent))return previousIndependent;
+   const completeIndependent=completeIndependentActionContract(expression,input);
+   return completeIndependent===expression?previousIndependent:completeIndependent;
  };
  if(input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return registered(current);
  const schema=structuredClone(current.schema) as any;

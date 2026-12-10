@@ -11,7 +11,7 @@ import {runtimeCalculationIntentSchema} from '../../../packages/analyzer/src/nex
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {understandingFamily} from './analyzer-next-contract.ts';
 import {localLoanTerms} from '../../../packages/analyzer/src/local-plan.ts';
-import {explicitNewTaskBody,sourceDependentCompositionSignal,independentActionClauses,maxCompositionSections} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {explicitNewTaskBody,sourceDependentCompositionSignal,independentActionClauses,maxCompositionSections,compositionReference} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {registryReferenceSignal} from '../../../packages/analyzer/src/obligations.ts';
 import {scalarCorrectionSignal} from '../../../packages/analyzer/src/next/clarification-scalars.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -435,4 +435,37 @@ export function boundedIndependentActionContract(call:CompletionInput,input:Prov
  financial!.anyOf=reports;
  const candidate={...call,schema,prompt:call.prompt+'\\nВсе самостоятельные разделы обязательны: используй полный report либо уточнение. Не подменяй весь запрос одним действием.'};
  return understandingEnvelopeBytes(candidate)<understandingEnvelopeBytes(call)?candidate:call;
+}
+
+/** A broad new request can have independently explicit goals outside the
+ * historical family detector. Its legacy read-only report cannot represent
+ * these goals even though the same wire offers the calculators at top level.
+ * Promote the existing independent report using the exact current calculator
+ * alternatives and the existing new-only binding. Do not invent dependencies,
+ * revise historical graphs or alter the closed runtime compiler. */
+export function completeIndependentActionContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending)return call;
+ const clauses=independentActionClauses(input.question);
+ if(!clauses||clauses.length>maxCompositionSections||clauses.slice(1).some(compositionReference))return call;
+ const schema=structuredClone(call.schema) as Schema,financial=financialIntent(schema),actions=financial?.anyOf;
+ if(!actions)return call;
+ const calculate=actions.find(a=>action(a)==='calculate'&&a.properties?.parameters?.anyOf?.length);
+ if(!calculate)return call;
+ let changed=false;
+ for(const report of actions.filter(a=>action(a)==='report')){
+  const parameters=report.properties?.parameters?.properties;
+  if(!parameters||parameters.revision)continue;
+  const step=parameters.steps?.items?.properties,child=step?.intent;
+  if(!step||!child||step.after?.maxItems!==0||step.bindings?.maxItems!==0)continue;
+  const variants=child.anyOf??[child];
+  if(variants.some(a=>action(a)==='calculate')||!variants.some(a=>action(a)==='read'))continue;
+  const calculator=structuredClone(calculate);
+  calculator.properties!.binding=newBinding();
+  step.intent={anyOf:[...variants,calculator]};
+  changed=true;
+ }
+ if(!changed)return call;
+ financial!.anyOf=actions.filter(a=>action(a)==='report'||action(a)==='clarify');
+ const candidate={...call,schema,prompt:call.prompt+'\nДля самостоятельных разделов используй полный report: один шаг на каждую фразу, read или calculate с binding=new, after и bindings пусты. Не пропускай ни одного действия. При неоднозначности — уточнение.'};
+ return boundedExtendedUnderstandingContract(candidate,input);
 }
