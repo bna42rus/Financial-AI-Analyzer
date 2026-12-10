@@ -18,5 +18,9 @@ export function buildSavingsFollowupFixtures(){
  add('savings-review','A07-09',3,[plan('За 2026-10-01 — 2026-10-15','Еда вне дома',1000,20,[4]),clarify('Проверь, сработал ли предыдущий план экономии через месяц','Исходный план не охватывает ровно один полный календарный месяц')]);
  const saved=scenarios.find(s=>s.id==='savings-review-baseline');
  saved.turns.push(structuredClone(scenarios.find(s=>s.id==='savings-rationale-baseline').turns[1]),{...structuredClone(saved.turns[1]),text:'Сравни фактическую экономию с прошлым планом через месяц'});
+ const mixed={...structuredClone(saved.turns[1]),text:saved.turns[1].text+'; Процент от суммы: сумма из раздела 1 (плановая экономия), процент 10%'};
+ mixed.checks=mixed.checks.map(c=>c.path==='answer.text'?{...c,path:'answer.report.narrative.0.text'}:c);
+ mixed.checks.push(eq('bound-kind','answer.report.sections.1.calculation.kind','percentage'),eq('bound-base','answer.report.sections.1.calculation.input.baseRubles','200.00'),eq('bound-share','answer.report.sections.1.calculation.metrics.1.value','2000'));
+ saved.turns.push(mixed);
  return [{version:'cashneuro-acceptance-fixture/1',id:'standard-ledger-isolated-savings-followup',dataSet:'standard_ledger',corpus:'public_dev',execution:'isolated_proposal',scenarios}];
 }

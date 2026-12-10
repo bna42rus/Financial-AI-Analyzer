@@ -53,3 +53,13 @@ test('savings typed facts distinguish planned and observed savings and never syn
  const observed={...result,review:{...result.review,evidence:{...result.review.evidence,actualCount:2,actualMinor:'120000',achievedMinor:'-20000',varianceMinor:'-40000'}}};
  assert.equal(specialReportFacts(observed,1).find(f=>f.ref==='s1.observed_saving')?.value,'-20000');
 });
+
+test('legacy hidden category can be restored from authenticated adapter plan evidence without recalculation',()=>{
+ const filter={from:'2026-10-01',through:'2026-10-31'},query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter,options:{purpose:'savings',reductionPercent:20}};
+ const baseline:SavingsReviewBaseline={label:'Продукты',filter:{...filter,categoryIds:[id(8961)],metric:'expenses'},baseMinor:'100000',plannedMinor:'20000',reductionPercent:20,operationCount:2};
+ const prior={node:{query},result:{filter,points:[],groupCount:12,operationCount:30}} as unknown as ReadTask;
+ const review={text:'Сравнение',clarification:false,dependencyIds:[],legacyPlan:[baseline],evidence:{kind:'rationale' as const,baseline}};
+ assert.equal(validateSavingsReviewResult(review,{kind:'explain'},prior,'2026-12-10'),true);
+ assert.equal(validateSavingsReviewResult({...review,legacyPlan:[]},{kind:'explain'},prior,'2026-12-10'),false);
+ assert.equal(validateSavingsReviewResult(review,{kind:'explain'},{...prior,savingsPlan:[baseline]},'2026-12-10'),false);
+});

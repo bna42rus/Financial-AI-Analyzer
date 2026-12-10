@@ -25,8 +25,9 @@ export async function buildMonthlyFinancialReport(request:Extract<MonthlyFinanci
  const partial=observedThrough!==through,period=from+' — '+observedThrough;
  const lines=['Единый отчёт: '+period+(partial?' (неполный месяц; факт по текущую дату).':'.')];
  const append=async(index:number,label:string,metric:Query['metric'])=>{
-  const r=await read(base(metric));for(const id of r.dependencyIds??[])deps.add(id);
+  const r=await read(base(metric));
   if(!r.answer.query||!r.answer.analysis||r.answer.analysis.value===null){sections.push({index,label,error:{code:'TASK_REPORT_SECTION_UNAVAILABLE',text:'Показатель недоступен; нулём не заменён.'}});lines.push(label+': данные недоступны.');return;}
+  for(const id of r.dependencyIds??[])deps.add(id);
   sections.push({index,label,answer:r.answer,asOf:observedThrough});lines.push(label+': '+money(r.answer.analysis.value)+'. Операций: '+r.answer.analysis.count+'.');
  };
  await append(1,'Расходы', 'expenses');

@@ -488,6 +488,158 @@
               "op": "absent"
             }
           ]
+        },
+        {
+          "text": "Собери один отчёт за октябрь 2026: расходы, бюджеты и выплаты по кредитам; Процент от суммы: сумма из раздела 1 (расходы), процент 10%",
+          "status": "completed",
+          "route": "server",
+          "sectionSelections": [
+            {
+              "path": "answer.report.sections.0.answer.query",
+              "labels": [
+                1,
+                2,
+                3,
+                4,
+                21,
+                22
+              ]
+            },
+            {
+              "path": "answer.report.sections.2.answer.query",
+              "labels": [
+                21,
+                22
+              ]
+            }
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "expense-metric",
+              "path": "answer.report.sections.0.answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "expense-from",
+              "path": "answer.report.sections.0.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "expense-through",
+              "path": "answer.report.sections.0.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "expenses",
+              "path": "answer.report.sections.0.answer.analysis.value",
+              "op": "eq",
+              "value": "3060000"
+            },
+            {
+              "id": "loan-metric",
+              "path": "answer.report.sections.2.answer.query.metric",
+              "op": "eq",
+              "value": "loan_payments"
+            },
+            {
+              "id": "loan-from",
+              "path": "answer.report.sections.2.answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "loan-through",
+              "path": "answer.report.sections.2.answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "loan",
+              "path": "answer.report.sections.2.answer.analysis.value",
+              "op": "eq",
+              "value": "4000000"
+            },
+            {
+              "id": "three-sections",
+              "path": "answer.report.sections",
+              "op": "length",
+              "value": 4
+            },
+            {
+              "id": "budgets",
+              "path": "answer.report.sections.1.budgets.items",
+              "op": "length",
+              "value": 1
+            },
+            {
+              "id": "budget-used",
+              "path": "answer.report.sections.1.budgets.items.0.indicator.usedMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "budget-limit",
+              "path": "answer.report.sections.1.budgets.items.0.indicator.limitMinor",
+              "op": "eq",
+              "value": "500000"
+            },
+            {
+              "id": "basis",
+              "path": "answer.report.sections.1.budgets.items.0.basis",
+              "op": "eq",
+              "value": "net"
+            },
+            {
+              "id": "no-sum",
+              "path": "answer.report.narrative.0.text",
+              "op": "contains",
+              "value": "не складывайте их"
+            },
+            {
+              "id": "actual",
+              "path": "answer.report.narrative.0.text",
+              "op": "contains",
+              "value": "а не расчёт будущего графика"
+            },
+            {
+              "id": "modes",
+              "path": "answer.report.narrative.0.text",
+              "op": "contains",
+              "value": "денежный и экономический"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "bound-kind",
+              "path": "answer.report.sections.3.calculation.kind",
+              "op": "eq",
+              "value": "percentage"
+            },
+            {
+              "id": "bound-base",
+              "path": "answer.report.sections.3.calculation.input.baseRubles",
+              "op": "eq",
+              "value": "30600.00"
+            },
+            {
+              "id": "bound-share",
+              "path": "answer.report.sections.3.calculation.metrics.1.value",
+              "op": "eq",
+              "value": "306000"
+            }
+          ]
         }
       ]
     },

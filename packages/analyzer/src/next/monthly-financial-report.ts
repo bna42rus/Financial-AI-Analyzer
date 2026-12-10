@@ -20,9 +20,21 @@ export function monthlyFinancialReport(question:string,date:string):MonthlyFinan
  const q=foldSource(question).replace(/[.!?]+$/u,'');
  const a=/^(?:собери|составь|покажи|сделай) (?:один |единый |общий |сводный |комплексный )?отчет (.+?): (?:расходы|траты), бюджеты и (?:выплаты|платежи) по кредитам$/u.exec(q);
  const b=/^(?:собери|составь|покажи|сделай) (?:один |единый |общий |сводный |комплексный )?(?:месячный отчет по|отчет по) (?:расходам|тратам), бюджетам и (?:выплатам|платежам) по кредитам(?: (за .+|с .+))?$/u.exec(q);
- if(!a&&!b)return null;
- const period=a?.[1]??b?.[1]??'за месяц';
- return monthlyReportPeriod(period,date);
+ if(a||b)return monthlyReportPeriod(a?.[1]??b?.[1]??'за месяц',date);
+ // Order-independent recognition: the complete list must contain precisely
+ // one expense, one budget and one actual loan-payment role.
+ const head=/^(?:(за .+?) )?(?:собери|составь|покажи|сделай|подготовь) (?:(?:один|единый|общий|сводный|комплексный|месячный) )?отчет(?: по| о)?\s*(.*)$/u.exec(q);
+ if(!head)return null;
+ const classify=(part:string)=>/^(?:расходы|расходам|расходах|трат[ыа]м?|тратах|затраты|затратам|затратах)$/u.test(part)?'expenses':
+  /^(?:бюджеты|бюджетам|бюджетах|исполнение бюджетов|исполнению бюджетов|исполнении бюджетов)$/u.test(part)?'budgets':
+  /^(?:(?:выплаты|выплатам|выплатах|платежи|платежам|платежах) по кредитам|кредитные платежи|кредитным платежам|кредитных платежах)$/u.test(part)?'loan_payments':null;
+ const check=(list:string)=>{const roles=list.split(/\s*(?:,\s*(?:и\s+)?|\s+и\s+)\s*/u).map(classify);return roles.length===3&&roles.every(Boolean)&&new Set(roles).size===3;};
+ const body=head[2]!.trim(),colon=body.indexOf(':');
+ if(colon>=0){const period=body.slice(0,colon).trim(),list=body.slice(colon+1).trim();return !head[1]&&check(list)?monthlyReportPeriod(period,date):null;}
+ if(head[1])return check(body)?monthlyReportPeriod(head[1],date):null;
+ if(check(body))return monthlyReportPeriod('за месяц',date);
+ for(const m of body.matchAll(/ (?:за|с) /gu)){const at=m.index!;if(check(body.slice(0,at)))return monthlyReportPeriod(body.slice(at+1),date);}
+ return null;
 }
 function monthlyReportPeriod(period:string,date:string,previous?:MonthlyReportRequest):MonthlyFinancialReport{
  if(period==='за месяц'||period==='за прошлый месяц'||period==='за предыдущий месяц'){

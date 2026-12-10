@@ -641,7 +641,7 @@ test('saved savings followup fixtures preserve independent scope and expected ta
  const {readFile}=await import('node:fs/promises'),{buildSavingsFollowupFixtures}=await import('./analyzer-savings-followup-vectors.mjs');
  const [f]=buildSavingsFollowupFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');
  assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,8);
- assert.equal(f.scenarios.find(s=>s.id==='savings-review-baseline').turns.length,4);
+ assert.equal(f.scenarios.find(s=>s.id==='savings-review-baseline').turns.length,5);
  for(const id of ['A07-07','A07-09'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
 });
 

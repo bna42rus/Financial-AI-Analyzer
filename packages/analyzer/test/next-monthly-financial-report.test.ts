@@ -53,3 +53,9 @@ test('typed monthly report facts can feed an explicit percentage but cannot beco
  assert.equal(supportsCompositionBinding(source,{...binding,field:'monthlyExpensesRubles'},e.date),false);
  assert.deepEqual(specialReportFacts({key:'s1',kind:'monthly_report',answer:{registryVersion:'test',mode:'deterministic',text:'no observations'}},1),[]);
 });
+
+test('monthly report roles are order-independent without discarding unrelated conditions',()=>{
+ assert.deepEqual(monthlyFinancialReport('За октябрь 2026 подготовь сводный отчёт о бюджетах, кредитных платежах и расходах','2026-12-10'),{kind:'month',from:'2026-10-01',through:'2026-10-31',observedThrough:'2026-10-31'});
+ assert.equal(monthlyFinancialReport('Подготовь отчёт: бюджеты, расходы и расходы','2026-12-10'),null);
+ assert.equal(monthlyFinancialReport('За октябрь 2026 подготовь сводный отчёт о бюджетах, кредитных платежах и расходах и удали операции','2026-12-10'),null);
+});
