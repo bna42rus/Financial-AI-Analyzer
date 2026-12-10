@@ -628,3 +628,11 @@ test('explicit salary and custom formula fixtures are frozen and independently c
  assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,8);
  for(const id of ['A08-04','N54'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
 });
+
+test('context selection scenarios retain exact operation identities and duplicate paths',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildContextSelectionFixtures}=await import('./analyzer-context-selection-vectors.mjs');
+ const [f]=buildContextSelectionFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');
+ assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,8);
+ for(const id of ['N05','A22-04'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
+ for(const s of f.scenarios.filter(s=>s.links.includes('N05')))assert.deepEqual(s.turns[0].selection,s.turns[1].selection);
+});

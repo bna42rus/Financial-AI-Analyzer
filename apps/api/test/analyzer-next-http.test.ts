@@ -3635,6 +3635,17 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const current=await financeView(db,'first');
    await db.query("INSERT INTO finance.classification_dispatch(user_id,generation,state) VALUES('first',$1,'queued') ON CONFLICT(user_id) DO UPDATE SET state='queued'",[current.generation]);
   }
+  if(fixture.id==='standard-ledger-isolated-context-selection'){
+   const {previewFinance,commitFinance}=await import('../src/finance.ts');
+   const command=async(intent:unknown)=>{const w=await financeView(db,'first'),actionId=randomUUID();await previewFinance(db,'first',{actionId,generation:w.generation,revision:w.revision,intent});await commitFinance(db,'first',{actionId});};
+   const state=await financeView(db,'first'),food=state.categories.find(c=>c.name==='Еда вне дома'&&c.parentId===null)!,leisure=state.categories.find(c=>c.name==='Развлечения и хобби'&&c.parentId===null)!;
+   assert.ok(food);assert.ok(leisure);
+   const one=state.categories.find(c=>c.name==='Кафе'&&c.parentId===food.id)?.id??randomUUID(),two=state.categories.find(c=>c.name==='Кафе'&&c.parentId===leisure.id)?.id??randomUUID();
+   if(!state.categories.some(c=>c.id===one))await command({kind:'category',id:one,create:true,patch:{name:'Кафе',role:'expense',parentId:food.id,hidden:false}});
+   if(!state.categories.some(c=>c.id===two))await command({kind:'category',id:two,create:true,patch:{name:'Кафе',role:'expense',parentId:leisure.id,hidden:false}});
+   await command({kind:'operation',id:transactions.get(4),patch:{role:'expense',categoryId:food.id,subcategoryId:one}});
+   await command({kind:'operation',id:transactions.get(2),patch:{role:'expense',categoryId:leisure.id,subcategoryId:two}});
+  }
   if(fixture.id==='standard-ledger-isolated-catalog-analysis'){
    const {previewFinance,commitFinance}=await import('../src/finance.ts');
    const party=randomUUID(),state=await financeView(db,'first'),accountId=state.accounts.find(a=>a.name==='Учебный счёт Т-Банка')!.id;
@@ -4682,3 +4693,5 @@ test('R11 budget decisions reconcile exact facts and preview atomic limit change
 test('R11 catalog history verifies stable party identity and non-mutating category structure',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-catalog-analysis'));
 
 test('R11 explicit allocation and custom financial formula decisions use exact arithmetic without model or writes',async t=>runEmptyAcceptanceFixture(t,'empty-explicit-financial-decisions'));
+
+test('R11 exact unresolved operation selection and duplicate category correction preserve prior scope',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-context-selection'));

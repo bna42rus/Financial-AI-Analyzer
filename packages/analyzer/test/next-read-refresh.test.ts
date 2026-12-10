@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readRefreshRequest,localReadRefresh,exactReadRefreshIntent,readRefreshSummary} from '../src/next/read-refresh.ts';
+import {readRefreshRequest,localReadRefresh,exactReadRefreshIntent,readRefreshSummary,canOpenUnresolvedRead} from '../src/next/read-refresh.ts';
 import {emptyState} from '../src/next/tasks.ts';
 import type {ReadTask} from '../src/next/tasks.ts';
 import type {Query} from '../src/registry.ts';
@@ -31,4 +31,16 @@ test('complete additive partition gives exact group bridge, truncated partition 
  const text=readRefreshSummary(prior,query,current);
  assert.match(text,/Продукты — 600,00 ₽/u);assert.match(text,/Транспорт — −600,00 ₽/u);
  assert.doesNotMatch(readRefreshSummary(prior,query,result('460000','0',3)),/Полная сверка/u);
+});
+
+test('opening unresolved prior read cannot use changed revision or UI scope',()=>{
+ const global={revision:0,filter:{},touched:{}};
+ const query:Query={name:'query_finances',metric:'unresolved',grouping:'none',comparison:'none',filter:{}};
+ const task={dataRevision:'10',node:{query,global}} as ReadTask;
+ assert.equal(canOpenUnresolvedRead(task,{dataRevision:'10',global}),true);
+ assert.equal(canOpenUnresolvedRead(task,{dataRevision:'11',global}),false);
+ assert.equal(canOpenUnresolvedRead(task,{dataRevision:'10',global:{...global,revision:1}}),false);
+ assert.equal(canOpenUnresolvedRead({...task,node:{...task.node,query:{...query,metric:'expenses'}}},{dataRevision:'10',global}),false);
+ const i=localReadRefresh('Открой мне только непонятные операции из этого отчёта',emptyState(scope));assert.ok(i);assert.equal(i.presentation.format,'operations');
+ assert.equal(readRefreshRequest('Открой только неопределённые операции из этого отчёта и удали их'),null);
 });

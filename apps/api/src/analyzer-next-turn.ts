@@ -1,5 +1,5 @@
 import {canonicalQuery} from '../../../packages/analyzer/src/next/financial-equality.ts';
-import {localReadRefresh,readRefreshSummary} from '../../../packages/analyzer/src/next/read-refresh.ts';
+import {localReadRefresh,readRefreshSummary,readRefreshRequest} from '../../../packages/analyzer/src/next/read-refresh.ts';
 import type {ReadTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import {freshScenarioSignal,freshScenarioRequest,unlabelledScenarioFrame,localFreshScenarioIntent} from '../../../packages/analyzer/src/next/fresh-scenarios.ts';
 import {scenarioPlan} from '../../../packages/analyzer/src/next/scenario-alternatives.ts';
@@ -43,6 +43,7 @@ import type {ClassificationDialogRequest} from '../../../packages/analyzer/src/n
 import {localLedgerEvidenceIntent} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
 import {localScopedSelectionIntent} from '../../../packages/analyzer/src/next/scoped-selection.ts';
 import {explicitFinancialDecision,evaluateExplicitFinancialDecision} from '../../../packages/analyzer/src/next/explicit-financial-decisions.ts';
+import {categoryCorrection} from '../../../packages/analyzer/src/next/category-correction.ts';
 import {localContextInformation,localResultExplanation,needsDailyDepositTerms,nextInformationText} from '../../../packages/analyzer/src/next/information.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
@@ -117,7 +118,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    recordRoutingTime();await authorize();const output=evaluateExplicitFinancialDecision(decision);await authorize();additional?.reviewDecision?.('local_grammar');
    const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
    const result:TurnResult=output.clarification?{...base,status:'ambiguous',code:'MEANING_UNCLEAR'}:{...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
-   return {result,answer:{registryVersion,mode:output.clarification?'clarification' as const:'deterministic' as const,text:output.text}};
+   const answer:Answer={registryVersion,mode:output.clarification?'clarification':'deterministic',text:output.text};return {result,answer};
+  }
+  const correction=initialState?categoryCorrection(localText,initialState,env):null;
+  if(correction&&'clarification'in correction){
+   recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
+   const result:TurnResult={status:'ambiguous',code:'MEANING_UNCLEAR',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
+   const answer:Answer={registryVersion,mode:'clarification',text:correction.clarification};return {result,answer};
   }
    const refreshLocal=initialState?localReadRefresh(localText,initialState):null;
    const refreshPrior=refreshLocal?initialState?.history.find((t):t is ReadTask=>t.kind==='read'&&t.handle===initialState.active):undefined;
@@ -290,7 +297,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   const budgetLocal=explicitCalculatorLocal??(state&&!fresh&&!scenarioLocal&&!revisionTask&&!registryTask&&!dependent&&!explicitGraph&&!state.pending&&!state.running&&!state.failure?localNaturalBudgetScenario(localText):null);
   const directLocal=fresh?scenarioLocal:scenarioLocal??budgetLocal??goalLocal??scopedLocal??composed?.intent??clarification??(state&&!dependent?localLoanGroupIntent(localText,state):null)??(state&&!pendingComposition&&!dependent?localSourceIntent(localText,state)??localLedgerEvidenceIntent(localText)??localResultExplanation(localText,state)??localAnalysisIntent(localText,state,env.date)??localReportIntent({...env,question:localText},state)??localLoanIntent(localText,state)??localCalculatorIntent(localText,state)??scalarContextIntent(state,localText)??localChangeIntent(localText,state,env.catalog):null);
   const localProof=state&&!fresh&&!revisionTask&&!pendingComposition&&!dependent&&!directLocal?proveLocalTask(state,{...env,question:localText}):null;
-  const local=refreshLocal??explicitCalculatorLocal??(fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:(!pendingGoal&&!goalRequestSignal(localText)||goalLocal||budgetLocal||scopedLocal)?directLocal??localProof?.intent:undefined));
+  const local=correction&&'intent'in correction?correction.intent:refreshLocal??explicitCalculatorLocal??(fresh?freshLocal??undefined:scenarioLocal??(switchRequest?switchLocal??undefined:revisionTask?revisionLocal??undefined:savedObligations?.kind==='calculation'?savedObligations.intent:registryTask?undefined:(!pendingGoal&&!goalRequestSignal(localText)||goalLocal||budgetLocal||scopedLocal)?directLocal??localProof?.intent:undefined));
   recordRoutingTime();
   if(localOnly!==null&&!local){
    await authorize();
@@ -513,7 +520,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    // ordinary read with a pinned binding. Detect the executed semantics.
    const prior=refreshPrior??preExecutionState.history.find((t):t is ReadTask=>t.kind==='read'&&t.handle===prepared!.parent);
    if(prior&&canonicalQuery(prior.node.query)===canonicalQuery(prepared.node.query)&&(refreshLocal||prior.dataRevision!==env.dataRevision)){
-    answer.text=readRefreshSummary(prior,prepared.node.query,result.outcome.result)+answer.text+' '+
+    if(readRefreshRequest(localText)?.kind==='open_unresolved')answer.text='Откройте в операциях точную выборку неопределённых операций из предыдущего отчёта. Период и условия сохранены; другие операции не добавлены. '+answer.text;
+    else answer.text=readRefreshSummary(prior,prepared.node.query,result.outcome.result)+answer.text+' '+
      (additional?.refreshEvidence?await additional.refreshEvidence(prior,read?.dependencyIds??[]):'Причина изменения по одному сравнению итогов не доказана.');
     await authorize();
    }

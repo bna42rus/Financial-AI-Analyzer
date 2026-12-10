@@ -1,4 +1,4 @@
-import {readRefreshRequest,localReadRefresh,exactReadRefreshIntent} from './read-refresh.ts';
+import {readRefreshRequest,localReadRefresh,exactReadRefreshIntent,canOpenUnresolvedRead} from './read-refresh.ts';
 import {explicitDependencyIntent} from './explicit-dependencies.ts';
 import {runtimeExplicitGraphSignal,runtimeDependencySignal,maxCompositionSections,longReportClauses,runtimeReportClauses,independentActionClauses,sourceDependentCompositionSignal} from './independent-composition.ts';
 import {explicitCapitalFields} from './composition-fact-registry.ts';
@@ -789,6 +789,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  if(refresh&&localReadRefresh(env.question,state)){
   if(!exactReadRefreshIntent(intent)||state.pending||state.running||state.failure)fail('TASK_READ_REFRESH_CONTEXT_REQUIRED');
   if(active?.kind!=='read'||refresh.metric&&active.node.query.metric!==refresh.metric)fail('TASK_READ_REFRESH_CONTEXT_REQUIRED');
+  if(refresh.kind==='open_unresolved'&&!canOpenUnresolvedRead(active,env))fail('TASK_READ_REFRESH_SCOPE_CHANGED');
   // A refresh is exact semantic replay, not merge_ui. Never widen a fixed
   // selection or silently carry an old scope across a changed UI revision.
   if(canonicalGlobal(active.node.global)!==canonicalGlobal(env.global))fail('TASK_READ_REFRESH_SCOPE_CHANGED');

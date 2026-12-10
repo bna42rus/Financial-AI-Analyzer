@@ -1,16 +1,17 @@
 /** Explicit replay of a saved read, not a reconstruction from a model summary. */
 import {foldSource} from './source-literals.ts';
-import {canonicalFilter,canonicalQuery} from './financial-equality.ts';
+import {canonicalFilter,canonicalQuery,canonicalGlobal} from './financial-equality.ts';
 import {factDisplay} from '../report.ts';
 import {intentVersion} from './intent.ts';
 import type {Intent,SimpleIntent} from './intent.ts';
-import type {ReadTask,State} from './tasks.ts';
+import type {ReadTask,State,Environment} from './tasks.ts';
 import type {Query} from '../registry.ts';
 import type {WidgetResult} from '../../../finance-core/src/overview.ts';
-export type ReadRefreshRequest={kind:'refresh'|'difference'|'cause';metric?:Query['metric']};
+export type ReadRefreshRequest={kind:'refresh'|'difference'|'cause'|'open_unresolved';metric?:Query['metric']};
 type ReadIntent=Extract<SimpleIntent,{action:'read'}>;
 export function readRefreshRequest(question:string):ReadRefreshRequest|null{
  const q=foldSource(question).replace(/[,;.]?\s*(?:без (?:обращения к )?ии|не используй ии)[.!?]*$/u,'').replace(/[.!?]+$/u,'').trim();
+ if(/^(?:открой(?: мне)? только (?:непонятные|неопределенные) операции из (?:этого|предыдущего) отчета|покажи только (?:эти |те )?неопределенные операции из (?:этого|предыдущего) ответа|открой операции с неопределенным смыслом из этого расчета)$/u.test(q))return {kind:'open_unresolved',metric:'unresolved'};
  const refresh=/^(?:а )?(?:пересчитай|обнови|повтори) (?:предыдущий|последний|сохраненный) (?:ответ|отчет|анализ)(?: (?:после (?:разбора|импорта|исправления|исправлений|распределения категорий|изменения категорий)|по актуальным данным|на актуальных данных|с текущими данными))?$/u.exec(q);
  if(refresh)return {kind:'refresh'};
  if(/^(?:а )?что изменилось в (?:расчете|отчете|результате) после (?:исправления|изменения) категории$/u.test(q))return {kind:'difference'};
@@ -26,7 +27,7 @@ export function localReadRefresh(question:string,state:State):ReadIntent|null{
  const active=state.history.find(t=>t.handle===state.active);
  // A generic repeat in another task family belongs to its own adapter.
  if(request.kind==='refresh'&&active&&active.kind!=='read'&&!/(?:распределения категорий|изменения категорий|импорта|исправлен|разбора)/u.test(foldSource(question)))return null;
- return {version:intentVersion,action:'read',binding:{mode:'continue',conditions:'pin'},parameters:{metric:null,grouping:null,comparison:null,conditions:[],options:{}},presentation:{format:'auto',detail:'normal'}};
+ return {version:intentVersion,action:'read',binding:{mode:'continue',conditions:'pin'},parameters:{metric:null,grouping:null,comparison:null,conditions:[],options:{}},presentation:{format:request.kind==='open_unresolved'?'operations':'auto',detail:'normal'}};
 }
 export function exactReadRefreshIntent(intent:Intent):boolean{
  return intent.action==='read'&&intent.binding.mode==='continue'&&intent.binding.conditions==='pin'&&intent.parameters.metric===null&&intent.parameters.grouping===null&&intent.parameters.comparison===null&&!intent.parameters.conditions.length&&!Object.keys(intent.parameters.options).length;
@@ -69,4 +70,12 @@ export function readRefreshSummary(previous:ReadTask,query:Query,current:WidgetR
  const changes=readRefreshBreakdown(query,previous.result,current);
  const breakdown=changes===null?'':changes.length?'Изменившихся групп или отдельных операций: '+changes.length+'. Полная сверка разницы по сохранённой разбивке: '+changes.slice(0,8).map(c=>c.label+' — '+factDisplay(c.delta.toString(),unit)).join('; ')+(changes.length>8?'; остальные — '+factDisplay(changes.slice(8).reduce((n,c)=>n+c.delta,0n).toString(),unit):'')+'. ':'Разбивка не изменилась. ';
  return prefix+'Было: '+factDisplay(before,unit)+'. Сейчас: '+factDisplay(after,unit)+'. Изменение: '+factDisplay(delta,unit)+'. Операций по расчёту: '+previous.result.operationCount+' → '+current.operationCount+'. '+breakdown;
+}
+
+/** Exact prior unresolved selection, never an old result after data or UI
+ * revision changed. The normal owner-scoped operations endpoint remains
+ * responsible for access at the moment the user opens the list. */
+export function canOpenUnresolvedRead(task:ReadTask,env:Pick<Environment,'dataRevision'|'global'>):boolean{
+ return task.dataRevision===env.dataRevision&&task.node.query.metric==='unresolved'&&task.node.query.comparison==='none'&&
+  canonicalGlobal(task.node.global)===canonicalGlobal(env.global);
 }
