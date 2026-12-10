@@ -1,3 +1,4 @@
+import {expressionSchema,parseExpressionInput,calculateExpression,expressionResultText} from './next/financial-expression.ts';
 import {extendedDecisionSchemas,isExtendedDecisionKind,parseExtendedDecision,calculateExtendedDecision,extendedDecisionResultText} from './next/extended-financial-decisions.ts';
 import {scenarioSchemas,parseScenarioInput,calculateScenario} from './scenario-calculators.ts';
 import type {ScenarioInput,ScenarioResult} from './scenario-calculators.ts';
@@ -45,7 +46,8 @@ export const cashflowCalendarRuntimeCapabilities=capabilitiesFor([cashflowCalend
 export const depositContractCapabilities=capabilitiesFor(depositContractSchemas);
 export const explicitDecisionCapabilities=capabilitiesFor(explicitDecisionSchemas);
 export const extendedDecisionCapabilities=capabilitiesFor(extendedDecisionSchemas);
-export const calculatorCapabilities=[...legacyCalculatorCapabilities,...standaloneInvestmentRuntimeCapabilities,...cashflowCalendarCapabilities,...depositContractCapabilities,...explicitDecisionCapabilities,...extendedDecisionCapabilities];
+export const expressionCapabilities=capabilitiesFor([expressionSchema]);
+export const calculatorCapabilities=[...legacyCalculatorCapabilities,...standaloneInvestmentRuntimeCapabilities,...cashflowCalendarCapabilities,...depositContractCapabilities,...explicitDecisionCapabilities,...extendedDecisionCapabilities,...expressionCapabilities];
 export type LoanInput={kind:'loan';principalRubles:string;annualRatePercent:string;months:number;payment:'annuity'|'differentiated';prepayments?:{month:number;amountRubles:string;strategy:'reduce_term'|'reduce_payment'}[];rateChanges?:{month:number;annualRatePercent:string}[]};
 export type BasicCalculatorInput=LoanInput|{kind:'deposit';principalRubles:string;annualRatePercent:string;months:number;capitalization:boolean;monthlyAdditionRubles?:string;rateChanges?:{month:number;annualRatePercent:string}[]}|{kind:'real_return';netReturnPercent:string;inflationPercent:string};
 export const defaultDepositMonthlyAdditionRubles='0';
@@ -76,6 +78,7 @@ const signedPercent=(s:string)=>{const n=(s.startsWith('-')?-1n:1n)*hundredths(s
 export function parseCalculatorInput(raw:unknown):CalculatorInput{return parseCalculatorInputInternal(raw);}
 export function parseRelatedCalculatorInput(raw:unknown):CalculatorInput{return parseCalculatorInputInternal(raw,{relatedDepositSchedule:true});}
 function parseCalculatorInputInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorInput{
+ if(raw!==null&&typeof raw==='object'&&(raw as {kind?:string}).kind==='financial_expression')return parseExpressionInput(raw);
  if(raw!==null&&typeof raw==='object'&&isExtendedDecisionKind((raw as {kind?:string}).kind))return parseExtendedDecision(raw);
  if(raw!==null&&typeof raw==='object'&&isExplicitDecisionKind((raw as {kind?:string}).kind))return parseExplicitDecision(raw);
  if(raw!==null&&typeof raw==='object'&&isDepositContractKind((raw as {kind?:string}).kind))return parseDepositContract(raw,calculatorRublesMinor);
@@ -143,6 +146,7 @@ export function calculateFinancial(raw:unknown):CalculatorResult{return calculat
 export function calculateRelatedFinancial(raw:unknown):CalculatorResult{return calculateFinancialInternal(raw,{relatedDepositSchedule:true});}
 function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule:true}):CalculatorResult{
  const parsed=parseCalculatorInputInternal(raw,options);
+ if(parsed.kind==='financial_expression')return calculateExpression(parsed);
  if(isExtendedDecisionKind(parsed.kind))return calculateExtendedDecision(parsed);
  if(isExplicitDecisionKind(parsed.kind))return calculateExplicitDecision(parsed);
  if(isDepositContractKind(parsed.kind))return calculateDepositContract(parsed,calculatorRublesMinor);
@@ -170,6 +174,7 @@ function calculateFinancialInternal(raw:unknown,options?:{relatedDepositSchedule
 }
 function rubles(s:string){const n=BigInt(s),a=n<0n?-n:n;return (n<0n?'-':'')+(a/100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,' ')+','+(a%100n).toString().padStart(2,'0')+' ₽';}
 export function calculatorText(r:CalculatorResult){
+ if('metrics'in r&&r.kind==='financial_expression')return expressionResultText(r);
  if('metrics'in r&&isExtendedDecisionKind(r.kind))return extendedDecisionResultText(r);
  if('metrics'in r&&isExplicitDecisionKind(r.kind))return explicitDecisionResultText(r);
  if('metrics'in r&&isDepositContractKind(r.kind))return depositContractResultText(r);

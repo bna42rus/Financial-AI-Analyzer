@@ -127,6 +127,7 @@ export function verifyExtendedDecisionEdit(field:string,value:unknown,quote:stri
  const q=foldSource(quote).replace(/[.!?]+$/u,'').replace(/^(?:(?:а )?(?:если|теперь)|измени|исправь|поменяй|замени|добавь)\s+/u,'');
  let literal=q;
  const role=Object.keys(roles).sort((a,b)=>b.length-a.length).find(k=>q.startsWith(k+' ')||q.startsWith(k+':')||q.startsWith(k+'='));
+ if(!role&&field!=='formulaName')throw new TypeError('TASK_EVIDENCE_MISSING');
  if(role){if(roles[role]!==field)throw new TypeError('TASK_EVIDENCE_MISSING');literal=q.slice(role.length).replace(/^\s*[:=]?\s*/u,'');}
  const parsed=extendedDecisionLiteral(field,literal);
  if(parsed===null||JSON.stringify(parsed)!==JSON.stringify(value)&&!(typeof parsed==='string'&&typeof value==='string'&&field.endsWith('Rubles')&&literalAmount(value)===parsed)&&!(field==='percent'&&typeof value==='string'&&literalAmount(value)===parsed))throw new TypeError('TASK_EVIDENCE_MISSING');

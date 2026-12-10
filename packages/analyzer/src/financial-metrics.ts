@@ -45,8 +45,9 @@ export const extendedDecisionMetricInventory={
  custom_formula_duration:{months:registered(1,'Полных месяцев покрытия','count','duration'),remaining:registered(2,'Остаток после полных месяцев','money','money')},
  priority_allocation:{monthly_income:registered(1,'Чистый доход за месяц','money','monthly_income'),monthly_expenses:registered(2,'Обязательные расходы за месяц','money','monthly_expenses'),available:registered(3,'Доступно после обязательств за месяц','money','monthly_money'),remaining:registered(4,'Нераспределено за месяц','money','monthly_money'),deficit:registered(5,'Дефицит обязательств за месяц','money','monthly_money')},
 };
+export const expressionMetricInventory={financial_expression:{formula_money:registered(1,'Результат формулы, рубли','money','money'),formula_monthly_money:registered(2,'Результат формулы за месяц','money','monthly_money'),formula_percentage:registered(3,'Эквивалент безразмерного результата в процентах','percent','percent'),formula_months:registered(4,'Результат формулы, месяцев','count','duration'),formula_count:registered(5,'Результат формулы, операций','count')}};
 export const financialMetrics:Readonly<Record<string,Readonly<Record<string,Definition>>>>={
- ...registeredScenarioMetrics,...depositContractMetricInventory,...explicitDecisionMetricInventory,...extendedDecisionMetricInventory,
+ ...registeredScenarioMetrics,...depositContractMetricInventory,...explicitDecisionMetricInventory,...extendedDecisionMetricInventory,...expressionMetricInventory,
  reserve:{target:metric(1,"Целевой резерв"),shortfall:metric(3,"Осталось накопить")},
  savings_goal:{target:metric(1,"Цель"),monthly_addition:metric(2,"Пополнение в конце месяца"),months:metric(3,"Срок, месяцев","count"),ending:metric(4,"Итог накоплений")},
  loan_capacity:{principal:metric(1,"Расчётная сумма кредита"),payment:metric(2,"Обычный платёж"),interest:metric(3,"Проценты")},

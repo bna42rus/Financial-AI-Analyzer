@@ -1,3 +1,4 @@
+import {expressionLabels,expressionPatch} from './financial-expression.ts';
 import {isExtendedDecisionKind,extendedDecisionLabels} from './extended-financial-decisions.ts';
 import {decisionCalculatorKinds,decisionScenarioMetadata} from './decision-scenario-calculators.ts';
 import {scalarContextIntent} from './scalar-context.ts';
@@ -341,6 +342,7 @@ export function calculatorGrammarInventory(){
  });
 }
 export function calculatorFieldLabel(kind:string,field:string){
+ if(kind==='financial_expression')return expressionLabels[field];
  if(isExtendedDecisionKind(kind))return extendedDecisionLabels[field];
  if(isExplicitDecisionKind(kind))return explicitDecisionLabels[field];
  if(isDepositContractKind(kind))return depositContractLabels[field];
@@ -497,6 +499,7 @@ export function resolveStructuredEdits(calculator:string,question:string,known:R
  * Unknown language can still use semantic review; a known invalid patch
  * must not be rescued by a model choosing a different element. */
 export function resolveContextEdits(calculator:string,question:string,fields:readonly string[],missing:readonly string[],known:Readonly<Record<string,unknown>>):ContextEditResolution{
+ if(calculator==='financial_expression'){const patch=expressionPatch(question,known);if(patch.kind!=='unrecognized')return patch;}
  const structured=resolveStructuredEdits(calculator,question,known,fields,missing);
  if(structured.kind!=='unrecognized')return structured;
  // A labelled list supplied after an existing calculation is a replacement,

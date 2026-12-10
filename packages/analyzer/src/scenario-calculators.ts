@@ -1,3 +1,4 @@
+import type {ExpressionInput} from './next/financial-expression.ts';
 import type {ExtendedDecisionInput} from './next/extended-financial-decisions.ts';
 import {planningSchemas,calculatePlanning} from './planning-calculators.ts';
 import type {ExplicitCalculatorInput} from './next/explicit-decision-calculator.ts';
@@ -34,7 +35,7 @@ export type BaseScenarioInput=
  |{kind:'affordability';priceRubles:string;availableRubles:string;monthlyIncomeRubles:string;monthlyExpensesRubles:string;reserveRubles:string;months:number}
  |{kind:'reserve';monthlyExpensesRubles:string;reserveMonths:number;availableRubles:string}
  |{kind:'percentage';baseRubles:string;percent:string};
-export type ScenarioInput=BaseScenarioInput|PlanningInput|ExtraScenarioInput|DecisionScenarioInput|StandaloneInvestmentInput|CashflowCalendarInput|DepositContractInput|ExplicitCalculatorInput|ExtendedDecisionInput;
+export type ScenarioInput=BaseScenarioInput|PlanningInput|ExtraScenarioInput|DecisionScenarioInput|StandaloneInvestmentInput|CashflowCalendarInput|DepositContractInput|ExplicitCalculatorInput|ExtendedDecisionInput|ExpressionInput;
 type ScenarioRow={month:number;amountMinor:string;closingMinor:string};
 export type ScenarioResult={version:'cashneuro-scenario/1';kind:ScenarioInput['kind'];input:ScenarioInput;title:string;metrics:{metricId?:string;label:string;value:string;unit:'money'|'count'|'percent'}[];rows:ScenarioRow[];assumptions:string[];scenarios?:BasicCalculatorResult[];
  debtSchedules?:{label:string;rows:ScenarioRow[]}[];days?:{date:string;amountMinor:string;closingMinor:string}[];calendar?:CashflowCalendarDetails};

@@ -1,3 +1,4 @@
+import {expressionUnderstanding} from './analyzer-next-expression-contract.ts';
 import {extendedDecisionUnderstanding} from './analyzer-next-extended-decision-contract.ts';
 import {specialReportUnderstanding} from './analyzer-next-special-report-contract.ts';
 import {explicitDecisionUnderstanding} from './analyzer-next-explicit-decision-contract.ts';
@@ -113,7 +114,9 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
    if(matches(decisions))return decisions;
    const special=specialReportUnderstanding(decisions,input);
    if(matches(special))return special;
-   return extendedDecisionUnderstanding(special,input);
+   const extended=extendedDecisionUnderstanding(special,input);
+   if(matches(extended))return extended;
+   return expressionUnderstanding(extended,input);
  };
  if(input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return registered(current);
  const schema=structuredClone(current.schema) as any;

@@ -1,3 +1,4 @@
+import {expressionMissing,expressionPatch} from './financial-expression.ts';
 import {isExtendedDecisionKind,verifyExtendedDecisionEdit} from './extended-financial-decisions.ts';
 import {resolveScalarClarification,sameScalar} from './clarification-scalars.ts';
 /** Shared non-loan draft contract, backed by the existing closed calculators. */
@@ -26,6 +27,10 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  if(params.calculator==='loan')throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
  if(previous&&previous.calculator!==params.calculator)throw new TypeError('TASK_CONTEXT_INCOMPATIBLE');
  const draft:CalculationDraft={kind:'calculation',calculator:params.calculator,input:structuredClone(previous?.input??{})};
+ if(params.calculator==='financial_expression'&&params.edits.length){
+  const patch=expressionPatch(question,draft.input);
+  if(patch.kind!=='resolved'||patch.edits.length!==params.edits.length||patch.edits.some(p=>!params.edits.some(e=>e.op==='set'&&e.field===p.field&&JSON.stringify(e.value)===JSON.stringify(p.value))))throw new TypeError('TASK_EVIDENCE_MISSING');
+ }
  const extended=isExtendedDecisionKind(params.calculator);
  const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===params.calculator)?.schema.properties??{}).filter(f=>f!=='kind');
  const scalarProof=extended&&params.edits.length?resolveScalarClarification(question,fields,calculationMissing(draft.calculator,draft.input),draft.input,draft.calculator):null;
@@ -69,4 +74,4 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  }
 }
 
-export function calculationMissing(kind:GeneralCalculatorKind,input:Record<string,unknown>){return [...requiredCalculatorFields(kind).filter(field=>input[field]===undefined&&!(kind==='cashflow_calendar'&&field==='entries'&&input.registrySelection!==undefined&&input.scheduleAnchors===undefined)),...(isDepositContractKind(kind)?contractMissing(input):[])];}
+export function calculationMissing(kind:GeneralCalculatorKind,input:Record<string,unknown>){return [...requiredCalculatorFields(kind).filter(field=>input[field]===undefined&&!(kind==='cashflow_calendar'&&field==='entries'&&input.registrySelection!==undefined&&input.scheduleAnchors===undefined)),...(isDepositContractKind(kind)?contractMissing(input):[]),...(kind==='financial_expression'?expressionMissing(input):[])];}

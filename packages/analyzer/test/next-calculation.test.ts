@@ -519,3 +519,31 @@ test('priority allocation uses arbitrary ordered targets without inventing their
  assert.equal(financialMetric(r,'remaining','money'),'0');
  assert.throws(()=>calculateFinancial({...input,allocationTargets:[input.allocationTargets[0],input.allocationTargets[0]]}));
 });
+
+
+test('dimension-aware expression evaluator supports nested exact arithmetic and rejects code, mismatched units and zero denominators',()=>{
+ const input={kind:'financial_expression',formulaName:'комиссия',formulaExpression:'min(500*a/a,max(100*a/a,b*1%))*a',formulaVariables:[{key:'a',label:'денежная база',unit:'money',value:'1'},{key:'b',label:'другая сумма',unit:'number',value:'25000'}]};
+ const r=calculateFinancial(input);assert.equal(financialMetric(r,'formula_money','money'),'25000');
+ const data={kind:'financial_expression',formulaName:'срок',formulaExpression:'a/b',formulaVariables:[{key:'a',label:'накопления',unit:'money',value:'120000'},{key:'b',label:'расходы',unit:'monthly_money',value:'30000'}]};
+ assert.equal(financialMetric(calculateFinancial(data),'formula_months','count'),'4');
+ assert.throws(()=>calculateFinancial({...data,formulaOutput:'percent'}),/CUSTOM_FORMULA_DIMENSION_MISMATCH/);
+ assert.throws(()=>calculateFinancial({...data,formulaExpression:'a+b'}),/CUSTOM_FORMULA_DIMENSION_MISMATCH/);
+ assert.throws(()=>calculateFinancial({...data,formulaExpression:'a;process.exit()'}));
+ assert.throws(()=>calculateFinancial({...data,formulaVariables:[data.formulaVariables[0],{...data.formulaVariables[1],value:'0'}]}),/CUSTOM_FORMULA_ZERO_DENOMINATOR/);
+});
+test('unknown user-defined formula is a durable draft; definition, units, inputs and name survive clarification',async()=>{
+ let s=new PrototypeSession(scope),q='Посчитай мой коэффициент финансовой свободы',proof=localExplicitDecisionProof(q,s.snapshot());assert.ok(proof);assert.deepEqual(proof.missing,['formulaExpression','formulaVariables']);
+ assert.equal((await run(s,8990,q,proof.intent)).status,'waiting');
+ s=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(s.snapshot())));
+ q='Хочу отношение накоплений к обязательным месячным расходам';
+ const edit1=intent('financial_expression',[{field:'formulaExpression',op:'set',value:'a/b',quote:q},{field:'formulaVariables',op:'set',value:[{key:'a',label:'накопления',unit:'money'},{key:'b',label:'обязательные месячные расходы',unit:'monthly_money'}],quote:q}],{mode:'answer',clarification:s.snapshot().pending!.handle,option:null});
+ assert.equal((await run(s,8991,q,edit1)).status,'waiting');
+ s=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(s.snapshot())));
+ q='Накопления 120000, расходы 30000 в месяц';
+ const values=[{key:'a',label:'накопления',unit:'money',value:'120000.00'},{key:'b',label:'обязательные месячные расходы',unit:'monthly_money',value:'30000.00'}];
+ const r=await run(s,8992,q,intent('financial_expression',[{field:'formulaVariables',op:'set',value:values,quote:q}],{mode:'answer',clarification:s.snapshot().pending!.handle,option:null}));
+ if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error(JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'formula_months','count'),'4');assert.equal(r.outcome.result.input.kind,'financial_expression');
+ if(r.outcome.result.input.kind==='financial_expression')assert.equal(r.outcome.result.input.formulaName,'финансовой свободы');
+ assert.throws(()=>prepareTask(s.snapshot(),env(8993,'Теперь в процентах'),intent('financial_expression',[{field:'formulaOutput',op:'set',value:'percent',quote:'Теперь в процентах'}],{mode:'continue',conditions:'pin'})),/TASK_/);
+});

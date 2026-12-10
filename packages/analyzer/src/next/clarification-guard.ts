@@ -1,3 +1,4 @@
+import {expressionPatch} from './financial-expression.ts';
 /** A reply to a missing-field question may not silently change a confirmed
  * condition. An invalid complete draft has a separate correction path.
  * Compare decimal money/rates by their exact canonical minor representation. */
@@ -5,6 +6,7 @@ import type {CalculationParameters} from './intent.ts';
 import {scalarClarificationEdits,resolveScalarClarification,sameScalar as same} from './clarification-scalars.ts';
 import {resolveStructuredEdits,matchesContextEdits} from './local-calculators.ts';
 export function preservesClarification(input:Record<string,unknown>,missing:readonly string[],edits:CalculationParameters['edits'],question?:string,fields:readonly string[]=[...Object.keys(input),...missing],calculator?:string){
+ if(calculator==='financial_expression'&&question){const p=expressionPatch(question,input);if(p.kind!=='unrecognized')return p.kind==='resolved'&&matchesContextEdits(p.edits,edits);}
  const structured=question&&calculator?resolveStructuredEdits(calculator,question,input,fields,missing):null;
  if(structured&&structured.kind!=='unrecognized')return structured.kind==='resolved'&&matchesContextEdits(structured.edits,edits);
  const resolution=question?resolveScalarClarification(question,[...new Set(fields)],missing,input,calculator):null;
@@ -30,6 +32,7 @@ export function preservesClarification(input:Record<string,unknown>,missing:read
  * section only. A bound field is never supplied by a clarification. */
 export function preservesCompositionClarification(input:Record<string,unknown>,missing:readonly string[],edits:CalculationParameters['edits'],question:string,fields:readonly string[],bound:readonly string[],calculator?:string){
  if(!edits.length||edits.some(edit=>edit.op!=='set'||bound.includes(edit.field)))return false;
+ if(calculator==='financial_expression'){const p=expressionPatch(question,input);if(p.kind!=='unrecognized')return p.kind==='resolved'&&matchesContextEdits(p.edits,edits);}
  const structured=calculator?resolveStructuredEdits(calculator,question,input,fields.filter(f=>!bound.includes(f)),missing):null;
  if(structured&&structured.kind!=='unrecognized')return structured.kind==='resolved'&&matchesContextEdits(structured.edits,edits);
  if(edits.every(edit=>missing.includes(edit.field)))return preservesClarification(input,missing,edits,question,fields,calculator);
