@@ -75,3 +75,26 @@ test('private fixtures reject public repository paths, broad permissions, symlin
   await assert.rejects(privateFixture(fileURLToPath(new URL('../package.json',import.meta.url))),/ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED/);
  }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+test('live fixture and offline evidence use the same bounded descriptor and exact UTF-8 bytes',async()=>{
+ const {readAcceptanceBytes,readAcceptanceFixtureInput}=await import('./analyzer-acceptance-input.ts');
+ const {mkdtemp,writeFile,symlink,rm}=await import('node:fs/promises');
+ const {tmpdir}=await import('node:os');const {join}=await import('node:path');
+ const directory=await mkdtemp(join(tmpdir(),'cashneuro-admission-file-'));
+ try{
+  const path=join(directory,'report.json'),text='{"значение":1}\n';
+  await writeFile(path,text,{mode:0o600});
+  const data=readAcceptanceBytes(path,100,'BAD_EVIDENCE');
+  assert.equal(data.text,text);assert.deepEqual(data.bytes,Buffer.from(text));
+  assert.throws(()=>readAcceptanceBytes(path,5,'BAD_EVIDENCE'),/BAD_EVIDENCE/);
+  const link=join(directory,'link');await symlink(path,link);assert.throws(()=>readAcceptanceBytes(link,100,'BAD_EVIDENCE'),/BAD_EVIDENCE/);
+  assert.throws(()=>readAcceptanceBytes(directory,100,'BAD_EVIDENCE'),/BAD_EVIDENCE/);
+  await writeFile(path,Buffer.from([0xff]));assert.throws(()=>readAcceptanceBytes(path,100,'BAD_EVIDENCE'),/BAD_EVIDENCE/);
+  const fixture={version:'cashneuro-acceptance-fixture/1',id:'private',corpus:'independent_holdout',dataSet:'empty_workspace',scenarios:[{id:'one',links:['O001'],variant:'open',turns:[{text:'Новый тест',status:'completed',route:'server',checks:[{id:'value',path:'answer.calculation.kind',op:'eq',value:'percentage'}]}]}]};
+  await writeFile(path,JSON.stringify(fixture),{mode:0o600});
+  assert.equal(readAcceptanceFixtureInput(path).corpus,'independent_holdout');
+  assert.throws(()=>readAcceptanceFixtureInput(path,{sourceRoot:directory}),/ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED/);
+  await writeFile(path,JSON.stringify({...fixture,corpus:'public_dev'}),{mode:0o600});
+  assert.throws(()=>readAcceptanceFixtureInput(path,{requirePrivate:true}),/ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED/);
+ }finally{await rm(directory,{recursive:true,force:true});}
+});

@@ -43,7 +43,7 @@ printf 'Using the existing %s RUB server cap.\n' "$server_limit"
 # The preceding root inspection verifies backend, frontend and health in Staging.
 # Explicit evidence is needed because git archive has no .git.
 status=0
-CASHNEURO_ROUTING_ACCOUNT="$account" CASHNEURO_ACCEPTANCE_RUNNER_SHA="$sha" \
+CASHNEURO_ACCEPTANCE_SOURCE_ROOT="$repo" CASHNEURO_ROUTING_ACCOUNT="$account" CASHNEURO_ACCEPTANCE_RUNNER_SHA="$sha" \
   CASHNEURO_ACCEPTANCE_ACTIVE_SHA="$active_sha" /usr/bin/node --experimental-transform-types \
   "$work/scripts/check-analyzer-live.ts" --live "--within-server-cap-rub=$server_limit" "$flag" --credentials-stdin "${selector[@]}" || status=$?
 if ! sudo -n /usr/bin/python3 -B "$work/scripts/update-staging-release.py" --inspect-next-release "$active_sha"; then

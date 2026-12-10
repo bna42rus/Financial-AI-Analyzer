@@ -2,12 +2,11 @@
  * distinct from offline execution, live quality and release approval. */
 import {loadPublicCasebook,summarizeCasebook} from './analyzer-public-casebook.mjs';
 import {createHash} from 'node:crypto';
-import {readFile,open,realpath} from 'node:fs/promises';
-import {constants} from 'node:fs';
-import {relative,isAbsolute,sep} from 'node:path';
+import {readFile} from 'node:fs/promises';
+import {readAcceptanceFixtureInput} from './analyzer-acceptance-input.ts';
 import {fileURLToPath} from 'node:url';
 import {coverageUrl,sourceUrl,validateCoverage,r11AcceptanceManifest,loadPublicAcceptanceFixtures} from './analyzer-v2-coverage.mjs';
-import {parseAcceptanceFixture,liveAcceptanceDatasets} from './analyzer-acceptance-fixture.ts';
+import {liveAcceptanceDatasets} from './analyzer-acceptance-fixture.ts';
 
 const digest=text=>createHash('sha256').update(text).digest('hex');
 const normalizedTurns=scenario=>scenario.turns.map(t=>t.text.normalize('NFKC').toLowerCase().replaceAll('ё','е').replace(/\s+/gu,' ').trim().replace(/[.!?]+$/u,''));
@@ -99,29 +98,8 @@ export function acceptanceReadiness(manifest,publicFixtures,holdout=[],casebook=
   missingLiveDataSets,stagingDatasetProvisioning:'NOT_VERIFIED',publicFixtures:manifest.publicFixtures};
 }
 
-export async function privateFixture(path){
- const fail=()=>{throw Error('ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED');};
- const root=await realpath(fileURLToPath(new URL('../',import.meta.url))),target=await realpath(path);
- const rel=relative(root,target);
- if(!rel||(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+sep)))fail();
- // Open the file once; check and read the same descriptor, never follow
- // a final symlink or block on a FIFO. Parent paths are resolved above.
- const fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
- try{
-  const info=await fd.stat();
-  if(!info.isFile()||info.size>2_000_000||(info.mode&0o077)!==0||info.uid!==process.getuid?.())fail();
-  const bytes=Buffer.alloc(2_000_001);
-  let length=0;
-  while(length<bytes.length){
-   const {bytesRead}=await fd.read(bytes,length,bytes.length-length,null);
-   if(!bytesRead)break;
-   length+=bytesRead;
-  }
-  const after=await fd.stat();
-  if(length>2_000_000||length!==info.size||after.size!==info.size||after.mtimeMs!==info.mtimeMs||(after.mode&0o077)!==0)fail();
-  return parseAcceptanceFixture(bytes.subarray(0,length).toString('utf8'));
- }finally{await fd.close();}
-}
+export async function privateFixture(path){return readAcceptanceFixtureInput(path,{requirePrivate:true});}
+
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  const [mode,...args]=process.argv.slice(2);
  if(!['--report','--require-ready'].includes(mode)||args.some(a=>!a.startsWith('--private-holdout=')||a.length===18)||args.length>50)throw Error('ACCEPTANCE_READINESS_ARGUMENTS');

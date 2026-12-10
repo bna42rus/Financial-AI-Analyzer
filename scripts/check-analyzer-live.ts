@@ -3,7 +3,8 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {readFileSync,lstatSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
+import {readAcceptanceBytes,readAcceptanceFixtureInput} from './analyzer-acceptance-input.ts';
 import {deepSeekStrongPilotProfile} from '../packages/analyzer/src/cloud-model-prices.ts';
 import {rubAmount,tokenCost,tokenPrice} from '../packages/analyzer/src/cost.ts';
 import {extendedCases,focusedCases,efficiencyCases,catalogueA14toA19Cases,catalogueA20toA24Cases,routingCases,routingCanaryCases,routingRecoveryCases,checkCanaryPath} from './analyzer-live-cases.ts';
@@ -18,7 +19,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {createAcceptancePacer} from './analyzer-acceptance-pacing.ts';
 import {summarizeAnalyzerRun,accountProjectPeriodCost} from './analyzer-run-metrics.ts';
 import type {RouteSample} from './analyzer-run-metrics.ts';
-import {parseAcceptanceFixture,acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence,assertLiveAcceptanceFixture,assertRegisteredPublicAcceptanceFixture,acceptanceValueAt} from './analyzer-acceptance-fixture.ts';
+import {acceptanceFixtureCases,evaluateFixtureTurn,observedAcceptanceRoute,routeObservationSummary,selectAcceptanceScenarios,acceptanceReleaseEvidence,assertLiveAcceptanceFixture,assertRegisteredPublicAcceptanceFixture,acceptanceValueAt} from './analyzer-acceptance-fixture.ts';
 import type {FixtureLiveCase} from './analyzer-acceptance-fixture.ts';
 import {acceptanceClockDay} from './analyzer-calendar-oracle.ts';
 import {verifyOfflineAcceptanceEvidence} from './analyzer-offline-evidence.mjs';
@@ -43,26 +44,19 @@ const fixtureFile=option('--acceptance-fixture'),scenarioIds=option('--acceptanc
 if(offlineFile&&!fixtureFile)throw Error('ACCEPTANCE_FIXTURE_SELECTOR_INVALID');
 if(scenarioIds&&!fixtureFile)throw Error('ACCEPTANCE_SCENARIO_SELECTION_INVALID');
 if(fixtureFile&&(!canary||names||group||resume))throw Error('ACCEPTANCE_FIXTURE_SELECTOR_INVALID');
-if(fixtureFile){const info=lstatSync(fixtureFile);if(!info.isFile()||info.size>2_000_000)throw Error('ACCEPTANCE_FIXTURE_INVALID');}
-const acceptanceFixture=fixtureFile?selectAcceptanceScenarios(parseAcceptanceFixture(readFileSync(fixtureFile,'utf8')),scenarioIds):null;
+const acceptanceFixture=fixtureFile?selectAcceptanceScenarios(readAcceptanceFixtureInput(fixtureFile,{sourceRoot:process.env.CASHNEURO_ACCEPTANCE_SOURCE_ROOT}),scenarioIds):null;
 if(acceptanceFixture){
  assertLiveAcceptanceFixture(acceptanceFixture);
  if(acceptanceFixture.corpus==='public_dev')assertRegisteredPublicAcceptanceFixture(acceptanceFixture,await loadPublicAcceptanceFixtures());
 }
 const releaseEvidence=acceptanceFixture?acceptanceReleaseEvidence(process.env.CASHNEURO_ACCEPTANCE_RUNNER_SHA,process.env.CASHNEURO_ACCEPTANCE_ACTIVE_SHA):null;
-if(acceptanceFixture&&acceptanceFixture.corpus!=='public_dev'){
- const info=lstatSync(fixtureFile!);
- if((info.mode&0o077)!==0||info.uid!==process.getuid?.())throw Error('ACCEPTANCE_PRIVATE_FIXTURE_REQUIRED');
-}
 let offlineEvidenceSha:string|null=null;
 if(acceptanceFixture&&releaseEvidence){
  if(!preflightOnly&&!offlineFile)throw Error('ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED');
  if(offlineFile){
-  const info=lstatSync(offlineFile);
-  if(!info.isFile()||info.size>16_000_000)throw Error('ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED');
-  const bytes=readFileSync(offlineFile,'utf8');
-  verifyOfflineAcceptanceEvidence(await loadPublicAcceptanceFixtures(),JSON.parse(bytes),releaseEvidence.runnerSha);
-  offlineEvidenceSha=createHash('sha256').update(bytes).digest('hex');
+  const evidence=readAcceptanceBytes(offlineFile,16_000_000,'ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED');
+  verifyOfflineAcceptanceEvidence(await loadPublicAcceptanceFixtures(),JSON.parse(evidence.text),releaseEvidence.runnerSha);
+  offlineEvidenceSha=createHash('sha256').update(evidence.bytes).digest('hex');
  }
 }
 if(names?.some(name=>!/^[a-z0-9-]{1,80}$/u.test(name))||group&&!['server','weak','strong','recovery'].includes(group)||
