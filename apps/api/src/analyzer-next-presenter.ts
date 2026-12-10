@@ -1,3 +1,4 @@
+import {specialReportFacts} from '../../../packages/analyzer/src/next/special-report-facts.ts';
 import {savingsPlanSnapshot} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
 import {calculatorFieldLabel} from '../../../packages/analyzer/src/next/local-calculators.ts';
@@ -136,7 +137,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     throw new TypeError('NEXT_RESULT_INVALID');
    const expectedReads=out.sections.filter(section=>section.kind==='read').length;
    if((reportAnswers?.length??0)!==expectedReads)throw new TypeError('NEXT_RESULT_INVALID');
-   const sections:ReportSection[]=[],boundFacts:Fact[]=[],narrative:NonNullable<Answer['report']>['narrative']=[];
+   const sections:ReportSection[]=[],boundFacts:Fact[]=[],specialFacts:Fact[]=[],narrative:NonNullable<Answer['report']>['narrative']=[];
    let readIndex=0;
    const displayIndexes:number[]=[];
    for(const [i,result] of out.sections.entries()){
@@ -151,10 +152,12 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Пояснение'});
      narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+'. '+result.text});
     }else if(result.kind==='monthly_report'){
+     specialFacts.push(...specialReportFacts(result,sections.length+1));
      if(!result.answer.report)throw new TypeError('NEXT_RESULT_INVALID');
      for(const part of result.answer.report.sections)sections.push({...structuredClone(part),index:sections.length+1,label:'Раздел '+(i+1)+' · '+part.label});
      narrative.push({kind:'explanation',text:'Раздел '+(i+1)+'. '+result.answer.text});
     }else if(result.kind==='savings_review'){
+     specialFacts.push(...specialReportFacts(result,sections.length+1));
      sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Проверка экономии'});
      narrative.push({kind:'explanation',text:'Раздел '+(i+1)+'. '+result.review.text});
     }else if(result.kind==='read'){
@@ -191,7 +194,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
       label:(prepared.alternatives?'Вариант ':'Раздел ')+(i+1)+' · Кредит · '+(calculation.input.payment==='annuity'?'Аннуитет':'Дифференцированный платёж'),calculation:structuredClone(calculation)});
     }
    }
-   const facts=sections.flatMap(sectionFacts);
+   const facts=[...sections.flatMap(sectionFacts),...specialFacts];
    for(const fact of boundFacts){
     const existing=facts.find(entry=>entry.ref===fact.ref);
     if(existing&&(existing.unit!==fact.unit||existing.value!==fact.value))throw new TypeError('NEXT_RESULT_INVALID');

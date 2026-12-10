@@ -41,7 +41,10 @@ export function localSavingsReviewPlan(env:Environment,state:State){
  const text=localOnlyQuestion(env.question)??env.question,fresh=explicitNewTaskBody(text),request=savingsFollowup(fresh??text);
  if(!request)return null;
  const active=fresh===null?state.history.find(t=>t.handle===state.active):undefined;
- const prior=active?.kind==='read'&&active.node.query.options?.purpose==='savings'?active:null;
+ const graphHandles=active?.kind==='composed_report'?[...new Set(active.graph?.sections.flatMap(s=>s.kind==='savings_review'&&s.prior?[s.prior.handle]:[])??[])]:[];
+ const referenced=graphHandles.length===1?state.history.find(t=>t.handle===graphHandles[0]):undefined;
+ const candidate=active?.kind==='read'?active:referenced;
+ const prior=candidate?.kind==='read'&&candidate.node.query.options?.purpose==='savings'?candidate:null;
  const intent:SimpleIntent={version:intentVersion,action:'savings_review',binding:prior?{mode:'continue',conditions:'pin'}:{mode:'new'},parameters:{requestQuote:env.question},presentation:{format:'auto',detail:'normal'}};
  return {intent,request,prior,parent:prior?.handle??null};
 }

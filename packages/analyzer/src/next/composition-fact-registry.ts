@@ -113,6 +113,12 @@ const fundingSources=new Set<string>(['deposit','deposit_net','deposit_early_clo
 export function explicitCapitalFact(kind:string,fact:string,field:string){
  return (explicitCapitalFields as readonly string[]).includes(field)&&fact==='ending'&&fundingSources.has(kind);
 }
+// Historical inventories above are intentionally unchanged.
+export const specialReportFactDescriptors:Record<'monthly_report'|'savings_review',Record<string,D>>={
+ monthly_report:{report_expenses:money('report_expenses','Расходы по месячному отчёту'),report_loan_payments:money('report_loan_payments','Фактические выплаты по кредитам')},
+ savings_review:{saved_plan_base:money('saved_plan_base','Исходная база плана'),planned_saving:money('planned_saving','Плановая экономия'),actual_expenses:money('actual_expenses','Фактические расходы следующего месяца'),observed_saving:money('observed_saving','Наблюдаемая экономия'),savings_variance:money('savings_variance','Отклонение от плановой экономии')}
+};
+export const specialReportFactKeys=Object.values(specialReportFactDescriptors).flatMap(f=>Object.keys(f));
 const factAliases:Readonly<Record<string,readonly string[]>>={
  total:['итог','сумма по операциям','сумма за период','всего'],
  monthly_average:['среднемесячное значение','среднемесячные расходы','среднемесячные доходы','в среднем за месяц'],
@@ -142,6 +148,7 @@ const factAliases:Readonly<Record<string,readonly string[]>>={
  initial_cost:['начальные затраты'],
  reserve:['резерв'],
  tax_base:['налоговая база'],
+ report_expenses:['расходы','расходы по отчёту','общие расходы'],report_loan_payments:['выплаты по кредитам','платежи по кредитам'],saved_plan_base:['исходная база','база плана'],planned_saving:['плановая экономия','план экономии'],actual_expenses:['фактические расходы'],observed_saving:['наблюдаемая экономия','фактическая экономия'],savings_variance:['отклонение от плана','отклонение от плановой экономии'],
 };
 const fold=(s:string)=>s.toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
 /** Resolve names only in the actual earlier tool inventory. Ambiguous
@@ -151,7 +158,7 @@ export function explicitFactKey(kind:string,phrase:string,metric?:string|null){
  const facts=kind==='read'?{
   total:{label:'Сумма по выбранным операциям'},
   ...(['income','expenses','gross_expenses'].includes(metric??'')?{monthly_average:{label:metric==='income'?'Среднемесячные доходы':'Среднемесячные расходы'}}:{})
- }:kind==='loan'?compositionLoanFacts:calculatorCompositionFacts(kind as GeneralCalculatorKind);
+ }:kind==='loan'?compositionLoanFacts:kind==='monthly_report'||kind==='savings_review'?specialReportFactDescriptors[kind]:calculatorCompositionFacts(kind as GeneralCalculatorKind);
  if(!facts)return null;
  const matches=Object.entries(facts).filter(([key,d])=>{
   // A named income average must not read an expense average and vice versa.

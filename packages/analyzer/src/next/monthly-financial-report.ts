@@ -1,4 +1,4 @@
-import {canonicalFinancial,canonicalQuery} from './financial-equality.ts';
+import {canonicalFinancial,canonicalFilter,canonicalQuery} from './financial-equality.ts';
 import {localOnlyQuestion} from './local-only.ts';
 import {explicitNewTaskBody,runtimeReportClauses,sourceCompositionSignal} from './independent-composition.ts';
 import type {State,Environment} from './tasks.ts';
@@ -61,7 +61,7 @@ export function localMonthlyReportPlan(env:Environment,state:State){
  const intent:SimpleIntent={version:intentVersion,action:'monthly_report',binding:parent?{mode:'continue',conditions:'pin'}:{mode:'new'},parameters:{requestQuote:env.question},presentation:{format:'auto',detail:'normal'}};
  const incompatible=env.global.filter.calendarBasis==='posted'||!!env.global.filter.postedFrom||!!env.global.filter.postedThrough;
  const stripPeriod=({metric,from,through,...scope}:GlobalSnapshot['filter'])=>scope;
- const scopeChanged=!!parent&&!!saved&&canonicalFinancial(stripPeriod(saved.global.filter))!==canonicalFinancial(stripPeriod(env.global.filter));
+ const scopeChanged=!!parent&&!!saved&&canonicalFilter(stripPeriod(saved.global.filter))!==canonicalFilter(stripPeriod(env.global.filter));
  return {intent,request,parent,incompatible,scopeChanged};
 }
 /** A monthly report is an authenticated read-only adapter result. Check the

@@ -44,3 +44,12 @@ test('hidden plan categories survive the chart limit without admitting a substit
  assert.equal(validateSavingsReviewResult(review,{kind:'compare'},{...prior,savingsPlan:undefined},'2026-12-10'),false);
 });
 
+
+import {specialReportFacts} from '../src/next/special-report-facts.ts';
+test('savings typed facts distinguish planned and observed savings and never synthesize zero actuals',()=>{
+ const baseline={label:'Продукты',filter:{from:'2026-10-01',through:'2026-10-31'},baseMinor:'100000',plannedMinor:'20000',reductionPercent:20,operationCount:2};
+ const result={key:'s1',kind:'savings_review' as const,review:{text:'comparison',clarification:false,dependencyIds:[],evidence:{kind:'comparison' as const,baseline,from:'2026-11-01',through:'2026-11-30',currentBaseMinor:'100000',actualCount:0,actualMinor:null,achievedMinor:null,varianceMinor:null}}};
+ assert.deepEqual(specialReportFacts(result,1).map(f=>[f.ref,f.value,f.flowRole]),[['s1.saved_plan_base','100000','period_total'],['s1.planned_saving','20000','period_total']]);
+ const observed={...result,review:{...result.review,evidence:{...result.review.evidence,actualCount:2,actualMinor:'120000',achievedMinor:'-20000',varianceMinor:'-40000'}}};
+ assert.equal(specialReportFacts(observed,1).find(f=>f.ref==='s1.observed_saving')?.value,'-20000');
+});

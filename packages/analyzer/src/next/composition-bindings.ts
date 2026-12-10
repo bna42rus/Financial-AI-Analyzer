@@ -1,3 +1,5 @@
+import {specialReportFacts} from './special-report-facts.ts';
+import {specialReportFactDescriptors} from './composition-fact-registry.ts';
 import {financialMetric} from '../financial-metrics.ts';
 /** Bounded report fact dependencies. The model names a semantic fact;
  * only the existing financial executor supplies its value. No inferred
@@ -42,9 +44,13 @@ function completedMonths(query:Query,asOf:string):number|null{
  * Generic money is not automatically an available balance or monthly flow. */
 function descriptor(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):Descriptor|null{
  const {field,fact}=binding;
+ if(section.kind==='monthly_report'||section.kind==='savings_review'){
+  const d=specialReportFactDescriptors[section.kind][fact];
+  return field==='baseRubles'&&d?d:null;
+ }
  if(![...compositionBindingFields,...compositionLoanBindingFields,...compositionExtraBindingFields,...explicitCapitalFields].includes(field as never)||
     ![...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys,...registeredScenarioFactKeys,...depositContractFactKeys,...explicitDecisionFactKeys].includes(fact))return null;
- if(section.kind==='pending_read'||section.kind==='explanation'||section.kind==='monthly_report'||section.kind==='savings_review')return null;
+ if(section.kind==='pending_read'||section.kind==='explanation')return null;
  if(section.kind==='read'){
   const q=section.query;
   if(q.grouping!=='none'||q.comparison!=='none'||q.options?.statistic&&q.options.statistic!=='sum'||
@@ -88,6 +94,7 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
  const d=descriptor(section,binding,asOf);
  if(!d||result.key!==section.key||result.kind!==section.kind)return unavailable();
  const prefix='s'+index+'.';
+ if(result.kind==='monthly_report'||result.kind==='savings_review')return specialReportFacts(result,index).find(f=>f.ref===prefix+binding.fact)??unavailable();
  let report:ReportSection;
  let evidence:MonthlyFlowEvidence[]=[];
  if(section.kind==='read'&&result.kind==='read'){

@@ -39,3 +39,17 @@ test('monthly report is a reusable independent graph section, not a bypass',()=>
  assert.equal(p.status,'ready');if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail();
  assert.deepEqual(p.task.sections.map(s=>s.kind),['monthly_report','read']);
 });
+
+import {explicitDependencyIntent} from '../src/next/explicit-dependencies.ts';
+import {supportsCompositionBinding,supportsLoanCompositionBinding} from '../src/next/composition-bindings.ts';
+import {specialReportFacts} from '../src/next/special-report-facts.ts';
+test('typed monthly report facts can feed an explicit percentage but cannot become principal or monthly expenses',()=>{
+ const state=emptyState(scope),q='Собери один отчёт за октябрь 2026: расходы, бюджеты и выплаты по кредитам; Процент от суммы: сумма из раздела 1 (расходы), процент 10%',e=env(q,8972);
+ const intent=explicitDependencyIntent(state,e);assert.ok(intent);
+ const p=compileTask(state,e,intent).preparation;assert.equal(p.status,'ready');if(p.status!=='ready'||p.task.kind!=='composed_report')assert.fail();
+ const source=p.task.sections[0]!,binding={step:'s1',fact:'report_expenses',field:'baseRubles'};
+ assert.equal(supportsCompositionBinding(source,binding,e.date),true);
+ assert.equal(supportsLoanCompositionBinding(source,{...binding,field:'principalRubles'},e.date),false);
+ assert.equal(supportsCompositionBinding(source,{...binding,field:'monthlyExpensesRubles'},e.date),false);
+ assert.deepEqual(specialReportFacts({key:'s1',kind:'monthly_report',answer:{registryVersion:'test',mode:'deterministic',text:'no observations'}},1),[]);
+});

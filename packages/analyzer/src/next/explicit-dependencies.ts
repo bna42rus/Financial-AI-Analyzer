@@ -1,3 +1,6 @@
+import {localMonthlyReportPlan} from './monthly-financial-report.ts';
+import {localSavingsReviewPlan} from './savings-followup.ts';
+import {explicitNewTaskBody} from './independent-composition.ts';
 /** Fully consumed explicit source references create a deterministic graph.
  * No generated number, extra prerequisite or source action is accepted.
  * Natural requests outside this narrow proof keep the reviewed graph path. */
@@ -25,15 +28,16 @@ export function explicitDependencyIntent(state:State,env:Environment):Extract<In
    const bindings:ReportStep['bindings']=[];
    for(const reference of part.references){
     const source=steps[reference.index];
-    if(!source||source.intent.action!=='calculate'&&source.intent.action!=='read')return null;
-    const fact=explicitFactKey(source.intent.action==='read'?'read':source.intent.parameters.calculator,reference.factPhrase,source.intent.action==='read'?source.intent.parameters.metric:null);
+    if(!source||!['calculate','read','monthly_report','savings_review'].includes(source.intent.action))return null;
+    const fact=explicitFactKey(source.intent.action==='calculate'?source.intent.parameters.calculator:source.intent.action,reference.factPhrase,source.intent.action==='read'?source.intent.parameters.metric:null);
     if(!fact)return null;
     bindings.push({field:reference.field,step:source.key,fact});
    }
    steps.push({key,sourceQuote:question,after:[...new Set(bindings.map(b=>b.step))],bindings,intent:part.intent});
   }else{
-   const intent=localReportIntent({...env,question},isolated)??localLoanIntent(question,isolated)??localCalculatorIntent(question,isolated);
-   if(!intent||intent.binding.mode!=='new'||intent.action!=='read'&&intent.action!=='calculate'||intent.presentation.format!=='auto'||intent.presentation.detail!=='normal')return null;
+   const special=localMonthlyReportPlan({...env,question},isolated)??localSavingsReviewPlan({...env,question},explicitNewTaskBody(env.question)!==null?isolated:state);
+   const intent=special?.intent??localReportIntent({...env,question},isolated)??localLoanIntent(question,isolated)??localCalculatorIntent(question,isolated);
+   if(!intent||intent.binding.mode!=='new'&&intent.action!=='savings_review'||!['read','calculate','monthly_report','savings_review'].includes(intent.action)||intent.presentation.format!=='auto'||intent.presentation.detail!=='normal')return null;
    steps.push({key,sourceQuote:question,after:[],bindings:[],intent});
   }
  }
