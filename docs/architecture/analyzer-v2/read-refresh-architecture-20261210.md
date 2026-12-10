@@ -9,3 +9,7 @@ First real HTTP regression: reassignment of a 600 RUB purchase into the selected
 ## Independent revision fixtures
 
 New isolated_revision execution applies a closed, frozen fixture mutation only between turns. Real HTTP replies must preserve the prior answer, execute the identical canonical query, produce exact before/current/delta and selections, and leave all finance state unchanged during each assistant turn. Live runners reject this lane; the offline aggregator requires an actual mutation observation as well as no-write proof. The group bridge is only emitted for complete additive partitions, never truncated top-N or a different statistic. Independently reviewed replays of the same executed query also use the historical summary when the data revision changed.
+
+### Expanded acceptance
+
+The isolated revision fixture now includes N11, N47, N48 and A06-09 (four variants each). Mutations use the ordinary preview/commit workflow for category, amount and rename; direct SQL restores only synthetic test data between cases. The category-correction cases include a disappearing selection, unchanged total with changed group allocation, and an unrelated category edit. Offline receipt verification rejects absent or inconsistent mutation evidence. This verifies replay and comparison, not full causal decomposition of import/classification effects.

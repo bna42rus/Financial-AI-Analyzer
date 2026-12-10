@@ -68,3 +68,19 @@ test('offline evidence rejects inconsistent report summaries and malformed typed
   assert.notEqual(report.status,'PASS');
  }
 });
+
+test('revision acceptance requires observed mutation, correct revision dimension and immutable prior answer',()=>{
+ const mutation={kind:'category',label:2,name:'Продукты'};
+ const iso={...f,execution:'isolated_revision',scenarios:[{...f.scenarios[0],turns:[{route:'server'},{route:'server',revisionMutation:mutation}]}]};
+ const first={...row,isolatedUnchanged:true};
+ const observed={kind:'category',applied:true,priorAnswerUnchanged:true,dataChanged:true,globalChanged:false};
+ const second={...first,case:'one-t02',mutationObservation:observed};
+ const good=offlineEvidence([iso],line(first)+line(second),commit);
+ assert.equal(good.status,'PASS');assert.equal(verifyOfflineAcceptanceEvidence([iso],good,commit).planned,2);
+ for(const bad of [{...second,mutationObservation:undefined},...[
+  {kind:'amount'},{applied:false},{priorAnswerUnchanged:false},{dataChanged:false},{globalChanged:true}
+ ].map(change=>({...second,mutationObservation:{...observed,...change}})),{...second,isolatedUnchanged:false}]){
+  assert.equal(offlineEvidence([iso],line(first)+line(bad),commit).status,'INCOMPLETE_OR_FAILED');
+ }
+ assert.throws(()=>verifyOfflineAcceptanceEvidence([iso],{...good,rows:[good.rows[0],{...good.rows[1],mutationObservation:{...observed,dataChanged:false}}]},commit),/ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED/);
+});
