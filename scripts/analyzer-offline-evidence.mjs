@@ -6,6 +6,8 @@ import {fixtureRouteMatches} from './analyzer-acceptance-fixture.ts';
 import {validOracleDay} from './analyzer-calendar-oracle.ts';
 const sha=/^[a-f0-9]{64}$/u,revision=/^[a-f0-9]{40}$/u;
 const integer=v=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const calendarEvidenceMatches=(expected,anchor)=>expected===undefined?anchor===undefined:validOracleDay(anchor);
 const atoms=v=>typeof v==='string'&&/^\d{1,40}$/u.test(v);
 export const routeCallCounts={server:[0],weak_one:[1],weak_review:[2],strong_direct:[1],strong_direct_review:[2],recovery_truncation:[2,3],recovery_invalid_interpretation:[2,3],recovery_semantic:[2],recovery_invalid_review:[3]};
 const code=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,100}$/u.test(v)?v:null;
@@ -54,7 +56,7 @@ export function offlineEvidence(fixtures,log,commit){
   const route=typeof row.actualRoute==='string'&&fixtureRouteMatches(entry.expectedRoute,row.actualRoute)&&Object.hasOwn(routeCallCounts,row.actualRoute)&&routeCallCounts[row.actualRoute].includes(row.calls);
   const exact=Array.isArray(row.links)&&JSON.stringify(row.links)===JSON.stringify(entry.links)&&row.variant===entry.variant;
   const zeroLocal=row.actualRoute!=='server'||row.calls===0&&row.inputTokens===0&&row.outputTokens===0&&row.spentAtoms==='0';
-  const passed=row.status==='PASS'&&measurements&&row.heldAtoms==='0'&&row.statusOk===true&&row.routeOk===true&&route&&exact&&checks?.length===0&&zeroLocal&&(!entry.calendarOracle||validOracleDay(row.calendarAnchor))&&
+  const passed=row.status==='PASS'&&measurements&&row.heldAtoms==='0'&&row.statusOk===true&&row.routeOk===true&&route&&exact&&checks?.length===0&&zeroLocal&&calendarEvidenceMatches(entry.calendarOracle,row.calendarAnchor)&&
     (entry.execution!==undefined?row.isolatedUnchanged===true:row.isolatedUnchanged===undefined)&&proposalEvidenceMatches(entry.proposalOracle,row.proposalObservation)&&revisionEvidenceMatches(entry.revisionMutation,row.mutationObservation);
   Object.assign(entry,{status:passed?'PASS':'FAIL',reason:passed?null:row.status==='PASS'?'INVALID_PASS_EVIDENCE':code(row.reason)??'ORACLE_OR_ROUTE_MISMATCH',actualRoute:typeof row.actualRoute==='string'&&id(row.actualRoute.replaceAll('_','-'))?row.actualRoute:null,code:code(row.code),failedAssertions:checks??[],...(entry.calendarOracle?{calendarAnchor:validOracleDay(row.calendarAnchor)?row.calendarAnchor:null}:{}),...(entry.execution!==undefined?{isolatedUnchanged:row.isolatedUnchanged===true}:{}),...(entry.proposalOracle?{proposalObservation:row.proposalObservation??null}:{}),...(entry.revisionMutation?{mutationObservation:row.mutationObservation??null}:{}),ms:integer(row.ms)?row.ms:null,calls:integer(row.calls)?row.calls:null,inputTokens:integer(row.inputTokens)?row.inputTokens:null,outputTokens:integer(row.outputTokens)?row.outputTokens:null,simulatedSpentAtoms:atoms(row.spentAtoms)?row.spentAtoms:null,heldAtoms:atoms(row.heldAtoms)?row.heldAtoms:null});
   if(row.status==='PASS'&&!passed)violations.push('INVALID_PASS_EVIDENCE');
@@ -71,17 +73,18 @@ export function verifyOfflineAcceptanceEvidence(fixtures,report,commit){
  if(!revision.test(commit)||!report||report.version!=='cashneuro-offline-acceptance-evidence/1'||report.kind!=='synthetic_http'||report.commit!==commit||
     report.paidCalls!==0||report.actualProviderSpendAtoms!=='0'||report.status!=='PASS'||!Array.isArray(report.violations)||report.violations.length||!Array.isArray(report.rows))fail();
  const expected=new Map();
+ for(const f of fixtures){if(!sha.test(f.sha256)||f.corpus!=='public_dev')fail();}
  for(const f of fixtures)for(const s of f.scenarios)for(const [i,t] of s.turns.entries()){
   const name=s.id+'-t'+String(i+1).padStart(2,'0'),key=f.sha256+'/'+name;
   if(expected.has(key))fail();
   expected.set(key,{fixture:f.id,sha256:f.sha256,case:name,links:s.links,variant:s.variant,expectedRoute:t.route,turn:i+1,...(t.calendarOracle?{calendarOracle:t.calendarOracle}:{}),...(f.execution!==undefined?{execution:f.execution}:{}),...(t.proposalOracle?{proposalOracle:t.proposalOracle}:{}),...(t.revisionMutation?{revisionMutation:t.revisionMutation}:{})});
  }
  if(!expected.size||report.planned!==expected.size||report.rows.length!==expected.size||
-    report.counts?.PASS!==expected.size||['FAIL','BLOCKED','NOT_RUN'].some(k=>report.counts?.[k]!==0))fail();
+    report.counts?.PASS!==expected.size||['FAIL','BLOCKED','NOT_RUN'].some(k=>report.counts?.[k]!==0)||Object.keys(report.counts??{}).length!==4)fail();
  for(const row of report.rows){
   const key=row?.sha256+'/'+row?.case,want=expected.get(key);
-  if(!want||Object.keys(want).some(k=>JSON.stringify(row[k])!==JSON.stringify(want[k]))||row.status!=='PASS'||row.reason!==null||JSON.stringify(row.revisionMutation)!==JSON.stringify(want.revisionMutation)||
-     want.calendarOracle&&!validOracleDay(row.calendarAnchor)||
+  if(!want||Object.keys(want).some(k=>JSON.stringify(row[k])!==JSON.stringify(want[k]))||row.status!=='PASS'||row.reason!==null||['execution','calendarOracle','proposalOracle','revisionMutation'].some(k=>!same(row[k],want[k]))||
+     !calendarEvidenceMatches(want.calendarOracle,row.calendarAnchor)||
      (want.execution!==undefined?row.isolatedUnchanged!==true:row.isolatedUnchanged!==undefined)||!proposalEvidenceMatches(want.proposalOracle,row.proposalObservation)||!revisionEvidenceMatches(want.revisionMutation,row.mutationObservation)||!Array.isArray(row.failedAssertions)||row.failedAssertions.length||!fixtureRouteMatches(want.expectedRoute,row.actualRoute)||
      !Object.hasOwn(routeCallCounts,row.actualRoute)||!routeCallCounts[row.actualRoute].includes(row.calls)||
      ![row.ms,row.calls,row.inputTokens,row.outputTokens].every(integer)||!atoms(row.simulatedSpentAtoms)||row.heldAtoms!=='0'||
