@@ -16,7 +16,7 @@ import {freshScenarioSignal,freshScenarioCandidate,localFreshChild,freshChildPar
 import type {ScenarioCriterionSelection} from './fresh-scenarios.ts';
 import {compatibleSwitchRequest,compatibleSwitchPlan,validatesCompatibleSwitch} from './compatible-calculation.ts';
 import {preservesScalarContext} from './scalar-context.ts';
-import {graphRevisionTarget,revisionReportHandle,resolveRevisionSection,revisionSectionIndexes,revisionRetry,revisionQuotes,reportRevisionSignal,sectionCalculator,sectionBindings,revisionCalculatorInput,selectedRevisionGraph,affectedCompositionSections,savedGraphProjection} from './composition-revision.ts';
+import {graphRevisionTarget,revisionReportHandle,resolveRevisionSection,revisionSectionIndexes,revisionRetry,revisionQuotes,reportRevisionSignal,sectionCalculator,sectionBindings,revisionCalculatorInput,selectedRevisionGraph,affectedCompositionSections,savedGraphProjection,revisionProofQuestion} from './composition-revision.ts';
 import type {SavedCompositionGraph,CompositionRevisionInfo} from './composition-revision.ts';
 import {resolveRegistryReadSubject} from './registry-read.ts';
 import {selectRegistry} from '../obligations.ts';
@@ -431,7 +431,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
     const body=graphRevisionTarget(quote,graph)?.body;
     if(body){
      const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties??{}).filter(f=>f!=='kind'&&!bound.includes(f));
-     const proof=resolveContextEdits(calculator,structuredEditSignal(body)?body:'измени '+body,fields,[],prior);
+     const proof=resolveContextEdits(calculator,revisionProofQuestion(calculator,body),fields,[],prior);
      if(proof.kind==='conflict'||proof.kind==='resolved'&&!matchesContextEdits(proof.edits,edits))
       return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
     }
@@ -449,7 +449,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
       try{sections[target.index]=missingLoanFields(draft).length||graph.alternatives&&!draft.payment?{key:section.key,kind:'pending_loan',calculator:'loan',input:draft,presentation:section.presentation,...(graph.alternatives?{requirePayment:true as const}:{})}:{...section,inputs:loanInputs(draft)};}catch(error){if(error instanceof TypeError)return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');throw error;}
      }
     }else{
-     const resolved=calculatorDraft(change.parameters,quote,{kind:'calculation',calculator,input:clone(prior)},calculator==='financial_expression'&&body?(structuredEditSignal(body)?body:'измени '+body):quote);
+     const resolved=calculatorDraft(change.parameters,quote,{kind:'calculation',calculator,input:clone(prior)},calculator==='financial_expression'&&body?revisionProofQuestion(calculator,body):quote);
      // The shared compiler may infer defaults for a new task. Revisions
      // may only change explicitly supplied fields, including ordered arrays.
      if(JSON.stringify(resolved.draft.input)!==JSON.stringify(input)||resolved.draft.unresolvedFields?.length)return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');

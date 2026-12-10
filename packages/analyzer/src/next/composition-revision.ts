@@ -10,8 +10,9 @@ import {intentVersion} from './intent.ts';
 import {calculatorCapabilities} from '../calculators.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {analyzerLexicon} from './lexicon.ts';
-import {independentReportClauses,sourceQuotedClauses,maxCompositionSections} from './independent-composition.ts';
+import {independentReportClauses,sourceQuotedClauses,maxCompositionSections,mergeProvenClauses} from './independent-composition.ts';
 import {resolveContextEdits,structuredEditSignal} from './local-calculators.ts';
+import {expressionPatch,expressionRevisionSignal} from './financial-expression.ts';
 
 export type SavedCompositionGraph={sections:CompositionSection[];savingsSources?:SavedGraphSavingsSource[];presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;accessRevision:string;errors:{key:string;code:CompositionErrorCode}[];alternatives?:true;scenarioCriterion?:import('./fresh-scenarios.ts').ScenarioCriterionSelection};
 export type CompositionRevisionInfo={mode:'edit'|'retry';edited:number[];affected:number[];refreshed:boolean};
@@ -126,6 +127,18 @@ export function selectedRevisionGraph(state:State,handle:string|null){
 }
 /** Use the same scalar role matcher as ordinary clarification. If any part
  * is not fully proven, defer the whole edit to semantic understanding. */
+export function revisionProofQuestion(calculator:string,body:string){
+ return structuredEditSignal(body)||calculator==='financial_expression'&&expressionRevisionSignal(body)?body:'измени '+body;
+}
+function formulaRevisionParts(question:string,graph:SavedCompositionGraph,limit:number){
+ const parts=independentReportClauses(question,limit*3);if(!parts)return null;
+ return mergeProvenClauses(question,parts,source=>{
+  const target=graphRevisionTarget(source,graph),resolved=resolveRevisionSection(source,graph);
+  if(!target||!resolved||target.index!==resolved.index||!target.body)return false;
+  const section=graph.sections[target.index];if(!section||sectionCalculator(section)!=='financial_expression')return false;
+  const known=revisionCalculatorInput(section);return !!known&&expressionPatch(revisionProofQuestion('financial_expression',target.body),known).kind==='resolved';
+ });
+}
 export function localReportRevision(state:State,question:string):Intent|null{
  if(state.pending||state.running||ambiguousReportHandle(question))return null;
  const retry=revisionRetry(question),handle=revisionReportHandle(question);
@@ -135,7 +148,7 @@ export function localReportRevision(state:State,question:string):Intent|null{
  if(!selected)return null;
  const variants=selected.graph.alternatives?variantRevisionParts(question):null;
  const limit=selected.graph.alternatives?5:maxCompositionSections;
- const parts=variants??independentReportClauses(question,limit)??[question.trim()];
+ const parts=variants??formulaRevisionParts(question,selected.graph,limit)??independentReportClauses(question,limit)??[question.trim()];
  if(parts.length>limit||parts.length>1&&!variants&&!sourceQuotedClauses(question,parts.map(sourceQuote=>({sourceQuote}))))return null;
  const steps:ReportStep[]=[];
  for(const part of parts){
@@ -147,7 +160,7 @@ export function localReportRevision(state:State,question:string):Intent|null{
   if(!known)return null;
   const bound=sectionBindings(section).map(b=>b.field);
   const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===calculator)?.schema.properties??{}).filter(f=>f!=='kind'&&!bound.includes(f));
-  const proof=resolveContextEdits(calculator,structuredEditSignal(target.body)?target.body:'измени '+target.body,fields,[],known);
+  const proof=resolveContextEdits(calculator,revisionProofQuestion(calculator,target.body),fields,[],known);
   if(proof.kind!=='resolved'||!proof.edits.length)return null;
   const edits=proof.edits;
   steps.push({key:section.key,sourceQuote:part,after:[],bindings:[],intent:{

@@ -566,12 +566,14 @@ test('natural tariff translation is admitted on both transports, independently r
  assert.match(review.prompt,/НЕ доказательство смысла формулы/u);
  assert.deepEqual(nextReviewCall(i,{relevance:'financial',intent:compiled.intent},state,e,{phase:'check_changes',state:'sent',fingerprint:nextCallFingerprint(review)},compiled),review);
  const weak='openai/gpt-oss-120b',strong='deepseek-ai/DeepSeek-V4-Pro';
- for(const accepted of [true,false]){
+ for(const mode of ['accept','reject','incomplete'] as const){
+  const accepted=mode==='accept';
   const sent:{model:string;phase:string}[]=[],session=new PrototypeSession(scope);
   const journal:AssistantJournal={receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}};
   const model=(name:string):AssistantModel=>({bound:{modelVersion:name,inputTokens:131072,outputTokens:2400},async complete(call,before){
    await before();sent.push({model:name,phase:call.phase});
-   const value=call.phase==='understand'?candidate(accepted?'if(a<=b,a*0,a*r)':'if(a<b,a*0,a*r)'):{version:nextReviewVersion,decision:accepted?'accept':'reject',conditions:[{quote:'Если сумма не больше порога, комиссия нулевая',covered:accepted},{quote:'иначе процент берётся со всей суммы',covered:true}]};
+   const conditions=[{quote:'Рассчитай комиссию',covered:true},{quote:'Сумма операции 15 000 рублей',covered:true},{quote:'порог 10 000 рублей',covered:true},{quote:'ставка 2%',covered:true},{quote:'Если сумма не больше порога, комиссия нулевая',covered:mode!=='reject'},{quote:'иначе процент берётся со всей суммы',covered:true}];
+   const value=call.phase==='understand'?candidate(mode==='reject'?'if(a<b,a*0,a*r)':'if(a<=b,a*0,a*r)'):{version:nextReviewVersion,decision:mode==='reject'?'reject':'accept',conditions:mode==='incomplete'?[conditions[4]!]:conditions};
    return {value,usage:{modelVersion:name,inputTokens:100,outputTokens:50}};
   }});
   const run=await executeNextTurn(session,e,()=>model(weak),journal,async()=>{},async()=>assert.fail('no ledger read'),'allow',{strong:()=>model(strong)});
@@ -589,4 +591,36 @@ test('natural tariff translation is admitted on both transports, independently r
    assert.equal(run.answer.calculation,undefined);
   }
  }
+});
+
+import {formulaAwareReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
+test('typed expression declarations form one independent section and a structural graph edit preserves its neighbour',async()=>{
+ const formula='Пользовательская формула «Комиссия»: формула a*r; переменные A (сумма, рубли) = 15000 | R (ставка, %) = 2';
+ const other='Посчитай 10% от 2000 рублей.';
+ const q=formula+'; '+other,e={...env,requestId:id(2891),question:q,global:{revision:0,filter:{},touched:{}}};
+ assert.deepEqual(formulaAwareReportClauses(q),[formula,other]);
+ const proof=proveLocalComposition(emptyState(scope),e);
+ assert.equal(proof?.compiled.preparation.status,'ready');
+ const journal=():AssistantJournal=>({receipt:{fingerprint:'f'.repeat(64),calls:[]},async persist(){},async reserve(){assert.fail('model reserve');},async settle(){assert.fail('model settle');}});
+ const session=new PrototypeSession(scope);
+ const run=async(s:PrototypeSession,question:string,n:number)=>executeNextTurn(s,{...e,question,requestId:id(n)},()=>assert.fail('model selection'),journal(),async()=>{},async()=>assert.fail('ledger read'));
+ const first=await run(session,q,2891);
+ assert.equal(first.result.status,'completed',JSON.stringify(first.result));
+ assert.equal(first.answer.report?.sections.length,2);
+ const a=first.answer.report?.sections[0]?.calculation,b=first.answer.report?.sections[1]?.calculation;
+ assert.equal(a?.kind,'financial_expression');assert.equal(b?.kind,'percentage');
+ if(a?.kind==='financial_expression')assert.equal(a.metrics[0]?.value,'30000');
+ const restored=PrototypeSession.fromTrustedCheckpoint(scope,session.snapshot());
+ const changed=await run(restored,'В разделе 1 измени формулу на a*r+f; переменные F (надбавка, рубли) = 25',2892);
+ assert.equal(changed.result.status,'completed',JSON.stringify(changed.result));
+ const revised=changed.answer.report?.sections[0]?.calculation;
+ assert.equal(revised?.kind,'financial_expression');
+ if(revised?.kind==='financial_expression')assert.equal(revised.metrics[0]?.value,'32500');
+ assert.deepEqual(changed.answer.report?.sections[1]?.calculation,b);
+ assert.equal(changed.result.understandingCalls,0);
+ const correction=await run(restored,'В разделе 1 теперь надбавка 50 рублей',2893);
+ assert.equal(correction.result.status,'completed',JSON.stringify(correction.result));
+ const revisedAgain=correction.answer.report?.sections[0]?.calculation;
+ if(revisedAgain?.kind==='financial_expression')assert.equal(revisedAgain.metrics[0]?.value,'35000');
+ assert.deepEqual(correction.answer.report?.sections[1]?.calculation,b);
 });

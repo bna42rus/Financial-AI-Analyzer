@@ -283,7 +283,7 @@ function expressionLiterals(source:string):LiteralEvidence[]{
  const result:LiteralEvidence[]=[];
  // A literal has one complete unit. In particular 2% is not the scalar 2,
  // and a monthly payment is not a stock of money.
- const re=/(?<![\p{L}\p{N}.,+\-])([+-]?(?:\d{1,3}(?: \d{3})+|\d+)(?:[.,]\d{1,6})?)(?:\s*(тыс(?:яч[а-я]*)?\.?|млн\.?|миллион[а-я]*))?(?:\s*(руб(?:ль|ля|лей)?\.?|р\.|₽|%|процент(?:а|ов)?|месяц(?:а|ев)?|мес\.?|операци(?:я|и|й)|штук|шт\.?|число))?(?:\s+(в месяц))?(?![\p{L}\p{N}%]|[.,]\d)/gu;
+ const re=/(?<![\p{L}\p{N}.,+−\-])([+−-]?(?:\d{1,3}(?: \d{3})+|\d+)(?:[.,]\d{1,6})?)(?:\s*(тыс(?:яч[а-я]*)?\.?|млн\.?|миллион[а-я]*))?(?:\s*(руб(?:ль|ля|лей)?\.?|р\.|₽|%|процент(?:а|ов)?|месяц(?:а|ев)?|мес\.?|операци(?:я|и|й)|штук|шт\.?|число))?(?:\s+(в месяц))?(?![\p{L}\p{N}%]|[.,]\d)/gu;
  for(const m of source.matchAll(re)){
   const suffix=m[3]??'',monthly=!!m[4];
   let unit:Unit;
@@ -296,9 +296,9 @@ function expressionLiterals(source:string):LiteralEvidence[]{
   let value:string|null=null;
   try{
    if(unit==='money'||unit==='monthly_money'){
-    const n=BigInt(parseMoneyLiteral(monthly?m[0].replace(/\s+в месяц$/u,''):m[0])),a=abs(n);
+    const n=BigInt(parseMoneyLiteral((monthly?m[0].replace(/\s+в месяц$/u,''):m[0]).replaceAll('−','-'))),a=abs(n);
     value=(n<0n?'-':'')+(a/100n).toString()+'.'+(a%100n).toString().padStart(2,'0');
-   }else{value=m[1]!.replaceAll(' ','').replace(',','.').replace(/^\+/u,'');numeric(value,unit);}
+   }else{value=m[1]!.replaceAll(' ','').replaceAll('−','-').replace(',','.').replace(/^\+/u,'');numeric(value,unit);}
   }catch{continue;}
   if(value!==null)result.push({start:m.index!,end:m.index!+m[0].length,unit,value});
  }

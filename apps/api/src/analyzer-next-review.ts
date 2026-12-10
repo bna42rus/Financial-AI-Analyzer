@@ -19,7 +19,8 @@ import {openConceptReviewCall,isOpenConceptCall,checkedOpenConcept} from './anal
 import {foldSource,sourceNameIndex,sourceOccurrences} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
 import {savingsReviewSourceSteps} from '../../../packages/analyzer/src/next/savings-followup.ts';
-import {semanticExpressionSignal} from '../../../packages/analyzer/src/next/financial-expression.ts';
+import {semanticExpressionSignal,expressionPatch,sourceGroundedExpressionEdits} from '../../../packages/analyzer/src/next/financial-expression.ts';
+import {independentReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
 
 export const nextReviewVersion='cashneuro-next-review/1';
 export const strongReviewProtocol='cashneuro-strong-review/1' as const;
@@ -277,6 +278,35 @@ function semanticFormulaReview(call:CompletionInput,input:ProviderInput,reply:Un
  if(!semanticExpressionSignal(input.question)||!(intent?.action==='calculate'&&intent.parameters.calculator==='financial_expression'||intent?.action==='report'&&intent.parameters.steps.some(s=>s.intent.action==='calculate'&&s.intent.parameters.calculator==='financial_expression')))return call;
  return {...call,prompt:call.prompt+'\nПользовательская формула: самостоятельно восстанови из исходных слов все математические отношения, пороги, направление сравнения и порядок комиссий, включая исключения, периодичность и округление. Сервер подтвердил числовые источники и совместимость единиц, но это НЕ доказательство смысла формулы. Сверь каждую ветвь if, равенство на границе, начисление со всей суммы либо только с превышения, знаки, процентную шкалу, все переменные и отсутствие незаявленных допущений. Reject, если формула, одна ветвь или существенное договорное условие не соответствуют исходному тексту. Цитируй каждое отдельное существенное условие дословно. Не вычисляй результат.'};
 }
+/** Require separate coverage of each source clause for a translated
+ * expression. Literal coverage alone is still not semantic correctness. */
+function formulaEvidenceReview(call:CompletionInput,reply:Understanding):CompletionInput{
+ const intent=reply.intent;
+ const candidates=intent?.action==='report'?intent.parameters.steps.map(s=>s.intent):intent?[intent]:[];
+ const required=candidates.flatMap(candidate=>{
+  if(candidate.action!=='calculate'||candidate.parameters.calculator!=='financial_expression'||candidate.binding.mode!=='new')return [];
+  const edits=candidate.parameters.edits,formula=edits.find(e=>e.field==='formulaExpression'&&e.op==='set');
+  if(formula?.op!=='set'||expressionPatch(formula.quote,{}).kind!=='unrecognized'||!sourceGroundedExpressionEdits(formula.quote,{},edits))return [];
+  return independentReportClauses(formula.quote,32)??[formula.quote];
+ });
+ if(!required.length||required.length>32)return call;
+ return {...call,input:{...call.input as object,requiredFormulaEvidence:required},prompt:call.prompt+'\nДля переведённого из слов правила requiredFormulaEvidence содержит исходные фразы расчёта. При accept каждая фраза должна быть целиком покрыта отдельной дословной цитатой conditions. Не объединяй несколько фраз одной общей цитатой. Для reject укажи непокрытое условие. Это проверка полноты, а не разрешение соглашаться с неверной формулой.'};
+}
+function coversFormulaEvidence(call:CompletionInput,conditions:readonly {quote:string;covered:boolean}[]){
+ const required=(call.input as {requiredFormulaEvidence?:string[]}).requiredFormulaEvidence;
+ if(!required?.length)return true;
+ const normalize=(s:string)=>foldSource(s).replace(/[.!?;]+$/u,'').trim();
+ const owner=new Map<number,number>();
+ function assign(i:number,seen:Set<number>):boolean{
+  for(const [j,c] of conditions.entries()){
+   if(!c.covered||seen.has(j)||!sourceOccurrences(normalize(required![i]!),normalize(c.quote)).length)continue;
+   seen.add(j);const old=owner.get(j);
+   if(old===undefined||assign(old,seen)){owner.set(j,i);return true;}
+  }
+  return false;
+ }
+ return required.every((_,i)=>assign(i,new Set()));
+}
 export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
  const call=unprojectedNextReviewCall(input,reply,state,env,stored,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
@@ -284,7 +314,9 @@ export function nextReviewCall(input:ProviderInput,reply:Understanding,state:Sta
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
  const savings=savingsDependencyReview(previous,reply,state,env,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(savings))return savings;
- return semanticFormulaReview(savings,input,reply);
+ const semantic=semanticFormulaReview(savings,input,reply);
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(semantic))return semantic;
+ return formulaEvidenceReview(semantic,reply);
 }
 /** Independent review of another model's prepared plan, not a second
  * interpretation. Never includes the malformed first verdict. */
@@ -298,7 +330,9 @@ export function strongRecoveryReviewCall(input:ProviderInput,reply:Understanding
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(projected))return projected;
  const savings=savingsDependencyReview(projected,reply,state,env,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(savings))return savings;
- return semanticFormulaReview(savings,input,reply);
+ const semantic=semanticFormulaReview(savings,input,reply);
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(semantic))return semantic;
+ return formulaEvidenceReview(semantic,reply);
 }
 export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null,index:1|2=1,deadline?:number,role:'ordinary'|'strong_recovery'='ordinary',onExplanation?:(text:string)=>void):Promise<boolean>{
  const ordinary=role==='strong_recovery'?strongRecoveryReviewCall(input,reply,state,env,compiled??null,journal.receipt.calls[index]):
@@ -315,5 +349,5 @@ export async function reviewNextUnderstanding(input:ProviderInput,reply:Understa
   verdict=checkedVerdict(checked.value,input.question);
  }
  catch(error){if(error instanceof TypeError)throw new TypeError('NEXT_REVIEW_EVIDENCE_INVALID');throw error;}
- return verdict.decision==='accept'&&verdict.conditions.every(c=>c.covered);
+ return verdict.decision==='accept'&&verdict.conditions.every(c=>c.covered)&&coversFormulaEvidence(call,verdict.conditions);
 }

@@ -92,3 +92,11 @@ test('semantic translation admits only source-grounded typed literals, never an 
  // alternative conditions require the independent reviewer to decide.
  assert.equal(sourceGroundedExpressionEdits(source,{},edits(variables,'if(a<b,a*0,a*r)')),true);
 });
+
+test('semantic signed evidence never turns Unicode minus into a positive balance',()=>{
+ const source='Рассчитай показатель: начальный баланс −100 рублей; изменение 20 рублей; сложи баланс и изменение.';
+ const edits=[{field:'formulaName',op:'set',value:'показатель',quote:source},{field:'formulaExpression',op:'set',value:'a+b',quote:source},{field:'formulaVariables',op:'set',value:[{key:'a',label:'начальный баланс',unit:'money',value:'-100'},{key:'b',label:'изменение',unit:'money',value:'20'}],quote:source}];
+ assert.equal(sourceGroundedExpressionEdits(source,{},edits),true);
+ const wrong=structuredClone(edits);(wrong[2]!.value as FormulaVariable[])[0]!.value='100';
+ assert.equal(sourceGroundedExpressionEdits(source,{},wrong),false);
+});

@@ -1,4 +1,5 @@
 import type {State} from './tasks.ts';
+import {expressionDraft} from './financial-expression.ts';
 /** Bound independent clauses without rewriting the source. This is only
  * a structural boundary, not a proof of semantic independence. A composed
  * candidate still needs the ordinary semantic gate unless each entire clause
@@ -151,12 +152,37 @@ export function explicitFinancialAction(clause:string):boolean{
  return /^(?:пожалуйста[, ]+)?(?:рассчитай|рассчитайте|посчитай|посчитайте|вычисли|вычислите|покажи|покажите|выведи|выведите|найди|найдите|определи|определите|составь|составьте|сколько|каков|какая|какие|объясни|объясните|поясни|поясните)(?=$|[^\p{L}])/u.test(q)||
   /^(?:\d+(?:[.,]\d{1,2})?\s*%\s+от\s+\d)/u.test(q);
 }
+/** Merge only exact contiguous source slices that a complete typed parser
+ * independently proves. Internal formula declarations are not new goals. */
+export function mergeProvenClauses(question:string,parts:readonly string[],complete:(source:string)=>boolean,maxFollowing=2):string[]|null{
+ const spans:{start:number;end:number}[]=[];let cursor=0;
+ for(const part of parts){const start=question.indexOf(part,cursor);if(start<0)return null;const end=start+part.length;spans.push({start,end});cursor=end;}
+ const out:string[]=[];let changed=false;
+ for(let i=0;i<spans.length;i++){
+  let selected=i;
+  for(let end=Math.min(spans.length-1,i+maxFollowing);end>i;end--){
+   const candidate=question.slice(spans[i]!.start,spans[end]!.end);
+   if(complete(candidate)){selected=end;break;}
+  }
+  out.push(question.slice(spans[i]!.start,spans[selected]!.end));if(selected>i)changed=true;i=selected;
+ }
+ return changed?out:null;
+}
+export function formulaAwareReportClauses(question:string):string[]|null{
+ const source=explicitNewTaskBody(question)??question,parts=independentReportClauses(source,24);
+ if(!parts)return null;
+ const complete=(q:string)=>expressionDraft(q)?.values.formulaExpression!==undefined;
+ const merged=mergeProvenClauses(source,parts,complete);
+ return merged&&merged.length>=2&&merged.every(q=>complete(q)||explicitFinancialAction(q))?merged:null;
+}
 export function longReportClauses(question:string):string[]|null{
  if(question.length>2000)return null;
+ const formulas=formulaAwareReportClauses(question);if(formulas)return formulas.length>5?formulas:null;
  const clauses=independentReportClauses(explicitNewTaskBody(question)??question,2000);
  return clauses&&clauses.length>5&&clauses.every(explicitFinancialAction)?clauses:null;
 }
 export function runtimeReportClauses(question:string):string[]|null{
+ const formulas=formulaAwareReportClauses(question);if(formulas)return formulas.length<=maxCompositionSections?formulas:null;
  const old=independentReportClauses(explicitNewTaskBody(question)??question);
  if(old)return old;
  const longer=longReportClauses(question);
@@ -164,6 +190,7 @@ export function runtimeReportClauses(question:string):string[]|null{
 }
 
 export function independentActionClauses(question:string):string[]|null{
+ const formulas=formulaAwareReportClauses(question);if(formulas)return formulas;
  const clauses=independentReportClauses(explicitNewTaskBody(question)??question,2000);
  return clauses&&clauses.every(explicitFinancialAction)?clauses:null;
 }
