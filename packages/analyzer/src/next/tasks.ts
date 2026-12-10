@@ -41,6 +41,7 @@ import type {Catalog} from '../yandex-contract.ts';
 import {periodLiteral,questionQuote} from '../task-literals.ts';
 import {matchedMonthPeriods,periodExpression,periodFacts,requestsMatchedMonths} from './period.ts';
 import {sourceNameIndex,sourceOccurrences,foldSource} from './source-literals.ts';
+import {resolveLexeme} from './lexicon.ts';
 import {normalizeReadBinding} from './read-binding.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
 import {asksForCapitalizationComparison,asksForRecentRecurringPayments,asksForRegularSubscriptions,normalizeSourceIntent,readScopeWithoutPeriod,sourcePeriodEdit} from './source-intent.ts';
@@ -560,7 +561,7 @@ export function resolvePurchaseContext(state:State,env:Environment,input:Purchas
  else{
   const s=subject!,old=prior?.request,analysis=s.analysis??old?.analysis;
   const delegated=localScopedHistorySubject(env.question,env.date);
-  const allowDefault=s.mode==='new'&&!s.periods.length&&delegated?.analysis===analysis&&!delegated.periods.length&&canonical(s.conditions)===canonical(delegated.conditions);
+  const allowDefault=s.mode==='new'&&!s.periods.length&&delegated!==null&&delegated.analysis===analysis&&!delegated.periods.length&&canonical(s.conditions)===canonical(delegated.conditions);
   if(!analysis||s.mode==='new'&&(!s.analysis||!s.periods.length&&!allowDefault))fail('TASK_CONTEXT_INCOMPATIBLE');
   if(new Set(s.conditions.map(e=>e.field)).size!==s.conditions.length)fail('TASK_DUPLICATE_EDIT');
   const reference=old?('period'in old?old.period:old.after):{};
@@ -617,8 +618,16 @@ export function resolvePurchaseContext(state:State,env:Environment,input:Purchas
      const candidates=env.catalog.categories.filter(c=>{
       const n=foldSource(c.name);return /^[а-я]+[ыиая]$/u.test(n)&&[n.slice(0,-1)+'ам',n.slice(0,-1)+'ям'].includes(label);
      });
-     if(candidates.length!==1||!(error instanceof TypeError)||error.message!=='TASK_ENTITY_MISSING')throw error;
-     selected=candidates[0];
+     if(!(error instanceof TypeError)||error.message!=='TASK_ENTITY_MISSING')throw error;
+     // Exact domain aliases are allowed only for unquoted budget-history
+     // category labels; an explicit custom name or duplicate stays ambiguous.
+     const alias=analysis==='category_budget_history'&&!q.includes('"')?resolveLexeme('expense_category',label):{status:'unknown' as const};
+     const equivalent=alias.status==='known'?env.catalog.categories.filter(c=>{
+      const match=resolveLexeme('expense_category',c.name);return match.status==='known'&&match.key===alias.key;
+     }):[];
+     const matched=[...new Map([...candidates,...equivalent].map(c=>[c.id,c])).values()];
+     if(matched.length!==1)throw error;
+     selected=matched[0];
     }
     if(!selected||![(analysis==='income_stability'||analysis==='income_floor')?'income':'expense','both'].includes(selected.role)||('hidden'in selected&&selected.hidden===true))fail('TASK_ENTITY_MISSING');
     if(excluded)replacement={...pick(filter,'categories'),excludedCategoryIds:[...new Set([...(filter.excludedCategoryIds??[]),selected.id])]};
