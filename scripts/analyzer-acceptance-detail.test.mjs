@@ -410,6 +410,7 @@ test('disposable staging HTTP selector covers every registered fixture and rejec
  assert.equal(actual.length,fixtures.length);
  for(const line of actual)assert.throws(()=>publicAcceptanceHttpTests(fixtures,source.replace(line,'')),/ACCEPTANCE_HTTP_REGISTRATION_INVALID/);
  assert.throws(()=>publicAcceptanceHttpTests(fixtures,source+'\n'+actual[0]),/ACCEPTANCE_HTTP_REGISTRATION_INVALID/);
+ const alternate=registrations.find(r=>r.seedProfile);assert.ok(alternate);const registration=actual.find(l=>l.includes("'"+alternate.name+"'"));assert.throws(()=>publicAcceptanceHttpTests(fixtures,source.replace(registration,registration.replace("'"+alternate.seedProfile+"'","'standard-ledger-isolated-read-refresh'"))),/ACCEPTANCE_HTTP_REGISTRATION_INVALID/);
  assert.throws(()=>publicAcceptanceHttpTests(fixtures.slice(1),source),/ACCEPTANCE_HTTP_REGISTRATION_INVALID/);
  const wrapper=await readFile(new URL('./check-analyzer-standard-staging.sh',import.meta.url),'utf8');
  assert.ok(wrapper.includes('analyzer-offline-test-selection.mjs'));assert.ok(wrapper.includes('--test-name-pattern="$pattern"'));
@@ -685,4 +686,11 @@ test('open dialogue corpus is frozen, substantive, and registered with exact sel
  const fs=await buildOpenDialogueFixtures();assert.equal(fs.length,9);
  const seen=new Set();for(const f of fs){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);for(const s of f.scenarios){const k=JSON.stringify(s.turns.map(t=>t.text));assert.ok(!seen.has(k));seen.add(k);assert.ok(s.turns.every(t=>t.checks.length>1&&t.route==='server'));if(s.links.some(l=>/^D\d+$/.test(l)))assert.ok(s.turns.length>=4);}}
  assert.equal(seen.size,21);
+});
+
+
+test('external revision dialogue pins identity and only permits explicitly declared period changes',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildRevisionDialogueFixture}=await import('./analyzer-open-dialogue-vectors.mjs');
+ const f=await buildRevisionDialogueFixture(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
+ for(const mutate of [x=>{x.execution=undefined;},x=>{x.scenarios[0].turns[2].revisionQuery='anything';},x=>{delete x.scenarios[0].turns[2].selection;},x=>{x.scenarios[0].turns[2].checks=x.scenarios[0].turns[2].checks.filter(c=>c.id!=='from');}]){const wrong=JSON.parse(bytes);mutate(wrong);assert.throws(()=>parseAcceptanceFixture(JSON.stringify(wrong)),/ACCEPTANCE_FIXTURE_INVALID/);}
 });

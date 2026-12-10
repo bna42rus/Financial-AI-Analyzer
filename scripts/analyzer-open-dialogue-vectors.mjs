@@ -50,3 +50,16 @@ function build(sources){
  return [fixture("standard-ledger-open-dialogues","standard_ledger",standard),fixture("empty-open-dialogues","empty_workspace",empty),fixture("credit-ledger-open-dialogues","credit_ledger",credit),...[[ "classification",classify],["context-selection",context],["scoped-union",scoped],["purchase-analysis",purchase],["extended-analytics",mixed],["spending-plans",spending]].map(([k,s])=>fixture("standard-ledger-open-"+k,"standard_ledger",s,"isolated_proposal"))];
 }
 export async function buildOpenDialogueFixtures(){const ids=["standard-ledger-isolated-classification","standard-ledger-isolated-context-selection","empty-explicit-financial-decisions","empty-advanced-deposit-close","standard-ledger-purchase-context","standard-ledger-analytical-comparison","standard-ledger-isolated-scoped-union","standard-ledger-isolated-purchase-analysis","standard-ledger-isolated-extended-analytics","standard-ledger-isolated-spending-plans"];const sources=Object.fromEntries(await Promise.all(ids.map(async id=>[id,JSON.parse(await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+id+'.json',import.meta.url),'utf8'))])));return build(sources);}
+
+function buildOpenRevisionFixtures(original){
+ const copy=x=>JSON.parse(JSON.stringify(x));
+ const get=id=>copy(original.scenarios.find(s=>s.id===id).turns);
+ const rename=get("revision-category-renamed"),delta=get("revision-delta-increase");
+ const period=copy(rename[0]);period.text="А теперь за ноябрь";period.selection=[10,12,13];period.revisionQuery="period_only";
+ for(const c of period.checks){if(c.id==="from")c.value="2026-11-01";if(c.id==="through")c.value="2026-11-30";if(c.id==="total")c.value="460000";}
+ const back=copy(rename[0]);back.text="Покажи расходы по категории «Учебные продукты» за октябрь 2026";
+ const correction=copy(delta[1]);correction.text="Пересчитай предыдущий ответ после распределения категорий";
+ const repeated=copy(delta[1]);delete repeated.revisionMutation;repeated.text="Сколько изменился мой итог после разбора?";for(const c of repeated.checks){if(c.id==="previous")c.value="Было: 4 600,00 ₽";if(c.id==="delta")c.value="Изменение: 0,00 ₽";if(c.id==="journal")c.value="выборки, — 0;";}
+ return {version:"cashneuro-acceptance-fixture/1",id:"standard-ledger-open-revision",corpus:"public_dev",dataSet:"standard_ledger",execution:"isolated_revision",scenarios:[{id:"renamed-category-same-identity-new-period",variant:"open",links:["D06"],turns:[...rename,period,back]},{id:"changed-category-refresh-and-repeat",variant:"open",links:["X43"],turns:[delta[0],correction,repeated]}]};
+}
+export async function buildRevisionDialogueFixture(){return buildOpenRevisionFixtures(JSON.parse(await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/standard-ledger-isolated-read-refresh.json',import.meta.url),'utf8')));}

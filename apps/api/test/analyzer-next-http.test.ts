@@ -4715,7 +4715,14 @@ async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fi
     const archived=firstId?(await pg.owner.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',['first',firstId])).rows[0].answer:undefined;
     if(firstId&&!isDeepStrictEqual(archived,firstAnswer))result.checks.push({check:'historical-answer',path:'answer.text',op:'eq'});
     if(index===0){firstId=requestId;firstAnswer=(await pg.owner.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',['first',requestId])).rows[0].answer;}
-    if(expected.status==='completed'&&index>0&&firstAnswer&&!isDeepStrictEqual(payload.answer.query,firstAnswer.query))result.checks.push({check:'canonical-replay',path:'answer.query',op:'eq'});
+    if(expected.status==='completed'&&index>0&&firstAnswer){
+     const current=payload.answer.query,original=firstAnswer.query;
+     if(expected.revisionQuery==='period_only'){
+      const {from:currentFrom,through:currentThrough,...currentFilter}=current?.filter??{};
+      const {from:originalFrom,through:originalThrough,...originalFilter}=original?.filter??{};
+      if(!currentFrom||!currentThrough||!originalFrom||!originalThrough||currentFrom===originalFrom&&currentThrough===originalThrough||!isDeepStrictEqual({...current,filter:currentFilter},{...original,filter:originalFilter}))result.checks.push({check:'canonical-period-only',path:'answer.query',op:'eq'});
+     }else if(!isDeepStrictEqual(current,original))result.checks.push({check:'canonical-replay',path:'answer.query',op:'eq'});
+    }
     const ok=result.statusOk&&result.routeOk&&!result.checks.length&&isolatedUnchanged&&calls===callsBefore;
     t.diagnostic('ACCEPTANCE_OFFLINE '+JSON.stringify({case:name,fixture:fixture.sha256,kind:'synthetic_http',links:scenario.links,variant:scenario.variant,status:ok?'PASS':'FAIL',ms:Math.round(performance.now()-started),calls:calls-callsBefore,inputTokens:billing.reduce((n,r)=>n+Number(r.input??0),0),outputTokens:billing.reduce((n,r)=>n+Number(r.output??0),0),spentAtoms:billing.reduce((n,r)=>n+BigInt(r.spent??'0'),0n).toString(),heldAtoms,isolatedUnchanged,...(mutationObservation?{mutationObservation}:{}),...result,code:payload.result?.code}));
     assert.ok(ok,JSON.stringify({name,...result,code:payload.result?.code,text:payload.answer?.text}));
@@ -4757,3 +4764,5 @@ test('R11 open corpus standard-ledger-open-scoped-union',async t=>runLocalLedger
 test('R11 open corpus standard-ledger-open-purchase-analysis',async t=>runLocalLedgerFixture(t,'standard-ledger-open-purchase-analysis','standard-ledger-isolated-purchase-analysis'));
 test('R11 open corpus standard-ledger-open-extended-analytics',async t=>runLocalLedgerFixture(t,'standard-ledger-open-extended-analytics','standard-ledger-isolated-extended-analytics'));
 test('R11 open corpus standard-ledger-open-spending-plans',async t=>runLocalLedgerFixture(t,'standard-ledger-open-spending-plans','standard-ledger-isolated-spending-plans'));
+
+test('R11 open corpus revision identity and context',async t=>runRevisionAcceptanceFixture(t,'standard-ledger-open-revision'));
