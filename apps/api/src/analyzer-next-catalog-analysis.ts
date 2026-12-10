@@ -34,7 +34,7 @@ export async function catalogAnalysis(db:PoolClient,userId:string,input:CatalogA
    ORDER BY a.committed_revision DESC LIMIT 2`,[userId,env.scope.generation,input.partyId]);
   const event=history.rows[0];
   if(!event||event.after_name!==party.name||!Number.isFinite(event.committed_at.getTime()))
-   return say('Подтверждённой даты переименования этой карточки нет. По похожим названиям границу сравнения не определяю. Уточните дату или проверьте историю изменений.'+note);
+   return say('Подтверждённой даты переименования этой карточки нет. По похожим названиям границу сравнения не определяю. Проверьте доступную историю изменений: старые записи могут быть удалены по правилам хранения.'+note);
   const day=calendarDay(event.committed_at,timezone);
   if(day>env.date)return say('Дата переименования вне доступной истории.'+note);
   const f:OperationsFilter={...filter,metric:'transfers_out',counterpartyIds:[input.partyId]};
