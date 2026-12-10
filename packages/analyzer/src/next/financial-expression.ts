@@ -5,7 +5,6 @@ import {assertClosedSchema} from '../closed-schema.ts';
 import {foldSource} from './source-literals.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {sanitizeText} from '../../../privacy/src/text.ts';
-import {factDisplay} from '../report.ts';
 import type {ScenarioResult} from '../scenario-calculators.ts';
 
 export const expressionUnits=['money','monthly_money','months','count','number','percent'] as const;
@@ -22,6 +21,7 @@ const dims:Record<Unit,Dim>={money:[1,0,0],monthly_money:[1,-1,0],months:[0,1,0]
 const magnitude=10n**60n;
 const bad=(code='CALCULATOR_INPUT_INVALID'):never=>{throw new TypeError(code);};
 const abs=(n:bigint)=>n<0n?-n:n;
+const moneyDisplay=(n:bigint)=>{const a=abs(n);return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+','+(a%100n).toString().padStart(2,'0')+' ₽';};
 const gcd=(a:bigint,b:bigint):bigint=>{a=abs(a);b=abs(b);while(b){const c=a%b;a=b;b=c;}return a||1n;};
 const equalDim=(a:Dim,b:Dim)=>a.every((v,i)=>v===b[i]);
 function rat(n:bigint,d:bigint,dim:Dim):Rat{
@@ -100,7 +100,7 @@ export function calculateExpression(raw:unknown):ScenarioResult{
 }
 export function expressionResultText(raw:ScenarioResult){
  const {input,result:r,unit}=checked(raw.input);
- const value=unit==='money'||unit==='monthly_money'?factDisplay(scaled(r,100n).toString(),'money')+(unit==='monthly_money'?' в месяц':''):input.formulaOutput==='percent'?display(r,2,100n)+'%':display(r)+(unit==='months'?' мес.':unit==='count'?' оп.':'');
+ const value=unit==='money'||unit==='monthly_money'?moneyDisplay(scaled(r,100n))+(unit==='monthly_money'?' в месяц':''):input.formulaOutput==='percent'?display(r,2,100n)+'%':display(r)+(unit==='months'?' мес.':unit==='count'?' оп.':'');
  return raw.title+'. Формула: '+input.formulaExpression+'. '+input.formulaVariables.map(v=>v.key.toUpperCase()+' — '+v.label).join('; ')+'. Результат: '+value+'. '+raw.assumptions.join(' ');
 }
 const unitNames:Record<string,Unit>={'рубли':'money','рублей':'money','рубль':'money','рубля':'money','₽':'money','рублей в месяц':'monthly_money','рубли в месяц':'monthly_money','₽ в месяц':'monthly_money','месяцы':'months','месяцев':'months','месяца':'months','месяц':'months','мес':'months','операций':'count','операции':'count','операция':'count','штук':'count','шт':'count','число':'number','%':'percent','процентов':'percent'};
