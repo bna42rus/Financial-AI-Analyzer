@@ -12,7 +12,7 @@ import type {ScopedSelection} from '../../../packages/analyzer/src/next/scoped-s
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import {spendingPlan} from './analyzer-next-spending-plans.ts';
 const money=(n:bigint)=>factDisplay(n.toString(),'money');
-const say=(text:string,dependencyIds:string[]=[])=>({text,dependencyIds:[...new Set(dependencyIds)]});
+const say=(text:string,dependencyIds:string[]=[],scopedContextAccepted?:true):{text:string;dependencyIds:string[];scopedContextAccepted?:true}=>({text,dependencyIds:[...new Set(dependencyIds)],...(scopedContextAccepted?{scopedContextAccepted}:{})});
 export function scopedSelection(input:ScopedSelection,env:Environment,dataset:{catalog:OperationsCatalog;rows:OperationRow[]}){
  if(input.mode==='budget_compare')throw new TypeError('BUDGET_EVIDENCE_REQUIRED');
  if(input.mode==='party_rename_history'||input.mode==='category_structure')throw new TypeError('CATALOG_EVIDENCE_REQUIRED');
@@ -69,6 +69,13 @@ export function scopedSelection(input:ScopedSelection,env:Environment,dataset:{c
  }
  const selected=input.mode==='latest_communication'?[...results].reverse().slice(0,5):results;
  const total=selected.reduce((n,r)=>n+r.amount,0n);
+ const byMerchant=new Map<string,bigint>();
+ if(input.mode==='expense_union'&&input.grouping==='merchant')for(const {row,amount} of selected){
+  const merchant=row.classification.merchant.value?.trim()||'Без названия';
+  byMerchant.set(merchant,(byMerchant.get(merchant)??0n)+amount);
+ }
+ if(byMerchant.size&&[...byMerchant.values()].reduce((a,b)=>a+b,0n)!==total)throw new TypeError('LEDGER_PARTITION_MISMATCH');
+ const merchantDetail=byMerchant.size?'По магазинам: '+[...byMerchant].sort((a,b)=>a[1]>b[1]?-1:a[1]<b[1]?1:a[0].localeCompare(b[0],'ru')).slice(0,20).map(([m,v])=>sanitizeText(m)+': '+money(v)).join('; ')+'. '+(byMerchant.size>20?'Первые 20 из '+byMerchant.size+' групп; итог по всем. ':''):'';
  const detail=selected.slice(0,20).map(({row,amount})=>operationDay(row.date)+' '+sanitizeText(row.classification.merchant.value||'Без названия')+': '+money(amount)).join('; ');
  const prefix=input.mode==='expense_union'?'Объединённая выборка: '+input.groups.map(g=>label(g.categoryId)+(g.bankId?' / '+g.bankId:'')).join(' ИЛИ ')+'. Исключённые выбранные части: '+money(exclusions)+', частей '+knownExcluded+'. '+(input.excludeDelivery?'Исключена подтверждённая по категории или профилю доставка. Для остальных способ получения не подтверждён. ':'')+'Каждая выбранная часть учитывается один раз. ':
   input.mode==='merchant_profile'?'Подтверждённый профиль «'+sanitizeText(input.profile)+'». Использованы признанные варианты названия, не поиск по подстроке. ':
@@ -76,5 +83,5 @@ export function scopedSelection(input:ScopedSelection,env:Environment,dataset:{c
   input.mode==='disabled_account'?'Отключённый счёт «'+sanitizeText(accounts.get(input.accountId)!.name)+'». Показаны исключённые расходные части; настройки счёта не изменены. ':
   input.mode==='latest_communication'?'Последние '+selected.length+' оплат связи по дате операции, максимум 5. Всего подходящих операций: '+results.length+'. ':
   'Покупки в явно указанном диапазоне '+money(BigInt(input.amountFrom!))+' — '+money(BigInt(input.amountThrough!))+'. ';
- return say(prefix+'Период: '+(filter.from??'с начала доступной истории')+' — '+filter.through+'. Операций: '+selected.length+'. Сумма: '+money(total)+'. '+(detail?'Операции: '+detail+'.':'Совпадений нет.')+(selected.length>20?' Показаны первые 20; итог рассчитан по всем.':'')+(uncertain?' Есть неоднозначные сведения о получателях или способе покупки: '+uncertain+'.':'')+(source.length!==rows.length?' Операции с неподтверждённой датой не включены.':'')+' Расчёт по сохранённой истории; полнота выписок не подтверждена. Никаких изменений не сделано.',selected.map(r=>r.row.id));
+ return say(prefix+'Период: '+(filter.from??'с начала доступной истории')+' — '+filter.through+'. Операций: '+selected.length+'. Сумма: '+money(total)+'. '+merchantDetail+(detail?'Операции: '+detail+'.':'Совпадений нет.')+(selected.length>20?' Показаны первые 20; итог рассчитан по всем.':'')+(uncertain?' Есть неоднозначные сведения о получателях или способе покупки: '+uncertain+'.':'')+(source.length!==rows.length?' Операции с неподтверждённой датой не включены.':'')+' Расчёт по сохранённой истории; полнота выписок не подтверждена. Никаких изменений не сделано.',selected.map(r=>r.row.id),input.mode==='expense_union'?true:undefined);
 }

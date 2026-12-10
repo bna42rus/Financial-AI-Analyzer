@@ -41,7 +41,7 @@ import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/anal
 import {classificationDialogRequest} from '../../../packages/analyzer/src/next/classification-dialog.ts';
 import type {ClassificationDialogRequest} from '../../../packages/analyzer/src/next/classification-dialog.ts';
 import {localLedgerEvidenceIntent} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
-import {localScopedSelectionIntent} from '../../../packages/analyzer/src/next/scoped-selection.ts';
+import {localScopedSelectionIntent,parseScopedSelection,resolveScopedSelection,scopedUnionPatch,applyScopedUnionPatch,newScopedUnionContext} from '../../../packages/analyzer/src/next/scoped-selection.ts';
 import {explicitFinancialDecision,evaluateExplicitFinancialDecision} from '../../../packages/analyzer/src/next/explicit-financial-decisions.ts';
 import {categoryCorrection} from '../../../packages/analyzer/src/next/category-correction.ts';
 import {localMonthlyReportPlan} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
@@ -79,7 +79,7 @@ import {registryReferenceSignal} from '../../../packages/analyzer/src/obligation
 /** A bare quantitative reference has no subject in a fresh conversation.
  * Never intercept a contextual continuation, pending field or source result. */
 function missingQuantitativeSubject(state:State,question:string){
- if(state.history.length||state.active||state.pending||state.running||state.failure||state.lastSource||state.purchaseContext||state.eventExpenseDraft)return false;
+ if(state.history.length||state.active||state.pending||state.running||state.failure||state.lastSource||state.purchaseContext||state.eventExpenseDraft||state.scopedUnionContext)return false;
  const phrase=foldSource(question).replace(/[.!?…]+$/u,'').trimEnd();
  return /^(?:(?:а |и )?сколько(?: всего| в итоге| получилось| получится)?|на сколько|каков итог|какой итог|какая сумма)$/u.test(phrase);
 }
@@ -101,7 +101,7 @@ function keepCompositionRead(entry:ReadExecution):boolean{
 type GraphRun=Parameters<import('../../../packages/analyzer/src/next/tasks.ts').GraphReadSnapshot>[0];
 export type NextDiagnosticCode='bare_intent_v1'|'invalid_wire'|'missing_evidence'|'confirmed_truncation'|'semantic_contradiction'|'review_invalid'|'review_reject';
 export type NextReviewDecision='not_reached'|'local_grammar'|'server_proof'|'model_review';
-export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[]}>;savingsFollowup?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>,global:Environment['global'])=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
+export async function executeNextTurn(session:PrototypeSession,env:Environment,getModel:()=>AssistantModel,journal:AssistantJournal,authorize:()=>Promise<void>,readTool:(query:Query,task:Prepared,modelVersion:string|null)=>Promise<ReadExecution>,dispatch:'allow'|'replay_only'='allow',additional?:{refreshEvidence?:(previous:ReadTask,currentDependencyIds:string[])=>Promise<string>;classification?:(request:ClassificationDialogRequest)=>Promise<{text:string;dependencyIds:string[]}>;strong?:()=>AssistantModel;weakReady?:boolean;diagnose?:(code:NextDiagnosticCode)=>void;deadline?:number;observe?:(stage:'route'|'prepare'|'verify'|'execute',ms:number)=>void;reviewDecision?:(decision:NextReviewDecision)=>void;ledgerEvidence?:(request:LedgerEvidence)=>Promise<{text:string;dependencyIds:string[];scopedContextAccepted?:true}>;savingsFollowup?:(request:SavingsFollowup,prior:SavingsReviewPrior|null)=>Promise<SavingsReviewResult>;monthlyReport?:(request:Extract<MonthlyFinancialReport,{kind:'month'}>,global:Environment['global'])=>Promise<{answer:Answer;dependencyIds:string[]}>;budgets?:(request:BudgetTaskRequest)=>Promise<BudgetReadExecution>;propose?:(change:NextChange,sourceAnswerId:string|null)=>Promise<{proposal:AssistantProposal;dependencyIds:string[]}>;readReport?:(queries:ReportRead[],modelVersion:string|null,goalBudget?:boolean)=>Promise<ReadExecution[]>;readGraph?:(run:GraphRun,modelVersion:string|null,onRead:(entry:ReadExecution)=>void)=>ReturnType<GraphRun>;source?:(request:FinancialSourceRequest)=>Promise<FinancialSourcesResult>;inspect?:(inspection:ChangeInspection,sourceAnswerId:string|null)=>Promise<{text:string;dependencyIds:string[]}>;obligations?:(request:NonNullable<ReturnType<typeof obligationDialogRequest>>)=>Promise<ObligationDialogResult>;registryRead?:(request:RegistryReadRequest)=>Promise<ObligationDialogResult>}){
   const routeStarted=performance.now();
   const deadline=additional?.deadline??routeStarted+nextModelDeadlineMs;
   const recordRoutingTime=()=>additional?.observe?.('route',performance.now()-routeStarted);
@@ -110,6 +110,30 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A source-span affordance must not suppress a complete existing local grammar.
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const initialState=hasRoute?null:session.snapshot();
+  const scopedPrior=initialState?.scopedUnionContext;
+  const scopedReady=initialState&&!initialState.pending&&!initialState.running&&!initialState.failure&&additional?.ledgerEvidence;
+  const scopedFresh=scopedReady&&parseScopedSelection(localText)?.mode==='expense_union';
+  const scopedPatch=scopedReady&&scopedPrior&&!scopedFresh?scopedUnionPatch(localText):null;
+  if(scopedReady&&(scopedFresh||scopedPatch&&scopedPrior)){
+   recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
+   const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
+   try{
+    const localEnv={...env,question:localText};
+    const request=scopedFresh?resolveScopedSelection({kind:'scoped_selection',questionQuote:localText},localEnv):applyScopedUnionPatch(scopedPrior!,scopedPatch!,localEnv);
+    if(request.mode!=='expense_union')throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+    const inspected=await additional!.ledgerEvidence!(request);
+    await authorize();
+    if(inspected.scopedContextAccepted)session.rememberScopedUnionContext(newScopedUnionContext(request,localEnv));
+    const result:TurnResult={...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
+    return {result,answer:{registryVersion,mode:'deterministic' as const,text:inspected.text},dependencyIds:inspected.dependencyIds};
+   }catch(error){
+    if(!(error instanceof TypeError)||!/^TASK_|^INVALID_/.test(error.message))throw error;
+    const result:TurnResult={...base,status:'ambiguous',code:'MEANING_UNCLEAR'};
+    const text=error.message==='TASK_SCOPED_UNION_STALE'?'Изменилась область финансовых данных. Повторите полный запрос с нужными категориями и банками; прежняя выборка не расширена.':'Не удалось однозначно изменить связанные условия. Укажите точную категорию, банк или период; прежние условия сохранены.';
+    return {result,answer:{registryVersion,mode:'clarification' as const,text}};
+   }
+  }
+  if(scopedPrior&&!courtesyText(localText)){await authorize();session.clearScopedUnionContext();}
   const contractProof=initialState?localDepositContractProof(env.question,initialState):null;
   const advancedDeposit=!contractProof&&initialState&&!initialState.running&&!initialState.pending?advancedDepositRequest(localText,initialState):null;
   if(advancedDeposit){

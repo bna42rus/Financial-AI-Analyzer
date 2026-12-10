@@ -6,6 +6,7 @@ import {literalReadFilter} from './read-filters.ts';
 import {calculatorRublesMinor} from '../calculators.ts';
 import {recognizeCatalogEvidence,canonicalCatalogName} from '../../../finance-core/src/catalog-evidence.ts';
 import type {Environment} from './tasks.ts';
+import {canonicalGlobal} from './financial-equality.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import {parseSpendingPlan,resolveSpendingPlan} from './spending-plans.ts';
@@ -18,7 +19,7 @@ import type {CatalogAnalysis,ParsedCatalogAnalysis} from './catalog-analysis.ts'
 type ScopeClause={categoryId:string;bankId?:string};
 type Period={from?:string;through?:string};
 type Request=
- |{mode:'expense_union';groups:ScopeClause[];excludedIds:string[];excludeDelivery:boolean}
+ |{mode:'expense_union';groups:ScopeClause[];excludedIds:string[];excludeDelivery:boolean;grouping?:'merchant'}
  |{mode:'merchant_profile';profile:string}
  |{mode:'counterparty_transfer';counterpartyId:string;direction:'in'|'out'}
  |{mode:'disabled_account';accountId:string}
@@ -45,10 +46,28 @@ export function parseScopedSelection(question:string):Parsed|null{
  const catalog=parseCatalogAnalysis(question);if(catalog)return catalog;
  const comparison=parseBudgetComparison(question);if(comparison)return comparison;
  const spending=parseSpendingPlan(question);if(spending)return spending;
- // Two correlated operands; the exclusion applies to both. The explicit
- // quote form also supports arbitrary owner categories, not just food/taxi.
- const union=new RegExp('^(?:покажи|посчитай|сумма) (?:расходы|расходов|траты) по категории '+quoted+' по ([\\p{L} -]+?) и (?:по )?категории '+quoted+' по ([\\p{L} -]+?),? (?:кроме|исключая) (?:категорию |категории )?'+quoted+tail,'u').exec(q);
- if(union)return {mode:'expense_union',groups:[{category:union[1]!,bank:union[2]!},{category:union[3]!,bank:union[4]!}],exclude:union[5]!,excludeDelivery:false,period:union[6]};
+ // A bounded list of correlated operands, with an optional shared exclusion.
+ // Parse complete clauses; do not flatten the bank/category relation or
+ // silently consume a third operand as part of a bank label.
+ const unionPrefix=/^(?:покажи|посчитай|сумма) (?:расходы|расходов|траты) /u.exec(q);
+ if(unionPrefix){
+  let rest=q.slice(unionPrefix[0].length);
+  const groups:{category:string;bank:string}[]=[];
+  const operand=new RegExp('^(?:по )?категории '+quoted+' по ([\\p{L} -]{1,60}?)(?= и (?:по )?категории "|,? (?:кроме|исключая|без) | (?:за|с|в) |$)','u');
+  while(groups.length<12){
+   const match=operand.exec(rest);if(!match)break;
+   groups.push({category:match[1]!,bank:match[2]!});rest=rest.slice(match[0].length);
+   if(!/^ и (?:по )?категории "/u.test(rest))break;
+   rest=rest.slice(3);
+  }
+  if(groups.length>=2){
+   const exclusion=new RegExp('^,? (?:кроме|исключая|без) (?:категорию |категории )?'+quoted+'(?: ((?:за|с|в) .+))?$','u').exec(rest);
+   const period=/^ ((?:за|с|в) .+)$/u.exec(rest);
+   if(exclusion)return {mode:'expense_union',groups,exclude:exclusion[1]!,excludeDelivery:false,period:exclusion[2]};
+   if(!rest||period)return {mode:'expense_union',groups,excludeDelivery:false,period:period?.[1]};
+   return null;
+  }
+ }
  const naturalUnion=new RegExp('^(?:(?:покажи|посчитай) (?:расходы на )?)?продукты (т[ -]?банка|тинькофф) и транспорт (сбера|сбербанка),? (?:кроме|без) '+delivery+tail,'u').exec(q);
  if(naturalUnion)return {mode:'expense_union',groups:[{category:'продукты',bank:naturalUnion[1]!},{category:'транспорт',bank:naturalUnion[2]!}],excludeDelivery:true,period:naturalUnion[3]};
  const excluded=new RegExp('^(?:покажи|посчитай|найди) (?:расходы|траты) по категории '+quoted+',? (?:без|кроме|исключая) (?:категорию |категории )?'+quoted+tail,'u').exec(q);
@@ -83,15 +102,7 @@ export function resolveScopedSelection(subject:ScopedSelectionSubject,env:Enviro
   return {kind:'scoped_selection',...resolveSpendingPlan(parsed,env)};
  let period:Period={};
  if(parsed.period){if(!isExactPeriodLiteral(parsed.period,env.date))throw new TypeError('TASK_PERIOD_UNSUPPORTED');period=periodExpression(parsed.period,parsed.period,env.date);}
- const category=(label:string,implicit=false)=>{
-  const categories=env.catalog.categories;
-  const names=label.includes('/')?categories.map(c=>c.parentId?(categories.find(p=>p.id===c.parentId)?.name??'')+' / '+c.name:c.name):categories.map(c=>c.name);
-  const index=implicit?names.map(foldSource).flatMap((n,i)=>n===foldSource(label)?[i]:[]):[sourceNameIndex('categories',label,env.question,names)];
-  if(index.length!==1)throw new TypeError(index.length?'TASK_ENTITY_AMBIGUOUS':'TASK_ENTITY_MISSING');
-  const c=categories[index[0]!]!;
-  if(!['expense','both'].includes(c.role)||('hidden'in c&&c.hidden===true))throw new TypeError('TASK_ENTITY_MISSING');
-  return c.id;
- };
+ const category=(label:string,implicit=false)=>resolveOwnedCategory(label,env,implicit);
  const base={kind:'scoped_selection' as const,period};
  if(parsed.mode==='expense_union'){
   const groups=parsed.groups.map(g=>{
@@ -133,4 +144,61 @@ export function resolveScopedSelection(subject:ScopedSelectionSubject,env:Enviro
  const amountFrom=calculatorRublesMinor(parsed.range[0].replace(/\s/gu,'')),amountThrough=calculatorRublesMinor(parsed.range[1].replace(/\s/gu,''));
  if(BigInt(amountFrom)>BigInt(amountThrough))throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
  return {...base,mode:parsed.mode,amountFrom,amountThrough};
+}
+
+function resolveOwnedCategory(label:string,env:Environment,implicit=false){
+  const categories=env.catalog.categories;
+  const names=label.includes('/')?categories.map(c=>c.parentId?(categories.find(p=>p.id===c.parentId)?.name??'')+' / '+c.name:c.name):categories.map(c=>c.name);
+  const index=implicit?names.map(foldSource).flatMap((n,i)=>n===foldSource(label)?[i]:[]):[sourceNameIndex('categories',label,env.question,names)];
+  if(index.length!==1)throw new TypeError(index.length?'TASK_ENTITY_AMBIGUOUS':'TASK_ENTITY_MISSING');
+  const c=categories[index[0]!]!;
+  if(!['expense','both'].includes(c.role)||('hidden'in c&&c.hidden===true))throw new TypeError('TASK_ENTITY_MISSING');
+  return c.id;
+}
+
+export type ExpenseUnion=Extract<ScopedSelection,{mode:'expense_union'}>;
+/** Only resolved server-owned IDs are checkpointed. */
+export type ScopedUnionContext={request:ExpenseUnion;generation:string;accessRevision:string;dataRevision:string;globalKey:string};
+export type ScopedUnionPatch={kind:'add'|'remove';category:string;bank:string}|{kind:'clear_delivery'}|{kind:'clear_exclusion'}|{kind:'merchant'}|{kind:'period';period:string};
+export function scopedUnionPatch(question:string):ScopedUnionPatch|null{
+ const q=clean(question);
+ const pair=/^(?:(?:а )?еще |а |теперь )?(добавь|убери|исключи) (?:расходы по категории |категорию |категории )?("[^"\r\n]{1,160}"|[\p{L}\p{N} -]{1,160}?) (?:в|по) ([\p{L} -]{1,60})$/u.exec(q);
+ if(pair&&literalReadFilter('bank',pair[3]!)?.bankId)return {kind:pair[1]==='добавь'?'add':'remove',category:name(pair[2]!),bank:pair[3]!};
+ if(/^(?:убери|сними|отмени) исключение доставк[иу]$|^доставку теперь тоже учитывай$|^(?:теперь )?учитывай (?:и )?доставку$/u.test(q))return {kind:'clear_delivery'};
+ if(/^(?:убери|сними|отмени) (?:общее )?исключение$/u.test(q))return {kind:'clear_exclusion'};
+ if(/^(?:(?:а )?теперь |а )?(?:разбей|разложи|покажи) (?:это |тот же итог )?по магазинам$/u.test(q))return {kind:'merchant'};
+ const period=/^(?:(?:а )?теперь |а |и )?(за .+|с .+|в .+)$/u.exec(q);
+ return period?{kind:'period',period:period[1]!}:null;
+}
+export function newScopedUnionContext(request:ExpenseUnion,env:Environment):ScopedUnionContext{
+ const through=request.period.through??env.global.filter.through??env.date;
+ return {request:{...structuredClone(request),period:{from:request.period.from??env.global.filter.from,through:through>env.date?env.date:through}},generation:env.scope.generation,accessRevision:env.accessRevision,dataRevision:env.dataRevision,globalKey:canonicalGlobal(env.global)};
+}
+export function applyScopedUnionPatch(context:ScopedUnionContext,patch:ScopedUnionPatch,env:Environment):ExpenseUnion{
+ if(context.generation!==env.scope.generation||context.accessRevision!==env.accessRevision||context.dataRevision!==env.dataRevision||context.globalKey!==canonicalGlobal(env.global))throw new TypeError('TASK_SCOPED_UNION_STALE');
+ const request=structuredClone(context.request);
+ if(patch.kind==='add'||patch.kind==='remove'){
+  const categoryId=resolveOwnedCategory(patch.category,env),bankId=literalReadFilter('bank',patch.bank)?.bankId;
+  if(!bankId)throw new TypeError('TASK_ENTITY_MISSING');
+  const same=(g:ScopeClause)=>g.categoryId===categoryId&&g.bankId===bankId;
+  if(patch.kind==='add'){
+   if(!request.groups.some(same)){if(request.groups.length>=12)throw new TypeError('TASK_SCOPED_UNION_LIMIT');request.groups.push({categoryId,bankId});}
+  }else{
+   if(!request.groups.some(same)||request.groups.filter(g=>!same(g)).length===0)throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+   request.groups=request.groups.filter(g=>!same(g));
+  }
+ }else if(patch.kind==='clear_delivery'){
+  const deliveryIds=new Set(env.catalog.categories.filter(c=>['доставка продуктов','доставка готовой еды'].includes(foldSource(c.name))).map(c=>c.id));
+  if(!request.excludeDelivery&&!request.excludedIds.some(id=>deliveryIds.has(id)))throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+  request.excludeDelivery=false;request.excludedIds=request.excludedIds.filter(id=>!deliveryIds.has(id));
+ }else if(patch.kind==='clear_exclusion'){
+  request.excludeDelivery=false;request.excludedIds=[];
+ }else if(patch.kind==='merchant')request.grouping='merchant';
+ else if(patch.kind==='period'){
+  if(!isExactPeriodLiteral(patch.period,env.date,request.period))throw new TypeError('TASK_PERIOD_UNSUPPORTED');
+  const period=periodExpression(patch.period,env.question,env.date,request.period);
+  if(!period.from||!period.through||period.from>env.date)throw new TypeError('TASK_PERIOD_UNSUPPORTED');
+  request.period={from:period.from,through:period.through>env.date?env.date:period.through};
+ }
+ return request;
 }

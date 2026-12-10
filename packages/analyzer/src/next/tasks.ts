@@ -110,7 +110,7 @@ export type StoredTask=ReadTask|LoanTask|CalculationTask|(Base&{kind:'budgets';r
  (Base&{kind:'composed_report';count:number;loanGroups?:LoanInput[][];graph?:SavedCompositionGraph;partial?:true;calendar?:{section:number;input:CashflowCalendarInput;obligationSource?:ObligationSourceSnapshot}});
 export type State={version:'cashneuro-task-state-prototype/1';scope:TaskScope;revision:number;book:TaskBook;history:StoredTask[];active:string|null;
   pending:{handle:string;draft:Draft;parent:string|null}|null;running:{requestId:string;revision:number}|null;failure:string|null;
-  failedComposition?:{graph:SavedCompositionGraph;dataRevision:string};lastSource?:{requestId:string;request:FinancialSourceRequest};education?:import('./concept-dialogue.ts').EducationContext;purchaseContext?:PurchaseContext;eventExpenseDraft?:import('./event-expense-dialogue.ts').EventExpenseDraft};
+  failedComposition?:{graph:SavedCompositionGraph;dataRevision:string};lastSource?:{requestId:string;request:FinancialSourceRequest};education?:import('./concept-dialogue.ts').EducationContext;purchaseContext?:PurchaseContext;eventExpenseDraft?:import('./event-expense-dialogue.ts').EventExpenseDraft;scopedUnionContext?:import('./scoped-selection.ts').ScopedUnionContext};
 export type Environment={scope:TaskScope;requestId:string;question:string;date:string;global:GlobalSnapshot;dataRevision:string;accessRevision:string;catalog:Catalog;timezone?:string;registrySnapshot?:RegistrySnapshot};
 type Header={requestId:string;scope:TaskScope;revision:number;dataRevision:string;accessRevision:string;presentation:Presentation;parent:string|null;recovery?:{pending:State['pending'];active:string|null;globalRevision:number;date:string;timezone:string|null}};
 type Work=
@@ -745,7 +745,7 @@ export function compileTask(state:State,env:Environment,raw:unknown):CompiledTas
   // Drop only the implicit selection, not the historical archive. Commit
   // abandonment only when the replacement actually compiles.
   const isolated={...state,active:null,pending:null,failure:null};
-  delete isolated.failedComposition;delete isolated.lastSource;delete isolated.education;delete isolated.purchaseContext;delete isolated.eventExpenseDraft;
+  delete isolated.failedComposition;delete isolated.lastSource;delete isolated.education;delete isolated.purchaseContext;delete isolated.eventExpenseDraft;delete isolated.scopedUnionContext;
   const preparation=prepareResolvedTask(isolated,env,intent);
   return {intent,preparation:preparation.status==='ready'||preparation.status==='waiting'?preparation:{...preparation,state:clone(state)}};
  }

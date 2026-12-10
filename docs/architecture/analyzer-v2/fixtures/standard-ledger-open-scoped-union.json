@@ -117,6 +117,576 @@
           ]
         }
       ]
+    },
+    {
+      "id": "explicit-union-branch-and-exclusion",
+      "links": [
+        "N15",
+        "X01"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Покажи расходы по категории «Продукты» по Т-Банку и категории «Транспорт» по Сберу, кроме категории «Доставка продуктов» за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 300,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 400,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            21,
+            24
+          ]
+        },
+        {
+          "text": "Покажи расходы по категории «Продукты» по Т-Банку и категории «Транспорт» по Сберу и категории «Продукты» по Сберу, кроме категории «Доставка продуктов» за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 4."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 300,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 400,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            21,
+            22,
+            24,
+            26
+          ]
+        },
+        {
+          "text": "Покажи расходы по категории «Продукты» по Т-Банку и категории «Транспорт» по Сберу и категории «Продукты» по Сберу за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 5."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 700,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 0,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            21,
+            22,
+            23,
+            24,
+            26
+          ]
+        },
+        {
+          "text": "Покажи расходы по категории «Продукты» по Т-Банку и категории «Транспорт» по Сберу и категории «Продукты» по Сберу и категории «Продукты» по Т-Банку за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 5."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 700,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 0,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            21,
+            22,
+            23,
+            24,
+            26
+          ]
+        },
+        {
+          "text": "Покажи расходы по категории «Продукты» по Т-Банку и категории «Транспорт» по Сберу и категории «Продукты» по Сберу и категории «Транспорт» по Т-Банку за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 6."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 3 400,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 0,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            21,
+            22,
+            23,
+            24,
+            25,
+            26
+          ]
+        }
+      ]
+    },
+    {
+      "id": "implicit-union-branch-and-exclusion",
+      "links": [
+        "D17",
+        "X02",
+        "X03"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Продукты Т-Банка и транспорт Сбера, кроме доставок за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 2."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 1 300,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 400,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            21,
+            24
+          ]
+        },
+        {
+          "text": "А ещё добавь продукты в Сбере",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 4."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 300,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 400,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            21,
+            22,
+            24,
+            26
+          ]
+        },
+        {
+          "text": "Доставку теперь тоже учитывай",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 5."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 700,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 0,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            21,
+            22,
+            23,
+            24,
+            26
+          ]
+        },
+        {
+          "text": "Теперь разбей по магазинам",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 5."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 2 700,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 0,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            },
+            {
+              "id": "groups",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "По магазинам: ВкусВилл: 1 400,00 ₽"
+            },
+            {
+              "id": "mixed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебный смешанный транспорт: 400,00 ₽"
+            }
+          ],
+          "dependencySelection": [
+            21,
+            22,
+            23,
+            24,
+            26
+          ]
+        },
+        {
+          "text": "А теперь за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "count",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Операций: 0."
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма: 0,00 ₽"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "excluded",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исключённые выбранные части: 0,00 ₽"
+            },
+            {
+              "id": "once",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Каждая выбранная часть учитывается один раз."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": []
+        }
+      ]
     }
   ]
 }

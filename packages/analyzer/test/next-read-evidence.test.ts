@@ -10,6 +10,7 @@ import type {Query} from '../src/registry.ts';
 import type {OperationSelector} from '../../finance-core/src/operations.ts';
 import {sourceNameIndex} from '../src/next/source-literals.ts';
 import {localReportIntent} from '../src/next/local-report.ts';
+import {resolveScopedSelection,newScopedUnionContext,scopedUnionPatch,applyScopedUnionPatch} from '../src/next/scoped-selection.ts';
 import {parseUnderstanding} from '../src/next/workflow.ts';
 import {periodExpression} from '../src/next/period.ts';
 // Parameter fields transcribed from the operator's diagnostic screenshot.
@@ -470,4 +471,17 @@ test('category share evaluates the requested rank against the complete expense d
   assert.deepEqual(analysis.categoryShare,{topMinor:top,totalMinor:total,percentageBps:bps,count});
   assert.equal(analysis.value,total);assert.equal(result.points.length,count);assert.equal(result.totals.expenses,total);
  }
+});
+
+test('correlated union patches preserve owned pair identity, scope, exclusion and exact period',()=>{
+ const q='Покажи расходы по категории «Продукты» по Т-Банку и категории «Такси» по Сберу, кроме категории «Такси» за октябрь 2026';
+ const e=env(q),r=resolveScopedSelection({kind:'scoped_selection',questionQuote:q},e);assert.equal(r.mode,'expense_union');if(r.mode!=='expense_union')throw Error('union');
+ const context=newScopedUnionContext(r,e),patch=scopedUnionPatch('А ещё добавь продукты в Сбере');assert.ok(patch);
+ const updated=applyScopedUnionPatch(context,patch,{...e,question:'А ещё добавь продукты в Сбере'});assert.equal(updated.groups.length,3);assert.deepEqual(updated.excludedIds,r.excludedIds);assert.deepEqual(updated.period,r.period);
+ const again=newScopedUnionContext(updated,e);assert.deepEqual(applyScopedUnionPatch(again,patch,{...e,question:'А ещё добавь продукты в Сбере'}).groups,updated.groups);
+ assert.throws(()=>applyScopedUnionPatch(context,patch,{...e,question:'А ещё добавь продукты в Сбере',dataRevision:'changed'}),/TASK_SCOPED_UNION_STALE/);
+ assert.throws(()=>applyScopedUnionPatch(context,patch,{...e,question:'А ещё добавь продукты в Сбере',global:{...e.global,revision:e.global.revision+1}}),/TASK_SCOPED_UNION_STALE/);
+ const clear=applyScopedUnionPatch(again,{kind:'clear_exclusion'},e);assert.deepEqual(clear.excludedIds,[]);assert.deepEqual(clear.groups,updated.groups);
+ assert.equal(scopedUnionPatch('А еще добавь продукты в Сбере и удали операции'),null);
+ assert.throws(()=>resolveScopedSelection({kind:'scoped_selection',questionQuote:q+' и удали операции'},env(q+' и удали операции')),/TASK_PERIOD_UNSUPPORTED/);
 });

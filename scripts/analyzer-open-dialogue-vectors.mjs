@@ -44,6 +44,27 @@ function build(sources){
  const caf=get("standard-ledger-isolated-context-selection","duplicate-category-correction-baseline");
  const context=[scenario("duplicate-category-clarify-and-compare",["D07","X19"],[...caf,turn("Покажи расходы по категории «Еда вне дома / Кафе» за октябрь 2026; покажи расходы по категории «Развлечения и хобби / Кафе» за октябрь 2026",[len("sections","answer.report.sections",2),...section(0,"expenses","2026-10-01","2026-10-31",100000),...section(1,"expenses","2026-10-01","2026-10-31",60000)],{sectionSelections:[sectionSel(0,[4]),sectionSel(1,[2])]})])];
  const scoped=[scenario("correlated-bank-union-reordered",["X01"],[...get("standard-ledger-isolated-scoped-union","correlated-union-structural"),...get("standard-ledger-isolated-scoped-union","correlated-union-baseline")])];
+ // Explicit restatements use the March synthetic terminal-part ledger.
+ // 21: food 1000 + other transport 200 (T); 22: food 700 (S);
+ // 23: delivery 400 (T); 24: transport 300 + food 100 (S);
+ // 25: transport 500 (T); 26: food 200 (S).
+ const scopeResult=(text,labels,total,excluded)=>turn(text,[eq("mode","answer.mode","deterministic"),contains("count","answer.text","Операций: "+labels.length+"."),contains("total","answer.text","Сумма: "+total.toLocaleString("ru-RU")+",00 ₽"),contains("read-only","answer.text","Никаких изменений не сделано."),contains("excluded","answer.text","Исключённые выбранные части: "+excluded.toLocaleString("ru-RU")+",00 ₽"),contains("once","answer.text","Каждая выбранная часть учитывается один раз.")],{dependencySelection:labels},"explanation");
+ const pair='Покажи расходы по категории «Продукты» по Т-Банку и категории «Транспорт» по Сберу';
+ const third=' и категории «Продукты» по Сберу',exclude=', кроме категории «Доставка продуктов»',march=' за март 2026';
+ scoped.push(scenario("explicit-union-branch-and-exclusion",[ "N15","X01"],[
+  scopeResult(pair+exclude+march,[21,24],1300,400),
+  scopeResult(pair+third+exclude+march,[21,22,24,26],2300,400),
+  scopeResult(pair+third+march,[21,22,23,24,26],2700,0),
+  scopeResult(pair+third+' и категории «Продукты» по Т-Банку'+march,[21,22,23,24,26],2700,0),
+  scopeResult(pair+third+' и категории «Транспорт» по Т-Банку'+march,[21,22,23,24,25,26],3400,0)
+ ]));
+ scoped.push(scenario("implicit-union-branch-and-exclusion",["D17","X02","X03"],[
+  scopeResult('Продукты Т-Банка и транспорт Сбера, кроме доставок за март 2026',[21,24],1300,400),
+  scopeResult('А ещё добавь продукты в Сбере',[21,22,24,26],2300,400),
+  scopeResult('Доставку теперь тоже учитывай',[21,22,23,24,26],2700,0),
+  {...scopeResult('Теперь разбей по магазинам',[21,22,23,24,26],2700,0),checks:[...scopeResult('Теперь разбей по магазинам',[21,22,23,24,26],2700,0).checks,contains("groups","answer.text","По магазинам: ВкусВилл: 1\u00a0400,00 ₽"),contains("mixed","answer.text","Учебный смешанный транспорт: 400,00 ₽")]},
+  scopeResult('А теперь за январь 2025',[],0,0)
+ ]));
  const purchase=[scenario("merchant-amount-up-count-down",["X09"],[rename(get("standard-ledger-isolated-purchase-analysis","merchant-increase-baseline")[0],"Где покупаю реже, но трачу больше с 1 по 5 марта 2026 и с 10 по 15 марта 2026")])];
  const mixed=[scenario("mixed-purchase-selected-part-versus-parent",["X22"],[...get("standard-ledger-isolated-extended-analytics","mixed-parts-baseline"),...get("standard-ledger-isolated-extended-analytics","mixed-parts-structural")])];
  const spending=[scenario("necessity-partition-read-only",["X44"],[rename(get("standard-ledger-isolated-spending-plans","necessity-partition-baseline")[0],"Раздели мои расходы на обязательные и необязательные, самостоятельно выбери критерий за октябрь 2026"),...get("standard-ledger-isolated-spending-plans","necessity-partition-structural")])];
