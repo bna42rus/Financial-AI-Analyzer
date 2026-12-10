@@ -587,3 +587,12 @@ test('revision acceptance fixture requires isolated execution and exact frozen m
  const invalid=structuredClone(f);delete invalid.execution;assert.throws(()=>parseAcceptanceFixture(JSON.stringify(invalid)),/ACCEPTANCE_FIXTURE_INVALID/);
  const early=structuredClone(f);early.scenarios[0].turns[0].revisionMutation=early.scenarios[0].turns[1].revisionMutation;assert.throws(()=>parseAcceptanceFixture(JSON.stringify(early)),/ACCEPTANCE_FIXTURE_INVALID/);
 });
+
+test('historical budget and variable income oracles are frozen, independently specified and no-write',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildAdvancedLedgerFixtures}=await import('./analyzer-advanced-ledger-vectors.mjs');
+ for(const f of buildAdvancedLedgerFixtures()){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);}
+ const cases=buildAdvancedLedgerFixtures()[0].scenarios.filter(s=>s.links.some(id=>id==='A08-01'||id==='A08-08'));
+ assert.equal(cases.length,8);
+ for(const id of ['A08-01','A08-08'])assert.deepEqual(cases.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
+ assert.ok(cases.every(s=>s.turns.every(t=>t.route==='server'&&t.checks.some(c=>c.id==='no-write'))));
+});

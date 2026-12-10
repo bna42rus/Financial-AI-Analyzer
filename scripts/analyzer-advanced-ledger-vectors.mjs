@@ -30,5 +30,25 @@ export function buildAdvancedLedgerFixtures(){
  add(credit,'N26','loan-modes',1,[loan('Сравни расходы по кредиту при двух режимах учёта за октябрь 2026',40000,40000,10000,30000),loan('А только по Т-Банку',20000,20000,5000,15000),loan('По всем банкам',40000,40000,10000,30000)]);
  add(credit,'N26','loan-modes',2,[loan('Сравни денежный и экономический режимы учёта кредита с 10 по 10 октября 2026',40000,40000,10000,30000)]);
  add(credit,'N26','loan-modes',3,[loan('Сравни кредитные платежи в кассовом и экономическом режимах за сентябрь 2026',0,0,0,0)]);
+ standard.push(...budgetHistoryScenarios());
  return [{version:'cashneuro-acceptance-fixture/1',id:'standard-ledger-advanced-history',dataSet:'standard_ledger',corpus:'public_dev',scenarios:standard},{version:'cashneuro-acceptance-fixture/1',id:'standard-ledger-isolated-advanced-history',dataSet:'standard_ledger',corpus:'public_dev',execution:'isolated_proposal',scenarios:isolated},{version:'cashneuro-acceptance-fixture/1',id:'credit-ledger-accounting-modes',dataSet:'credit_ledger',corpus:'public_dev',scenarios:credit}];
+}
+
+function budgetHistoryScenarios(){
+ const fmt=n=>(n<0?'−':'')+String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0')+',00 ₽';
+ const has=(id,value)=>({id,path:'answer.text',op:'contains',value});
+ const exp=(text,...checks)=>({text,status:'explanation',route:'server',checks:[{id:'mode',path:'answer.mode',op:'eq',value:'deterministic'},...checks,{id:'no-write',path:'answer.proposal',op:'absent'}]});
+ const result=[],vs=['baseline','conversational','structural','boundary'];
+ const add=(id,link,i,turns)=>result.push({id:id+'-'+vs[i],links:[link],variant:vs[i],turns});
+ const category=(text,min,max,median,...checks)=>exp(text,has('category','Категория: Продукты.'),has('range','Диапазон чистых расходов: '+fmt(min)+' — '+fmt(max)),has('median','Обычный месячный лимит (медиана): '+fmt(median)),has('conservative','Более осторожный лимит (максимум истории): '+fmt(max)),has('coverage','Сверенных месяцев нет: это предварительный сценарий'),has('no-change','Ничего не сохранено и не изменено.'),...checks);
+ const irregular=(text,min,max,median,peak,...checks)=>exp(text,has('range','Диапазон доходов: '+fmt(min)+' — '+fmt(max)),has('median','Медианный доход: '+fmt(median)),has('baseline','Консервативная база бюджета: '+fmt(min)),has('peak','Максимум наблюдаемых чистых расходов: '+fmt(peak)),has('stress','Условная разница при минимальном доходе и максимальных расходах: '+fmt(min-peak)),has('reserve','Сначала вычтите обязательные платежи, затем резерв и цели'),has('not-salary','Не предполагаю постоянную зарплату.'),has('no-change','Ничего не сохранено и не изменено.'),...checks);
+ add('history-category-budget','A08-01',0,[category('Какой бюджет на категорию «Продукты» мне подойдёт по моей истории с 1 октября по 30 ноября 2026',4000,4600,4300)]);
+ add('history-category-budget','A08-01',1,[category('Какой лимит продуктов поставить, если смотреть мою историю с 1 октября по 30 ноября 2026',4000,4600,4300),category('А только по Т-Банку',2400,2600,2500)]);
+ add('history-category-budget','A08-01',2,[category('Рассчитай месячный лимит по категории «Продукты» по истории с 15 октября по 30 ноября 2026',4600,4600,4600,has('partial','2026-10: нет подтверждённого итога (неполный месяц)'))]);
+ add('history-category-budget','A08-01',3,[exp('Предложи бюджет на категорию «Продукты» по истории за январь 2025',has('unknown','Недостаточно данных для числового плана.'),has('no-impute','Неизвестные месяцы не заменены нулями.'),has('no-change','Ничего не сохранено и не изменено.'))]);
+ add('irregular-income-budget','A08-08',0,[irregular('Как составить бюджет при нерегулярном доходе с 1 октября по 30 ноября 2026',45300,47000,46150,7400,has('provisional','Сверенных месяцев нет: это предварительный сценарий'))]);
+ add('irregular-income-budget','A08-08',1,[irregular('Как планировать бюджет, когда зарплата каждый месяц разная с 1 октября по 30 ноября 2026',45300,47000,46150,7400),irregular('А только по Т-Банку',45000,47000,46000,3800)]);
+ add('irregular-income-budget','A08-08',2,[irregular('Рассчитай бюджет при переменном доходе по истории с 15 октября по 30 ноября 2026',47000,47000,47000,7400,has('partial','2026-10: '+fmt(45300)+' (неполный месяц)'))]);
+ add('irregular-income-budget','A08-08',3,[exp('Покажи варианты бюджета при нестабильных доходах за январь 2025',has('unknown','Недостаточно данных для числового плана.'),has('no-impute','Неизвестные месяцы не заменены нулями.'),has('no-change','Ничего не сохранено и не изменено.'))]);
+ return result;
 }

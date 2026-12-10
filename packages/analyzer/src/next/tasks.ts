@@ -17,7 +17,7 @@ import {materializeRegistryCalendar,registryProjection} from '../obligations.ts'
 import type {RegistrySnapshot,RegistrySource} from '../obligations.ts';
 import {calculationMissing} from './calculation.ts';
 import {resolveLedgerEvidence} from './ledger-evidence.ts';
-import {purchaseContextProjection,purchaseClearEvidence,ledgerPairMode} from './purchase-analytics.ts';
+import {purchaseContextProjection,purchaseClearEvidence,ledgerPairMode,localScopedHistorySubject,delegatedHistoryPeriod} from './purchase-analytics.ts';
 import type {PurchaseAnalyticsRequest,PurchaseContext,PurchasePeriod,PurchaseSubject,SingleLedgerMode} from './purchase-analytics.ts';
 /** Isolated deterministic prototype. No provider, persistence, mutations or API route.
  * State/env are server-owned values, not a deserialization or authorization API.
@@ -559,7 +559,9 @@ export function resolvePurchaseContext(state:State,env:Environment,input:Purchas
  if(direct)request=clone(input as PurchaseAnalyticsRequest);
  else{
   const s=subject!,old=prior?.request,analysis=s.analysis??old?.analysis;
-  if(!analysis||s.mode==='new'&&(!s.analysis||!s.periods.length))fail('TASK_CONTEXT_INCOMPATIBLE');
+  const delegated=localScopedHistorySubject(env.question,env.date);
+  const allowDefault=s.mode==='new'&&!s.periods.length&&delegated?.analysis===analysis&&!delegated.periods.length&&canonical(s.conditions)===canonical(delegated.conditions);
+  if(!analysis||s.mode==='new'&&(!s.analysis||!s.periods.length&&!allowDefault))fail('TASK_CONTEXT_INCOMPATIBLE');
   if(new Set(s.conditions.map(e=>e.field)).size!==s.conditions.length)fail('TASK_DUPLICATE_EDIT');
   const reference=old?('period'in old?old.period:old.after):{};
   const dateChanged=prior&&(prior.global.filter.from!==current.filter.from||prior.global.filter.through!==current.filter.through||(prior.global.touched.period??0)!==(current.touched.period??0));
@@ -575,7 +577,9 @@ export function resolvePurchaseContext(state:State,env:Environment,input:Purchas
    if(!value.from||!value.through)fail('TASK_PERIOD_UNSUPPORTED');
    return {from:value.from,through:value.through};
   };
-  const periods=s.periods.map(resolve);
+  const history=allowDefault?delegatedHistoryPeriod(env.date,filter):null;
+  if(allowDefault&&!history)fail('TASK_PURCHASE_PERIOD_CHOICE');
+  const periods=history?[history]:s.periods.map(resolve);
   const oldPeriods=old?('period'in old?[old.period,...(old.comparison?[old.comparison]:[])]:[old.before,old.after]):[];
   let pair:PurchasePeriod[]=oldPeriods;
   if(dateChanged&&!periods.length){

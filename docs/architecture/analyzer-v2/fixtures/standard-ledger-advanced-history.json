@@ -525,6 +525,648 @@
           ]
         }
       ]
+    },
+    {
+      "id": "history-category-budget-baseline",
+      "links": [
+        "A08-01"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Какой бюджет на категорию «Продукты» мне подойдёт по моей истории с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "category",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория: Продукты."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Диапазон чистых расходов: 4 000,00 ₽ — 4 600,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Обычный месячный лимит (медиана): 4 300,00 ₽"
+            },
+            {
+              "id": "conservative",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Более осторожный лимит (максимум истории): 4 600,00 ₽"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сверенных месяцев нет: это предварительный сценарий"
+            },
+            {
+              "id": "no-change",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не сохранено и не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "history-category-budget-conversational",
+      "links": [
+        "A08-01"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Какой лимит продуктов поставить, если смотреть мою историю с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "category",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория: Продукты."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Диапазон чистых расходов: 4 000,00 ₽ — 4 600,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Обычный месячный лимит (медиана): 4 300,00 ₽"
+            },
+            {
+              "id": "conservative",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Более осторожный лимит (максимум истории): 4 600,00 ₽"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сверенных месяцев нет: это предварительный сценарий"
+            },
+            {
+              "id": "no-change",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не сохранено и не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "category",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория: Продукты."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Диапазон чистых расходов: 2 400,00 ₽ — 2 600,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Обычный месячный лимит (медиана): 2 500,00 ₽"
+            },
+            {
+              "id": "conservative",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Более осторожный лимит (максимум истории): 2 600,00 ₽"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сверенных месяцев нет: это предварительный сценарий"
+            },
+            {
+              "id": "no-change",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не сохранено и не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "history-category-budget-structural",
+      "links": [
+        "A08-01"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Рассчитай месячный лимит по категории «Продукты» по истории с 15 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "category",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория: Продукты."
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Диапазон чистых расходов: 4 600,00 ₽ — 4 600,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Обычный месячный лимит (медиана): 4 600,00 ₽"
+            },
+            {
+              "id": "conservative",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Более осторожный лимит (максимум истории): 4 600,00 ₽"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сверенных месяцев нет: это предварительный сценарий"
+            },
+            {
+              "id": "no-change",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не сохранено и не изменено."
+            },
+            {
+              "id": "partial",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10: нет подтверждённого итога (неполный месяц)"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "history-category-budget-boundary",
+      "links": [
+        "A08-01"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Предложи бюджет на категорию «Продукты» по истории за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Недостаточно данных для числового плана."
+            },
+            {
+              "id": "no-impute",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неизвестные месяцы не заменены нулями."
+            },
+            {
+              "id": "no-change",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не сохранено и не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "irregular-income-budget-baseline",
+      "links": [
+        "A08-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Как составить бюджет при нерегулярном доходе с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Диапазон доходов: 45 300,00 ₽ — 47 000,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный доход: 46 150,00 ₽"
+            },
+            {
+              "id": "baseline",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Консервативная база бюджета: 45 300,00 ₽"
+            },
+            {
+              "id": "peak",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Максимум наблюдаемых чистых расходов: 7 400,00 ₽"
+            },
+            {
+              "id": "stress",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условная разница при минимальном доходе и максимальных расходах: 37 900,00 ₽"
+            },
+            {
+              "id": "reserve",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сначала вычтите обязательные платежи, затем резерв и цели"
+            },
+            {
+              "id": "not-salary",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не предполагаю постоянную зарплату."
+            },
+            {
+              "id": "no-change",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не сохранено и не изменено."
+            },
+            {
+              "id": "provisional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сверенных месяцев нет: это предварительный сценарий"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "irregular-income-budget-conversational",
+      "links": [
+        "A08-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Как планировать бюджет, когда зарплата каждый месяц разная с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Диапазон доходов: 45 300,00 ₽ — 47 000,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный доход: 46 150,00 ₽"
+            },
+            {
+              "id": "baseline",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Консервативная база бюджета: 45 300,00 ₽"
+            },
+            {
+              "id": "peak",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Максимум наблюдаемых чистых расходов: 7 400,00 ₽"
+            },
+            {
+              "id": "stress",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условная разница при минимальном доходе и максимальных расходах: 37 900,00 ₽"
+            },
+            {
+              "id": "reserve",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сначала вычтите обязательные платежи, затем резерв и цели"
+            },
+            {
+              "id": "not-salary",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не предполагаю постоянную зарплату."
+            },
+            {
+              "id": "no-change",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не сохранено и не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А только по Т-Банку",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Диапазон доходов: 45 000,00 ₽ — 47 000,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный доход: 46 000,00 ₽"
+            },
+            {
+              "id": "baseline",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Консервативная база бюджета: 45 000,00 ₽"
+            },
+            {
+              "id": "peak",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Максимум наблюдаемых чистых расходов: 3 800,00 ₽"
+            },
+            {
+              "id": "stress",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условная разница при минимальном доходе и максимальных расходах: 41 200,00 ₽"
+            },
+            {
+              "id": "reserve",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сначала вычтите обязательные платежи, затем резерв и цели"
+            },
+            {
+              "id": "not-salary",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не предполагаю постоянную зарплату."
+            },
+            {
+              "id": "no-change",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не сохранено и не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "irregular-income-budget-structural",
+      "links": [
+        "A08-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Рассчитай бюджет при переменном доходе по истории с 15 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "range",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Диапазон доходов: 47 000,00 ₽ — 47 000,00 ₽"
+            },
+            {
+              "id": "median",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Медианный доход: 47 000,00 ₽"
+            },
+            {
+              "id": "baseline",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Консервативная база бюджета: 47 000,00 ₽"
+            },
+            {
+              "id": "peak",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Максимум наблюдаемых чистых расходов: 7 400,00 ₽"
+            },
+            {
+              "id": "stress",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условная разница при минимальном доходе и максимальных расходах: 39 600,00 ₽"
+            },
+            {
+              "id": "reserve",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сначала вычтите обязательные платежи, затем резерв и цели"
+            },
+            {
+              "id": "not-salary",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не предполагаю постоянную зарплату."
+            },
+            {
+              "id": "no-change",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не сохранено и не изменено."
+            },
+            {
+              "id": "partial",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10: 45 300,00 ₽ (неполный месяц)"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "irregular-income-budget-boundary",
+      "links": [
+        "A08-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи варианты бюджета при нестабильных доходах за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Недостаточно данных для числового плана."
+            },
+            {
+              "id": "no-impute",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неизвестные месяцы не заменены нулями."
+            },
+            {
+              "id": "no-change",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Ничего не сохранено и не изменено."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

@@ -20,7 +20,7 @@ import {sharedReportEvidence,sharedReportVerified} from './analyzer-next-report-
 import {strongPilotUnderstanding} from './analyzer-next-strong-pilot.ts';
 import {changeInspection,localChangeIntent} from '../../../packages/analyzer/src/next/local-change.ts';
 import type {ChangeInspection} from '../../../packages/analyzer/src/next/local-change.ts';
-import {purchaseAnalyticsRequest,localPurchaseContinuation,localSplitPurchaseSubject} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
+import {purchaseAnalyticsRequest,localPurchaseContinuation,localSplitPurchaseSubject,localScopedHistorySubject} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import {resolvePurchaseContext} from '../../../packages/analyzer/src/next/tasks.ts';
 import {eventExpenseDialogue} from '../../../packages/analyzer/src/next/event-expense-dialogue.ts';
 import {localCalculatorIntent,localCalculatorClarification,localNaturalBudgetScenario,localExplicitCalculatorIntent,structuredEditSignal} from '../../../packages/analyzer/src/next/local-calculators.ts';
@@ -188,7 +188,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const result:TurnResult={status:'ambiguous',code:'TASK_PURCHASE_CONTEXT_CLARIFICATION',replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    const answer:Answer={registryVersion,mode:'clarification',text:event.text};return {result,answer};
   }
-  const purchaseInitial=purchaseReady?(event?.kind==='ready'?event.request:purchaseAnalyticsRequest(localText,env.date)??localSplitPurchaseSubject(localText,env.date)):null;
+  const purchaseInitial=purchaseReady?(event?.kind==='ready'?event.request:purchaseAnalyticsRequest(localText,env.date)??localSplitPurchaseSubject(localText,env.date)??localScopedHistorySubject(localText,env.date)):null;
   const purchaseFollow=purchaseReady&&!purchaseInitial&&state?.purchaseContext?localPurchaseContinuation(localText,state.purchaseContext,env.date):null;
   if(purchaseReady&&(purchaseInitial||purchaseFollow)){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');

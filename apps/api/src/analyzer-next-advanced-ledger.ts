@@ -14,7 +14,7 @@ import {sanitizeText} from '../../../packages/privacy/src/text.ts';
 import type {PurchaseAnalyticsRequest,PurchasePeriod} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import type {Dataset} from './analyzer-next-purchase-analysis.ts';
 
-export const advancedLedgerModes=new Set(['quarter_coverage','income_floor','abnormal_categories','recurring_partition','loan_modes']);
+export const advancedLedgerModes=new Set(['quarter_coverage','income_floor','irregular_budget','category_budget_history','abnormal_categories','recurring_partition','loan_modes']);
 const money=(n:bigint)=>factDisplay(n.toString(),'money'),sum=(a:Iterable<bigint>)=>[...a].reduce((x,y)=>x+y,0n);
 const cmp=(a:bigint,b:bigint)=>a<b?-1:a>b?1:0;
 const say=(text:string,ids:Iterable<string>=[])=>({text,dependencyIds:[...new Set(ids)]});
@@ -29,8 +29,9 @@ const stateLabel:Record<StatementCoverageStatus,string>={reconciled:'заявл�
 const evidenceNote=' Сверка заявленных выписок не подтверждает полноту всех личных финансов.';
 function coverageStatus(dataset:Dataset,filter:OperationsFilter,p:PurchasePeriod):StatementCoverageStatus{
  const c=dataset.evidence?.coverage;
- if(!c||c.limited||p.from<c.from||p.through>c.through)return 'unverified';
+ if(!c||c.limited||c.basis==='posted'||p.from<c.from||p.through>c.through)return 'unverified';
  const ids=new Set(dataset.catalog.accounts.filter(a=>!a.mergedIntoId&&(!filter.accountIds||filter.accountIds.includes(a.id))&&(!filter.bankId||a.bankId===filter.bankId)&&(!filter.excludedBank||a.bankId!==filter.excludedBank)).map(a=>a.id));
+ if(!ids.size||[...ids].some(id=>!c.accounts.some(a=>a.accountId===id)))return 'unverified';
  return assessStatementCoverage({...c,accounts:c.accounts.filter(a=>ids.has(a.accountId))},p).status;
 }
 function partitionMonths(p:PurchasePeriod){
@@ -46,7 +47,7 @@ export function advancedLedgerAnalytics(request:Extract<PurchaseAnalyticsRequest
  const mode=request.analysis,p=request.period,asOf=dataset.evidence?.asOf;
  const end=asOf?cap(p.through,asOf):p.through,actual={from:p.from,through:end};
  const metric:Metric=mode==='income_floor'?'income':'expenses';
- if(global.metric&&global.metric!==metric)return say('Показатель текущего фильтра несовместим с этим расчётом. Уточните область.');
+ if(global.metric&&(mode==='irregular_budget'||global.metric!==metric))return say('Показатель текущего фильтра несовместим с этим расчётом. Уточните область.');
  if(global.calendarBasis==='posted'||global.postedFrom||global.postedThrough)return say('Для этого расчёта необходимы даты операций без дополнительного интервала проводок. Фильтр не изменён.');
  if(end<p.from)return say('Выбран будущий период; фактические данные не прогнозируются.');
  const select=createOperationSelector(dataset.rows,dataset.catalog);
@@ -90,6 +91,49 @@ export function advancedLedgerAnalytics(request:Extract<PurchaseAnalyticsRequest
   if(!observed.length)return say(intro+'Подтверждённый минимум не определён. Непроверенные месяцы не заменены нулями. Для расчёта бюджета нужны сверенные доходы, обязательные расходы и резерв.'+evidenceNote,found.rows.map(row=>row.id));
   const low=observed[0]!,n=observed.length,twice=n%2?observed[(n-1)/2]!*2n:observed[n/2-1]!+observed[n/2]!,base=twice<0n?-((-twice+1n)/2n):(twice+1n)/2n;
   return say(intro+'Минимум наблюдаемого сверенного дохода: '+money(low)+'. Базовый сценарий (медиана): '+money(base)+(twice%2n!==0n?' (округлено до копейки)':'')+'. Условный потолок всех расходов без накоплений: '+money(low>0n?low:0n)+'. '+(low<0n?'Наблюдаемый минимум отрицательный; имеется дефицит. ':'')+(n<3?'Мало наблюдений для оценки устойчивости. ':'')+'Это не свободный бюджет: обязательства и резерв нужно вычесть отдельно. Включённые доходы не равны всем поступлениям, если есть исключённые или неразобранные операции. История не гарантирует будущий доход.'+evidenceNote,found.rows.map(row=>row.id));
+ }
+ if(mode==='irregular_budget'||mode==='category_budget_history'){
+  const months=partitionMonths(actual);
+  if(months.length>120)return say('Выберите не более 120 календарных месяцев.');
+  const allowed=new Set(['accountIds','bankId','excludedBank','from','through','calendarBasis','metric',...(mode==='category_budget_history'?['categoryIds','subcategoryIds']:[])]);
+  if(Object.keys(global).some(key=>!allowed.has(key)))return say(prefix+'Для месячного плана нужен полный отбор по счетам'+(mode==='category_budget_history'?' и одной категории':'')+', без отдельных операций, сумм и дополнительных условий.');
+  let label='';
+  if(mode==='category_budget_history'){
+   const roots=global.categoryIds??[],leaves=global.subcategoryIds??[];
+   const selected=dataset.catalog.categories.find(c=>c.id===(leaves.length===1?leaves[0]:roots[0]));
+   if(!selected||roots.length!==1||leaves.length>1||(leaves.length?selected.parentId!==roots[0]:selected.parentId!==null)||selected.hidden||!['expense','both'].includes(selected.role))
+    return say(prefix+'Для расчёта месячного лимита выберите одну действующую расходную категорию или подкатегорию.');
+   label='Категория: '+sanitizeText(selected.name)+'. ';
+  }
+  const collected=(m:Metric)=>{
+   const f=read(actual,m),byMonth=new Map<string,bigint>(),seen=new Set<string>();
+   for(const row of f.rows){const key=operationDay(row.date).slice(0,7),parts=f.parts(row);
+    if(!parts.length)continue;ids.add(row.id);seen.add(key);byMonth.set(key,(byMonth.get(key)??0n)+sum(parts.map(part=>metricAmount(m,part,row))));
+   }
+   return {byMonth,seen};
+  };
+  const expenses=collected('expenses'),income=mode==='irregular_budget'?collected('income'):null;
+  const primary=income??expenses;
+  const full=months.filter(m=>m.full).map(m=>({key:m.key,verified:coverageStatus(dataset,global,m.range)==='reconciled',value:primary.byMonth.get(m.key)??0n,expense:expenses.byMonth.get(m.key)??0n,expenseObserved:expenses.seen.has(m.key)}));
+  const reconciled=full.filter(m=>m.verified),sample=reconciled.length?reconciled:full.filter(m=>primary.seen.has(m.key));
+  const listing=months.slice(0,24).map(m=>{
+   const value=primary.byMonth.get(m.key),verified=m.full&&coverageStatus(dataset,global,m.range)==='reconciled';
+   return m.key+': '+(value!==undefined?money(value):verified?money(0n):'нет подтверждённого итога')+' ('+(m.full?verified?'сверено':'покрытие не подтверждено':'неполный месяц')+')';
+  });
+  const intro=prefix+label+'Полных месяцев со сверенными интервалами: '+reconciled.length+' из '+months.length+'. '+listing.join('; ')+'. ';
+  const noWrite=' Ничего не сохранено и не изменено.';
+  if(!sample.length)return say(intro+'Недостаточно данных для числового плана. Неизвестные месяцы не заменены нулями.'+evidenceNote+noWrite,ids);
+  const sorted=sample.map(m=>m.value).sort(cmp),n=sorted.length,low=sorted[0]!,high=sorted[n-1]!,twice=n%2?sorted[(n-1)/2]!*2n:sorted[n/2-1]!+sorted[n/2]!,median=twice<0n?-((-twice+1n)/2n):(twice+1n)/2n;
+  const caveat=(reconciled.length?'Сценарий по сверенным заявленным интервалам. ':'Сверенных месяцев нет: это предварительный сценарий только по сохранённым наблюдениям. ')+(n<3?'Менее трёх сопоставимых месяцев; оценка неустойчива. ':'')+'Неполные месяцы и неизвестные нули не включены в базу. ';
+  if(mode==='category_budget_history'){
+   const typical=median>0n?median:0n,buffered=high>0n?high:0n;
+   return say(intro+caveat+'Диапазон чистых расходов: '+money(low)+' — '+money(high)+'. Обычный месячный лимит (медиана): '+money(typical)+'. Более осторожный лимит (максимум истории): '+money(buffered)+'. Лимиты рассчитаны по чистым расходам с учётом возвратов, не являются прогнозом цены или утверждённым бюджетом.'+evidenceNote+noWrite,ids);
+  }
+  const baseline=low>0n?low:0n;
+  const expenseSample=sample.filter(m=>m.verified||m.expenseObserved).map(m=>m.expense).sort(cmp);
+  const peak=expenseSample.length===sample.length?expenseSample.at(-1):undefined;
+  const stress=peak===undefined?'Сопоставимые расходы не подтверждены во всех выбранных месяцах; запас не рассчитан.':'Максимум наблюдаемых чистых расходов: '+money(peak)+'. Условная разница при минимальном доходе и максимальных расходах: '+money(low-peak)+'. Это не остаток счёта и не свободные деньги.';
+  return say(intro+caveat+'Диапазон доходов: '+money(low)+' — '+money(high)+'. Медианный доход: '+money(median)+'. Консервативная база бюджета: '+money(baseline)+'. '+stress+' Сначала вычтите обязательные платежи, затем резерв и цели; остаток распределяйте на гибкие траты. Для точных сумм нужны подтверждённые обязательства (включая тело кредита, если оно вне расходов) и размер резерва. Не предполагаю постоянную зарплату.'+evidenceNote+noWrite,ids);
  }
  if(mode==='abnormal_categories'){
   if(actual.from!==startMonth(actual.from)||actual.from.slice(0,7)!==end.slice(0,7))return say('Для сравнения с личной историей выберите один календарный месяц от первого числа; для текущего месяца учитываются только прошедшие даты.');
