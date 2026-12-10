@@ -1,9 +1,9 @@
-import {canonicalFinancial,canonicalFilter} from './financial-equality.ts';
+import {canonicalFinancial,canonicalFilter,canonicalQuery} from './financial-equality.ts';
 import {localOnlyQuestion} from './local-only.ts';
 import {explicitNewTaskBody,runtimeReportClauses,sourceQuotedClauses,maxCompositionSections} from './independent-composition.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
-import type {State,Environment,ReadTask,CompositionDraftSection,CompositionResult} from './tasks.ts';
+import type {State,Environment,ReadTask,StoredTask,CompositionDraftSection,CompositionResult} from './tasks.ts';
 import type {WidgetResult} from '../../../finance-core/src/overview.ts';
 import type {AnalysisResult} from '../analysis.ts';
 import type {Query} from '../registry.ts';
@@ -38,13 +38,13 @@ export type StoredSavingsReview={planHandle:string;request:SavingsFollowup;evide
 
 export function localSavingsReviewPlan(env:Environment,state:State){
  if(state.running||state.failure||state.pending&&!explicitNewTaskBody(env.question))return null;
- const text=localOnlyQuestion(env.question)??env.question,fresh=explicitNewTaskBody(text),request=savingsFollowup(fresh??text);
+ const text=localOnlyQuestion(env.question)??env.question,fresh=explicitNewTaskBody(text),request=savingsFollowup(fresh??text)??freshSavingsFollowup(fresh??text);
  if(!request)return null;
  const active=fresh===null?state.history.find(t=>t.handle===state.active):undefined;
  const graphHandles=active?.kind==='composed_report'?[...new Set(active.graph?.sections.flatMap(s=>s.kind==='savings_review'&&s.prior?[s.prior.handle]:[])??[])]:[];
  const referenced=graphHandles.length===1?state.history.find(t=>t.handle===graphHandles[0]):undefined;
- const candidate=active?.kind==='read'?active:referenced;
- const prior=candidate?.kind==='read'&&candidate.node.query.options?.purpose==='savings'?candidate:null;
+ const candidate=active?.kind==='read'||active?.kind==='composed_report'&&active.graph?.savingsSources?.length?active:referenced;
+ const prior:SavingsReviewPrior|null=candidate?.kind==='read'&&candidate.node.query.options?.purpose==='savings'?candidate:candidate?.kind==='composed_report'?savedGraphSavingsPrior(candidate,env,request):null;
  const intent:SimpleIntent={version:intentVersion,action:'savings_review',binding:prior?{mode:'continue',conditions:'pin'}:{mode:'new'},parameters:{requestQuote:env.question},presentation:{format:'auto',detail:'normal'}};
  return {intent,request,prior,parent:prior?.handle??null};
 }
@@ -71,6 +71,19 @@ export function validateSavingsPlanSnapshot(plan:SavingsReviewBaseline[],query:Q
  return query.options?.purpose==='savings'&&query.metric==='expenses'&&query.grouping==='category'&&Array.isArray(plan)&&plan.length<=5&&new Set(plan.map(b=>canonicalFilter(b.filter))).size===plan.length&&plan.every(b=>validBaseline(b,query,result));
 }
 export type SavingsPlanSource=Pick<ReadTask,'result'|'savingsPlan'>&{node:{query:Query}};
+export type SavedGraphSavingsSource={step:string;displayIndex:number;query:Query;result:WidgetResult;savingsPlan:SavingsReviewBaseline[]};
+export type GraphSavingsPrior=SavingsPlanSource&{kind:'graph_savings_plan';handle:string;requestId:string;dataRevision:string;displayIndex:number;step:string;savingsPlan:SavingsReviewBaseline[]};
+export type SavingsReviewPrior=ReadTask|GraphSavingsPrior;
+/** The checkpoint is authenticated, but the selected graph source is also
+ * checked against its exact query and validated snapshot before any lookup. */
+export function savedGraphSavingsPrior(task:Extract<StoredTask,{kind:'composed_report'}>,env:Environment,request:SavingsFollowup):GraphSavingsPrior|null{
+ const graph=task.graph;if(!graph||graph.generation!==env.scope.generation||graph.accessRevision!==env.accessRevision)return null;
+ const sources=(graph.savingsSources??[]).filter(s=>!request.category||s.savingsPlan.some(b=>foldSource(b.label)===foldSource(request.category!)));
+ if(sources.length!==1)return null;
+ const source=sources[0]!,section=freshSavingsPlanSection(graph.sections,source.step);
+ if(!section||canonicalQuery(section.query)!==canonicalQuery(source.query)||!Number.isInteger(source.displayIndex)||source.displayIndex<1||source.displayIndex>maxCompositionSections||!validateSavingsPlanSnapshot(source.savingsPlan,source.query,source.result))return null;
+ return {kind:'graph_savings_plan',handle:task.handle,requestId:task.requestId,dataRevision:task.dataRevision,displayIndex:source.displayIndex,step:source.step,node:{query:structuredClone(source.query)},result:structuredClone(source.result),savingsPlan:structuredClone(source.savingsPlan)};
+}
 export function validateSavingsReviewResult(result:SavingsReviewResult,request:SavingsFollowup,prior:SavingsPlanSource|null,date:string){
  if(typeof result.text!=='string'||!result.text||result.text.length>30000||typeof result.clarification!=='boolean'||!Array.isArray(result.dependencyIds)||result.dependencyIds.some(id=>typeof id!=='string'))return false;
  if(result.clarification)return result.evidence===undefined&&result.legacyPlan===undefined&&!result.dependencyIds.length;

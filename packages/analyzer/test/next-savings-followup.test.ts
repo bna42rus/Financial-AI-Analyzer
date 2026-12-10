@@ -92,3 +92,22 @@ test('fresh plan source is taken only from the actual earlier savings node, and 
  assert.equal(compositionResultsValid([source,section],[{...read,savingsPlan:[]},review]),false);
  assert.equal(compositionResultsValid([source,section],[read,{...review,review:{...review.review,evidence:{kind:'rationale',baseline:{...baseline,plannedMinor:'30000'}}}}]),false);
 });
+
+import {savedGraphSavingsPrior,freshSavingsPlanSection} from '../src/next/savings-followup.ts';
+import type {StoredTask,Environment} from '../src/next/tasks.ts';
+test('saved graph plan source cannot substitute a category, section or access epoch',()=>{
+ const filter={from:'2026-10-01',through:'2026-10-31'},query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter,options:{purpose:'savings',reductionPercent:20}};
+ const baseline:SavingsReviewBaseline={label:'Продукты',filter:{...filter,categoryIds:[id(8961)],metric:'expenses'},baseMinor:'100000',plannedMinor:'20000',reductionPercent:20,operationCount:2};
+ const result={filter,points:[],groupCount:12,operationCount:30} as unknown as WidgetResult;
+ const presentation={format:'auto',detail:'normal'} as const,section={key:'s1',kind:'read' as const,query,presentation};
+ const env={scope,catalog,requestId:id(8962),date:'2026-12-10',question:'Проверь этот план экономии через месяц',global:{revision:0,filter:{},touched:{}},dataRevision:'synthetic/1',accessRevision:'synthetic/1'} satisfies Environment;
+ const source={step:'s1',displayIndex:1,query,result,savingsPlan:[baseline]};
+ const task:Extract<StoredTask,{kind:'composed_report'}>={kind:'composed_report',handle:'t1',requestId:id(8963),dataRevision:env.dataRevision,count:2,graph:{sections:[section],presentation,date:env.date,timezone:null,generation:scope.generation,global:env.global,accessRevision:env.accessRevision,errors:[],savingsSources:[source]}};
+ assert.equal(savedGraphSavingsPrior(task,env,{kind:'compare'})?.kind,'graph_savings_plan');
+ assert.equal(savedGraphSavingsPrior(task,env,{kind:'compare',category:'Такси'}),null);
+ assert.equal(savedGraphSavingsPrior(task,{...env,accessRevision:'changed'},{kind:'compare'}),null);
+ assert.equal(savedGraphSavingsPrior({...task,graph:{...task.graph!,savingsSources:[{...source,step:'unknown'}]}},env,{kind:'compare'}),null);
+ assert.equal(freshSavingsPlanSection([section,{...section,key:'s2'}]),null);
+ const state=emptyState(scope);state.history=[task];state.active='t1';
+ const plan=localSavingsReviewPlan(env,state);assert.equal(plan?.prior?.kind,'graph_savings_plan');assert.equal(plan?.parent,'t1');
+});

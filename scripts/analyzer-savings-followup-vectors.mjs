@@ -22,5 +22,15 @@ export function buildSavingsFollowupFixtures(){
  mixed.checks=mixed.checks.map(c=>c.path==='answer.text'?{...c,path:'answer.report.narrative.0.text'}:c);
  mixed.checks.push(eq('bound-kind','answer.report.sections.1.calculation.kind','percentage'),eq('bound-base','answer.report.sections.1.calculation.input.baseRubles','200.00'),eq('bound-share','answer.report.sections.1.calculation.metrics.1.value','2000'));
  saved.turns.push(mixed);
+
+ const baseline=saved.turns[0],review=saved.turns[1],rationale=saved.turns[2];
+ const narrative=(turn,index)=>turn.checks.filter(c=>c.id!=='mode'&&c.id!=='no-write').map(c=>({...c,path:'answer.report.narrative.'+index+'.text'}));
+ const common=[eq('mode','answer.mode','deterministic'),eq('base','answer.report.sections.0.answer.analysis.savings.0.baseMinor','100000'),eq('planned','answer.report.sections.0.answer.analysis.savings.0.savingMinor','20000'),no];
+ scenarios.push({id:'fresh-savings-review-single-turn',links:['A07-07','A07-09'],variant:'structural',turns:[
+  {text:baseline.text+'; Проверь этот план экономии через месяц; Объясни основание этого плана экономии',status:'completed',route:'server',dependencySelection:[4,16],checks:[...common,...narrative(review,0).map(c=>({...c,id:'compare-'+c.id})),...narrative(rationale,1).map(c=>({...c,id:'explain-'+c.id}))]},
+  structuredClone(review),structuredClone(rationale),{...structuredClone(review),text:'Сравни фактическую экономию с этим планом через месяц'}
+ ]});
+ scenarios.push({id:'fresh-savings-review-conjunction',links:['A07-09'],variant:'conversational',turns:[{text:baseline.text+' и затем проверь этот план экономии через месяц',status:'completed',route:'server',dependencySelection:[4,16],checks:[...common,...narrative(review,0)]}]});
+ scenarios.push({id:'fresh-savings-review-incomplete-month',links:['A07-09'],variant:'boundary',turns:[{text:scenarios.find(s=>s.id==='savings-review-boundary').turns[0].text+'; Проверь этот план экономии через месяц',status:'completed',route:'server',checks:[...common,eq('unavailable','answer.report.sections.1.error.code','TASK_SAVINGS_REVIEW_INPUT_REQUIRED')]}]});
  return [{version:'cashneuro-acceptance-fixture/1',id:'standard-ledger-isolated-savings-followup',dataSet:'standard_ledger',corpus:'public_dev',execution:'isolated_proposal',scenarios}];
 }

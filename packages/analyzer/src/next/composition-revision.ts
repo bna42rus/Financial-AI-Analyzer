@@ -2,6 +2,7 @@
  * No generated result values, new edges or new tools are accepted here. */
 import type {CompositionSection,CompositionDraftSection,State} from './tasks.ts';
 import type {CompositionErrorCode} from './composition-errors.ts';
+import type {SavedGraphSavingsSource} from './savings-followup.ts';
 import type {GlobalSnapshot} from '../task-context.ts';
 import type {Intent,Presentation,ReportStep} from './intent.ts';
 import {intentVersion} from './intent.ts';
@@ -11,7 +12,7 @@ import {analyzerLexicon} from './lexicon.ts';
 import {independentReportClauses,sourceQuotedClauses,maxCompositionSections} from './independent-composition.ts';
 import {resolveContextEdits,structuredEditSignal} from './local-calculators.ts';
 
-export type SavedCompositionGraph={sections:CompositionSection[];presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;accessRevision:string;errors:{key:string;code:CompositionErrorCode}[];alternatives?:true;scenarioCriterion?:import('./fresh-scenarios.ts').ScenarioCriterionSelection};
+export type SavedCompositionGraph={sections:CompositionSection[];savingsSources?:SavedGraphSavingsSource[];presentation:Presentation;date:string;timezone:string|null;generation:string;global:GlobalSnapshot;accessRevision:string;errors:{key:string;code:CompositionErrorCode}[];alternatives?:true;scenarioCriterion?:import('./fresh-scenarios.ts').ScenarioCriterionSelection};
 export type CompositionRevisionInfo={mode:'edit'|'retry';edited:number[];affected:number[];refreshed:boolean};
 export const revisionPresentation={format:'auto',detail:'normal'} as const;
 const clean=(question:string)=>foldSource(question).replace(/^без ии[.!?;,:]\s*/u,'').replace(/[.!?]+$/u,'').trim();
