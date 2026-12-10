@@ -687,6 +687,97 @@
           "dependencySelection": []
         }
       ]
+    },
+    {
+      "id": "external-transfer-frequency-no-own",
+      "links": [
+        "X21"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Кому переводил чаще всего, но своим счетам не считай за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "leaders",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Контрагентов с наибольшим числом исходящих переводов: 1."
+            },
+            {
+              "id": "party",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебный арендодатель: переводов 1, 1 500,00 ₽"
+            },
+            {
+              "id": "own",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Свои подтверждённые переводы исключены"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            28
+          ]
+        },
+        {
+          "text": "Кому переводил чаще всего, но своим счетам не считай за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "leaders",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Контрагентов с наибольшим числом исходящих переводов: 0."
+            },
+            {
+              "id": "own",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Свои подтверждённые переводы исключены"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": []
+        }
+      ]
     }
   ]
 }

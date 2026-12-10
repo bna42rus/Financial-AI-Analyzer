@@ -685,7 +685,7 @@ test('open dialogue corpus is frozen, substantive, and registered with exact sel
  const {readFile}=await import('node:fs/promises'),{buildOpenDialogueFixtures}=await import('./analyzer-open-dialogue-vectors.mjs');
  const fs=await buildOpenDialogueFixtures();assert.equal(fs.length,9);
  const seen=new Set();for(const f of fs){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);for(const s of f.scenarios){const k=JSON.stringify(s.turns.map(t=>t.text));assert.ok(!seen.has(k));seen.add(k);assert.ok(s.turns.every(t=>t.checks.length>1&&t.route==='server'));if(s.links.some(l=>/^D\d+$/.test(l)))assert.ok(s.turns.length>=4);}}
- assert.equal(seen.size,30);
+ assert.equal(seen.size,35);
  const required=new Map([['explicit-union-branch-and-exclusion',{turns:5,links:['N15','X01']}],['implicit-union-branch-and-exclusion',{turns:5,links:['D17','X02','X03']}],['temporary-partition-dialogue',{turns:6,links:['D16','N09']}],['savings-combination-goal-dialogue',{turns:5,links:['N30','N31','N32','N33']}],['savings-overlap-prevents-double-count',{turns:2,links:['X38']}],['savings-target-revision',{turns:2,links:['A07-04']}]]);
  const scenarios=fs.flatMap(f=>f.scenarios);
  for(const [id,expected] of required){const matches=scenarios.filter(s=>s.id===id);assert.equal(matches.length,1,id);const s=matches[0];assert.equal(s.turns.length,expected.turns,id);assert.deepEqual(s.links,expected.links,id);assert.ok(s.turns.every(t=>Array.isArray(t.dependencySelection)&&t.checks.some(c=>c.id==='no-write'&&c.op==='absent')),id);}

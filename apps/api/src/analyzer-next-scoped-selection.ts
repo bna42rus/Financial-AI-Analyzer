@@ -11,9 +11,12 @@ import {sanitizeText} from '../../../packages/privacy/src/text.ts';
 import type {ScopedSelection} from '../../../packages/analyzer/src/next/scoped-selection.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 import {spendingPlan} from './analyzer-next-spending-plans.ts';
+import {isAggregateRead} from '../../../packages/analyzer/src/next/aggregate-read.ts';
+import {aggregateRead} from './analyzer-next-aggregate-read.ts';
 const money=(n:bigint)=>factDisplay(n.toString(),'money');
 const say=(text:string,dependencyIds:string[]=[],scopedContextAccepted?:true):{text:string;dependencyIds:string[];scopedContextAccepted?:true}=>({text,dependencyIds:[...new Set(dependencyIds)],...(scopedContextAccepted?{scopedContextAccepted}:{})});
-export function scopedSelection(input:ScopedSelection,env:Environment,dataset:{catalog:OperationsCatalog;rows:OperationRow[]}){
+export function scopedSelection(input:ScopedSelection,env:Environment,dataset:{catalog:OperationsCatalog;rows:OperationRow[];links?:readonly {id:string;kind:string;source_id:string;target_id:string}[];activeLinkIds?:ReadonlySet<string>}){
+ if(isAggregateRead(input))return aggregateRead(input,env,dataset);
  if(input.mode==='budget_compare')throw new TypeError('BUDGET_EVIDENCE_REQUIRED');
  if(input.mode==='party_rename_history'||input.mode==='category_structure')throw new TypeError('CATALOG_EVIDENCE_REQUIRED');
  if(input.mode==='spending_partition'||input.mode==='spending_target'||input.mode==='spending_alternatives'||input.mode==='spending_comparison')return spendingPlan(input,env,dataset);

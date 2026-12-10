@@ -10,6 +10,8 @@ import {canonicalGlobal} from './financial-equality.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import {parseSpendingPlan,resolveSpendingPlan} from './spending-plans.ts';
+import {parseAggregateRead,resolveAggregateRead} from './aggregate-read.ts';
+import type {AggregateRead,ParsedAggregate} from './aggregate-read.ts';
 import type {SpendingPlan,ParsedSpendingPlan,SavingsGoalProjection} from './spending-plans.ts';
 import {parseBudgetComparison,resolveBudgetComparison} from './budget-decisions.ts';
 import type {BudgetComparison,ParsedBudgetComparison} from './budget-decisions.ts';
@@ -25,7 +27,7 @@ type Request=
  |{mode:'disabled_account';accountId:string}
  |{mode:'latest_communication';categoryId:string}
  |{mode:'approximate_purchase';amountFrom?:string;amountThrough?:string}
- |SpendingPlan|BudgetComparison|CatalogAnalysis;
+ |SpendingPlan|BudgetComparison|CatalogAnalysis|AggregateRead;
 export type ScopedSelection={kind:'scoped_selection';period:Period}&Request;
 export type ScopedSelectionSubject={kind:'scoped_selection';questionQuote:string};
 type Parsed=
@@ -35,7 +37,7 @@ type Parsed=
  |{mode:'disabled_account';account:string;period?:string}
  |{mode:'latest_communication';period?:string}
  |{mode:'approximate_purchase';range?:[string,string];period?:string}
- |ParsedSpendingPlan|ParsedBudgetComparison|ParsedCatalogAnalysis;
+ |ParsedSpendingPlan|ParsedBudgetComparison|ParsedCatalogAnalysis|ParsedAggregate;
 const quoted='"([^"\\r\\n]{1,160})"';
 const tail='(?: ((?:за|с|в) .+))?$';
 const clean=(s:string)=>foldSource(s).replace(/[.!?]+$/u,'').trimEnd();
@@ -46,6 +48,7 @@ export function parseScopedSelection(question:string):Parsed|null{
  const catalog=parseCatalogAnalysis(question);if(catalog)return catalog;
  const comparison=parseBudgetComparison(question);if(comparison)return comparison;
  const spending=parseSpendingPlan(question);if(spending)return spending;
+ const aggregate=parseAggregateRead(question);if(aggregate)return aggregate;
  // A bounded list of correlated operands, with an optional shared exclusion.
  // Parse complete clauses; do not flatten the bank/category relation or
  // silently consume a third operand as part of a bank label.
@@ -96,6 +99,7 @@ export function localScopedSelectionIntent(question:string):SimpleIntent|null{
 export function resolveScopedSelection(subject:ScopedSelectionSubject,env:Environment):ScopedSelection{
  if(clean(subject.questionQuote)!==clean(env.question))throw new TypeError('TASK_EVIDENCE_MISSING');
  const parsed=parseScopedSelection(env.question);if(!parsed)throw new TypeError('TASK_LEDGER_EVIDENCE_INVALID');
+ if(parsed.mode==='merchant_threshold'||parsed.mode==='daily_without_largest'||parsed.mode==='cohort_refund_share'||parsed.mode==='other_transfer_frequency')return {kind:'scoped_selection',...resolveAggregateRead(parsed,env)};
  if(parsed.mode==='party_rename_history'||parsed.mode==='category_structure')return {kind:'scoped_selection',...resolveCatalogAnalysis(parsed,env)};
  if(parsed.mode==='budget_compare')return {kind:'scoped_selection',...resolveBudgetComparison(parsed,env)};
  if(parsed.mode==='spending_partition'||parsed.mode==='spending_target'||parsed.mode==='spending_alternatives'||parsed.mode==='spending_comparison')

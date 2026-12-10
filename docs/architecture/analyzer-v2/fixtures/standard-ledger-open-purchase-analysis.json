@@ -55,6 +55,153 @@
           ]
         }
       ]
+    },
+    {
+      "id": "merchant-aggregate-strict-and-inclusive",
+      "links": [
+        "X10"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "В каких магазинах сумма расходов больше 720 рублей, а отдельной покупки дороже 500 рублей нет за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "matched",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "максимальной отдельной покупкой не больше 500,00 ₽: 1."
+            },
+            {
+              "id": "boundary",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Учебный магазин без изменений: чистые расходы 1 000,00 ₽, максимальная покупка 500,00 ₽, покупок 2."
+            },
+            {
+              "id": "scope",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сумма и максимум проверены после группировки"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+          ]
+        },
+        {
+          "text": "Где сумма больше 1000, а отдельной покупки дороже 600 нет за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "matched",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "максимальной отдельной покупкой не больше 600,00 ₽: 0."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+          ]
+        },
+        {
+          "text": "В каких магазинах сумма расходов больше 700 рублей, а отдельной покупки дороже 499 рублей нет за март 2026",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "matched",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "максимальной отдельной покупкой не больше 499,00 ₽: 0."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "dependencySelection": [
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+          ]
+        }
+      ]
     }
   ]
 }

@@ -42,6 +42,361 @@ function build(sources){
   turn("Сравни расходы за две недели до переезда и после него",[eq("mode","answer.mode","clarification"),contains("date","answer.text","Укажите точную дату события"),contains("days","answer.text","по 14 дней сохранены")],{},"ambiguous"),
   turn("2026-11-04",[eq("mode","answer.mode","deterministic"),contains("before","answer.text","2026-10-21 — 2026-11-03"),contains("after","answer.text","2026-11-04 — 2026-11-17"),contains("before-value","answer.text","3\u00a0500,00 ₽"),contains("after-value","answer.text","2\u00a0500,00 ₽"),contains("delta","answer.text","−1\u00a0000,00 ₽"),contains("not-causal","answer.text","Изменение не доказывает влияние события.")],{},"explanation")
  ]));
+ // Aggregate cases transcribed from the independently specified synthetic ledger.
+ standard.push(...[
+  {
+    "id": "exclude-exact-purchase-keep-refund",
+    "links": [
+      "X08"
+    ],
+    "variant": "open",
+    "turns": [
+      {
+        "text": "Покажи расходы с 1 октября по 30 ноября 2026",
+        "status": "completed",
+        "route": "server",
+        "checks": [
+          {
+            "id": "metric",
+            "path": "answer.query.metric",
+            "op": "eq",
+            "value": "expenses"
+          },
+          {
+            "id": "from",
+            "path": "answer.query.filter.from",
+            "op": "eq",
+            "value": "2026-10-01"
+          },
+          {
+            "id": "through",
+            "path": "answer.query.filter.through",
+            "op": "eq",
+            "value": "2026-11-30"
+          },
+          {
+            "id": "sum",
+            "path": "answer.analysis.value",
+            "op": "eq",
+            "value": "1350000"
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ],
+        "selection": [
+          1,
+          2,
+          3,
+          4,
+          8,
+          10,
+          11,
+          12,
+          13,
+          15,
+          16,
+          17
+        ]
+      },
+      {
+        "text": "Убери из отчёта только ту покупку на 3000, возврат оставь",
+        "status": "explanation",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "deterministic"
+          },
+          {
+            "id": "before",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Исходные чистые расходы: 13 500,00 ₽"
+          },
+          {
+            "id": "only",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Исключена только покупка 2026-11-02"
+          },
+          {
+            "id": "refund",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Возвраты сохранены: 400,00 ₽"
+          },
+          {
+            "id": "after",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Чистые расходы после исключения: 10 500,00 ₽"
+          },
+          {
+            "id": "count",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Операций после исключения: 11."
+          },
+          {
+            "id": "read-only",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Никаких изменений не сделано."
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ],
+        "dependencySelection": [
+          1,
+          2,
+          3,
+          4,
+          8,
+          10,
+          11,
+          12,
+          13,
+          15,
+          16,
+          17
+        ]
+      }
+    ]
+  },
+  {
+    "id": "largest-purchase-calendar-denominator",
+    "links": [
+      "X33"
+    ],
+    "variant": "open",
+    "turns": [
+      {
+        "text": "Посчитай расходы на день без крупнейшей покупки за ноябрь 2026, раздели на все дни месяца",
+        "status": "explanation",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "deterministic"
+          },
+          {
+            "id": "before",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Исходные чистые расходы: 7 400,00 ₽"
+          },
+          {
+            "id": "only",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Исключена только покупка 2026-11-02"
+          },
+          {
+            "id": "refund",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Возвраты сохранены: 400,00 ₽"
+          },
+          {
+            "id": "after",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Чистые расходы после исключения: 4 400,00 ₽"
+          },
+          {
+            "id": "days",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Все календарные дни месяца: 30."
+          },
+          {
+            "id": "mean",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Средние расходы на день: 146,67 ₽"
+          },
+          {
+            "id": "read-only",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Никаких изменений не сделано."
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ],
+        "dependencySelection": [
+          10,
+          11,
+          12,
+          13,
+          15,
+          16,
+          17
+        ]
+      },
+      {
+        "text": "Покажи расходы за ноябрь 2026",
+        "status": "completed",
+        "route": "server",
+        "checks": [
+          {
+            "id": "metric",
+            "path": "answer.query.metric",
+            "op": "eq",
+            "value": "expenses"
+          },
+          {
+            "id": "from",
+            "path": "answer.query.filter.from",
+            "op": "eq",
+            "value": "2026-11-01"
+          },
+          {
+            "id": "through",
+            "path": "answer.query.filter.through",
+            "op": "eq",
+            "value": "2026-11-30"
+          },
+          {
+            "id": "sum",
+            "path": "answer.analysis.value",
+            "op": "eq",
+            "value": "740000"
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ],
+        "selection": [
+          10,
+          11,
+          12,
+          13,
+          15,
+          16,
+          17
+        ]
+      }
+    ]
+  },
+  {
+    "id": "next-month-refund-cohort",
+    "links": [
+      "X32"
+    ],
+    "variant": "open",
+    "turns": [
+      {
+        "text": "Какой процент расходов на покупки за октябрь 2026 вернули в следующем месяце",
+        "status": "explanation",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "deterministic"
+          },
+          {
+            "id": "base",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Валовая сумма покупок: 6 100,00 ₽"
+          },
+          {
+            "id": "refund",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Подтверждённые возвраты за 2026-11-01 — 2026-11-30: 400,00 ₽"
+          },
+          {
+            "id": "percent",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Доля подтверждённых возвратов: 6,56%"
+          },
+          {
+            "id": "links",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Связанных операций возврата: 1."
+          },
+          {
+            "id": "denominator",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Знаменатель — валовые выбранные покупки исходного месяца"
+          },
+          {
+            "id": "read-only",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Никаких изменений не сделано."
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ],
+        "dependencySelection": [
+          1,
+          2,
+          3,
+          4,
+          8,
+          13
+        ]
+      },
+      {
+        "text": "Какой процент расходов на покупки за ноябрь 2025 вернули в следующем месяце",
+        "status": "explanation",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "deterministic"
+          },
+          {
+            "id": "empty",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Нет положительной базы покупок; процент не определён."
+          },
+          {
+            "id": "read-only",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Никаких изменений не сделано."
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ],
+        "dependencySelection": []
+      }
+    ]
+  }
+]);
  const metrics=(values)=>values.map((v,i)=>eq("metric-"+i,`answer.calculation.metrics.${i}.value`,String(v)));
  const tariff=get("empty-explicit-financial-decisions","bounded-tariff-dialogue");
  const deposit=get("empty-advanced-deposit-close","daily-deposit-unknown-contract");
@@ -77,7 +432,249 @@ function build(sources){
   {...scopeResult('Теперь разбей по магазинам',[21,22,23,24,26],2700,0),checks:[...scopeResult('Теперь разбей по магазинам',[21,22,23,24,26],2700,0).checks,contains("groups","answer.text","По магазинам: ВкусВилл: 1\u00a0400,00 ₽"),contains("mixed","answer.text","Учебный смешанный транспорт: 400,00 ₽")]},
   scopeResult('А теперь за январь 2025',[],0,0)
  ]));
+ scoped.push(...[
+  {
+    "id": "external-transfer-frequency-no-own",
+    "links": [
+      "X21"
+    ],
+    "variant": "open",
+    "turns": [
+      {
+        "text": "Кому переводил чаще всего, но своим счетам не считай за март 2026",
+        "status": "explanation",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "deterministic"
+          },
+          {
+            "id": "leaders",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Контрагентов с наибольшим числом исходящих переводов: 1."
+          },
+          {
+            "id": "party",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Учебный арендодатель: переводов 1, 1 500,00 ₽"
+          },
+          {
+            "id": "own",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Свои подтверждённые переводы исключены"
+          },
+          {
+            "id": "read-only",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Никаких изменений не сделано."
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ],
+        "dependencySelection": [
+          28
+        ]
+      },
+      {
+        "text": "Кому переводил чаще всего, но своим счетам не считай за октябрь 2026",
+        "status": "explanation",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "deterministic"
+          },
+          {
+            "id": "leaders",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Контрагентов с наибольшим числом исходящих переводов: 0."
+          },
+          {
+            "id": "own",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Свои подтверждённые переводы исключены"
+          },
+          {
+            "id": "read-only",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Никаких изменений не сделано."
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ],
+        "dependencySelection": []
+      }
+    ]
+  }
+]);
  const purchase=[scenario("merchant-amount-up-count-down",["X09"],[rename(get("standard-ledger-isolated-purchase-analysis","merchant-increase-baseline")[0],"Где покупаю реже, но трачу больше с 1 по 5 марта 2026 и с 10 по 15 марта 2026")])];
+ purchase.push(...[
+  {
+    "id": "merchant-aggregate-strict-and-inclusive",
+    "links": [
+      "X10"
+    ],
+    "variant": "open",
+    "turns": [
+      {
+        "text": "В каких магазинах сумма расходов больше 720 рублей, а отдельной покупки дороже 500 рублей нет за март 2026",
+        "status": "explanation",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "deterministic"
+          },
+          {
+            "id": "matched",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "максимальной отдельной покупкой не больше 500,00 ₽: 1."
+          },
+          {
+            "id": "boundary",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Учебный магазин без изменений: чистые расходы 1 000,00 ₽, максимальная покупка 500,00 ₽, покупок 2."
+          },
+          {
+            "id": "scope",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Сумма и максимум проверены после группировки"
+          },
+          {
+            "id": "read-only",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Никаких изменений не сделано."
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ],
+        "dependencySelection": [
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30
+        ]
+      },
+      {
+        "text": "Где сумма больше 1000, а отдельной покупки дороже 600 нет за март 2026",
+        "status": "explanation",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "deterministic"
+          },
+          {
+            "id": "matched",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "максимальной отдельной покупкой не больше 600,00 ₽: 0."
+          },
+          {
+            "id": "read-only",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Никаких изменений не сделано."
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ],
+        "dependencySelection": [
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30
+        ]
+      },
+      {
+        "text": "В каких магазинах сумма расходов больше 700 рублей, а отдельной покупки дороже 499 рублей нет за март 2026",
+        "status": "explanation",
+        "route": "server",
+        "checks": [
+          {
+            "id": "mode",
+            "path": "answer.mode",
+            "op": "eq",
+            "value": "deterministic"
+          },
+          {
+            "id": "matched",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "максимальной отдельной покупкой не больше 499,00 ₽: 0."
+          },
+          {
+            "id": "read-only",
+            "path": "answer.text",
+            "op": "contains",
+            "value": "Никаких изменений не сделано."
+          },
+          {
+            "id": "no-write",
+            "path": "answer.proposal",
+            "op": "absent"
+          }
+        ],
+        "dependencySelection": [
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30
+        ]
+      }
+    ]
+  }
+]);
  const mixed=[scenario("mixed-purchase-selected-part-versus-parent",["X22"],[...get("standard-ledger-isolated-extended-analytics","mixed-parts-baseline"),...get("standard-ledger-isolated-extended-analytics","mixed-parts-structural")])];
  const spending=[scenario("necessity-partition-read-only",["X44"],[rename(get("standard-ledger-isolated-spending-plans","necessity-partition-baseline")[0],"Раздели мои расходы на обязательные и необязательные, самостоятельно выбери критерий за октябрь 2026"),...get("standard-ledger-isolated-spending-plans","necessity-partition-structural")])];
  const initialPartition=copy(spending[0].turns[0]);

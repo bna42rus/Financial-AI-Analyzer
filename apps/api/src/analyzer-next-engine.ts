@@ -1,5 +1,6 @@
 import {readRefreshRequest} from '../../../packages/analyzer/src/next/read-refresh.ts';
 import {assertReferences} from './operations.ts';
+import {isAggregateRead} from '../../../packages/analyzer/src/next/aggregate-read.ts';
 import {HttpError} from './types.ts';
 import {reportRevisionSignal,revisionReportHandle,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {merchantDictionaryRevision} from '../../../packages/finance-core/src/merchant-dictionary.ts';
@@ -183,9 +184,9 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     savingsFollowup:(request,prior)=>within(db=>inspectSavingsFollowup(db,userId,env,request,prior)),
     ledgerEvidence:request=>within(async db=>{
      const dataset=await timed('readMs',()=>operationsDataset(db,userId));
-     if(request.kind==='scoped_selection'&&(request.mode==='expense_union'||request.mode==='spending_partition'||request.mode==='spending_target'||request.mode==='spending_alternatives')){
+     if(request.kind==='scoped_selection'&&(isAggregateRead(request)||request.mode==='expense_union'||request.mode==='spending_partition'||request.mode==='spending_target'||request.mode==='spending_alternatives')){
       if(dataset.state.generation!==env.scope.generation||dataset.state.revision!==env.dataRevision)throw new TypeError('TASK_SCOPED_UNION_STALE');
-      await assertReferences(db,userId,env.global.filter);
+      await assertReferences(db,userId,request.mode==='report_exclude_purchase'?request.scopeFilter:env.global.filter);
      }
      if(request.kind==='scoped_selection'&&(request.mode==='party_rename_history'||request.mode==='category_structure'))return catalogAnalysis(db,userId,request,env,{catalog:dataset.state,rows:dataset.operations},calendar.timezone);
      if(request.kind==='scoped_selection'&&request.mode==='budget_compare')return compareCategoryBudget(request,env,{catalog:dataset.state,rows:dataset.operations},await budgetRows(db,userId),calendar.now);

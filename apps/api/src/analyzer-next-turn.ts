@@ -1,4 +1,5 @@
 import {canonicalQuery} from '../../../packages/analyzer/src/next/financial-equality.ts';
+import {reportExclusionLiteral,resolveReportExclusion} from '../../../packages/analyzer/src/next/aggregate-read.ts';
 import {localReadRefresh,readRefreshSummary,readRefreshRequest} from '../../../packages/analyzer/src/next/read-refresh.ts';
 import type {ReadTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import {freshScenarioSignal,freshScenarioRequest,unlabelledScenarioFrame,localFreshScenarioIntent} from '../../../packages/analyzer/src/next/fresh-scenarios.ts';
@@ -110,6 +111,21 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A source-span affordance must not suppress a complete existing local grammar.
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const initialState=hasRoute?null:session.snapshot();
+  const exclusion=initialState&&reportExclusionLiteral(localText);
+  if(initialState&&exclusion&&additional?.ledgerEvidence){
+   recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
+   const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
+   try{
+    const request=resolveReportExclusion(exclusion,initialState,{...env,question:localText});
+    const inspected=await additional.ledgerEvidence({kind:'scoped_selection',...request});await authorize();
+    const result:TurnResult={...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
+    return {result,answer:{registryVersion,mode:'deterministic' as const,text:inspected.text},dependencyIds:inspected.dependencyIds};
+   }catch(error){
+    if(!(error instanceof TypeError)||!/^TASK_|^INVALID_/.test(error.message))throw error;
+    const result:TurnResult={...base,status:'ambiguous',code:'MEANING_UNCLEAR'};
+    return {result,answer:{registryVersion,mode:'clarification' as const,text:'Сначала покажите исходный отчёт чистых расходов на актуальных данных с точным периодом. Исключить можно только одну однозначно найденную целую покупку; возвраты и остальные условия сохраняются.'}};
+   }
+  }
   const scopedPrior=initialState?.scopedReadContext;
   const scopedReady=initialState&&!initialState.pending&&!initialState.running&&!initialState.failure&&additional?.ledgerEvidence;
   const scopedParsed=scopedReady?parseScopedSelection(localText):null;

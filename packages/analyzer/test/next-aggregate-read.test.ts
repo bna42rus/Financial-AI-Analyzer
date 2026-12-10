@@ -1,0 +1,26 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {parseAggregateRead,resolveAggregateRead,reportExclusionLiteral,resolveReportExclusion} from '../src/next/aggregate-read.ts';
+import {scope,catalog,id,rows} from './fixtures/next-finances.ts';
+import {aggregateRead} from '../../../apps/api/src/analyzer-next-aggregate-read.ts';
+import {emptyState} from '../src/next/tasks.ts';
+const env={scope,requestId:id(988),question:'',date:'2026-12-03',global:{revision:0,filter:{},touched:{}},accessRevision:'synthetic/1',dataRevision:'synthetic/1',catalog};
+test('aggregate thresholds are independent from row amount filters',()=>{
+ const q='Где сумма больше 1000, а отдельной покупки дороже 600 нет за октябрь 2026',parsed=parseAggregateRead(q);assert.ok(parsed);
+ const request=resolveAggregateRead(parsed,env);assert.deepEqual(request,{mode:'merchant_threshold',period:{from:'2026-10-01',through:'2026-10-31'},sumAboveMinor:'100000',purchaseAtMostMinor:'60000'});
+ if(request.mode!=='merchant_threshold')assert.fail();
+ const data=[{...rows[0]!,date:{precision:'day' as const,date:'2026-10-01'},amountMinor:'-60000',parts:rows[0]!.parts.map(p=>({...p,amountMinor:'-60000'}))},{...rows[1]!,date:{precision:'day' as const,date:'2026-10-02'},amountMinor:'-50000',parts:rows[1]!.parts.map(p=>({...p,amountMinor:'-50000'}))}];
+ const output=aggregateRead(request,env,{catalog,rows:data});assert.match(output.text,/не больше 600,00 ₽: 1\./);
+ assert.match(aggregateRead({...request,sumAboveMinor:'110000'},env,{catalog,rows:data}).text,/не больше 600,00 ₽: 0\./);
+ assert.match(aggregateRead({...request,purchaseAtMostMinor:'59999'},env,{catalog,rows:data}).text,/не больше 599,99 ₽: 0\./);
+ assert.throws(()=>resolveAggregateRead(parseAggregateRead(q+' и удали операции')!,env),/TASK_PERIOD_UNSUPPORTED/);
+});
+test('whole-month denominator and next month are proven; incomplete periods are refused',()=>{
+ const p=parseAggregateRead('Какой процент расходов на покупки за октябрь 2026 вернули в следующем месяце');assert.ok(p);
+ assert.deepEqual(resolveAggregateRead(p,env),{mode:'cohort_refund_share',period:{from:'2026-10-01',through:'2026-10-31'},next:{from:'2026-11-01',through:'2026-11-30'}});
+ assert.throws(()=>resolveAggregateRead(parseAggregateRead('Какой процент расходов за ноябрь 2026 вернули в следующем месяце')!,env),/TASK_PERIOD_UNSUPPORTED/);
+ assert.throws(()=>resolveAggregateRead(parseAggregateRead('Расходы на день без крупнейшей покупки с 1 по 5 ноября 2026, раздели на все дни месяца')!,env),/TASK_PERIOD_UNSUPPORTED/);
+ const literal=reportExclusionLiteral('Убери из отчёта только ту покупку на 3000, возврат оставь');assert.equal(literal,'3000');
+ assert.throws(()=>resolveReportExclusion(literal!,emptyState(scope),env),/TASK_REPORT_EXCLUSION_STALE/);
+ assert.equal(reportExclusionLiteral('Убери из отчёта только ту покупку на 3000, возврат оставь и сохрани правило'),null);
+});
