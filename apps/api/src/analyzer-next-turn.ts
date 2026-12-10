@@ -504,8 +504,9 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     read=await readTool(query,task,interpretedBy);
     return read.answer.result!;
    },readSavings:(query,result)=>{
-    if(!read?.answer.query||canonicalQuery(read.answer.query)!==canonicalQuery(query)||!isDeepStrictEqual(read.answer.result,result))throw new TypeError('TASK_RESULT_KIND_MISMATCH');
-    return savingsPlanSnapshot(read.answer.analysis?.savings);
+    const captured=prepared?.kind==='composed_report'?report?.find(entry=>entry.answer.query&&canonicalQuery(entry.answer.query)===canonicalQuery(query)&&isDeepStrictEqual(entry.answer.result,result)):read;
+    if(!captured?.answer.query||canonicalQuery(captured.answer.query)!==canonicalQuery(query)||!isDeepStrictEqual(captured.answer.result,result))throw new TypeError('TASK_RESULT_KIND_MISMATCH');
+    return savingsPlanSnapshot(captured.answer.analysis?.savings);
    },readReport:additional?.readReport?async (queries,goalBudget)=>{
     const entries=await additional.readReport!(queries,interpretedBy,goalBudget);
     report=prepared?.kind==='composed_report'?entries.filter(keepCompositionRead):entries;
@@ -584,7 +585,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   if(local&&answer.mode==='ai')answer.mode='deterministic';
   const recordedUnderstands=journal.receipt.route&&journal.receipt.calls.filter(call=>call.phase==='understand').length;
   const unavailable=result.status==='completed'&&result.outcome.kind==='read_report'?new Set(result.outcome.unavailable?.map(entry=>entry.index)):undefined;
-  if(result.status==='completed'&&specialDependencies.size)obligationDependencies=[...new Set([...(obligationDependencies??[]),...specialDependencies])];
+  if(result.status==='completed'&&result.outcome.kind==='composed_report')for(const section of result.outcome.sections)if(section.kind==='savings_review')for(const id of section.review.dependencyIds)specialDependencies.add(id);
+   if(result.status==='completed'&&specialDependencies.size)obligationDependencies=[...new Set([...(obligationDependencies??[]),...specialDependencies])];
   return {result:local?result:recordedUnderstands&&!result.replayed?
    {...result,understandingCalls:recordedUnderstands}:result,answer,
    dependencyIds:obligationDependencies===undefined?(result.status==='completed'&&report?report.flatMap((entry,i)=>unavailable?.has(i+1)?[]:entry.dependencyIds??[]):read?.dependencyIds??budgets?.dependencyIds??proposalDependencies):[...new Set([...obligationDependencies,...(report?.flatMap(entry=>entry.dependencyIds??[])??[])])],

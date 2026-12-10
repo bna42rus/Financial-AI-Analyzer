@@ -63,3 +63,32 @@ test('legacy hidden category can be restored from authenticated adapter plan evi
  assert.equal(validateSavingsReviewResult({...review,legacyPlan:[]},{kind:'explain'},prior,'2026-12-10'),false);
  assert.equal(validateSavingsReviewResult(review,{kind:'explain'},{...prior,savingsPlan:[baseline]},'2026-12-10'),false);
 });
+
+import {freshSavingsFollowup,freshSavingsGraphClauses,freshSavingsSource} from '../src/next/savings-followup.ts';
+import {affectedCompositionSections} from '../src/next/composition-revision.ts';
+import {compositionResultsValid} from '../src/next/composition-errors.ts';
+test('fresh plan review preserves exact source spans and distinguishes old plans',()=>{
+ const first='За октябрь 2026 посчитай экономию, если сократить расходы по категории «Еда вне дома» на 20%';
+ const review='Проверь этот план экономии через месяц';
+ const explain='Объясни основание этого плана экономии';
+ assert.deepEqual(freshSavingsGraphClauses(first+'; '+review+'; '+explain),{parts:[first,review,explain],quoted:false});
+ assert.deepEqual(freshSavingsGraphClauses(first+' и затем '+review),{parts:[first,review],quoted:true});
+ assert.equal(freshSavingsFollowup('Проверь прошлый план экономии через месяц'),null);
+ assert.equal(freshSavingsFollowup(review+' и измени бюджет'),null);
+});
+test('fresh plan source is taken only from the actual earlier savings node, and revision follows its edge',()=>{
+ const filter={from:'2026-10-01',through:'2026-10-31'},query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter,options:{purpose:'savings',reductionPercent:20}};
+ const baseline:SavingsReviewBaseline={label:'Продукты',filter:{...filter,categoryIds:[id(8961)],metric:'expenses'},baseMinor:'100000',plannedMinor:'20000',reductionPercent:20,operationCount:2};
+ const result={filter,points:[],groupCount:12,operationCount:30} as unknown as WidgetResult;
+ const presentation={format:'auto',detail:'normal'} as const;
+ const source={key:'s1',kind:'read' as const,query,presentation};
+ const section={key:'s2',kind:'savings_review' as const,request:{kind:'explain' as const},prior:null,sourceStep:'s1',date:'2026-12-10',presentation};
+ const read={key:'s1',kind:'read' as const,result,savingsPlan:[baseline]};
+ assert.deepEqual(freshSavingsSource('s1',[source],[read])?.savingsPlan,[baseline]);
+ assert.equal(freshSavingsSource('other',[source],[read]),null);
+ assert.deepEqual(affectedCompositionSections([source,section],['s1']),[1,2]);
+ const review={key:'s2',kind:'savings_review' as const,review:{text:'Explanation',clarification:false,dependencyIds:[],evidence:{kind:'rationale' as const,baseline}}};
+ assert.equal(compositionResultsValid([source,section],[read,review]),true);
+ assert.equal(compositionResultsValid([source,section],[{...read,savingsPlan:[]},review]),false);
+ assert.equal(compositionResultsValid([source,section],[read,{...review,review:{...review.review,evidence:{kind:'rationale',baseline:{...baseline,plannedMinor:'30000'}}}}]),false);
+});

@@ -3,7 +3,7 @@ import type {Query} from '../registry.ts';
 import {canonicalFilter} from './financial-equality.ts';
 import type {CompositionSection,CompositionResult,ReportRead} from './tasks.ts';
 import {validateMonthlyReportAnswer} from './monthly-financial-report.ts';
-import {validateSavingsReviewResult} from './savings-followup.ts';
+import {validateSavingsReviewResult,validateSavingsPlanSnapshot,freshSavingsSource} from './savings-followup.ts';
 import {resolveEducationSection} from './education-composition.ts';
 
 /** Explicit, audited input/domain failures only. Database, transport,
@@ -77,6 +77,7 @@ export function compositionDependencyFailed(section:CompositionSection,previous:
  if(section.kind==='explanation'&&section.subject.kind==='section'){
   const step=section.subject.step;return previous.some(result=>result.key===step&&result.kind==='error');
  }
+ if(section.kind==='savings_review'&&section.sourceStep)return previous.some(result=>result.key===section.sourceStep&&result.kind==='error');
  const bindings=section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'?section.bindings:undefined;
  return !!bindings?.some(binding=>previous.some(result=>result.key===binding.step&&result.kind==='error'));
 }
@@ -94,7 +95,12 @@ export function compositionResultsValid(sections:readonly CompositionSection[],r
    try{return result.text===resolveEducationSection(section,sections.slice(0,index),results.slice(0,index));}catch{return false;}
   }
   if(section.kind==='monthly_report')return result.kind==='monthly_report'&&validateMonthlyReportAnswer(result.answer,section.request,section.global);
-  if(section.kind==='savings_review')return result.kind==='error'?result.code===savingsReviewError:result.kind==='savings_review'&&!result.review.clarification&&validateSavingsReviewResult(result.review,section.request,section.prior,section.date);
+  if(section.kind==='savings_review'){
+   const prior=section.sourceStep?freshSavingsSource(section.sourceStep,sections.slice(0,index),results.slice(0,index)):section.prior;
+   if(section.sourceStep&&(!prior||section.prior!==null))return false;
+   return result.kind==='error'?result.code===savingsReviewError:result.kind==='savings_review'&&!result.review.clarification&&(!section.sourceStep||!result.review.legacyPlan)&&validateSavingsReviewResult(result.review,section.request,prior,section.date);
+  }
+  if(section.kind==='read'&&result.kind==='read'&&result.savingsPlan!==undefined&&!validateSavingsPlanSnapshot(result.savingsPlan,result.query??section.query,result.result))return false;
   if(result.kind!=='error')return section.kind===result.kind;
   if(result.code===dependencyError)return false;
   if(section.kind==='read')return result.code===readComparisonError?section.query.comparison!=='none':

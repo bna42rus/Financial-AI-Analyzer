@@ -3,7 +3,7 @@
 import type {PoolClient} from 'pg';
 import type {Answer} from '../../../packages/analyzer/src/types.ts';
 import type {Environment,ReadTask} from '../../../packages/analyzer/src/next/tasks.ts';
-import type {SavingsFollowup,SavingsReviewBaseline,SavingsReviewEvidence,SavingsReviewResult} from '../../../packages/analyzer/src/next/savings-followup.ts';
+import type {SavingsFollowup,SavingsReviewBaseline,SavingsReviewEvidence,SavingsReviewResult,SavingsPlanSource} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import {nextComparableSavingsMonth,savingsPlanSnapshot,validateSavingsPlanSnapshot} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import {canonicalFinancial,canonicalQuery} from '../../../packages/analyzer/src/next/financial-equality.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
@@ -26,10 +26,18 @@ export async function inspectSavingsFollowup(db:PoolClient,userId:string,env:Env
  // plan without reading current transactions or inventing a missing category.
  const legacyPlan=prior.savingsPlan===undefined?savingsPlanSnapshot(savings):undefined;
  if(legacyPlan&&!validateSavingsPlanSnapshot(legacyPlan,prior.node.query,prior.result))return say('Сохранённые условия плана не подтверждены. Повторите исходный расчёт экономии.',[],true);
+ return inspectSavingsEvidence(db,userId,env,request,prior,savingsPlanSnapshot(savings),legacyPlan);
+}
+/** Called only after the actual source read, inside its graph snapshot. */
+export async function inspectFreshSavingsFollowup(db:PoolClient,userId:string,env:Environment,request:SavingsFollowup,source:SavingsPlanSource,dataset:()=>Promise<Awaited<ReturnType<typeof operationsDataset>>>){
+ if(!source.savingsPlan||!validateSavingsPlanSnapshot(source.savingsPlan,source.node.query,source.result))throw new TypeError('TASK_RESULT_KIND_MISMATCH');
+ return inspectSavingsEvidence(db,userId,env,request,source,source.savingsPlan,undefined,dataset);
+}
+async function inspectSavingsEvidence(db:PoolClient,userId:string,env:Environment,request:SavingsFollowup,prior:SavingsPlanSource,savings:SavingsReviewBaseline[],legacyPlan?:SavingsReviewBaseline[],dataset?:()=>Promise<Awaited<ReturnType<typeof operationsDataset>>>){
  const recovered=(result:SavingsReviewResult):SavingsReviewResult=>legacyPlan&&!result.clarification?{...result,legacyPlan}:result;
  const matches=request.category?savings.filter(s=>foldSource(s.label)===foldSource(request.category!)):savings;
  if(matches.length!==1)return say(matches.length?'В сохранённом плане несколько статей: '+matches.map(s=>sanitizeText(s.label)).join('; ')+'. Укажите одну для проверки или объяснения.':'В сохранённом плане нет подходящей статьи экономии; другую статью не подставляю.',[],true);
- const s=matches[0]!,base=BigInt(s.baseMinor),planned=BigInt(s.savingMinor);
+ const s=matches[0]!,base=BigInt(s.baseMinor),planned=BigInt(s.plannedMinor);
  if(base<=0n||planned<0n||planned>base||!Number.isInteger(s.reductionPercent)||s.reductionPercent<0||s.reductionPercent>100)return say('Параметры сохранённого сценария не подтверждены.',[],true);
  const label=sanitizeText(s.label),baseline:SavingsReviewBaseline={label:s.label,filter:s.filter,baseMinor:base.toString(),plannedMinor:planned.toString(),reductionPercent:s.reductionPercent,operationCount:s.operationCount??null},header='Сохранённая статья «'+label+'»: база '+money(base)+', операций '+(s.operationCount??'не сохранено')+', условное сокращение '+s.reductionPercent+'%, план экономии '+money(planned)+'. Используется исходная область плана, независимо от текущих фильтров интерфейса. ';
  if(prior.savingsPlan&&prior.savingsPlan.filter(p=>canonicalFinancial(p)===canonicalFinancial(baseline)).length!==1)return say('Сохранённые условия плана не подтверждены. Повторите исходный расчёт экономии.',[],true);
@@ -42,11 +50,13 @@ export async function inspectSavingsFollowup(db:PoolClient,userId:string,env:Env
  const next=nextComparableSavingsMonth(f.from,f.through,env.date);
  if(!next)return say(header+'Исходный план не охватывает ровно один полный календарный месяц. Для сопоставления нужен месячный план; неполный период не экстраполирую.',[],true);
  if(!next.complete)return say(header+'Следующий месяц '+next.from+' — '+next.through+' ещё не завершён. Не сравниваю его с полным месяцем и не объявляю достижение цели.',[],true);
- const data=await operationsDataset(db,userId);
+ const data=await (dataset?dataset():operationsDataset(db,userId));
+ if(dataset&&(data.state.generation!==env.scope.generation||data.state.revision!==env.dataRevision))throw new TypeError('TASK_RESULT_STALE');
  const oldFilter={...f,metric:'expenses' as const},nextFilter={...oldFilter,from:next.from,through:next.through};
  await assertReferences(db,userId,oldFilter);await assertReferences(db,userId,nextFilter);
  const read=(filter:typeof oldFilter)=>queryOperations(data.operations,data.state,{filter,sort:'date',direction:'asc',group:'none'});
  const old=read(oldFilter),actual=read(nextFilter),currentBase=BigInt(old.summary.netExpensesMinor),actualMinor=BigInt(actual.summary.netExpensesMinor);
+ if(dataset&&currentBase!==base)throw new TypeError('TASK_RESULT_KIND_MISMATCH');
  const ids=[...old.operations,...actual.operations].map(o=>o.id);
  const prefix=header+'Следующий полный месяц: '+next.from+' — '+next.through+'. Целевые расходы: '+money(base-planned)+'. ';
  if(!actual.total)return recovered(say(prefix+'В следующем месяце нет сохранённых наблюдений по этой статье. Это не доказывает нулевые расходы или выполнение плана. Никаких изменений не сделано.',ids,false,{kind:'comparison',baseline,from:next.from,through:next.through,currentBaseMinor:currentBase.toString(),actualCount:0,actualMinor:null,achievedMinor:null,varianceMinor:null}));

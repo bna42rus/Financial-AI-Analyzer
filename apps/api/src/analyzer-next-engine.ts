@@ -22,7 +22,9 @@ import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
 import {budgetRows} from './budgets.ts';
 import {compareCategoryBudget} from './analyzer-next-budget-decisions.ts';
 import {catalogAnalysis} from './analyzer-next-catalog-analysis.ts';
-import {inspectSavingsFollowup} from './analyzer-next-savings-followup.ts';
+import {inspectSavingsFollowup,inspectFreshSavingsFollowup} from './analyzer-next-savings-followup.ts';
+import type {SavingsFollowup,SavingsPlanSource} from '../../../packages/analyzer/src/next/savings-followup.ts';
+import type {ReportRead} from '../../../packages/analyzer/src/next/tasks.ts';
 import {buildMonthlyFinancialReport} from './analyzer-next-monthly-report.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
 import {operationsDataset} from './operations.ts';
@@ -165,12 +167,12 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
      // Graph edges may consume historical facts: keep all of them in one
      // request-local snapshot, even when individual reads look ordinary.
      const snapshot=reportSnapshot(db,true);
-     return run(async ({query,presentation,monthlyEvidence})=>{
+     return run(Object.assign(async ({query,presentation,monthlyEvidence}:ReportRead)=>{
       const result=await read(db,query,modelVersion,false,snapshot,monthlyEvidence);
       if(monthlyEvidence)await attachMonthlyCoverage(db,await snapshot.dataset(),query,result);
       onRead({...result,answer:{...result.answer,presentation}});
       return result.answer.result!;
-     });
+     },{reviewSavings:(request:SavingsFollowup,source:SavingsPlanSource)=>timed('readMs',()=>inspectFreshSavingsFollowup(db,userId,env,request,source,snapshot.dataset))}));
     }),
     monthlyReport:(request,global)=>within(async db=>{
      const snapshot=reportSnapshot(db,true),dataset=await snapshot.dataset();

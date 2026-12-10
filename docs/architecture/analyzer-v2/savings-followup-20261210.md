@@ -1,3 +1,7 @@
 # Saved savings followup
 
 A07-07: retrieve the exact server-produced saved scenario from the authenticated chat and explain its base, count and percentage without inventing spending motives. A07-09: compare one complete baseline month with the immediately following completed month, using the saved category and scope; show target, observed saving, variance and changed historical base, no inferred cause or automatic scheduling. Missing observations do not prove zero spend. Eight frozen multi-turn cases and calendar edge guards. This handles saved ordinary read-based savings scenarios, not every other plan family or arbitrary follow-up. No paid calls.
+
+## Fresh plan in one compound request
+
+The new review is bound to the unique earlier savings read in the compiled graph (not the active historical plan). The read's server-generated snapshot is validated and review uses the same guarded ledger dataset; no fabricated message identifier, repeated provider dispatch, write or automatic schedule. Distinct review/explanation sections and dependent error paths are preserved. Exact semicolon and conjunction source spans are independently proved; other wording remains subject to ordinary semantic review. Multiple competing new plan sources require explicit selection rather than guessing. New offline fixtures cover negative variance, explanation, conjunction and incomplete-period boundaries. Live model quality is not yet demonstrated.

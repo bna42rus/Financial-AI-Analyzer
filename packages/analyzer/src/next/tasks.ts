@@ -1,5 +1,5 @@
-import {localSavingsReviewPlan,validateSavingsReviewResult,validateSavingsPlanSnapshot} from './savings-followup.ts';
-import type {SavingsFollowup,SavingsReviewBaseline,SavingsReviewResult,StoredSavingsReview} from './savings-followup.ts';
+import {localSavingsReviewPlan,validateSavingsReviewResult,validateSavingsPlanSnapshot,freshSavingsFollowup,freshSavingsPlanSection,freshSavingsSource} from './savings-followup.ts';
+import type {SavingsFollowup,SavingsReviewBaseline,SavingsReviewResult,StoredSavingsReview,SavingsPlanSource} from './savings-followup.ts';
 import {localMonthlyReportPlan,validateMonthlyReportAnswer} from './monthly-financial-report.ts';
 import type {MonthlyReportRequest,StoredMonthlyReport} from './monthly-financial-report.ts';
 import type {Answer} from '../types.ts';
@@ -123,10 +123,10 @@ type Work=
   {kind:'calculation_comparison';inputs:GeneralCalculatorInput[];scenarios:string[];goalRelated?:GoalRelated};
 export type Prepared=Header&Work;
 export type ReportRead={query:Query;presentation:Presentation;monthlyEvidence?:true};
-export type GraphReader=(read:ReportRead)=>Promise<WidgetResult>;
+export type GraphReader=((read:ReportRead)=>Promise<WidgetResult>)&{reviewSavings?:(request:SavingsFollowup,source:SavingsPlanSource)=>Promise<SavingsReviewResult>};
 export type GraphReadSnapshot=(run:(read:GraphReader)=>Promise<CompositionResult[]>)=>Promise<CompositionResult[]>;
 export type CompositionSection=BoundCalculationSection|BoundLoanSection|EducationSection|({key:string;presentation:Presentation}&(
- {kind:'monthly_report';request:MonthlyReportRequest;global:GlobalSnapshot}|{kind:'savings_review';request:SavingsFollowup;prior:ReadTask|null;date:string}|{kind:'read';query:Query;bindings?:CompositionBinding[];asOf?:string}|{kind:'calculation';input:GeneralCalculatorInput;obligationSource?:RegistrySource}|{kind:'loan';inputs:LoanInput[]}));
+ {kind:'monthly_report';request:MonthlyReportRequest;global:GlobalSnapshot}|{kind:'savings_review';request:SavingsFollowup;prior:ReadTask|null;date:string;sourceStep?:string}|{kind:'read';query:Query;bindings?:CompositionBinding[];asOf?:string}|{kind:'calculation';input:GeneralCalculatorInput;obligationSource?:RegistrySource}|{kind:'loan';inputs:LoanInput[]}));
 /** Authenticated pending state; these sections are not executable Work. */
 export type PendingLoanSection={kind:'pending_loan';key:string;calculator:'loan';input:LoanDraft;presentation:Presentation;requirePayment?:true};
 export type PendingReadSection={kind:'pending_read';key:string;draft:ReadDraft;presentation:Presentation};
@@ -136,7 +136,7 @@ export type CompositionDraft={kind:'composed_report';version:'cashneuro-composit
 export type CompositionQuestion={step:number;count:number}&({calculator:BoundCalculationSection['calculator']|'loan'}|{action:'read'});
 export type CompositionResult={key:string}&(
  {kind:'error';code:CompositionErrorCode}|{kind:'explanation';text:string}|{kind:'monthly_report';answer:Answer}|{kind:'savings_review';review:SavingsReviewResult}|
- {kind:'read';result:WidgetResult;query?:Query;facts?:Fact[]}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]}|
+ {kind:'read';result:WidgetResult;query?:Query;facts?:Fact[];savingsPlan?:SavingsReviewBaseline[]}|{kind:'calculation';result:GeneralCalculatorResult}|{kind:'loan';results:LoanResult[]}|
  {kind:'bound_calculation';result:GeneralCalculatorResult;facts:Fact[]}|{kind:'bound_loan';result:LoanResult;facts:Fact[]});
 export type Outcome={kind:'read';result:WidgetResult;savingsPlan?:SavingsReviewBaseline[]}|{kind:'loan';results:LoanResult[]}|{kind:'calculation';result:GeneralCalculatorResult}|
   {kind:'source';result:FinancialSourcesResult;application?:{kind:'missing';message:string}|{kind:'loan';results:LoanResult[]}|{kind:'calculation_comparison';results:GeneralCalculatorResult[]}}|{kind:'calculation_comparison';results:GeneralCalculatorResult[]}|
@@ -249,6 +249,7 @@ function finishComposition(state:State,env:Environment,draft:CompositionDraft):P
  return start(state,env,{kind:'composed_report',sections,...(draft.revisionInfo?{revisionInfo:draft.revisionInfo}:{}),...(draft.alternatives?{alternatives:true as const}:{}),...(draft.scenarioCriterion?{scenarioCriterion:draft.scenarioCriterion}:{})},draft.presentation,draft.parent??null);
 }
 function compositionBindingsValid(draft:CompositionDraft){
+ if(draft.sections.some((section,index)=>section.kind==='savings_review'&&section.sourceStep&&(section.prior!==null||!freshSavingsPlanSection(draft.sections.slice(0,index),section.sourceStep))))return false;
  return !draft.sections.some((section,index)=>(section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'&&section.bindings?.length)&&section.bindings!.some(binding=>{
   const source=draft.sections.slice(0,index).find(part=>part.key===binding.step);
   return !source||!(section.kind==='bound_loan'?supportsLoanCompositionBinding(source,binding,draft.date):section.kind==='read'?supportsReadCompositionBinding(source,binding,draft.date):supportsCompositionBinding(source,binding,draft.date));
@@ -1057,6 +1058,12 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     if(education?.roles[index]&&step.intent.action!=='explain')
      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
     if(step.intent.action==='monthly_report'||step.intent.action==='savings_review'){
+     const fresh=step.intent.action==='savings_review'?freshSavingsFollowup(question):null;
+     if(step.intent.action==='savings_review'&&fresh){
+      const source=freshSavingsPlanSection(sections);
+      if(!source||step.after.length||step.bindings.length||step.intent.binding.mode!=='new'||step.intent.parameters.requestQuote!==question||step.intent.presentation.format!=='auto'||step.intent.presentation.detail!=='normal')return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
+      sections.push({key:step.key,kind:'savings_review',request:fresh,prior:null,sourceStep:source.key,date:env.date,presentation:step.intent.presentation});continue;
+     }
      if(step.after.length||step.bindings.length)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
      const p=prepareTask(state,{...env,question},step.intent);
      if(p.status!=='ready'||p.task.kind!==step.intent.action)return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
@@ -1441,7 +1448,7 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
   const monthlySources=new Set(task.sections.flatMap(section=>section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'?(section.bindings??[]).filter(binding=>binding.fact==='monthly_average').map(binding=>binding.step):[]));
   const graphRead=(section:Extract<CompositionSection,{kind:'read'}>,query=section.query):ReportRead=>({query,presentation:section.presentation,...(monthlySources.has(section.key)?{monthlyEvidence:true as const}:{})});
   const queries=task.sections.flatMap(section=>section.kind==='read'?[graphRead(section)]:[]);
-  const dynamic=task.sections.some(section=>section.kind==='read'&&section.bindings?.length);
+  const dynamic=task.sections.some(section=>section.kind==='read'&&section.bindings?.length||section.kind==='savings_review'&&section.sourceStep);
   // Use one guarded snapshot for all graph reads, not just dynamic reads.
   // The legacy batch adapter remains usable for purely static read inputs.
   const graph=queries.length>0&&!!services.readGraph;
@@ -1458,7 +1465,7 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
     const answer=await services.monthlyReport(clone(s.request),clone(s.global));await services.guard(clone(task));
     if(!validateMonthlyReportAnswer(answer,s.request,s.global))fail('TASK_RESULT_KIND_MISMATCH');
     special.set(s.key,{key:s.key,kind:s.kind,answer:clone(answer)});
-   }else if(s.kind==='savings_review'){
+   }else if(s.kind==='savings_review'&&!s.sourceStep){
     if(!services.savingsReview)fail('TASK_ADAPTER_NOT_IN_PILOT');
     const review=await services.savingsReview(clone(s.request),clone(s.prior));await services.guard(clone(task));
     if(!validateSavingsReviewResult(review,s.request,s.prior,s.date))fail('TASK_RESULT_KIND_MISMATCH');
@@ -1473,6 +1480,13 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
   for(const [index,section] of task.sections.entries()){
    if(compositionDependencyFailed(section,sections)){
     sections.push({key:section.key,kind:'error',code:'TASK_COMPOSITION_DEPENDENCY_FAILED'});continue;
+   }
+   if(section.kind==='savings_review'&&section.sourceStep){
+    const source=freshSavingsSource(section.sourceStep,task.sections.slice(0,index),sections);
+    if(!source||!reader?.reviewSavings)fail('TASK_RESULT_KIND_MISMATCH');
+    const review=await reader.reviewSavings(clone(section.request),clone(source));
+    if(!validateSavingsReviewResult(review,section.request,source,section.date)||review.legacyPlan)fail('TASK_RESULT_KIND_MISMATCH');
+    sections.push(review.clarification?{key:section.key,kind:'error',code:'TASK_SAVINGS_REVIEW_INPUT_REQUIRED'}:{key:section.key,kind:section.kind,review:clone(review)});continue;
    }
    if(section.kind==='monthly_report'||section.kind==='savings_review'){
     const result=special.get(section.key);if(!result)fail('TASK_RESULT_KIND_MISMATCH');sections.push(result);continue;
@@ -1489,7 +1503,10 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
     const result=reader?await reader(graphRead(section,query)):reads[readIndex++]!;
     const code=compositionReadError(query,result);
     if(code){sections.push({key:section.key,kind:'error',code});continue;}
-    sections.push({key:section.key,kind:'read',result:clone(result),...(bound?{query:bound.query,facts:bound.facts}:{})});continue;
+    const needsPlan=task.sections.some(s=>s.kind==='savings_review'&&s.sourceStep===section.key);
+    const savingsPlan=needsPlan?services.readSavings?.(clone(query),clone(result)):undefined;
+    if(needsPlan&&(!savingsPlan||!validateSavingsPlanSnapshot(savingsPlan,query,result)))fail('TASK_RESULT_KIND_MISMATCH');
+    sections.push({key:section.key,kind:'read',result:clone(result),...(savingsPlan?{savingsPlan:clone(savingsPlan)}:{}),...(bound?{query:bound.query,facts:bound.facts}:{})});continue;
    }
    try{
     if(section.kind==='calculation'){

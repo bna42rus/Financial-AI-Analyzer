@@ -20,3 +20,33 @@ export function specialReportUnderstanding(call:CompletionInput,input:ProviderIn
  const fact=step.bindings?.items?.properties?.fact;if(Array.isArray(fact?.enum))fact.enum=[...new Set([...fact.enum,...specialReportFactKeys])];
  return {...call,schema,prompt:call.prompt+'\nОтдельный раздел monthly_report: общий месячный отчёт расходов, бюджетов и фактических платежей по кредитам; requestQuote — вся точная фраза этого раздела, binding new. Отдельный savings_review: объяснение или проверка сохранённого плана экономии; requestQuote — вся точная фраза раздела, binding continue с conditions pin при активном плане, иначе new. Эти разделы не складывай. Их собственные after и bindings пусты. Другие разделы могут ссылаться только на явно названные денежные факты report_expenses, report_loan_payments, saved_plan_base, planned_saving, actual_expenses, observed_saving, savings_variance; назначение baseRubles. Не превращай периодическую сумму или план в доступный капитал или месячный доход. Не опускай другие части запроса.'};
 }
+
+import {freshSavingsGraphClauses} from '../../../packages/analyzer/src/next/savings-followup.ts';
+import {sourceCompositionContract} from './analyzer-next-source-composition-contract.ts';
+import {boundedExtendedUnderstandingContract} from './analyzer-next-capability-contract.ts';
+/** The unique newly compiled plan is selected by the compiler, not a model. */
+export function freshSavingsGraphUnderstanding(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(input.context.pending)return call;
+ const clauses=freshSavingsGraphClauses(input.question);if(!clauses)return call;
+ const initial=structuredClone(call.schema) as any;
+ const find=(s:any)=>s.anyOf?.find((a:any)=>a.properties?.relevance?.enum?.includes('financial'))?.properties?.intent;
+ const action=(a:any)=>a?.properties?.action?.enum?.[0];
+ const first=find(initial)?.anyOf?.find((a:any)=>action(a)==='report'&&a.properties?.parameters?.properties?.steps);
+ const source=(!first||clauses.quoted&&!first.properties.parameters.properties.steps.items.required?.includes('sourceQuote'))?sourceCompositionContract(call,input,true):call;
+ const schema=structuredClone(source.schema) as any,financial=find(schema),actions=financial?.anyOf;
+ if(!Array.isArray(actions))return call;
+ const reports=actions.filter((a:any)=>action(a)==='report'&&a.properties?.parameters?.properties?.steps&&!a.properties.parameters.properties.revision);
+ if(!reports.length)return call;
+ for(const report of reports){
+  const steps=report.properties.parameters.properties.steps,step=steps.items.properties;
+  const variants=step.intent.anyOf??[step.intent];
+  const read=variants.find((a:any)=>action(a)==='read');if(!read)continue;
+  const calculate=find(initial)?.anyOf?.find((a:any)=>action(a)==='calculate');
+  if(calculate&&!variants.some((a:any)=>action(a)==='calculate'))variants.push({...structuredClone(calculate),properties:{...structuredClone(calculate.properties),binding:structuredClone(read.properties.binding)}});
+  const review={...structuredClone(savingsReviewIntentSchema),properties:{...structuredClone(savingsReviewIntentSchema.properties),binding:structuredClone(read.properties.binding)}};
+  step.intent={anyOf:[...variants.filter((a:any)=>action(a)!=='savings_review'),review]};
+  steps.maxItems=Math.max(steps.maxItems??0,clauses.parts.length);
+ }
+ financial.anyOf=actions.filter((a:any)=>reports.includes(a)||action(a)==='clarify');
+ return boundedExtendedUnderstandingContract({...source,schema,prompt:source.prompt+'\nНовый план и его проверка в одном report: создание плана — read, metric=expenses, grouping=category, options.purpose=savings, с точными условиями и процентом. Проверка или объяснение именно этого нового плана — savings_review, binding=new, requestQuote равна полной фразе проверки; after=[], bindings=[]: связь с единственным предыдущим разделом плана докажет сервер. Не используй сохранённый план из context вместо нового. Не выбирай произвольно статью или период. Сохрани остальные действия.'},input);
+}

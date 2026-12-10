@@ -1,5 +1,5 @@
 import {localMonthlyReportPlan} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
-import {localSavingsReviewPlan} from '../../../packages/analyzer/src/next/savings-followup.ts';
+import {localSavingsReviewPlan,freshSavingsFollowup,freshSavingsGraphClauses} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import {explicitDependencyIntent} from '../../../packages/analyzer/src/next/explicit-dependencies.ts';
 import {runtimeExplicitGraphSignal,maxCompositionSections,runtimeReportClauses,runtimeDependencySignal,explicitNewTaskBody,freshTaskParsingState} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {isDeepStrictEqual} from 'node:util';
@@ -8,6 +8,7 @@ import type {CompiledTask,Environment,Prepared,State} from '../../../packages/an
 import {localCalculatorIntent} from '../../../packages/analyzer/src/next/local-calculators.ts';
 import {localLoanIntent} from '../../../packages/analyzer/src/next/local-loan.ts';
 import {localReportIntent} from '../../../packages/analyzer/src/next/local-report.ts';
+import {localAnalysisIntent} from '../../../packages/analyzer/src/next/local-analysis.ts';
 import {defaultDepositMonthlyAdditionRubles} from '../../../packages/analyzer/src/calculators.ts';
 import {actionableClause} from './analyzer-next-clause.ts';
 import {intentVersion,parseIntent} from '../../../packages/analyzer/src/next/intent.ts';
@@ -68,6 +69,23 @@ function proveEducationComposition(state:State,env:Environment){
   return p.status==='ready'&&p.task.kind==='composed_report'||p.status==='waiting'&&p.code==='TASK_COMPOSITION_INPUT_REQUIRED'?{intent:compiled.intent,compiled}:null;
  }catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
 }
+/** Exact baseline and review clauses can be proved without either model. */
+function proveFreshSavingsComposition(state:State,env:Environment){
+ const graph=freshSavingsGraphClauses(env.question);if(!graph)return null;
+ const steps:ReportStep[]=[];
+ for(const [i,question] of graph.parts.entries()){
+  const fresh=freshSavingsFollowup(question),presentation={format:'auto',detail:'normal'} as const;
+  const intent:ReportStep['intent']|undefined=fresh?{version:intentVersion,action:'savings_review',binding:{mode:'new'},parameters:{requestQuote:question},presentation}:
+   (localAnalysisIntent(question,state,env.date)??proveLocalTask(state,{...env,question})?.intent??localLoanIntent(question,state)) as ReportStep['intent']|undefined;
+  if(!intent||intent.binding.mode!=='new'||!['read','calculate','savings_review'].includes(intent.action))return null;
+  steps.push({key:'s'+(i+1),intent,after:[],bindings:[],...(graph.quoted?{sourceQuote:question}:{})});
+ }
+ try{
+  const intent=parseIntent({version:intentVersion,action:'report',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},parameters:{steps}});
+  const compiled=compileTask(state,env,intent),p=compiled.preparation;
+  return p.status==='ready'&&p.task.kind==='composed_report'&&p.task.sections.some(s=>s.kind==='savings_review'&&s.sourceStep)?{intent:compiled.intent,compiled}:null;
+ }catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
+}
 export function proveLocalComposition(state:State,env:Environment){
  if(state.running)return null;
  if(explicitNewTaskBody(env.question)!==null){
@@ -78,6 +96,7 @@ export function proveLocalComposition(state:State,env:Environment){
   catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
  }
  if(state.pending||state.failure)return null;
+ const freshSavings=proveFreshSavingsComposition(state,env);if(freshSavings)return freshSavings;
  if(runtimeExplicitGraphSignal(env.question)){
   const intent=explicitDependencyIntent(state,env);if(!intent)return null;
   try{

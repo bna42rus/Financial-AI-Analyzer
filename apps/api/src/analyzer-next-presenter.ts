@@ -163,7 +163,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      narrative.push({kind:'explanation',text:'Раздел '+(i+1)+'. '+result.review.text});
     }else if(result.kind==='read'){
      const answer=reportAnswers?.[readIndex++];
-     if(expected.kind!=='read'||!answer?.query||!isDeepStrictEqual(answer.result,result.result)||compositionReadError(answer.query,result.result))throw new TypeError('NEXT_RESULT_INVALID');
+     if(expected.kind!=='read'||!answer?.query||!isDeepStrictEqual(answer.result,result.result)||result.savingsPlan!==undefined&&!isDeepStrictEqual(result.savingsPlan,savingsPlanSnapshot(answer.analysis?.savings))||compositionReadError(answer.query,result.result))throw new TypeError('NEXT_RESULT_INVALID');
      const resolved=expected.bindings?.length?resolveBoundRead(expected,prepared.sections.slice(0,i),out.sections.slice(0,i)):undefined;
      if(!isDeepStrictEqual(answer.query,resolved?.query??expected.query)||!isDeepStrictEqual(result.query,resolved?.query)||!isDeepStrictEqual(result.facts,resolved?.facts))throw new TypeError('NEXT_RESULT_INVALID');
      if(resolved)for(const [j,fact] of resolved.facts.entries()){
