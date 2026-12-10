@@ -26,7 +26,7 @@ test('explicit forms, abbreviations and whole-word typos preserve the typed fina
   ['calendar_month','сент.','september'],['calendar_month','октябярь','october'],['calendar_month','февраля','february'],
   ['calendar_unit','мес.','month'],['time_relation','предыдущем','previous'],
   ['payment','дифиренцированный','differentiated'],['payment','аннуитентный','annuity'],
-  ['metric','расхоодв','expenses'],['format','диаграммой','chart'],['format','графки','chart'],
+  ['metric','расхоодв','expenses'],['metric','валовые расходы','gross_expenses'],['metric','валовых расходов','gross_expenses'],['format','диаграммой','chart'],['format','графки','chart'],
   ['financial_term','капитализцаия','capitalization'],['financial_term','капитализацией','capitalization'],
   ['financial_term','диверсификацыя','diversification'],['calculator','депозитом','deposit'],['action','что ты умееш','capabilities'],
  ] as const)assert.equal(key(family,word,true),expected);

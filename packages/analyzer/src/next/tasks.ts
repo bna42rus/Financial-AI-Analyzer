@@ -1374,7 +1374,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   options.analysisMode='calendar_daily_mean';
  }else if(options.analysisMode){
   const compatible=options.analysisMode==='calendar_daily_mean'?node.query.metric==='expenses'&&node.query.grouping!=='operation'&&options.statistic==='mean'&&options.dateBasis!=='posted':
-   options.analysisMode==='top_category_share'?node.query.metric==='expenses'&&node.query.grouping==='category'&&node.query.comparison==='none'&&options.topN===3&&(!options.statistic||options.statistic==='sum'):
+   options.analysisMode==='top_category_share'?node.query.metric==='expenses'&&node.query.grouping==='category'&&node.query.comparison==='none'&&options.topN!==undefined&&Number.isInteger(options.topN)&&options.topN>=1&&options.topN<=50&&(!options.statistic||options.statistic==='sum'):
    options.analysisMode==='category_declines'?node.query.metric==='expenses'&&node.query.grouping==='category'&&node.query.comparison!=='none'&&(!options.statistic||options.statistic==='sum'):
    node.query.metric==='expenses'&&node.query.grouping==='time'&&node.query.comparison==='none'&&options.granularity==='month'&&(!options.statistic||options.statistic==='sum');
   if(!compatible)delete options.analysisMode;

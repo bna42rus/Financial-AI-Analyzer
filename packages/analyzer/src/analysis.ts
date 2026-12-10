@@ -289,10 +289,11 @@ export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:Operati
   result.analysis=ranked.length?'Категории отсортированы по уменьшению чистых расходов относительно базового периода. Общий итог учитывает все категории.':'По сохранённым операциям категорий со снижением расходов не найдено. Общий итог учитывает все категории.';
   analysis.notes.push(result.analysis+' Сопоставляются выбранные даты, будущие дни не включаются. Неполный месяц не означает завершённый месяц. Равные изменения упорядочены по названию и идентификатору. Полнота выписок не подтверждена.');
  }else if(mode==='top_category_share'){
-  if(query.metric!=='expenses'||query.grouping!=='category'||query.comparison!=='none'||!result.tablePoints||query.options?.topN!==3)throw new TypeError('ANALYSIS_CATEGORY_SHARE_SCOPE_REQUIRED');
+  const n=query.options?.topN;
+  if(query.metric!=='expenses'||query.grouping!=='category'||query.comparison!=='none'||!result.tablePoints||n===undefined||!Number.isInteger(n)||n<1||n>50)throw new TypeError('ANALYSIS_CATEGORY_SHARE_SCOPE_REQUIRED');
   const amount=(p:typeof result.points[number])=>BigInt(p.values.expenses??'0');
   const ranked=result.tablePoints.filter(p=>p.key!=='uncategorized'&&amount(p)>0n).sort((a,b)=>amount(a)>amount(b)?-1:amount(a)<amount(b)?1:a.label.localeCompare(b.label,'ru')||a.key.localeCompare(b.key));
-  const top=ranked.slice(0,3),total=BigInt(analysis.sum),subtotal=top.reduce((s,p)=>s+amount(p),0n);
+  const top=ranked.slice(0,n),total=BigInt(analysis.sum),subtotal=top.reduce((s,p)=>s+amount(p),0n);
   const percentage=total>0n&&subtotal<=total&&result.tablePoints.every(p=>amount(p)>=0n)?rounded(subtotal*10000n,total):null;
   analysis.categoryShare={topMinor:String(subtotal),totalMinor:String(total),percentageBps:percentage===null?null:String(percentage),count:top.length};
   result.points=top;result.tablePoints=top;result.groupCount=top.length;result.chart='table';

@@ -4,7 +4,7 @@ import {calculateWidget,parseWidget} from '../../finance-core/src/overview.ts';
 import {emptyState,prepareTask,executeTask,finishTask,taskProjection} from '../src/next/tasks.ts';
 import type {State,Environment,Prepared,Preparation} from '../src/next/tasks.ts';
 import {intentVersion} from '../src/next/intent.ts';
-import {localReportIntent} from '../src/next/local-report.ts';
+import {localReportIntent,analyticalReadSpec} from '../src/next/local-report.ts';
 import {explicitDependencyIntent} from '../src/next/explicit-dependencies.ts';
 import {resolveStructuredEdits,localCalculatorIntent} from '../src/next/local-calculators.ts';
 import {localLoanIntent} from '../src/next/local-loan.ts';
@@ -809,4 +809,25 @@ test('fresh task parsing keeps source-only semantic proofs while isolating local
  const p=ready(h.prepare('Новая тема: сколько расходов за октябрь 2025',read('gross_expenses',[{field:'period',op:'set',expression:'октябрь 2025'}])));
  if(p.kind!=='read')assert.fail('read');
  assert.equal(p.node.query.metric,'expenses');assert.equal(p.node.parent,null);
+});
+
+// Regression: exact cardinality is a typed source parameter, not a hard-coded top three.
+test('category-share cardinality is source-bound across ordinary forms and validated by the compiler',()=>{
+ for(const [phrase,n] of [['Какая доля расходов приходится на 2 крупнейшие категории',2],['Какая доля расходов приходится на три крупнейшие категории',3],['Посчитай долю пяти крупнейших категорий во всех расходах',5],['Покажи долю 12 крупнейших категорий в общих расходах',12],['Какая доля расходов приходится на 50 крупнейших категорий',50]] as const){
+  const h=harness(),question=phrase+' за октябрь 2026',env={...h.env,question};
+  const spec=analyticalReadSpec(question,env.date);assert.equal(spec?.parameters.options.topN,n,question);
+  const intent=localReportIntent(env,h.state);assert.equal(intent?.action,'read',question);if(intent?.action!=='read')assert.fail(question);
+  const wrong=structuredClone(intent);wrong.parameters.options.topN=n===2?3:2;
+  const prepared=ready(h.prepare(question,intent));assert.equal(prepared.kind,'read');if(prepared.kind!=='read')assert.fail();
+  assert.equal(prepared.node.query.options?.analysisMode,'top_category_share');assert.equal(prepared.node.query.options?.topN,n);
+  const other=harness();assert.throws(()=>other.prepare(question,wrong),/TASK_ANALYSIS_SCOPE_CONFLICT/);
+ }
+ for(const phrase of ['Какая доля расходов приходится на 0 крупнейших категорий','Какая доля расходов приходится на 51 крупнейшую категорию','Не показывай долю 3 крупнейших категорий в общих расходах','Какая доля расходов приходится на 2 крупнейшие категории без такси'])assert.equal(analyticalReadSpec(phrase,'2026-11-25'),null,phrase);
+});
+test('gross expense terminology resolves independently of preceding net-expense state',async()=>{
+ const h=harness();await h.turn('Расходы за октябрь 2025',read('expenses',[{field:'period',op:'set',expression:'октябрь 2025'}]));
+ for(const phrase of ['Покажи валовые расходы за ноябрь 2025','Покажи расходы до возвратов за ноябрь 2025','Покажи расходы без вычета возвратов за ноябрь 2025']){
+  const intent=localReportIntent({...h.env,question:phrase},h.state);assert.equal(intent?.action,'read',phrase);if(intent?.action!=='read')assert.fail(phrase);
+  assert.equal(intent.binding.mode,'new');assert.equal(intent.parameters.metric,'gross_expenses');
+ }
 });
