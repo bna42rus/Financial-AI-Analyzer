@@ -4745,3 +4745,5 @@ test('R11 similar purchase categories preserve manual decisions and never create
 test('R11 monthly report retains expenses budgets and actual loan payments without summing overlap',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-monthly-report'));
 
 test('R11 confirmed personal debt balances never infer from transfers and distinguish direction and linked settlement',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-personal-debts'));
+
+test('R11 advanced early deposit closure retains scheduled rate changes contributions and explicit contract deductions',async t=>runEmptyAcceptanceFixture(t,'empty-advanced-deposit-close'));

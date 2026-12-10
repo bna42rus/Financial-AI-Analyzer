@@ -1,0 +1,3 @@
+# N42 early closure with rate and contribution schedules
+
+Typed exact integer monthly computation, start-of-month rate changes, end-of-month contributions and closure, preserve accrued interest or explicit full-period recalculation with its own capitalization. Explicit previous interest distributions, taxes and fees; distinct elapsed interest reduction vs future contributions and maturity. Explicit previous ordinary deposit can be reused without dropping rates or regular contributions. Unknown bank contract and daily-date accrual require additional terms, no fake exact payout. New local explanation does not register a new editable calculator graph; the existing ordinary deposit remains available as context. Four frozen cases, unit boundaries, no paid calls.

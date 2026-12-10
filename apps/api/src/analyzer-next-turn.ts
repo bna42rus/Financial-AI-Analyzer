@@ -45,6 +45,7 @@ import {localScopedSelectionIntent} from '../../../packages/analyzer/src/next/sc
 import {explicitFinancialDecision,evaluateExplicitFinancialDecision} from '../../../packages/analyzer/src/next/explicit-financial-decisions.ts';
 import {categoryCorrection} from '../../../packages/analyzer/src/next/category-correction.ts';
 import {monthlyFinancialReport} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
+import {advancedDepositRequest,presentAdvancedDepositClose} from '../../../packages/analyzer/src/next/advanced-deposit-close.ts';
 import type {MonthlyFinancialReport} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
 import {savingsFollowup} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import type {SavingsFollowup} from '../../../packages/analyzer/src/next/savings-followup.ts';
@@ -117,6 +118,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
   // A source-span affordance must not suppress a complete existing local grammar.
   const hasRoute=!!(journal.receipt.calls.length||journal.receipt.route);
   const initialState=hasRoute?null:session.snapshot();
+  const advancedDeposit=initialState&&!initialState.running&&!initialState.pending?advancedDepositRequest(localText,initialState):null;
+  if(advancedDeposit){
+   recordRoutingTime();await authorize();const output=presentAdvancedDepositClose(advancedDeposit);await authorize();additional?.reviewDecision?.('local_grammar');
+   const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
+   const result:TurnResult=output.clarification?{...base,status:'ambiguous',code:'MEANING_UNCLEAR'}:{...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
+   const answer:Answer={registryVersion,mode:output.clarification?'clarification':'deterministic',text:output.text};return {result,answer};
+  }
   const monthly=initialState&&!initialState.running&&!initialState.pending&&additional?.monthlyReport?monthlyFinancialReport(localText,env.date):null;
   if(monthly){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');

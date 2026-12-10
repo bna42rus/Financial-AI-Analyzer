@@ -1,0 +1,350 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "empty-advanced-deposit-close",
+  "dataSet": "empty_workspace",
+  "corpus": "public_dev",
+  "scenarios": [
+    {
+      "id": "early-variable-baseline",
+      "links": [
+        "N42"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Рассчитай досрочное закрытие вклада по месячной модели: начальная сумма 100000 рублей; срок 6 месяцев; ставки 1: 12% / 3: 6%; пополнения 1: 10000 рублей / 3: 5000 рублей / 5: 20000 рублей; капитализация ежемесячно; прошло 3 месяца; условие закрытия пересчёт по 0%; капитализация при закрытии нет; уже выплаченные проценты 0 рублей; комиссии 100 рублей; налог 0 рублей",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "principal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Внесено к закрытию: 115 000,00 ₽"
+            },
+            {
+              "id": "normal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Начислено по обычным условиям к этой дате: 2 670,55 ₽"
+            },
+            {
+              "id": "early",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Проценты по условию закрытия: 0,00 ₽"
+            },
+            {
+              "id": "difference",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение начисленных процентов (обычные минус досрочные): 2 670,55 ₽"
+            },
+            {
+              "id": "prior-payment",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уже выплаченные проценты: 0,00 ₽"
+            },
+            {
+              "id": "fee",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Комиссия: 100,00 ₽"
+            },
+            {
+              "id": "tax",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Налог: 0,00 ₽"
+            },
+            {
+              "id": "payout",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "К выплате при закрытии: 114 900,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего получено с учётом прошлых выплат: 114 900,00 ₽"
+            },
+            {
+              "id": "planned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Плановое окончание: внесено 135 000,00 ₽, итог до налога и комиссий 139 544,44 ₽"
+            },
+            {
+              "id": "not-official",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не банковский расчёт"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "early-variable-conversational",
+      "links": [
+        "N42"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Посчитай сложное досрочное закрытие вклада по месячной модели: срок 4 месяца; начальная сумма 50000 рублей; капитализация нет; ставки 1: 12% / 2: 24%; пополнения 1: 10000 рублей; прошло 2 месяца; условие закрытия сохраняются начисленные проценты; уже выплаченные проценты 500 рублей; налог 100 рублей; комиссии 0 рублей",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "principal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Внесено к закрытию: 60 000,00 ₽"
+            },
+            {
+              "id": "normal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Начислено по обычным условиям к этой дате: 1 700,00 ₽"
+            },
+            {
+              "id": "early",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Проценты по условию закрытия: 1 700,00 ₽"
+            },
+            {
+              "id": "difference",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение начисленных процентов (обычные минус досрочные): 0,00 ₽"
+            },
+            {
+              "id": "prior-payment",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уже выплаченные проценты: 500,00 ₽"
+            },
+            {
+              "id": "fee",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Комиссия: 0,00 ₽"
+            },
+            {
+              "id": "tax",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Налог: 100,00 ₽"
+            },
+            {
+              "id": "payout",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "К выплате при закрытии: 61 100,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего получено с учётом прошлых выплат: 61 600,00 ₽"
+            },
+            {
+              "id": "planned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Плановое окончание: внесено 60 000,00 ₽, итог до налога и комиссий 64 100,00 ₽"
+            },
+            {
+              "id": "not-official",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не банковский расчёт"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "early-variable-structural",
+      "links": [
+        "N42"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Вклад: сумма 100000 рублей; ставка 12%; срок 12 месяцев; капитализация ежемесячно; пополнение 1000 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "addition",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "1000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Рассчитай досрочное закрытие предыдущего вклада по месячной модели: прошло 2 месяца; условие закрытия пересчёт по 6%; капитализация при закрытии ежемесячно; уже выплаченные проценты 0 рублей; комиссии 0 рублей; налог 0 рублей",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "principal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Внесено к закрытию: 102 000,00 ₽"
+            },
+            {
+              "id": "normal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Начислено по обычным условиям к этой дате: 2 020,00 ₽"
+            },
+            {
+              "id": "early",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Проценты по условию закрытия: 1 007,50 ₽"
+            },
+            {
+              "id": "difference",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение начисленных процентов (обычные минус досрочные): 1 012,50 ₽"
+            },
+            {
+              "id": "prior-payment",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Уже выплаченные проценты: 0,00 ₽"
+            },
+            {
+              "id": "fee",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Комиссия: 0,00 ₽"
+            },
+            {
+              "id": "tax",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Налог: 0,00 ₽"
+            },
+            {
+              "id": "payout",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "К выплате при закрытии: 103 007,50 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего получено с учётом прошлых выплат: 103 007,50 ₽"
+            },
+            {
+              "id": "planned",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Плановое окончание: внесено 112 000,00 ₽, итог до налога и комиссий 125 365,00 ₽"
+            },
+            {
+              "id": "not-official",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не банковский расчёт"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "early-variable-boundary",
+      "links": [
+        "N42"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Что выйдет при закрытии вклада раньше, если ставка менялась и были пополнения?",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "missing",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условия договора, график ставок и пополнений не указаны"
+            },
+            {
+              "id": "daily",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Для ежедневного договора нужны реальные даты и правила банка"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
