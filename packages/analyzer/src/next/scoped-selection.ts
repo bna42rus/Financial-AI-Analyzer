@@ -160,7 +160,7 @@ export type ExpenseUnion=Extract<ScopedSelection,{mode:'expense_union'}>;
 /** Only resolved server-owned IDs are checkpointed. */
 export type ScopedUnionContext={request:ExpenseUnion;generation:string;accessRevision:string;dataRevision:string;globalKey:string};
 export type ScopedUnionPatch={kind:'add'|'remove';category:string;bank:string}|{kind:'clear_delivery'}|{kind:'clear_exclusion'}|{kind:'merchant'}|{kind:'period';period:string};
-export function scopedUnionPatch(question:string):ScopedUnionPatch|null{
+export function scopedUnionPatch(question:string,date?:string,previous:Period={}):ScopedUnionPatch|null{
  const q=clean(question);
  const pair=/^(?:(?:а )?еще |а |теперь )?(добавь|убери|исключи) (?:расходы по категории |категорию |категории )?("[^"\r\n]{1,160}"|[\p{L}\p{N} -]{1,160}?) (?:в|по) ([\p{L} -]{1,60})$/u.exec(q);
  if(pair&&literalReadFilter('bank',pair[3]!)?.bankId)return {kind:pair[1]==='добавь'?'add':'remove',category:name(pair[2]!),bank:pair[3]!};
@@ -168,7 +168,7 @@ export function scopedUnionPatch(question:string):ScopedUnionPatch|null{
  if(/^(?:убери|сними|отмени) (?:общее )?исключение$/u.test(q))return {kind:'clear_exclusion'};
  if(/^(?:(?:а )?теперь |а )?(?:разбей|разложи|покажи) (?:это |тот же итог )?по магазинам$/u.test(q))return {kind:'merchant'};
  const period=/^(?:(?:а )?теперь |а |и )?(за .+|с .+|в .+)$/u.exec(q);
- return period?{kind:'period',period:period[1]!}:null;
+ return period&&date&&isExactPeriodLiteral(period[1]!,date,previous)?{kind:'period',period:period[1]!}:null;
 }
 export function newScopedUnionContext(request:ExpenseUnion,env:Environment):ScopedUnionContext{
  const through=request.period.through??env.global.filter.through??env.date;

@@ -483,5 +483,7 @@ test('correlated union patches preserve owned pair identity, scope, exclusion an
  assert.throws(()=>applyScopedUnionPatch(context,patch,{...e,question:'А ещё добавь продукты в Сбере',global:{...e.global,revision:e.global.revision+1}}),/TASK_SCOPED_UNION_STALE/);
  const clear=applyScopedUnionPatch(again,{kind:'clear_exclusion'},e);assert.deepEqual(clear.excludedIds,[]);assert.deepEqual(clear.groups,updated.groups);
  assert.equal(scopedUnionPatch('А еще добавь продукты в Сбере и удали операции'),null);
+ for(const q of ['В ноябре сколько я потратил?','В каких магазинах покупаю реже, но трачу больше?','С 1 ноября покажи доходы'])assert.equal(scopedUnionPatch(q,e.date,r.period),null,q);
+ assert.deepEqual(scopedUnionPatch('А теперь за январь 2025',e.date,r.period),{kind:'period',period:'за январь 2025'});
  assert.throws(()=>resolveScopedSelection({kind:'scoped_selection',questionQuote:q+' и удали операции'},env(q+' и удали операции')),/TASK_PERIOD_UNSUPPORTED/);
 });
