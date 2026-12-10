@@ -1,0 +1,301 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-similar-category",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "similar-category-baseline",
+      "links": [
+        "N12"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-04-01",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "count",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "2"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Проставь такую же категорию похожим покупкам, правило не создавай",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "no-future-rule",
+              "path": "answer.proposal.description.2",
+              "op": "contains",
+              "value": "Правило на будущее не создаётся"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              22
+            ],
+            "impact": [
+              22
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "similar-category-conversational",
+      "links": [
+        "N12"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-04-02",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            23,
+            24,
+            25
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "count",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "3"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Назначь категорию образца похожим покупкам, без правила на будущее",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "bulk_operations"
+            },
+            {
+              "id": "no-future-rule",
+              "path": "answer.proposal.description.2",
+              "op": "contains",
+              "value": "Правило на будущее не создаётся"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              24,
+              25
+            ],
+            "impact": [
+              24,
+              25
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "similar-category-structural",
+      "links": [
+        "N12"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-04-03",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            26,
+            27,
+            28
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "count",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "3"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Перенеси категорию подтверждённого образца на похожие покупки из этой выборки, правило не создавай",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "no-future-rule",
+              "path": "answer.proposal.description.2",
+              "op": "contains",
+              "value": "Правило на будущее не создаётся"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              27
+            ],
+            "impact": [
+              27
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "similar-category-boundary",
+      "links": [
+        "N12"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Покажи операции за 2026-04-01",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "count",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "2"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Поставь похожим покупкам такую же категорию, только существующим операциям, без правила",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.proposal.intent.kind",
+              "op": "eq",
+              "value": "operation"
+            },
+            {
+              "id": "no-future-rule",
+              "path": "answer.proposal.description.2",
+              "op": "contains",
+              "value": "Правило на будущее не создаётся"
+            }
+          ],
+          "proposalOracle": {
+            "source": "previous_read",
+            "labels": [
+              22
+            ],
+            "impact": [
+              22
+            ],
+            "references": [
+              {
+                "path": "answer.proposal.intent.patch.categoryId",
+                "kind": "category",
+                "name": "Продукты"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

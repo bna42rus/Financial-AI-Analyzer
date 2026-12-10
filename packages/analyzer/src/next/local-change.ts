@@ -6,6 +6,7 @@ import type {Catalog} from '../yandex-contract.ts';
 import {foldSource} from './source-literals.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {parseBudgetLimitChange} from './budget-decisions.ts';
+import {similarPurchaseCategoryRequest} from './similar-category.ts';
 import type {PurchaseAnalyticsRequest,PurchaseExecution} from './purchase-analytics.ts';
 
 function propose(parameters:NextChange,binding:Binding={mode:'new'}):SimpleIntent{
@@ -141,6 +142,7 @@ export function localChangeIntent(question:string,state:State,catalog:Catalog):S
  const own=/^запомни (?:эти )?переводы по этим собственным реквизитам в обоих направлениях(?: как правило)? «([^«»\r\n]{1,160})»$/iu.exec(source);
  if(own)return propose({kind:'remember_answer',name:own[1]!,assignments:{kind:'own_transfer',role:'neutral'}},binding);
  if(active?.kind!=='read')return null;
+ if(similarPurchaseCategoryRequest(question))return propose({kind:'similar_purchase_category'},binding);
  const comment=/^добавь (?:этим|выбранным) операциям комментарий «([^«»\r\n]{1,1000})»$/iu.exec(source);
  if(comment)return propose({kind:'answer_operations',patch:{comment:comment[1]!}},binding);
  const assign=/^назначь этим операциям (категорию|контрагента) «([^«»\r\n]{1,160})»$/iu.exec(source);

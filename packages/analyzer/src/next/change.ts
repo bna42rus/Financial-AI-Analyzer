@@ -18,6 +18,7 @@ export const localChangeCapabilities={
  revise_rule_merchant:{schema:closed({kind:kind('revise_rule_merchant'),name,merchant:name}),needsSelection:false,guide:'Изменить точное совпадение магазина у названного правила; остальные условия и назначения сохранить.'},
  selected_shop_rule:{schema:closed({kind:kind('selected_shop_rule'),category:name}),needsSelection:true,guide:'Создать будущее правило категории для единственного магазина выбранных покупок; не применять задним числом.'},
  categorize_purchases:{schema:closed({kind:kind('categorize_purchases'),category:name,subcategory:{anyOf:[name,{type:'null'}]}}),needsSelection:true,guide:'Категория выбранных покупок, subcategory=null если не задана; не включать переводы, доходы и возвраты.'},
+ similar_purchase_category:{schema:closed({kind:kind('similar_purchase_category')}),needsSelection:true,guide:'Предпросмотр категории подтверждённого образца для похожих выбранных покупок, без создания правила и без расширения выборки.'},
  reduce_budget_limit:{schema:closed({kind:kind('reduce_budget_limit'),name,amountMinor:{type:'string',pattern:'^(?:0|[1-9][0-9]{0,15})$'},applyFrom:{type:'string',enum:['current','next']}}),needsSelection:false,guide:'Уменьшить конкретный лимит до явно заданной суммы; текущий или следующий период.'},
  transfer_budget_limit:{schema:closed({kind:kind('transfer_budget_limit'),fromName:name,toName:name,amountMinor:minor,applyFrom:{type:'string',enum:['current','next']}}),needsSelection:false,guide:'Перенести указанную сумму между двумя названными бюджетами в одном периоде, только связанный предпросмотр.'},
 } satisfies Record<LocalChange['kind'],{schema:ReturnType<typeof closed>;needsSelection:boolean;guide:string}>;
@@ -33,6 +34,7 @@ export type LocalChange=
  |{kind:'revise_rule_merchant';name:string;merchant:string}
  |{kind:'selected_shop_rule';category:string}
  |{kind:'categorize_purchases';category:string;subcategory:string|null}
+ |{kind:'similar_purchase_category'}
  |BudgetLimitChange;
 export type NextChange=AssistantChange|LocalChange;
 

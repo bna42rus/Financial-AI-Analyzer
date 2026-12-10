@@ -1,0 +1,3 @@
+# N12 — similar purchases, no rule
+
+Closed explicit no-rule request; only the preceding current read selection is eligible. All selected rows must be ordinary purchases with the same normalized merchant and counterparty. One unambiguous user-confirmed category/subcategory pair is required. Manual assignments, linked operations and rows already matching the anchor are excluded. The response is a normal revision-bound preview, never a write or rule. No automatic expansion from a single anchor; users must select both the anchor and candidates. Four independent frozen cases pin candidate IDs and impact. Live model acceptance remains separate.

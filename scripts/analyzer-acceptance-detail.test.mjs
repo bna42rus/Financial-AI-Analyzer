@@ -643,3 +643,9 @@ test('saved savings followup fixtures preserve independent scope and expected ta
  assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,8);
  for(const id of ['A07-07','A07-09'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
 });
+
+test('similar category fixtures independently pin the changed subset, excluding manual anchors and outside operations',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildSimilarCategoryFixtures}=await import('./analyzer-similar-category-vectors.mjs');
+ const [f]=buildSimilarCategoryFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
+ assert.equal(f.scenarios.length,4);for(const s of f.scenarios){const [read,proposal]=s.turns;assert.ok(proposal.proposalOracle.labels.every(id=>read.selection.includes(id)));assert.ok(proposal.proposalOracle.labels.length<read.selection.length);assert.deepEqual(proposal.proposalOracle.impact,proposal.proposalOracle.labels);}
+});

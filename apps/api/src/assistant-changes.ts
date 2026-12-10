@@ -81,6 +81,24 @@ export async function prepareAssistantChange(db:PoolClient,userId:string,request
    if(!reconcile({...graph,links:[...graph.links,candidate]}).links.find(item=>item.id===requestId)?.active)throw new ChangeError('ASSISTANT_REFUND_PAIR_REQUIRED');
    proposal={version:'cashneuro-change-proposal/1',intent:{kind:'link',id:requestId,link},sourceAnswerId,title:'Связать возврат с покупкой',description:['Возврат будет связан с выбранной покупкой после подтверждения.']};
   }
+ }else if(change.kind==='similar_purchase_category'){
+  if(!operationIds?.length||operationIds.length>1000)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+  const {graph}=await loadFinance(db,userId),ids=new Set(operationIds),selected=graph.operations.filter(op=>ids.has(op.id));
+  const purchases=selected.filter(op=>op.semantics.kind.value==='purchase'&&op.semantics.role.value==='expense'&&BigInt(effective(op).amountMinor)<0n&&!op.decomposition);
+  if(selected.length!==ids.size||purchases.length!==selected.length)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const signature=(op:typeof purchases[number])=>JSON.stringify([foldSource(op.semantics.merchant.value),op.semantics.counterparty.value]);
+  if(purchases.some(op=>!foldSource(op.semantics.merchant.value))||new Set(purchases.map(signature)).size!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const verified=(field:{source:string;userVerified:boolean})=>field.userVerified||field.source==='user';
+  const anchors=purchases.filter(op=>op.semantics.category.value!==null&&verified(op.semantics.category));
+  if(!anchors.length||new Set(anchors.map(op=>JSON.stringify([op.semantics.category.value,op.semantics.subcategory.value]))).size!==1)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const sample=anchors[0]!,root=catalog.categories.find(c=>c.id===sample.semantics.category.value&&c.parentId===null&&!c.hidden&&['expense','both'].includes(c.role));
+  const leaf=sample.semantics.subcategory.value===null?null:catalog.categories.find(c=>c.id===sample.semantics.subcategory.value&&c.parentId===root?.id&&!c.hidden&&['expense','both'].includes(c.role));
+  if(!root||(sample.semantics.subcategory.value!==null&&!leaf))throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  const linked=new Set(graph.links.filter(l=>l.status==='confirmed').flatMap(l=>[l.sourceId,l.targetId]));
+  const candidates=purchases.filter(op=>!verified(op.semantics.category)&&!verified(op.semantics.subcategory)&&!linked.has(op.id)&&(op.semantics.category.value!==root.id||op.semantics.subcategory.value!==(leaf?.id??null)));
+  if(!candidates.length)throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
+  proposal=compileAssistantChange({kind:'answer_operations',patch:{categoryName:root.name,...(leaf?{subcategoryName:leaf.name}:{})}},catalog,{newId:requestId,sourceAnswerId,operationIds:candidates.map(op=>op.id),parseRubles:calculatorRublesMinor});
+  proposal.description.push('Только похожие выбранные покупки с совпадающим магазином и контрагентом. Ручные назначения и связанные операции сохраняются. Правило на будущее не создаётся.');
  }else if(change.kind==='categorize_purchases'){
   if(!operationIds?.length||operationIds.length>1000)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
   // A command about purchases must not affect refunds, transfers or salary

@@ -3635,6 +3635,16 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const current=await financeView(db,'first');
    await db.query("INSERT INTO finance.classification_dispatch(user_id,generation,state) VALUES('first',$1,'queued') ON CONFLICT(user_id) DO UPDATE SET state='queued'",[current.generation]);
   }
+  if(fixture.id==='standard-ledger-isolated-similar-category'){
+   const state=await financeView(db,'first'),accountId=state.accounts.find(a=>a.name==='Учебный счёт Т-Банка')!.id,food=state.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
+   const {previewFinance,commitFinance}=await import('../src/finance.ts');
+   for(const [label,day,merchant,anchor] of [[21,'2026-04-01','Учебный образец A',true],[22,'2026-04-01','Учебный образец A',false],[23,'2026-04-02','Учебный образец B',true],[24,'2026-04-02','Учебный образец B',false],[25,'2026-04-02','Учебный образец B',false],[26,'2026-04-03','Учебный образец C',true],[27,'2026-04-03','Учебный образец C',false],[28,'2026-04-03','Учебный образец C',true],[29,'2026-04-04','Учебный образец C',false],[30,'2026-04-05','Учебный образец A',false]] as const){
+    const w=await financeView(db,'first'),date={precision:'day' as const,date:day};
+    const row=await acceptObservation(db,'first',importEpoch(w),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:String(-(100+label)*100),currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-similar-category',normalizer:'1',sanitizer:'1'}},'purchase');
+    transactions.set(label,row.transactionId);
+    if(anchor){const current=await financeView(db,'first'),actionId=randomUUID();await previewFinance(db,'first',{actionId,generation:current.generation,revision:current.revision,intent:{kind:'operation',id:row.transactionId,patch:{role:'expense',categoryId:food.id,subcategoryId:null}}});await commitFinance(db,'first',{actionId});}
+   }
+  }
   if(fixture.id==='standard-ledger-isolated-savings-followup'){
    const state=await financeView(db,'first'),accountId=state.accounts.find(a=>a.name==='Учебный счёт Т-Банка')!.id,cafe=state.categories.find(c=>c.name==='Еда вне дома'&&c.parentId===null)!;
    const date={precision:'day' as const,date:'2026-09-10'},merchant='Учебное кафе сентября';
@@ -4705,3 +4715,5 @@ test('R11 explicit allocation and custom financial formula decisions use exact a
 test('R11 exact unresolved operation selection and duplicate category correction preserve prior scope',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-context-selection'));
 
 test('R11 savings rationale and next-month review use saved scenario and matching actual scope',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-savings-followup'));
+
+test('R11 similar purchase categories preserve manual decisions and never create future rules',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-similar-category'));
