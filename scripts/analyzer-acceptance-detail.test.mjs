@@ -596,3 +596,12 @@ test('historical budget and variable income oracles are frozen, independently sp
  for(const id of ['A08-01','A08-08'])assert.deepEqual(cases.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
  assert.ok(cases.every(s=>s.turns.every(t=>t.route==='server'&&t.checks.some(c=>c.id==='no-write'))));
 });
+
+test('spending decision fixtures are independently reproducible and exact',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildSpendingPlanFixtures}=await import('./analyzer-spending-plan-vectors.mjs');
+ const [f]=buildSpendingPlanFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');
+ assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
+ assert.equal(f.scenarios.length,20);
+ for(const id of ['A07-04','A07-08','A07-10','N09','N10'])assert.deepEqual(f.scenarios.filter(s=>s.links.includes(id)).map(s=>s.variant),['baseline','conversational','structural','boundary']);
+ assert.ok(f.scenarios.every(s=>s.turns.every(t=>t.route==='server'&&Array.isArray(t.dependencySelection)&&t.checks.some(c=>c.id==='no-write'))));
+});

@@ -8,6 +8,8 @@ import {recognizeCatalogEvidence,canonicalCatalogName} from '../../../finance-co
 import type {Environment} from './tasks.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
+import {parseSpendingPlan,resolveSpendingPlan} from './spending-plans.ts';
+import type {SpendingPlan,ParsedSpendingPlan} from './spending-plans.ts';
 
 type ScopeClause={categoryId:string;bankId?:string};
 type Period={from?:string;through?:string};
@@ -17,7 +19,8 @@ type Request=
  |{mode:'counterparty_transfer';counterpartyId:string;direction:'in'|'out'}
  |{mode:'disabled_account';accountId:string}
  |{mode:'latest_communication';categoryId:string}
- |{mode:'approximate_purchase';amountFrom?:string;amountThrough?:string};
+ |{mode:'approximate_purchase';amountFrom?:string;amountThrough?:string}
+ |SpendingPlan;
 export type ScopedSelection={kind:'scoped_selection';period:Period}&Request;
 export type ScopedSelectionSubject={kind:'scoped_selection';questionQuote:string};
 type Parsed=
@@ -26,7 +29,8 @@ type Parsed=
  |{mode:'counterparty_transfer';party:string;direction:'in'|'out';period?:string}
  |{mode:'disabled_account';account:string;period?:string}
  |{mode:'latest_communication';period?:string}
- |{mode:'approximate_purchase';range?:[string,string];period?:string};
+ |{mode:'approximate_purchase';range?:[string,string];period?:string}
+ |ParsedSpendingPlan;
 const quoted='"([^"\\r\\n]{1,160})"';
 const tail='(?: ((?:за|с|в) .+))?$';
 const clean=(s:string)=>foldSource(s).replace(/[.!?]+$/u,'').trimEnd();
@@ -34,6 +38,7 @@ const name=(s:string)=>s.replace(/^"|"$/gu,'');
 const delivery='(?:доставок|доставки|доставку|доставки продуктов|доставок продуктов)';
 export function parseScopedSelection(question:string):Parsed|null{
  const q=clean(question);if(q.length>1000)return null;
+ const spending=parseSpendingPlan(question);if(spending)return spending;
  // Two correlated operands; the exclusion applies to both. The explicit
  // quote form also supports arbitrary owner categories, not just food/taxi.
  const union=new RegExp('^(?:покажи|посчитай|сумма) (?:расходы|расходов|траты) по категории '+quoted+' по ([\\p{L} -]+?) и (?:по )?категории '+quoted+' по ([\\p{L} -]+?),? (?:кроме|исключая) (?:категорию |категории )?'+quoted+tail,'u').exec(q);
@@ -66,6 +71,8 @@ export function localScopedSelectionIntent(question:string):SimpleIntent|null{
 export function resolveScopedSelection(subject:ScopedSelectionSubject,env:Environment):ScopedSelection{
  if(clean(subject.questionQuote)!==clean(env.question))throw new TypeError('TASK_EVIDENCE_MISSING');
  const parsed=parseScopedSelection(env.question);if(!parsed)throw new TypeError('TASK_LEDGER_EVIDENCE_INVALID');
+ if(parsed.mode==='spending_partition'||parsed.mode==='spending_target'||parsed.mode==='spending_alternatives'||parsed.mode==='spending_comparison')
+  return {kind:'scoped_selection',...resolveSpendingPlan(parsed,env)};
  let period:Period={};
  if(parsed.period){if(!isExactPeriodLiteral(parsed.period,env.date))throw new TypeError('TASK_PERIOD_UNSUPPORTED');period=periodExpression(parsed.period,parsed.period,env.date);}
  const category=(label:string,implicit=false)=>{

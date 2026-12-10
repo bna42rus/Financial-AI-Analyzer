@@ -3697,6 +3697,28 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
     if(index===6)await db.query("UPDATE finance.transaction SET analytics_override='exclude' WHERE user_id='first' AND id=$1",[row.transactionId]);
    }
   }
+  if(fixture.id==='standard-ledger-isolated-spending-plans'){
+   const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
+   const {previewFinance,commitFinance}=await import('../src/finance.ts');
+   const command=async(intent:unknown)=>{const w=await financeView(db,'first'),actionId=randomUUID();await previewFinance(db,'first',{actionId,generation:w.generation,revision:w.revision,intent});await commitFinance(db,'first',{actionId});};
+   const existing=current.categories.find(c=>c.name==='Доставка продуктов'&&c.parentId===category.id),delivery=existing?.id??randomUUID();
+   if(!existing)await command({kind:'category',id:delivery,create:true,patch:{name:'Доставка продуктов',role:'expense',parentId:category.id,hidden:false}});
+   const pharmacies=current.categories.find(c=>c.name==='Аптеки'),pharmacy=pharmacies?.id??randomUUID();
+   if(!pharmacies)await command({kind:'category',id:pharmacy,create:true,patch:{name:'Аптеки',role:'expense',parentId:null,hidden:false}});
+   for(const [label,day,accountId,rubles,merchant,categoryId,subcategoryId] of [
+    [21,'2026-10-12',tbank,-500,'Учебная доставка',category.id,delivery],
+    [22,'2026-11-12',sber,-700,'Учебная доставка',category.id,delivery],
+    [23,'2026-10-03',tbank,-200,'Учебная аптека A',pharmacies?.parentId??pharmacy,pharmacies?.parentId?pharmacy:null],
+    [24,'2026-11-03',tbank,-300,'Учебная аптека A',pharmacies?.parentId??pharmacy,pharmacies?.parentId?pharmacy:null],
+    [25,'2026-11-09',sber,-500,'Учебная аптека B',pharmacies?.parentId??pharmacy,pharmacies?.parentId?pharmacy:null]
+   ] as const){
+    const w=await financeView(db,'first'),date={precision:'day' as const,date:day};
+    const row=await acceptObservation(db,'first',importEpoch(w),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:String(rubles*100),currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-spending-plans',normalizer:'1',sanitizer:'1'}},'purchase');
+    transactions.set(label,row.transactionId);
+    await command({kind:'operation',id:row.transactionId,patch:{role:'expense',categoryId,subcategoryId}});
+    await db.query("UPDATE finance.transaction SET review_reasons='[]'::jsonb WHERE user_id='first' AND id=$1",[row.transactionId]);
+   }
+  }
   if(fixture.id==='standard-ledger-isolated-scoped-union'||fixture.id==='standard-ledger-isolated-exact-search'){
    const current=await financeView(db,'first'),tbank=current.accounts.find(a=>a.bankId==='tbank'&&a.name==='Учебный счёт Т-Банка')!.id,sber=current.accounts.find(a=>a.bankId==='sber'&&a.name==='Учебный счёт Сбера')!.id;
    const transport=current.categories.find(c=>c.name==='Транспорт'&&c.parentId===null)!;
@@ -4618,3 +4640,5 @@ async function runRevisionAcceptanceFixture(t:import('node:test').TestContext,fi
  assert.equal((await pg.owner.query('SELECT count(*) AS n FROM commerce.ai_cost_reservation')).rows[0].n,'0');
 }
 test('R11 revision read refresh full isolated mutation acceptance',async t=>runRevisionAcceptanceFixture(t,'standard-ledger-isolated-read-refresh'));
+
+test('R11 spending plan partition, target and comparisons preserve exact ledger evidence',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-spending-plans'));

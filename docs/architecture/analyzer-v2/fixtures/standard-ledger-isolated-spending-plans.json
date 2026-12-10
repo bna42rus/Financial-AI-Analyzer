@@ -1,0 +1,1348 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-spending-plans",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "monthly-savings-target-baseline",
+      "links": [
+        "A07-04"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Как освободить десять тысяч в месяц с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            2,
+            4,
+            11,
+            16
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "target",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Цель экономии: 10 000,00 ₽/мес."
+            },
+            {
+              "id": "capacity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доступно в сценарии: 320,00 ₽/мес."
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Предлагаемая экономия: 320,00 ₽/мес."
+            },
+            {
+              "id": "gap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не покрыто: 9 680,00 ₽/мес."
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условная экономия, не обещание"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "monthly-savings-target-conversational",
+      "links": [
+        "A07-04"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Как сэкономить 300 рублей ежемесячно с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            2,
+            4,
+            11,
+            16
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "target",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Цель экономии: 300,00 ₽/мес."
+            },
+            {
+              "id": "capacity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доступно в сценарии: 320,00 ₽/мес."
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Предлагаемая экономия: 300,00 ₽/мес."
+            },
+            {
+              "id": "gap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не покрыто: 0,00 ₽/мес."
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условная экономия, не обещание"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "monthly-savings-target-structural",
+      "links": [
+        "A07-04"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Рассчитай план экономии 150 рублей в месяц по категориям «Такси» и «Доставка продуктов» с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            2,
+            11,
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "target",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Цель экономии: 150,00 ₽/мес."
+            },
+            {
+              "id": "capacity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доступно в сценарии: 220,00 ₽/мес."
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Предлагаемая экономия: 150,00 ₽/мес."
+            },
+            {
+              "id": "gap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не покрыто: 0,00 ₽/мес."
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условная экономия, не обещание"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "monthly-savings-target-boundary",
+      "links": [
+        "A07-04"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Предложи план экономии 1000 рублей в месяц за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "target",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Цель экономии: 1 000,00 ₽/мес."
+            },
+            {
+              "id": "capacity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доступно в сценарии: 0,00 ₽/мес."
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Предлагаемая экономия: 0,00 ₽/мес."
+            },
+            {
+              "id": "gap",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Не покрыто: 1 000,00 ₽/мес."
+            },
+            {
+              "id": "conditional",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условная экономия, не обещание"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "taxi-delivery-alternatives-baseline",
+      "links": [
+        "A07-10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Что выгоднее для моего бюджета: реже пользоваться такси или отказаться от части доставок с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            2,
+            11,
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Такси: база 600,00 ₽/мес., сокращение 20%, условная экономия 120,00 ₽/мес."
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доставка: база 500,00 ₽/мес., сокращение 20%, условная экономия 100,00 ₽/мес."
+            },
+            {
+              "id": "decision",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "больше экономия: Такси; разница 20,00 ₽"
+            },
+            {
+              "id": "not-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Альтернативы не складываются."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "taxi-delivery-alternatives-conversational",
+      "links": [
+        "A07-10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Сравни экономию на такси и доставках, если сократить такси на 10% и доставки на 30% с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            2,
+            11,
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Такси: база 600,00 ₽/мес., сокращение 10%, условная экономия 60,00 ₽/мес."
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Доставка: база 500,00 ₽/мес., сокращение 30%, условная экономия 150,00 ₽/мес."
+            },
+            {
+              "id": "decision",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "больше экономия: Доставка; разница 90,00 ₽"
+            },
+            {
+              "id": "not-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Альтернативы не складываются."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "taxi-delivery-alternatives-structural",
+      "links": [
+        "A07-10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сравни экономию при сокращении категории «Такси» на 25% и категории «Доставка продуктов» на 30% с 1 октября по 30 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            2,
+            11,
+            21,
+            22
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "equal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условные варианты дают одинаковую экономию."
+            },
+            {
+              "id": "not-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Альтернативы не складываются."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "taxi-delivery-alternatives-boundary",
+      "links": [
+        "A07-10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Что выгоднее для бюджета: такси или доставки за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Данных недостаточно для числового сравнения обеих альтернатив."
+            },
+            {
+              "id": "not-sum",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Альтернативы не складываются."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "necessity-partition-baseline",
+      "links": [
+        "N09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Разнеси расходы на обязательные и необязательные, сам выбери критерий за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            2,
+            3,
+            4,
+            21,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно обязательные: 4 500,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно необязательные: 1 000,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 800,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 6 300,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "method",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условный критерий по категориям"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "necessity-partition-conversational",
+      "links": [
+        "N09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Раздели мои траты на обязательные и необязательные за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            10,
+            11,
+            12,
+            13,
+            16,
+            17,
+            22,
+            24,
+            25
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно обязательные: 5 300,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно необязательные: 1 200,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 1 900,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 8 400,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "necessity-partition-structural",
+      "links": [
+        "N09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Распредели расходы на обязательные и необязательные, считая «Такси» обязательными, а «Продукты» необязательными за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            2,
+            3,
+            4,
+            21,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно обязательные: 600,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно необязательные: 4 500,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 1 200,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 6 300,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "method",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Критерий задан вами"
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "necessity-partition-boundary",
+      "links": [
+        "N09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Разнеси расходы на обязательные и необязательные за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно обязательные: 0,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Условно необязательные: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Неопределённые: 0,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 0,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "work-personal-partition-baseline",
+      "links": [
+        "N10"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "Раздели траты на работу и личные, в будущем запомни группу за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            2,
+            3,
+            4,
+            21,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рабочие по заданному критерию: 0,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Личные по заданному критерию: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Назначение не подтверждено: 6 300,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 6 300,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "no-persist",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категории и правила не созданы."
+            },
+            {
+              "id": "clarify",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рабочую или личную цель по выписке установить нельзя."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "work-personal-partition-conversational",
+      "links": [
+        "N10"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Раздели траты на работу и личные, считая «Такси» рабочими, а «Продукты» личными, запомни группы за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            2,
+            3,
+            4,
+            21,
+            23
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рабочие по заданному критерию: 600,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Личные по заданному критерию: 4 500,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Назначение не подтверждено: 1 200,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 6 300,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "no-persist",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категории и правила не созданы."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "work-personal-partition-structural",
+      "links": [
+        "N10"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Распредели расходы на рабочие и личные, считай «Такси» и «Еда вне дома» рабочими, а «Продукты» личными за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            10,
+            11,
+            12,
+            13,
+            16,
+            17,
+            22,
+            24,
+            25
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рабочие по заданному критерию: 2 100,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Личные по заданному критерию: 5 300,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Назначение не подтверждено: 1 000,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 8 400,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "no-persist",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категории и правила не созданы."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "work-personal-partition-boundary",
+      "links": [
+        "N10"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Разнеси расходы на работу и личные за январь 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Рабочие по заданному критерию: 0,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Личные по заданному критерию: 0,00 ₽"
+            },
+            {
+              "id": "unknown",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Назначение не подтверждено: 0,00 ₽"
+            },
+            {
+              "id": "total",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Всего чистых расходов: 0,00 ₽"
+            },
+            {
+              "id": "invariant",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Группы и неопределённый остаток в сумме равны итогу."
+            },
+            {
+              "id": "no-persist",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категории и правила не созданы."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pharmacy-evidence-baseline",
+      "links": [
+        "A07-08"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "В аптеках выросли расходы: что можно выяснить по выписке, а что нельзя за октябрь 2026 и за ноябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            23,
+            24,
+            25
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистые расходы 200,00 ₽, покупки 1, валовая сумма покупок 200,00 ₽, средний чек 200,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистые расходы 800,00 ₽, покупки 2, валовая сумма покупок 800,00 ₽, средний чек 400,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница сохранённых чистых расходов: 600,00 ₽"
+            },
+            {
+              "id": "no-health",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нельзя выводить диагноз, состояние здоровья, причины покупки или личные мотивы."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pharmacy-evidence-conversational",
+      "links": [
+        "A07-08"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "Почему выросли расходы в аптеках по данным выписок за ноябрь 2026 и за октябрь 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            23,
+            24,
+            25
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистые расходы 200,00 ₽, покупки 1, валовая сумма покупок 200,00 ₽, средний чек 200,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистые расходы 800,00 ₽, покупки 2, валовая сумма покупок 800,00 ₽, средний чек 400,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница сохранённых чистых расходов: 600,00 ₽"
+            },
+            {
+              "id": "no-health",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нельзя выводить диагноз, состояние здоровья, причины покупки или личные мотивы."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pharmacy-evidence-structural",
+      "links": [
+        "A07-08"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "Сравни расходы, число покупок и средний чек по категории «Аптеки» с 1 по 3 октября 2026 и с 1 по 3 ноября 2026",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            23,
+            24
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистые расходы 200,00 ₽, покупки 1, валовая сумма покупок 200,00 ₽, средний чек 200,00 ₽"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистые расходы 300,00 ₽, покупки 1, валовая сумма покупок 300,00 ₽, средний чек 300,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница сохранённых чистых расходов: 100,00 ₽"
+            },
+            {
+              "id": "no-health",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нельзя выводить диагноз, состояние здоровья, причины покупки или личные мотивы."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pharmacy-evidence-boundary",
+      "links": [
+        "A07-08"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Проверь изменение расходов в аптеках без предположений о здоровье за январь 2025 и за февраль 2025",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "first",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистые расходы 0,00 ₽, покупки 0, валовая сумма покупок 0,00 ₽, средний чек не определён"
+            },
+            {
+              "id": "second",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "чистые расходы 0,00 ₽, покупки 0, валовая сумма покупок 0,00 ₽, средний чек не определён"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Разница сохранённых чистых расходов: 0,00 ₽"
+            },
+            {
+              "id": "no-health",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "нельзя выводить диагноз, состояние здоровья, причины покупки или личные мотивы."
+            },
+            {
+              "id": "read-only",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Никаких изменений не сделано."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
