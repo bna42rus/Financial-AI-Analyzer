@@ -2,7 +2,7 @@
  * identifiers, functions or inferred financial quantities. Decimal inputs
  * and intermediate calculations use reduced rational BigInts. */
 import {assertClosedSchema} from '../closed-schema.ts';
-import {foldSource} from './source-literals.ts';
+import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
 import {sanitizeText} from '../../../privacy/src/text.ts';
 import type {ScenarioResult} from '../scenario-calculators.ts';
@@ -265,4 +265,118 @@ export function expressionPatch(question:string,known:Readonly<Record<string,unk
   used.add(v.key);v.value=value;
  }
  return used.size?result({formulaVariables:vars}):unknown;
+}
+
+/** A routing affordance for a user-defined rule, not authority to execute.
+ * No general-purpose code, current bank offer or side-effect is admitted. */
+export function semanticExpressionSignal(question:string){
+ const q=foldSource(question);
+ if(q.length>2000||/(?:https?:|www\.)/u.test(q))return false;
+ const outside=q.replace(/"[^"]*"|'[^']*'/gu,' ');
+ if(/(?<!\p{L})(?:удали|удалите|переведи|переведите|оплати|оплатите|сохрани|сохраните|спиши|спишите|подтверди|запусти|оформи)(?!\p{L})/u.test(outside))return false;
+ return /(?:рассч|посч|вычисл|сколько|проверь|формул|показател|коэффициент)/u.test(outside)&&
+  /(?:формул|показател|коэффициент|комисси|тариф|договорн)/u.test(outside)&&
+  /(?:если|иначе|при |порог|сверх|превыш|до \d|процент|%|отношени|умнож|раздел|вычти|прибав|формул|ставк)/u.test(outside);
+}
+type LiteralEvidence={start:number;end:number;unit:Unit;value:string};
+function expressionLiterals(source:string):LiteralEvidence[]{
+ const result:LiteralEvidence[]=[];
+ // A literal has one complete unit. In particular 2% is not the scalar 2,
+ // and a monthly payment is not a stock of money.
+ const re=/(?<![\p{L}\p{N}.,+\-])([+-]?(?:\d{1,3}(?: \d{3})+|\d+)(?:[.,]\d{1,6})?)(?:\s*(тыс(?:яч[а-я]*)?\.?|млн\.?|миллион[а-я]*))?(?:\s*(руб(?:ль|ля|лей)?\.?|р\.|₽|%|процент(?:а|ов)?|месяц(?:а|ев)?|мес\.?|операци(?:я|и|й)|штук|шт\.?|число))?(?:\s+(в месяц))?(?![\p{L}\p{N}%]|[.,]\d)/gu;
+ for(const m of source.matchAll(re)){
+  const suffix=m[3]??'',monthly=!!m[4];
+  let unit:Unit;
+  if(/^(?:руб|р\.|₽)/u.test(suffix))unit=monthly?'monthly_money':'money';
+  else if(monthly||m[2])continue;
+  else if(/^(?:%|процент)/u.test(suffix))unit='percent';
+  else if(/^(?:месяц|мес)/u.test(suffix))unit='months';
+  else if(/^(?:операци|штук|шт)/u.test(suffix))unit='count';
+  else unit='number';
+  let value:string|null=null;
+  try{
+   if(unit==='money'||unit==='monthly_money'){
+    const n=BigInt(parseMoneyLiteral(monthly?m[0].replace(/\s+в месяц$/u,''):m[0])),a=abs(n);
+    value=(n<0n?'-':'')+(a/100n).toString()+'.'+(a%100n).toString().padStart(2,'0');
+   }else{value=m[1]!.replaceAll(' ','').replace(',','.').replace(/^\+/u,'');numeric(value,unit);}
+  }catch{continue;}
+  if(value!==null)result.push({start:m.index!,end:m.index!+m[0].length,unit,value});
+ }
+ return result;
+}
+function equalValue(a:string,b:string,unit:Unit){
+ try{const x=numeric(a,unit),y=numeric(b,unit);return x.n===y.n&&x.d===y.d;}catch{return false;}
+}
+function roleEvidence(label:string,source:string,literals:readonly LiteralEvidence[]){
+ const labels=sourceOccurrences(label,source);
+ return literals.flatMap((literal,index)=>{
+  if(!labels.some(span=>{
+   if(span.start<literal.end&&literal.start<span.end)return false;
+   const start=Math.min(span.end,literal.end),end=Math.max(span.start,literal.start);
+   if(end<start||end-start>80||/[;!?]|,\s|\.(?!\d)/u.test(source.slice(start,end)))return false;
+   return !literals.some(other=>other!==literal&&other.start>=start&&other.end<=end);
+  }))return [];
+  return [index];
+ });
+}
+function formulaConstantsGrounded(node:Node,literals:readonly LiteralEvidence[]):boolean{
+ if(node.kind==='variable')return true;
+ if(node.kind==='number'){
+  const unit=node.percent?'percent':'number',r=numeric(node.value,unit);
+  // Structural zero and one are allowed arithmetic identities. The semantic
+  // reviewer must still check that the rule actually authorizes their use.
+  return r.n===0n||r.n===r.d||literals.some(l=>l.unit===unit&&equalValue(l.value,node.value,unit));
+ }
+ if(node.kind==='negate'||node.kind==='absolute')return formulaConstantsGrounded(node.child,literals);
+ return formulaConstantsGrounded(node.left,literals)&&formulaConstantsGrounded(node.right,literals)&&(node.kind!=='conditional'||formulaConstantsGrounded(node.yes,literals)&&formulaConstantsGrounded(node.no,literals));
+}
+/** Independent source admission for an otherwise unrecognized model plan.
+ * This proves literal provenance and dimensional structure, NOT semantics.
+ * Such a plan must go through the normal independent model-review gate;
+ * it is never returned by the deterministic local proof. */
+export function sourceGroundedExpressionEdits(question:string,known:Readonly<Record<string,unknown>>,edits:readonly {field:string;op:string;value?:unknown;quote?:string}[]):boolean{
+ try{
+  if(!semanticExpressionSignal(question)||Object.keys(known).some(k=>k!=='formulaName')||!edits.length||edits.some(e=>e.op!=='set'||typeof e.quote!=='string'||!sourceOccurrences(e.quote,question).length)||new Set(edits.map(e=>e.field)).size!==edits.length)return false;
+  const formula=edits.find(e=>e.field==='formulaExpression');
+  // Full clause coverage is mandatory for a translation from natural words.
+  if(typeof formula?.quote!=='string'||foldSource(formula.quote)!==foldSource(question))return false;
+  const input={kind:'financial_expression',...known,...Object.fromEntries(edits.map(e=>[e.field,e.value]))};
+  assertClosedSchema(input,expressionSchema);
+  const x=input as ExpressionInput;
+  if(typeof known.formulaName==='string'&&known.formulaName!==x.formulaName||!sourceOccurrences(x.formulaName,question).length&&known.formulaName!==x.formulaName)return false;
+  if(sanitizeText(x.formulaName)!==x.formulaName||!x.formulaName.trim())return false;
+  const source=foldSource(question),literals=expressionLiterals(source),parsed=parse(x.formulaExpression);
+  if(parsed.keys.size!==x.formulaVariables.length||new Set(x.formulaVariables.map(v=>v.key)).size!==x.formulaVariables.length||new Set(x.formulaVariables.map(v=>foldSource(v.label))).size!==x.formulaVariables.length)return false;
+  const unitMap=new Map<string,Rat>(),choices:number[][]=[];
+  for(const v of x.formulaVariables){
+   if(!parsed.keys.has(v.key)||!v.label.trim()||sanitizeText(v.label)!==v.label||!sourceOccurrences(v.label,source).length)return false;
+   unitMap.set(v.key,rat(1n,1n,dims[v.unit]));
+   const matching=roleEvidence(v.label,source,literals).filter(i=>literals[i]!.unit===v.unit);
+   if(v.value===undefined){if(matching.length)return false;continue;}
+   const possible=matching.filter(i=>equalValue(literals[i]!.value,v.value!,v.unit));
+   if(!possible.length)return false;
+   choices.push(possible);
+  }
+  // Distinct source amounts must support distinct variables. A single
+  // number cannot be silently copied into several independent roles.
+  const owner=new Map<number,number>();
+  function assign(i:number,seen:Set<number>):boolean{
+   for(const evidence of choices[i]!){
+    if(seen.has(evidence))continue;seen.add(evidence);
+    const old=owner.get(evidence);
+    if(old===undefined||assign(old,seen)){owner.set(evidence,i);return true;}
+   }
+   return false;
+  }
+  if(choices.some((_,i)=>!assign(i,new Set())))return false;
+  if(!formulaConstantsGrounded(parsed.tree,literals))return false;
+  const dimension=dimensions(parsed.tree,unitMap);
+  if(!Object.values(dims).some(d=>equalDim(d,dimension))||x.formulaOutput==='percent'&&!equalDim(dimension,scalarDim))return false;
+  if(x.formulaOutput==='percent'&&!/(?:в процентах|процентн\p{L}* (?:результат|дол[яю])|(?:дол[яю]|результат) в %)/u.test(source))return false;
+  // Explicit symbolic formulas require their exact source expression; only
+  // requests with no symbolic formula can use the semantic translation path.
+  const explicit=/формула\s*[:=]?\s*([a-z][a-z0-9\s()+*/^<>=!%,.\-]{1,239})(?=$|[;]|\s+\p{Script=Cyrillic})/u.exec(source);
+  if(explicit&&normalize(explicit[1]!.trim())!==normalize(x.formulaExpression))return false;
+  return true;
+ }catch{return false;}
 }

@@ -1,4 +1,4 @@
-import {expressionMissing,expressionPatch} from './financial-expression.ts';
+import {expressionMissing,expressionPatch,sourceGroundedExpressionEdits} from './financial-expression.ts';
 import {isExtendedDecisionKind,verifyExtendedDecisionEdit} from './extended-financial-decisions.ts';
 import {resolveScalarClarification,sameScalar} from './clarification-scalars.ts';
 /** Shared non-loan draft contract, backed by the existing closed calculators. */
@@ -29,7 +29,8 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  const draft:CalculationDraft={kind:'calculation',calculator:params.calculator,input:structuredClone(previous?.input??{})};
  if(params.calculator==='financial_expression'&&params.edits.length){
   const patch=expressionPatch(proofQuestion,draft.input);
-  if(patch.kind!=='resolved'||patch.edits.length!==params.edits.length||patch.edits.some(p=>!params.edits.some(e=>e.op==='set'&&e.field===p.field&&JSON.stringify(e.value)===JSON.stringify(p.value))))throw new TypeError('TASK_EVIDENCE_MISSING');
+  const local=patch.kind==='resolved'&&patch.edits.length===params.edits.length&&patch.edits.every(p=>params.edits.some(e=>e.op==='set'&&e.field===p.field&&JSON.stringify(e.value)===JSON.stringify(p.value)));
+  if(!local&&(patch.kind!=='unrecognized'||!sourceGroundedExpressionEdits(proofQuestion,draft.input,params.edits)))throw new TypeError('TASK_EVIDENCE_MISSING');
  }
  const extended=isExtendedDecisionKind(params.calculator);
  const fields=Object.keys(calculatorCapabilities.find(c=>c.kind===params.calculator)?.schema.properties??{}).filter(f=>f!=='kind');

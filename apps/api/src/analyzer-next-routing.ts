@@ -1,4 +1,5 @@
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
+import {semanticExpressionSignal,expressionDraft} from '../../../packages/analyzer/src/next/financial-expression.ts';
 import {purchaseModelSignal} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 import type {CompiledTask,Environment,State} from '../../../packages/analyzer/src/next/tasks.ts';
 import {compileTask,PreparationError} from '../../../packages/analyzer/src/next/tasks.ts';
@@ -67,6 +68,7 @@ export function confirmedTruncation(call:CallReceipt|undefined){
 
 export function requiresIndependentStrongInterpretation(question:string){
  if(writeRequestSignal(question))return false;
+ if(semanticExpressionSignal(question)&&!expressionDraft(question)&&/(?:если|иначе|порог|сверх|превыш)/u.test(foldSource(question)))return true;
  const text=foldSource(question).replace(/«[^»]*»|"[^"]*"|“[^”]*”/gu,' ');
  if(/не (?:указал|помню)|какие именно/u.test(text))return false;
  const structural=readOnlyCompositionEvidence(explicitNewTaskBody(question)??question);

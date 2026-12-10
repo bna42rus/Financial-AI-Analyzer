@@ -19,6 +19,7 @@ import {openConceptReviewCall,isOpenConceptCall,checkedOpenConcept} from './anal
 import {foldSource,sourceNameIndex,sourceOccurrences} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
 import {savingsReviewSourceSteps} from '../../../packages/analyzer/src/next/savings-followup.ts';
+import {semanticExpressionSignal} from '../../../packages/analyzer/src/next/financial-expression.ts';
 
 export const nextReviewVersion='cashneuro-next-review/1';
 export const strongReviewProtocol='cashneuro-strong-review/1' as const;
@@ -271,12 +272,19 @@ function savingsDependencyReview(call:CompletionInput,reply:Understanding,state:
  if(!edges.length)return call;
  return {...call,input:{...call.input as object,savingsDependencies:edges},prompt:call.prompt+'\nПроверь savingsDependencies: candidates — серверные ключи предыдущих новых планов. Номер означает порядок планов, категория разрешается только по фактическим результатам кандидатов. При неоднозначности проверка не выполняется, остальные разделы сохраняются. Не подменяй новым расчётом старый план и не пропускай запрошенную проверку.'};
 }
+function semanticFormulaReview(call:CompletionInput,input:ProviderInput,reply:Understanding):CompletionInput{
+ const intent=reply.intent;
+ if(!semanticExpressionSignal(input.question)||!(intent?.action==='calculate'&&intent.parameters.calculator==='financial_expression'||intent?.action==='report'&&intent.parameters.steps.some(s=>s.intent.action==='calculate'&&s.intent.parameters.calculator==='financial_expression')))return call;
+ return {...call,prompt:call.prompt+'\nПользовательская формула: самостоятельно восстанови из исходных слов все математические отношения, пороги, направление сравнения и порядок комиссий, включая исключения, периодичность и округление. Сервер подтвердил числовые источники и совместимость единиц, но это НЕ доказательство смысла формулы. Сверь каждую ветвь if, равенство на границе, начисление со всей суммы либо только с превышения, знаки, процентную шкалу, все переменные и отсутствие незаявленных допущений. Reject, если формула, одна ветвь или существенное договорное условие не соответствуют исходному тексту. Цитируй каждое отдельное существенное условие дословно. Не вычисляй результат.'};
+}
 export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
  const call=unprojectedNextReviewCall(input,reply,state,env,stored,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
  const previous=freshReviewProjection(call,input,reply);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
- return savingsDependencyReview(previous,reply,state,env,compiled);
+ const savings=savingsDependencyReview(previous,reply,state,env,compiled);
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(savings))return savings;
+ return semanticFormulaReview(savings,input,reply);
 }
 /** Independent review of another model's prepared plan, not a second
  * interpretation. Never includes the malformed first verdict. */
@@ -288,7 +296,9 @@ export function strongRecoveryReviewCall(input:ProviderInput,reply:Understanding
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
  const projected=strong(freshReviewProjection(call,input,reply));
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(projected))return projected;
- return savingsDependencyReview(projected,reply,state,env,compiled);
+ const savings=savingsDependencyReview(projected,reply,state,env,compiled);
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(savings))return savings;
+ return semanticFormulaReview(savings,input,reply);
 }
 export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null,index:1|2=1,deadline?:number,role:'ordinary'|'strong_recovery'='ordinary',onExplanation?:(text:string)=>void):Promise<boolean>{
  const ordinary=role==='strong_recovery'?strongRecoveryReviewCall(input,reply,state,env,compiled??null,journal.receipt.calls[index]):

@@ -67,3 +67,28 @@ test('alternate explicit expression declarations are parsed as complete source',
  assert.ok(draft);assert.equal(calculateExpression({kind:'financial_expression',...draft.values}).metrics[0]?.value,'30000');
  assert.equal(expressionDraft('Вычисли показатель «Комиссия»: формула a*r; где A (сумма, рубли) = 15000 | R (ставка, %) = 2 и удали операции'),null);
 });
+
+import {sourceGroundedExpressionEdits,semanticExpressionSignal} from '../src/next/financial-expression.ts';
+import {calculatorDraft} from '../src/next/calculation.ts';
+import type {CalculationParameters} from '../src/next/intent.ts';
+test('semantic translation admits only source-grounded typed literals, never an invented fee or threshold',()=>{
+ const source='Рассчитай комиссию. Сумма операции 15 000 рублей; порог 10 000 рублей; ставка 2%. Если сумма не больше порога, комиссия нулевая; иначе процент берётся со всей суммы.';
+ const formula='if(a<=b,a*0,a*r)';
+ const variables=[{key:'a',label:'сумма операции',unit:'money',value:'15000'},{key:'b',label:'порог',unit:'money',value:'10000'},{key:'r',label:'ставка',unit:'percent',value:'2'}];
+ const edits=(vars:unknown=variables,expression=formula,quote=source)=>[{field:'formulaName',op:'set',value:'комиссию',quote:source},{field:'formulaExpression',op:'set',value:expression,quote},{field:'formulaVariables',op:'set',value:vars,quote:source}];
+ assert.equal(semanticExpressionSignal(source),true);
+ assert.equal(expressionDraft(source),null);
+ assert.equal(sourceGroundedExpressionEdits(source,{},edits()),true);
+ const plan=calculatorDraft({calculator:'financial_expression',edits:edits()} as CalculationParameters,source);
+ assert.ok(plan.input);assert.equal(calculateExpression(plan.input).metrics[0]?.value,'30000');
+ assert.equal(sourceGroundedExpressionEdits(source,{},edits(variables.map(v=>v.key==='b'?{...v,value:'12000'}:v))),false);
+ assert.equal(sourceGroundedExpressionEdits(source,{},edits(variables.map(v=>v.key==='a'?{...v,value:'10000'}:v))),false);
+ assert.equal(sourceGroundedExpressionEdits(source,{},edits(variables.map(v=>v.key==='r'?{...v,unit:'number'}:v))),false);
+ assert.equal(sourceGroundedExpressionEdits(source,{},edits(variables,'if(a<=b,a*0,a*r*7)')),false);
+ assert.equal(sourceGroundedExpressionEdits(source,{},edits(variables,formula,'Если сумма не больше порога')),false);
+ assert.equal(sourceGroundedExpressionEdits(source+' Удали операции.',{},edits()),false);
+ assert.throws(()=>calculatorDraft({calculator:'financial_expression',edits:edits(variables.map(v=>v.key==='r'?{...v,value:'9'}:v))} as CalculationParameters,source),/TASK_EVIDENCE_MISSING/);
+ // Literal checks do not prove tariff semantics: both mathematically valid
+ // alternative conditions require the independent reviewer to decide.
+ assert.equal(sourceGroundedExpressionEdits(source,{},edits(variables,'if(a<b,a*0,a*r)')),true);
+});
