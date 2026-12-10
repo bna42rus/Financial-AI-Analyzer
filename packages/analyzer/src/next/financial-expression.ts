@@ -36,34 +36,85 @@ function numeric(raw:string,unit:Unit='number'):Rat{
  if(abs(n)>10n**24n||unit==='count'&&fraction&&BigInt(fraction)!==0n||['count','months'].includes(unit)&&n<0n||['money','monthly_money'].includes(unit)&&fraction.length>2)bad();
  return rat(n,d*(unit==='percent'?100n:1n),dims[unit]);
 }
-type Node={kind:'number';value:string;percent:boolean}|{kind:'variable';key:string}|{kind:'negate';child:Node}|{kind:'binary';op:'+'|'-'|'*'|'/'|'min'|'max';left:Node;right:Node};
-function normalize(s:string){return s.toLowerCase().replaceAll('−','-').replaceAll('×','*').replaceAll('÷','/').replace(/\s+/gu,'');}
+type CompareOp='<'|'<='|'>'|'>='|'=='|'!=';
+type Node={kind:'number';value:string;percent:boolean}|{kind:'variable';key:string}|{kind:'negate'|'absolute';child:Node}|{kind:'binary';op:'+'|'-'|'*'|'/'|'min'|'max'|'^';left:Node;right:Node}|{kind:'conditional';op:CompareOp;left:Node;right:Node;yes:Node;no:Node};
+function normalize(s:string){return s.toLowerCase().replaceAll('−','-').replaceAll('×','*').replaceAll('÷','/').replaceAll('≤','<=').replaceAll('≥','>=').replaceAll('≠','!=').replace(/\s+/gu,'');}
 function parse(raw:string):{tree:Node;keys:Set<string>}{
  if(typeof raw!=='string'||raw.length>240)bad();
- const q=normalize(raw),tokens=q.match(/min|max|[a-z]|\d+(?:\.\d{1,6})?|[()+*/%,\-]/gu)??[];
+ const q=normalize(raw),tokens=q.match(/min|max|abs|if|<=|>=|==|!=|[a-z]|\d+(?:\.\d{1,6})?|[<>()+*/%,^\-]/gu)??[];
  if(tokens.join('')!==q||tokens.length>128||!tokens.length)bad();
  let i=0,depth=0,nodes=0;const keys=new Set<string>();
  const consume=(token:string)=>{if(tokens[i]!==token)bad();i++;};
  const node=(n:Node)=>{if(++nodes>64)bad();return n;};
  function atom():Node{
   if(++depth>16)bad();const t=tokens[i++];let result:Node;
-  if(t==='-')result=node({kind:'negate',child:atom()});
-  else if(t==='('){result=sum();consume(')');}
+  if(t==='('){result=sum();consume(')');}
+  else if(t==='abs'){consume('(');result=node({kind:'absolute',child:sum()});consume(')');}
+  else if(t==='if'){
+   consume('(');const left=sum(),op=tokens[i++] as CompareOp;
+   if(!['<','<=','>','>=','==','!='].includes(op))return bad();
+   const right=sum();consume(',');const yes=sum();consume(',');const no=sum();consume(')');
+   result=node({kind:'conditional',op,left,right,yes,no});
+  }
   else if(t==='min'||t==='max'){consume('(');const left=sum();consume(',');const right=sum();consume(')');result=node({kind:'binary',op:t,left,right});}
   else if(t&&/^[a-z]$/u.test(t)){keys.add(t);result=node({kind:'variable',key:t});}
   else if(t&&/^\d/u.test(t)){const percent=tokens[i]==='%';if(percent)i++;result=node({kind:'number',value:t,percent});}
   else return bad();
   depth--;return result;
  }
- function product():Node{let a=atom();while(tokens[i]==='*'||tokens[i]==='/'){const op=tokens[i++] as '*'|'/';a=node({kind:'binary',op,left:a,right:atom()});}return a;}
+ // Powers are right-associative and bind more tightly than unary minus.
+ function unary():Node{
+  if(tokens[i]==='-'){i++;if(++depth>16)bad();const child=unary();depth--;return node({kind:'negate',child});}
+  const left=atom();if(tokens[i]!=='^')return left;i++;
+  if(++depth>16)bad();const right=unary();depth--;return node({kind:'binary',op:'^',left,right});
+ }
+ function product():Node{let a=unary();while(tokens[i]==='*'||tokens[i]==='/'){const op=tokens[i++] as '*'|'/';a=node({kind:'binary',op,left:a,right:unary()});}return a;}
  function sum():Node{let a=product();while(tokens[i]==='+'||tokens[i]==='-'){const op=tokens[i++] as '+'|'-';a=node({kind:'binary',op,left:a,right:product()});}return a;}
  const tree=sum();if(i!==tokens.length||!keys.size)bad();return {tree,keys};
+}
+const scalarDim:Dim=[0,0,0];
+function integerPower(r:Rat){if(!equalDim(r.dim,scalarDim)||r.n%r.d!==0n||abs(r.n/r.d)>60n)bad();return r.n/r.d;}
+function exponentDimensions(base:Dim,k:bigint):Dim{const d=base.map(x=>x*Number(k)) as Dim;if(d.some(x=>Math.abs(x)>4))bad();return d;}
+/** Validate both branches dimensionally, but evaluate only the chosen one.
+ * This allows a formula to explicitly guard an otherwise zero divisor. */
+function dimensions(node:Node,variables:Map<string,Rat>):Dim{
+ if(node.kind==='number')return scalarDim;
+ if(node.kind==='variable')return (variables.get(node.key)??bad()).dim;
+ if(node.kind==='negate'||node.kind==='absolute')return dimensions(node.child,variables);
+ const a=dimensions(node.left,variables),b=dimensions(node.right,variables);
+ if(node.kind==='conditional'){
+  if(!equalDim(a,b))bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
+  const yes=dimensions(node.yes,variables),no=dimensions(node.no,variables);
+  if(!equalDim(yes,no))bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');return yes;
+ }
+ if(node.op==='+'||node.op==='-'||node.op==='min'||node.op==='max'){if(!equalDim(a,b))bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');return a;}
+ if(node.op==='^'){
+  if(!equalDim(b,scalarDim))bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
+  if(equalDim(a,scalarDim))return scalarDim;
+  // Dimensionful powers require a literal integer exponent; the unit of
+  // a result must not change with a user-entered period or branch.
+  const exponent=node.right,sign=exponent.kind==='negate'?-1n:1n,number=exponent.kind==='negate'?exponent.child:exponent;
+  if(number.kind!=='number'||number.percent)bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
+  return exponentDimensions(a,sign*integerPower(numeric(number.value)));
+ }
+ const sign=node.op==='*'?1:-1,d=a.map((x,i)=>x+sign*b[i]!) as Dim;if(d.some(x=>Math.abs(x)>4))bad();return d;
 }
 function evaluate(node:Node,variables:Map<string,Rat>):Rat{
  if(node.kind==='number')return numeric(node.value,node.percent?'percent':'number');
  if(node.kind==='variable')return variables.get(node.key)??bad();
- if(node.kind==='negate'){const a=evaluate(node.child,variables);return {...a,n:-a.n};}
+ if(node.kind==='negate'||node.kind==='absolute'){const a=evaluate(node.child,variables);return {...a,n:node.kind==='negate'?-a.n:abs(a.n)};}
  const a=evaluate(node.left,variables),b=evaluate(node.right,variables);
+ if(node.kind==='conditional'){
+  if(!equalDim(a.dim,b.dim))bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
+  const x=a.n*b.d,y=b.n*a.d,yes=node.op==='<'?x<y:node.op==='<='?x<=y:node.op==='>'?x>y:node.op==='>='?x>=y:node.op==='=='?x===y:x!==y;
+  return evaluate(yes?node.yes:node.no,variables);
+ }
+ if(node.op==='^'){
+  const k=integerPower(b),d=exponentDimensions(a.dim,k);
+  if(a.n===0n&&k===0n)bad();
+  if(k<0n)return rat(a.d**(-k),a.n**(-k),d);
+  return rat(a.n**k,a.d**k,d);
+ }
  if(node.op==='+'||node.op==='-'||node.op==='min'||node.op==='max'){
   if(!equalDim(a.dim,b.dim))bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
   const left=a.n*b.d,right=b.n*a.d;
@@ -82,7 +133,8 @@ function checked(raw:unknown){
   vars.set(v.key,numeric(v.value,v.unit));
  }
  if(vars.size!==keys.size)bad();
- const result=evaluate(tree,vars);
+ const dimension=dimensions(tree,vars),result=evaluate(tree,vars);
+ if(!equalDim(result.dim,dimension))bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
  const unit=(['money','monthly_money','months','count','number'] as const).find(u=>equalDim(dims[u],result.dim));
  if(!unit||input.formulaOutput==='percent'&&unit!=='number')bad('CUSTOM_FORMULA_DIMENSION_MISMATCH');
  return {input,result,unit:unit!};
@@ -96,7 +148,7 @@ export function calculateExpression(raw:unknown):ScenarioResult{
  if(unit==='money'||unit==='monthly_money')metrics.push({metricId:unit==='money'?'formula_money':'formula_monthly_money',label:unit==='money'?'Результат формулы, рубли':'Результат формулы за месяц',value:scaled(r,100n).toString(),unit:'money'});
  else if(unit==='number')metrics.push({metricId:'formula_percentage',label:'Эквивалент безразмерного результата в процентах',value:scaled(r,10000n).toString(),unit:'percent'});
  else if(r.n%r.d===0n)metrics.push({metricId:unit==='months'?'formula_months':'formula_count',label:unit==='months'?'Результат формулы, месяцев':'Результат формулы, операций',value:(r.n/r.d).toString(),unit:'count'});
- return {version:'cashneuro-scenario/1',kind:input.kind,input,title:'Пользовательская формула «'+input.formulaName+'»',metrics,rows:[],assumptions:['Операции +, −, ×, ÷, min, max; скобки и числовые константы. Единицы проверены. Вычисление с точными дробями, округление только при отображении. Не исполняет пользовательский код.']};
+ return {version:'cashneuro-scenario/1',kind:input.kind,input,title:'Пользовательская формула «'+input.formulaName+'»',metrics,rows:[],assumptions:['Операции +, −, ×, ÷, min, max; скобки и числовые константы. Единицы проверены. Вычисление с точными дробями, округление только при отображении. Не исполняет пользовательский код.',...(/\^|abs\s*\(|if\s*\(/iu.test(input.formulaExpression)?['Дополнительно: целая степень от −60 до 60, модуль abs, условие if(сравнение, значение при истине, значение при лжи). Ветви должны иметь одинаковые единицы; вычисляется только выбранная ветвь. Действуют пределы точного представления числа.']:[])]};
 }
 export function expressionResultText(raw:ScenarioResult){
  const {input,result:r,unit}=checked(raw.input);

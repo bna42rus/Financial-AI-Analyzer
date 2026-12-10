@@ -807,6 +807,9 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  try{intent=normalizeReadBinding(intent,active?.kind==='read'?active.node.query:null,env.question,env.date,!!(state.pending||state.running),{accounts:env.catalog.accounts.map(v=>v.name),categories:env.catalog.categories.map(v=>v.name),counterparties:env.catalog.counterparties.map(v=>v.name),merchant:active?.kind==='read'?(active.node.query.grouping==='merchant'?active.result.points.map(p=>p.label):active.node.query.filter.merchant?[active.node.query.filter.merchant]:[]):[]});}
  catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  if(state.history.some(t=>t.requestId===env.requestId)||state.running?.requestId===env.requestId)fail('TASK_REQUEST_REUSED');
+ const freshSavingsGraph=freshSavingsGraphClauses(env.question);
+ if(freshSavingsGraph&&intent.action!=='clarify'&&(intent.action!=='report'||!!intent.parameters.revision||intent.binding.mode!=='new'||intent.parameters.steps.length!==freshSavingsGraph.parts.length||intent.parameters.steps.some((step,index)=>freshSavingsFollowup(freshSavingsGraph.parts[index]!)!==null&&step.intent.action!=='savings_review')))
+  return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
  const monthly=localMonthlyReportPlan(env,state);
  if(monthly&&intent.action!=='clarify'){
   if(canonical(intent)!==canonical(monthly.intent))fail('TASK_EVIDENCE_MISSING');
@@ -985,9 +988,6 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   }
   return resumeComposition(state,env,intent,open);
  }
- const freshSavingsGraph=freshSavingsGraphClauses(env.question);
- if(freshSavingsGraph&&intent.action!=='clarify'&&(intent.action!=='report'||intent.parameters.steps.length!==freshSavingsGraph.parts.length||intent.parameters.steps.some((step,index)=>!!freshSavingsFollowup(freshSavingsGraph.parts[index]!)!==(step.intent.action==='savings_review')&&!!freshSavingsFollowup(freshSavingsGraph.parts[index]!))))
-  return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
  const independentActions=independentActionClauses(env.question);
  if(independentActions&&intent.action!=='clarify'&&(intent.action!=='report'||intent.parameters.steps.length!==independentActions.length))
   return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};

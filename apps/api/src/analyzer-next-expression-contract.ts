@@ -23,3 +23,10 @@ export function expressionUnderstanding(call:CompletionInput,input:ProviderInput
  }
  return {...call,schema,prompt:call.prompt+'\nfinancial_expression — пользовательская формула с явными именами, единицами и значениями переменных. Допустимы +,-,*,/,min,max, скобки и константы. Переменные a-z, единицы money, monthly_money, months, count, number, percent. Не назначай определение неизвестному показателю. Формат percent допустим только для безразмерного результата; месяцы нельзя переименовать в проценты. При неизвестных условиях уточни. Сервер самостоятельно проверяет исходную формулу, переменные и размерности.'};
 }
+
+/** Added after historical envelope reconstruction. Only explicit extended
+ * operator language needs this supplement; the old mixed contracts stay small. */
+export function extendedExpressionOperatorGuide(call:CompletionInput,input:ProviderInput):CompletionInput{
+ if(!/\^|(?:abs|if)\s*\(|(?:целая степень|возведи в степень|условная формула|кусочно заданн)/iu.test(input.question)||!JSON.stringify(call.schema).includes('"financial_expression"'))return call;
+ return {...call,prompt:call.prompt+'\nДополнительно financial_expression поддерживает ^ (целый безразмерный показатель от −60 до 60), abs(x), if(a<=b,x,y), сравнения <, <=, >, >=, ==, !=. Условные ветви должны иметь одинаковую размерность. Для размерной базы степень — целая константа. Не переводить незаданные условия договора в предположения; формулу и каждую переменную цитировать дословно. Ограничения точной арифметики остаются.'};
+}

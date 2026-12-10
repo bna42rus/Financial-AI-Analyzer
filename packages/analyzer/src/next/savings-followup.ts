@@ -121,8 +121,8 @@ export function freshSavingsFollowup(question:string):SavingsFollowup|null{
  // Explicit plan references name a plan, not an arbitrary report section.
  // The number is independently parsed from the user's text, never an ID
  // or a value proposed by the model.
- const numberedCompare=/^(?:проверь|оцени),? (?:сработал ли )?план экономии (?:№\s*|номер )([1-8]) через месяц(?: по категории "([^"\r\n]{1,160})")?$/u.exec(q);
- const numberedExplain=/^(?:объясни|поясни) (?:основание|логику|расчет) плана экономии (?:№\s*|номер )([1-8])(?: по категории "([^"\r\n]{1,160})")?$/u.exec(q);
+ const numberedCompare=/^(?:проверь|оцени),? (?:сработал ли )?план экономии (?:№\s*|no\s*|номер )([1-8]) через месяц(?: по категории "([^"\r\n]{1,160})")?$/u.exec(q);
+ const numberedExplain=/^(?:объясни|поясни) (?:основание|логику|расчет) плана экономии (?:№\s*|no\s*|номер )([1-8])(?: по категории "([^"\r\n]{1,160})")?$/u.exec(q);
  const numbered=numberedCompare??numberedExplain;
  if(numbered)return {kind:numberedCompare?'compare':'explain',planNumber:Number(numbered[1]),...(numbered[2]?{category:numbered[2]}:{})};
  const compare=/^(?:(?:проверь|оцени),? (?:сработал ли )?(?:этот|новый|только что рассчитанный) план экономии через месяц|сравни фактическую экономию с (?:этим|новым|только что рассчитанным) планом(?: экономии)? через месяц|проверь выполнение (?:этого|нового) плана экономии через месяц)(?: по категории "([^"\r\n]{1,160})")?$/u.exec(q);
@@ -148,7 +148,7 @@ export function freshSavingsGraphClauses(question:string):{parts:string[];quoted
   const tail=part.slice(start).trim();if(tail)out.push(tail);
  }
  if(out.length<2||out.length>maxCompositionSections||freshSavingsFollowup(out[0]!)||!out.slice(1).some(freshSavingsFollowup))return null;
- if(!sourceQuotedClauses(question,out.map(sourceQuote=>({sourceQuote}))))return null;
+ if(quoted&&!sourceQuotedClauses(question,out.map(sourceQuote=>({sourceQuote}))))return null;
  return {parts:out,quoted};
 }
 export function freshSavingsPlanSections(sections:readonly CompositionDraftSection[]){

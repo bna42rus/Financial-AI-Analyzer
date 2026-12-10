@@ -1,4 +1,4 @@
-import {expressionUnderstanding} from './analyzer-next-expression-contract.ts';
+import {expressionUnderstanding,extendedExpressionOperatorGuide} from './analyzer-next-expression-contract.ts';
 import {extendedDecisionUnderstanding} from './analyzer-next-extended-decision-contract.ts';
 import {specialReportUnderstanding,freshSavingsGraphUnderstanding} from './analyzer-next-special-report-contract.ts';
 import {explicitDecisionUnderstanding} from './analyzer-next-explicit-decision-contract.ts';
@@ -125,7 +125,11 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
    const completeIndependent=completeIndependentActionContract(expression,input);
    const previousComplete=completeIndependent===expression?previousIndependent:completeIndependent;
    if(matches(previousComplete))return previousComplete;
-   return freshSavingsGraphUnderstanding(previousComplete,input);
+   const legacySavings=stored?freshSavingsGraphUnderstanding(previousComplete,input,true):null;
+    if(legacySavings&&matches(legacySavings))return legacySavings;
+    const saving=freshSavingsGraphUnderstanding(previousComplete,input);
+    if(matches(saving))return saving;
+    return extendedExpressionOperatorGuide(saving,input);
  };
  if(input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return registered(current);
  const schema=structuredClone(current.schema) as any;

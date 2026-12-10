@@ -25,7 +25,7 @@ import {freshSavingsGraphClauses} from '../../../packages/analyzer/src/next/savi
 import {sourceCompositionContract} from './analyzer-next-source-composition-contract.ts';
 import {boundedExtendedUnderstandingContract} from './analyzer-next-capability-contract.ts';
 /** The unique newly compiled plan is selected by the compiler, not a model. */
-export function freshSavingsGraphUnderstanding(call:CompletionInput,input:ProviderInput):CompletionInput{
+export function freshSavingsGraphUnderstanding(call:CompletionInput,input:ProviderInput,legacy=false):CompletionInput{
  if(input.context.pending)return call;
  const clauses=freshSavingsGraphClauses(input.question);if(!clauses)return call;
  const initial=structuredClone(call.schema) as any;
@@ -48,5 +48,5 @@ export function freshSavingsGraphUnderstanding(call:CompletionInput,input:Provid
   steps.maxItems=Math.max(steps.maxItems??0,clauses.parts.length);
  }
  financial.anyOf=actions.filter((a:any)=>reports.includes(a)||action(a)==='clarify');
- return boundedExtendedUnderstandingContract({...source,schema,prompt:source.prompt+'\nНовый план и его проверка в одном report: создание плана — read, metric=expenses, grouping=category, options.purpose=savings, с точными условиями и процентом. Проверка или объяснение именно этого нового плана — savings_review, binding=new, requestQuote равна полной фразе проверки; after=[], bindings=[]: сервер выберет источник по явно указанному номеру плана (порядок планов, не всех разделов) или по уникальной категории среди рассчитанных планов. Если выбор неоднозначен, сохрани остальные расчёты; не выдумывай источник. Не используй сохранённый план из context вместо нового. Не выбирай произвольно статью или период. Сохрани остальные действия.'},input);
+ return boundedExtendedUnderstandingContract({...source,schema,prompt:source.prompt+'\nНовый план и его проверка в одном report: создание плана — read, metric=expenses, grouping=category, options.purpose=savings, с точными условиями и процентом. Проверка или объяснение именно этого нового плана — savings_review, binding=new, requestQuote равна полной фразе проверки; after=[], bindings=[]: '+(legacy?'связь с единственным предыдущим разделом плана докажет сервер.':'сервер выберет источник по явно указанному номеру плана (порядок планов, не всех разделов) или по уникальной категории среди рассчитанных планов. Если выбор неоднозначен, сохрани остальные расчёты; не выдумывай источник.')+' Не используй сохранённый план из context вместо нового. Не выбирай произвольно статью или период. Сохрани остальные действия.'},input);
 }

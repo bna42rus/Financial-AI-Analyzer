@@ -18,6 +18,7 @@ import {nextModelCall,nextCallFingerprint} from './analyzer-next-model-call.ts';
 import {openConceptReviewCall,isOpenConceptCall,checkedOpenConcept} from './analyzer-next-open-concept.ts';
 import {foldSource,sourceNameIndex,sourceOccurrences} from '../../../packages/analyzer/src/next/source-literals.ts';
 import {literalReadFilter} from '../../../packages/analyzer/src/next/read-filters.ts';
+import {savingsReviewSourceSteps} from '../../../packages/analyzer/src/next/savings-followup.ts';
 
 export const nextReviewVersion='cashneuro-next-review/1';
 export const strongReviewProtocol='cashneuro-strong-review/1' as const;
@@ -260,10 +261,22 @@ function freshReviewProjection(call:CompletionInput,input:ProviderInput,reply:Un
  return {...call,input:{...payload,context:publicFields(projected.context),pendingInputs:null},prompt:call.prompt+
   '\nПользователь явно начал новую задачу. Прежнее активное уточнение не наследуется; проверь все условия текущего вопроса по candidate и effect.'};
 }
+/** Only graph keys, not private IDs or amounts. Retain historical review
+ * fingerprints by applying the new projection after old wire matching. */
+function savingsDependencyReview(call:CompletionInput,reply:Understanding,state:State,env:Environment,compiled?:CompiledTask|null):CompletionInput{
+ if(reply.intent?.action!=='report')return call;
+ const p=(compiled??compileTask(state,env,reply.intent)).preparation;
+ const sections=p.status==='ready'&&p.task.kind==='composed_report'?p.task.sections:p.status==='waiting'&&p.state.pending?.draft.kind==='composed_report'?p.state.pending.draft.sections:[];
+ const edges=sections.flatMap(s=>s.kind==='savings_review'&&savingsReviewSourceSteps(s).length?[{step:s.key,candidates:savingsReviewSourceSteps(s),selection:s.request.planNumber!==undefined?'ordinal':s.request.category?'category':'unique'}]:[]);
+ if(!edges.length)return call;
+ return {...call,input:{...call.input as object,savingsDependencies:edges},prompt:call.prompt+'\nПроверь savingsDependencies: candidates — серверные ключи предыдущих новых планов. Номер означает порядок планов, категория разрешается только по фактическим результатам кандидатов. При неоднозначности проверка не выполняется, остальные разделы сохраняются. Не подменяй новым расчётом старый план и не пропускай запрошенную проверку.'};
+}
 export function nextReviewCall(input:ProviderInput,reply:Understanding,state:State,env:Environment,stored?:CallReceipt,compiled?:CompiledTask|null):CompletionInput{
  const call=unprojectedNextReviewCall(input,reply,state,env,stored,compiled);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(call))return call;
- return freshReviewProjection(call,input,reply);
+ const previous=freshReviewProjection(call,input,reply);
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
+ return savingsDependencyReview(previous,reply,state,env,compiled);
 }
 /** Independent review of another model's prepared plan, not a second
  * interpretation. Never includes the malformed first verdict. */
@@ -273,7 +286,9 @@ export function strongRecoveryReviewCall(input:ProviderInput,reply:Understanding
   '\nСамостоятельно проверь исходный вопрос и фактический effect по всем существенным условиям. Это независимая проверка чужого плана, а не повтор его интерпретации и не подтверждение вывода другого проверяющего. При пропуске, неподтверждённом условии или неоднозначности отклони. Не предлагай исправленный план. Верни только закрытый вердикт с дословными цитатами.'});
  const previous=strong(call);
  if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(previous))return previous;
- return strong(freshReviewProjection(call,input,reply));
+ const projected=strong(freshReviewProjection(call,input,reply));
+ if(stored?.phase==='check_changes'&&stored.fingerprint===nextCallFingerprint(projected))return projected;
+ return savingsDependencyReview(projected,reply,state,env,compiled);
 }
 export async function reviewNextUnderstanding(input:ProviderInput,reply:Understanding,state:State,env:Environment,model:AssistantModel,journal:AssistantJournal,dispatch:'allow'|'replay_only'='allow',compiled?:CompiledTask|null,index:1|2=1,deadline?:number,role:'ordinary'|'strong_recovery'='ordinary',onExplanation?:(text:string)=>void):Promise<boolean>{
  const ordinary=role==='strong_recovery'?strongRecoveryReviewCall(input,reply,state,env,compiled??null,journal.receipt.calls[index]):

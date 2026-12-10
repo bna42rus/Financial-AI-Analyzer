@@ -11,3 +11,5 @@ The authenticated graph checkpoint now retains the exact savings source and its 
 ## Multiple plans and explicit selection
 
 A report can create several savings plans. The compiler owns the ordered candidate edges; a numbered plan selects its original position, a category-only reference is resolved against all actual earlier validated snapshots, and ambiguity produces a local error while keeping valid calculations. Candidate edges participate in revision invalidation. The exact requested review clauses cannot be dropped or replaced by other actions. The saved plan selection never renumbers after a missing result. Added frozen public multi-plan and ambiguity/recovery dialogues. No paid calls; this change still requires CI and live semantic acceptance.
+
+Audit: normalize the Unicode compatibility form of № (no), keep legacy request envelopes, and expose compiler-owned candidate edges to the semantic reviewer without exposing monetary snapshots or IDs. Whole-request coverage is checked before single-action shortcuts.
