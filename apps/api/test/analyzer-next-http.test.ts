@@ -3635,6 +3635,9 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const current=await financeView(db,'first');
    await db.query("INSERT INTO finance.classification_dispatch(user_id,generation,state) VALUES('first',$1,'queued') ON CONFLICT(user_id) DO UPDATE SET state='queued'",[current.generation]);
   }
+  if(fixture.id==='standard-ledger-isolated-monthly-report'){
+   const credit=await seedAnalyzerCreditLedger(db,'first');for(const [label,id] of credit)transactions.set(20+label,id);
+  }
   if(fixture.id==='standard-ledger-isolated-similar-category'){
    const state=await financeView(db,'first'),accountId=state.accounts.find(a=>a.name==='Учебный счёт Т-Банка')!.id,food=state.categories.find(c=>c.name==='Продукты'&&c.parentId===null)!;
    const {previewFinance,commitFinance}=await import('../src/finance.ts');
@@ -4717,3 +4720,5 @@ test('R11 exact unresolved operation selection and duplicate category correction
 test('R11 savings rationale and next-month review use saved scenario and matching actual scope',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-savings-followup'));
 
 test('R11 similar purchase categories preserve manual decisions and never create future rules',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-similar-category'));
+
+test('R11 monthly report retains expenses budgets and actual loan payments without summing overlap',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-monthly-report'));

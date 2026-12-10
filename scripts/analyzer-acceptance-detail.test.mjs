@@ -649,3 +649,9 @@ test('similar category fixtures independently pin the changed subset, excluding 
  const [f]=buildSimilarCategoryFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);
  assert.equal(f.scenarios.length,4);for(const s of f.scenarios){const [read,proposal]=s.turns;assert.ok(proposal.proposalOracle.labels.every(id=>read.selection.includes(id)));assert.ok(proposal.proposalOracle.labels.length<read.selection.length);assert.deepEqual(proposal.proposalOracle.impact,proposal.proposalOracle.labels);}
 });
+
+test('monthly report independent oracles preserve all three sections and exact separate selections',async()=>{
+ const {readFile}=await import('node:fs/promises'),{buildMonthlyReportFixtures}=await import('./analyzer-monthly-report-vectors.mjs');
+ const [f]=buildMonthlyReportFixtures(),bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);assert.equal(f.scenarios.length,4);
+ for(const s of f.scenarios)assert.equal(s.turns[0].sectionSelections.length,2);
+});
