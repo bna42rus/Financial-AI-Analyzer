@@ -3,7 +3,7 @@ import type {Query} from '../registry.ts';
 import {canonicalFilter} from './financial-equality.ts';
 import type {CompositionSection,CompositionResult,ReportRead} from './tasks.ts';
 import {validateMonthlyReportAnswer} from './monthly-financial-report.ts';
-import {validateSavingsReviewResult,validateSavingsPlanSnapshot,freshSavingsSource} from './savings-followup.ts';
+import {validateSavingsReviewResult,validateSavingsPlanSnapshot,savingsReviewSourceSteps,resolveFreshSavingsReviewSource} from './savings-followup.ts';
 import {resolveEducationSection} from './education-composition.ts';
 
 /** Explicit, audited input/domain failures only. Database, transport,
@@ -32,13 +32,14 @@ const calculatorErrors={
 } as const;
 type CalculatorErrorCode=keyof typeof calculatorErrors;
 const savingsReviewError='TASK_SAVINGS_REVIEW_INPUT_REQUIRED' as const;
+const savingsSelectionError='TASK_SAVINGS_PLAN_SELECTION_REQUIRED' as const;
 const bindingErrors=['TASK_COMPOSITION_FACT_UNAVAILABLE','TASK_COMPOSITION_VALUE_INVALID'] as const;
 type BindingErrorCode=typeof bindingErrors[number];
 const readComparisonError='TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE' as const;
 const dependencyError='TASK_COMPOSITION_DEPENDENCY_FAILED' as const;
-export type CompositionErrorCode=CalculatorErrorCode|BindingErrorCode|typeof readComparisonError|typeof dependencyError|typeof savingsReviewError;
+export type CompositionErrorCode=CalculatorErrorCode|BindingErrorCode|typeof readComparisonError|typeof dependencyError|typeof savingsReviewError|typeof savingsSelectionError;
 export const compositionErrorCodes:readonly CompositionErrorCode[]=[
- ...bindingErrors,dependencyError,readComparisonError,savingsReviewError,...(Object.keys(calculatorErrors) as CalculatorErrorCode[]),
+ ...bindingErrors,dependencyError,readComparisonError,savingsReviewError,savingsSelectionError,...(Object.keys(calculatorErrors) as CalculatorErrorCode[]),
 ];
 function isCalculatorError(code:string):code is CalculatorErrorCode{return Object.hasOwn(calculatorErrors,code);}
 function isBindingError(code:string):code is BindingErrorCode{return (bindingErrors as readonly string[]).includes(code);}
@@ -77,7 +78,7 @@ export function compositionDependencyFailed(section:CompositionSection,previous:
  if(section.kind==='explanation'&&section.subject.kind==='section'){
   const step=section.subject.step;return previous.some(result=>result.key===step&&result.kind==='error');
  }
- if(section.kind==='savings_review'&&section.sourceStep)return previous.some(result=>result.key===section.sourceStep&&result.kind==='error');
+ if(section.kind==='savings_review')return previous.some(result=>savingsReviewSourceSteps(section).includes(result.key)&&result.kind==='error');
  const bindings=section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'?section.bindings:undefined;
  return !!bindings?.some(binding=>previous.some(result=>result.key===binding.step&&result.kind==='error'));
 }
@@ -96,9 +97,10 @@ export function compositionResultsValid(sections:readonly CompositionSection[],r
   }
   if(section.kind==='monthly_report')return result.kind==='monthly_report'&&validateMonthlyReportAnswer(result.answer,section.request,section.global);
   if(section.kind==='savings_review'){
-   const prior=section.sourceStep?freshSavingsSource(section.sourceStep,sections.slice(0,index),results.slice(0,index)):section.prior;
-   if(section.sourceStep&&(!prior||section.prior!==null))return false;
-   return result.kind==='error'?result.code===savingsReviewError:result.kind==='savings_review'&&!result.review.clarification&&(!section.sourceStep||!result.review.legacyPlan)&&validateSavingsReviewResult(result.review,section.request,prior,section.date);
+   const keys=savingsReviewSourceSteps(section),prior=keys.length?resolveFreshSavingsReviewSource(keys,section.request,sections.slice(0,index),results.slice(0,index)):section.prior;
+   if(keys.length&&section.prior!==null)return false;
+   if(keys.length&&!prior)return result.kind==='error'&&result.code===savingsSelectionError;
+   return result.kind==='error'?result.code===savingsReviewError:result.kind==='savings_review'&&!result.review.clarification&&(!keys.length||!result.review.legacyPlan)&&validateSavingsReviewResult(result.review,section.request,prior,section.date);
   }
   if(section.kind==='read'&&result.kind==='read'&&result.savingsPlan!==undefined&&!validateSavingsPlanSnapshot(result.savingsPlan,result.query??section.query,result.result))return false;
   if(result.kind!=='error')return section.kind===result.kind;
@@ -110,6 +112,7 @@ export function compositionResultsValid(sections:readonly CompositionSection[],r
  });
 }
 export function compositionErrorText(code:CompositionErrorCode):string{
+ if(code===savingsSelectionError)return 'Не удалось однозначно выбрать новый план экономии. Укажите номер плана (в порядке их расчёта) и, если нужно, категорию. Ни один другой план не подставлен.';
  if(code===savingsReviewError)return 'Для проверки экономии нужен подтверждённый исходный план и одна сопоставимая статья за полный месяц.';
  if(code==='TASK_COMPOSITION_FACT_UNAVAILABLE')return 'Для расчёта не подтверждено необходимое значение из предыдущего раздела. Отсутствие данных не заменено нулём.';
  if(code===dependencyError)return 'Не рассчитано: необходимый предыдущий раздел не завершён.';

@@ -111,3 +111,35 @@ test('saved graph plan source cannot substitute a category, section or access ep
  const state=emptyState(scope);state.history=[task];state.active='t1';
  const plan=localSavingsReviewPlan(env,state);assert.equal(plan?.prior?.kind,'graph_savings_plan');assert.equal(plan?.parent,'t1');
 });
+
+import {freshSavingsReviewSteps,resolveFreshSavingsReviewSource} from '../src/next/savings-followup.ts';
+test('multiple fresh plans resolve by explicit ordinal or unique category, never by order of successful reads',()=>{
+ const filter={from:'2026-10-01',through:'2026-10-31'},query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter,options:{purpose:'savings',reductionPercent:20}};
+ const baseline:SavingsReviewBaseline={label:'Продукты',filter:{...filter,categoryIds:[id(8961)],metric:'expenses'},baseMinor:'100000',plannedMinor:'20000',reductionPercent:20,operationCount:2};
+ const taxiPlan:SavingsReviewBaseline={...baseline,label:'Такси',filter:{...baseline.filter,categoryIds:[id(8962)]}};
+ const result={filter,points:[],groupCount:12,operationCount:30} as unknown as WidgetResult;
+ const presentation={format:'auto',detail:'normal'} as const;
+ const a={key:'s1',kind:'read' as const,query,presentation},b={...a,key:'s2'},plans=[a,b];
+ const r1={key:'s1',kind:'read' as const,result,savingsPlan:[baseline]},r2={...r1,key:'s2',savingsPlan:[taxiPlan]};
+ assert.deepEqual(freshSavingsFollowup('Проверь план экономии №2 через месяц'),{kind:'compare',planNumber:2});
+ assert.deepEqual(freshSavingsFollowup('Объясни расчёт плана экономии номер 1 по категории «Продукты»'),{kind:'explain',planNumber:1,category:'продукты'});
+ assert.equal(freshSavingsFollowup('Проверь план экономии №2 через месяц и измени бюджет'),null);
+ assert.deepEqual(freshSavingsReviewSteps(plans,{kind:'compare',planNumber:2}),['s2']);
+ assert.deepEqual(freshSavingsReviewSteps(plans,{kind:'compare',planNumber:3}),[]);
+ assert.equal(resolveFreshSavingsReviewSource(['s1','s2'],{kind:'compare'},plans,[r1,r2]),null);
+ assert.deepEqual(resolveFreshSavingsReviewSource(['s1','s2'],{kind:'compare',category:'такси'},plans,[r1,r2])?.savingsPlan,[taxiPlan]);
+ assert.equal(resolveFreshSavingsReviewSource(['s1','s2'],{kind:'compare',category:'продукты'},plans,[r1,{...r2,savingsPlan:[baseline]}]),null);
+ assert.equal(resolveFreshSavingsReviewSource(['s1','s2'],{kind:'compare',category:'продукты'},plans,[r1]),null);
+ const review={key:'s3',kind:'savings_review' as const,request:{kind:'explain' as const},prior:null,sourceSteps:['s1','s2'],date:'2026-12-10',presentation};
+ assert.deepEqual(affectedCompositionSections([...plans,review],['s2']),[2,3]);
+ assert.equal(compositionResultsValid([...plans,review],[r1,r2,{key:'s3',kind:'error',code:'TASK_SAVINGS_PLAN_SELECTION_REQUIRED'}]),true);
+ assert.equal(compositionResultsValid([...plans,review],[r1,r2,{key:'s3',kind:'savings_review',review:{text:'wrong',clarification:false,dependencyIds:[],evidence:{kind:'rationale',baseline}}}]),false);
+});
+test('fresh plan review rejects a forged selection from an ambiguous set of categories',()=>{
+ const filter={from:'2026-10-01',through:'2026-10-31'},query:Query={name:'query_finances',metric:'expenses',grouping:'category',comparison:'none',filter,options:{purpose:'savings',reductionPercent:20}};
+ const baseline:SavingsReviewBaseline={label:'Продукты',filter:{...filter,categoryIds:[id(8961)],metric:'expenses'},baseMinor:'100000',plannedMinor:'20000',reductionPercent:20,operationCount:2};
+ const prior={node:{query},result:{filter,points:[],groupCount:12,operationCount:30} as unknown as WidgetResult,savingsPlan:[baseline,{...baseline,label:'Такси',filter:{...baseline.filter,categoryIds:[id(8962)]}}]};
+ const review={text:'Explanation',clarification:false,dependencyIds:[],evidence:{kind:'rationale' as const,baseline}};
+ assert.equal(validateSavingsReviewResult(review,{kind:'explain'},prior,'2026-12-10'),false);
+ assert.equal(validateSavingsReviewResult(review,{kind:'explain',category:'продукты'},prior,'2026-12-10'),true);
+});

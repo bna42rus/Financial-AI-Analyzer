@@ -83,7 +83,7 @@ function proveFreshSavingsComposition(state:State,env:Environment){
  try{
   const intent=parseIntent({version:intentVersion,action:'report',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},parameters:{steps}});
   const compiled=compileTask(state,env,intent),p=compiled.preparation;
-  return p.status==='ready'&&p.task.kind==='composed_report'&&p.task.sections.some(s=>s.kind==='savings_review'&&s.sourceStep)?{intent:compiled.intent,compiled}:null;
+  return p.status==='ready'&&p.task.kind==='composed_report'&&p.task.sections.some(s=>s.kind==='savings_review'&&(s.sourceStep||s.sourceSteps?.length))?{intent:compiled.intent,compiled}:null;
  }catch(error){if(error instanceof TypeError||error instanceof PreparationError)return null;throw error;}
 }
 export function proveLocalComposition(state:State,env:Environment){

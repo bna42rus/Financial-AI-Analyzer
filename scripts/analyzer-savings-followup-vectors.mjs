@@ -32,5 +32,17 @@ export function buildSavingsFollowupFixtures(){
  ]});
  scenarios.push({id:'fresh-savings-review-conjunction',links:['A07-09'],variant:'conversational',turns:[{text:baseline.text+' и затем проверь этот план экономии через месяц',status:'completed',route:'server',dependencySelection:[4,16],checks:[...common,...narrative(review,0)]}]});
  scenarios.push({id:'fresh-savings-review-incomplete-month',links:['A07-09'],variant:'boundary',turns:[{text:scenarios.find(s=>s.id==='savings-review-boundary').turns[0].text+'; Проверь этот план экономии через месяц',status:'completed',route:'server',checks:[...common,eq('unavailable','answer.report.sections.1.error.code','TASK_SAVINGS_REVIEW_INPUT_REQUIRED')]}]});
+
+ const food=scenarios.find(s=>s.id==='savings-review-structural'),opening=baseline.text+'; '+food.turns[0].text;
+ const multiCommon=[eq('mode','answer.mode','deterministic'),eq('meal-plan','answer.report.sections.0.answer.analysis.savings.0.savingMinor','20000'),eq('food-plan','answer.report.sections.1.answer.analysis.savings.0.savingMinor','60000'),no];
+ const tagged=(turn,index,prefix)=>narrative(turn,index).map(c=>({...c,id:prefix+c.id}));
+ scenarios.push({id:'fresh-savings-multiple-plans',links:['A07-07','A07-09'],variant:'structural',turns:[
+  {text:opening+'; Проверь этот план экономии через месяц по категории «Продукты»; Проверь план экономии №1 через месяц',status:'completed',route:'server',dependencySelection:[1,3,4,10,12,13,16],checks:[...multiCommon,...tagged(food.turns[1],0,'food-'),...tagged(review,1,'meal-')]},
+  {...structuredClone(review),text:'Проверь план экономии №1 через месяц'},{...structuredClone(food.turns[1]),text:'Проверь план экономии №2 через месяц'}
+ ]});
+ scenarios.push({id:'fresh-savings-multiple-ambiguous',links:['A07-09'],variant:'boundary',turns:[
+  {text:opening+'; Проверь этот план экономии через месяц',status:'completed',route:'server',checks:[...multiCommon,eq('ambiguous','answer.report.sections.2.error.code','TASK_SAVINGS_PLAN_SELECTION_REQUIRED')]},
+  {...structuredClone(food.turns[1]),text:'Проверь план экономии №2 через месяц'}
+ ]});
  return [{version:'cashneuro-acceptance-fixture/1',id:'standard-ledger-isolated-savings-followup',dataSet:'standard_ledger',corpus:'public_dev',execution:'isolated_proposal',scenarios}];
 }

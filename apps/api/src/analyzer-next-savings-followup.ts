@@ -15,7 +15,7 @@ const money=(n:bigint|string)=>factDisplay(n.toString(),'money');
 const say=(text:string,dependencyIds:string[]=[],clarification=false,evidence?:SavingsReviewEvidence):SavingsReviewResult=>({text,dependencyIds:[...new Set(dependencyIds)],clarification,...(evidence?{evidence}:{})});
 export async function inspectSavingsFollowup(db:PoolClient,userId:string,env:Environment,request:SavingsFollowup,prior:SavingsReviewPrior|null){
  if(!prior||prior.node.query.options?.purpose!=='savings')
-  return say('Нужен сохранённый план экономии из текущего чата. Сначала рассчитайте экономию; условия старой выборки не расширяю.',[],true);
+  return say('Нужен сохранённый план экономии из текущего чата. Если планов несколько, укажите номер плана (в порядке расчёта) и при необходимости категорию. Иначе сначала рассчитайте экономию; условия старой выборки не расширяю.',[],true);
  const row=(await db.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND chat_id=$2 AND id=$3',[userId,env.scope.chatId,prior.requestId])).rows[0];
  const outer=row?.answer as Answer|undefined;
  const section=prior.kind==='graph_savings_plan'?outer?.report?.sections[prior.displayIndex-1]:undefined;

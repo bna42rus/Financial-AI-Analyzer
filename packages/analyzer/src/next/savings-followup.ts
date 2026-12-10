@@ -1,6 +1,6 @@
 import {canonicalFinancial,canonicalFilter,canonicalQuery} from './financial-equality.ts';
 import {localOnlyQuestion} from './local-only.ts';
-import {explicitNewTaskBody,runtimeReportClauses,sourceQuotedClauses,maxCompositionSections} from './independent-composition.ts';
+import {explicitNewTaskBody,runtimeReportClauses,independentReportClauses,sourceQuotedClauses,maxCompositionSections} from './independent-composition.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import type {State,Environment,ReadTask,StoredTask,CompositionDraftSection,CompositionResult} from './tasks.ts';
@@ -9,7 +9,7 @@ import type {AnalysisResult} from '../analysis.ts';
 import type {Query} from '../registry.ts';
 import {foldSource} from './source-literals.ts';
 import {fullCalendarMonths} from '../../../finance-core/src/monthly-flow-evidence.ts';
-export type SavingsFollowup={kind:'explain'|'compare';category?:string};
+export type SavingsFollowup={kind:'explain'|'compare';category?:string;planNumber?:number};
 export function savingsFollowup(question:string):SavingsFollowup|null{
  const q=foldSource(question).replace(/[.!?]+$/u,'');
  const explain=/^(?:почему (?:ты )?выбрал (?:эту статью|эту категорию) для сокращения|почему (?:ты )?выбрал категорию "([^"\r\n]{1,160})" для сокращения|объясни основание экономии по категории "([^"\r\n]{1,160})")$/u.exec(q);
@@ -44,7 +44,7 @@ export function localSavingsReviewPlan(env:Environment,state:State){
  const graphHandles=active?.kind==='composed_report'?[...new Set(active.graph?.sections.flatMap(s=>s.kind==='savings_review'&&s.prior?[s.prior.handle]:[])??[])]:[];
  const referenced=graphHandles.length===1?state.history.find(t=>t.handle===graphHandles[0]):undefined;
  const candidate=active?.kind==='read'||active?.kind==='composed_report'&&active.graph?.savingsSources?.length?active:referenced;
- const prior:SavingsReviewPrior|null=candidate?.kind==='read'&&candidate.node.query.options?.purpose==='savings'?candidate:candidate?.kind==='composed_report'?savedGraphSavingsPrior(candidate,env,request):null;
+ const prior:SavingsReviewPrior|null=candidate?.kind==='read'&&candidate.node.query.options?.purpose==='savings'&&(request.planNumber===undefined||request.planNumber===1)?candidate:candidate?.kind==='composed_report'?savedGraphSavingsPrior(candidate,env,request):null;
  const intent:SimpleIntent={version:intentVersion,action:'savings_review',binding:prior?{mode:'continue',conditions:'pin'}:{mode:'new'},parameters:{requestQuote:env.question},presentation:{format:'auto',detail:'normal'}};
  return {intent,request,prior,parent:prior?.handle??null};
 }
@@ -78,7 +78,13 @@ export type SavingsReviewPrior=ReadTask|GraphSavingsPrior;
  * checked against its exact query and validated snapshot before any lookup. */
 export function savedGraphSavingsPrior(task:Extract<StoredTask,{kind:'composed_report'}>,env:Environment,request:SavingsFollowup):GraphSavingsPrior|null{
  const graph=task.graph;if(!graph||graph.generation!==env.scope.generation||graph.accessRevision!==env.accessRevision)return null;
- const sources=(graph.savingsSources??[]).filter(s=>!request.category||s.savingsPlan.some(b=>foldSource(b.label)===foldSource(request.category!)));
+ const plans=freshSavingsPlanSections(graph.sections),saved=graph.savingsSources??[];
+ // Numbering is the order of plan nodes, including failed nodes; never
+ // renumber only the successful snapshots. A missing candidate cannot be
+ // silently excluded from an unqualified/category-only selection.
+ const selected=request.planNumber===undefined?null:plans[request.planNumber-1];
+ if(request.planNumber!==undefined&&!selected||request.planNumber===undefined&&plans.some(p=>!saved.some(s=>s.step===p.key)))return null;
+ const sources=saved.filter(s=>selected?s.step===selected.key:plans.some(p=>p.key===s.step)).filter(s=>!request.category||s.savingsPlan.some(b=>foldSource(b.label)===foldSource(request.category!)));
  if(sources.length!==1)return null;
  const source=sources[0]!,section=freshSavingsPlanSection(graph.sections,source.step);
  if(!section||canonicalQuery(section.query)!==canonicalQuery(source.query)||!Number.isInteger(source.displayIndex)||source.displayIndex<1||source.displayIndex>maxCompositionSections||!validateSavingsPlanSnapshot(source.savingsPlan,source.query,source.result))return null;
@@ -94,7 +100,8 @@ export function validateSavingsReviewResult(result:SavingsReviewResult,request:S
  if(prior.savingsPlan&&result.legacyPlan!==undefined)return false;
  const plan=prior.savingsPlan??result.legacyPlan;
  if(plan){
-  if(!validateSavingsPlanSnapshot(plan,prior.node.query,prior.result)||plan.filter(p=>canonicalFinancial(p)===canonicalFinancial(b)).length!==1)return false;
+  const candidates=plan.filter(p=>!request.category||foldSource(p.label)===foldSource(request.category));
+  if(!validateSavingsPlanSnapshot(plan,prior.node.query,prior.result)||candidates.length!==1||canonicalFinancial(candidates[0])!==canonicalFinancial(b))return false;
  }else{
   const points=prior.result.tablePoints??prior.result.points;
   if(points.filter(p=>p.label===b.label&&p.values.expenses===b.baseMinor&&canonicalFilter(p.filter)===canonicalFilter(b.filter)).length!==1)return false;
@@ -111,6 +118,13 @@ export function validateSavingsReviewResult(result:SavingsReviewResult,request:S
  * active historical task. Keep the old follow-up grammar and receipts intact. */
 export function freshSavingsFollowup(question:string):SavingsFollowup|null{
  const q=foldSource(question).replace(/[.!?]+$/u,'').trim();
+ // Explicit plan references name a plan, not an arbitrary report section.
+ // The number is independently parsed from the user's text, never an ID
+ // or a value proposed by the model.
+ const numberedCompare=/^(?:проверь|оцени),? (?:сработал ли )?план экономии (?:№\s*|номер )([1-8]) через месяц(?: по категории "([^"\r\n]{1,160})")?$/u.exec(q);
+ const numberedExplain=/^(?:объясни|поясни) (?:основание|логику|расчет) плана экономии (?:№\s*|номер )([1-8])(?: по категории "([^"\r\n]{1,160})")?$/u.exec(q);
+ const numbered=numberedCompare??numberedExplain;
+ if(numbered)return {kind:numberedCompare?'compare':'explain',planNumber:Number(numbered[1]),...(numbered[2]?{category:numbered[2]}:{})};
  const compare=/^(?:(?:проверь|оцени),? (?:сработал ли )?(?:этот|новый|только что рассчитанный) план экономии через месяц|сравни фактическую экономию с (?:этим|новым|только что рассчитанным) планом(?: экономии)? через месяц|проверь выполнение (?:этого|нового) плана экономии через месяц)(?: по категории "([^"\r\n]{1,160})")?$/u.exec(q);
  if(compare)return {kind:'compare',...(compare[1]?{category:compare[1]}:{})};
  const explain=/^(?:объясни|поясни) (?:основание|логику|расчет) (?:этого|нового|только что рассчитанного) плана экономии(?: по категории "([^"\r\n]{1,160})")?$/u.exec(q);
@@ -119,7 +133,7 @@ export function freshSavingsFollowup(question:string):SavingsFollowup|null{
 /** Split only complete review phrases at source-verified boundaries. */
 export function freshSavingsGraphClauses(question:string):{parts:string[];quoted:boolean}|null{
  const body=explicitNewTaskBody(question)??question.trim();
- const parts=runtimeReportClauses(body)??[body],out:string[]=[];
+ const parts=runtimeReportClauses(body)??independentReportClauses(body,maxCompositionSections)??[body],out:string[]=[];
  let quoted=false;
  for(const part of parts){
   if(freshSavingsFollowup(part)){out.push(part);continue;}
@@ -134,12 +148,32 @@ export function freshSavingsGraphClauses(question:string):{parts:string[];quoted
   const tail=part.slice(start).trim();if(tail)out.push(tail);
  }
  if(out.length<2||out.length>maxCompositionSections||freshSavingsFollowup(out[0]!)||!out.slice(1).some(freshSavingsFollowup))return null;
- if(quoted&&!sourceQuotedClauses(question,out.map(sourceQuote=>({sourceQuote}))))return null;
+ if(!sourceQuotedClauses(question,out.map(sourceQuote=>({sourceQuote}))))return null;
  return {parts:out,quoted};
 }
+export function freshSavingsPlanSections(sections:readonly CompositionDraftSection[]){
+ return sections.filter((s):s is Extract<CompositionDraftSection,{kind:'read'}>=>s.kind==='read'&&s.query.options?.purpose==='savings'&&s.query.metric==='expenses'&&s.query.grouping==='category'&&s.query.comparison==='none'&&!s.bindings?.length);
+}
 export function freshSavingsPlanSection(sections:readonly CompositionDraftSection[],step?:string){
- const plans=sections.filter((s):s is Extract<CompositionDraftSection,{kind:'read'}>=>s.kind==='read'&&s.query.options?.purpose==='savings'&&s.query.metric==='expenses'&&s.query.grouping==='category'&&s.query.comparison==='none'&&!s.bindings?.length);
+ const plans=freshSavingsPlanSections(sections);
  return step?plans.find(s=>s.key===step)??null:plans.length===1?plans[0]!:null;
+}
+/** An ordinal chooses a particular plan, while a category-only reference
+ * may need all earlier authenticated snapshots to resolve uniquely. */
+export function freshSavingsReviewSteps(sections:readonly CompositionDraftSection[],request:SavingsFollowup):string[]{
+ const plans=freshSavingsPlanSections(sections);
+ if(request.planNumber!==undefined){const p=plans[request.planNumber-1];return p?[p.key]:[];}
+ return plans.map(p=>p.key);
+}
+export function savingsReviewSourceSteps(section:Extract<CompositionDraftSection,{kind:'savings_review'}>):string[]{
+ return section.sourceSteps??(section.sourceStep?[section.sourceStep]:[]);
+}
+export function resolveFreshSavingsReviewSource(keys:readonly string[],request:SavingsFollowup,sections:readonly CompositionDraftSection[],results:readonly CompositionResult[]):SavingsPlanSource|null{
+ if(!keys.length||new Set(keys).size!==keys.length)return null;
+ const sources=keys.map(key=>freshSavingsSource(key,sections,results));
+ if(sources.some(s=>!s))return null;
+ const candidates=sources.filter(s=>!!s&&(!request.category||s.savingsPlan?.some(b=>foldSource(b.label)===foldSource(request.category!))));
+ return candidates.length===1?candidates[0]!:null;
 }
 /** Reconstruct the baseline from the actual earlier read, not a model value. */
 export function freshSavingsSource(step:string,sections:readonly CompositionDraftSection[],results:readonly CompositionResult[]):SavingsPlanSource|null{

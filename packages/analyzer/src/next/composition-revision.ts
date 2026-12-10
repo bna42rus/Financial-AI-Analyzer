@@ -3,6 +3,7 @@
 import type {CompositionSection,CompositionDraftSection,State} from './tasks.ts';
 import type {CompositionErrorCode} from './composition-errors.ts';
 import type {SavedGraphSavingsSource} from './savings-followup.ts';
+import {savingsReviewSourceSteps} from './savings-followup.ts';
 import type {GlobalSnapshot} from '../task-context.ts';
 import type {Intent,Presentation,ReportStep} from './intent.ts';
 import {intentVersion} from './intent.ts';
@@ -112,11 +113,11 @@ export function revisionCalculatorInput(section:CompositionSection){
  return null;
 }
 export function savedGraphProjection(graph:SavedCompositionGraph,targets:readonly number[]=[]){
- return graph.sections.map((s,index)=>({key:s.key,section:index+1,kind:s.kind,calculator:sectionCalculator(s),...(s.kind==='read'?{metric:s.query.metric,grouping:s.query.grouping,period:{from:s.query.filter.from,through:s.query.filter.through}}:{}),boundFields:sectionBindings(s).map(b=>b.field),dependsOn:[...new Set([...sectionBindings(s).map(b=>b.step),...(s.kind==='explanation'&&s.subject.kind==='section'?[s.subject.step]:[]),...(s.kind==='savings_review'&&s.sourceStep?[s.sourceStep]:[])])],...(targets.includes(index)&&s.kind!=='read'&&s.kind!=='explanation'?{input:(s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource?Object.fromEntries(Object.entries(s.obligationSource.registryDraft??{}).filter(([field])=>['asOf','through','initialRubles','reserveRubles','planCoverage','registrySelection'].includes(field))):revisionCalculatorInput(s)}:{}),...(graph.errors.find(e=>e.key===s.key)?{error:graph.errors.find(e=>e.key===s.key)!.code}:{}),...(s.kind==='loan'&&s.inputs.length>1?{variants:s.inputs.length}:{})}));
+ return graph.sections.map((s,index)=>({key:s.key,section:index+1,kind:s.kind,calculator:sectionCalculator(s),...(s.kind==='read'?{metric:s.query.metric,grouping:s.query.grouping,period:{from:s.query.filter.from,through:s.query.filter.through}}:{}),boundFields:sectionBindings(s).map(b=>b.field),dependsOn:[...new Set([...sectionBindings(s).map(b=>b.step),...(s.kind==='explanation'&&s.subject.kind==='section'?[s.subject.step]:[]),...(s.kind==='savings_review'?savingsReviewSourceSteps(s):[])])],...(targets.includes(index)&&s.kind!=='read'&&s.kind!=='explanation'?{input:(s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource?Object.fromEntries(Object.entries(s.obligationSource.registryDraft??{}).filter(([field])=>['asOf','through','initialRubles','reserveRubles','planCoverage','registrySelection'].includes(field))):revisionCalculatorInput(s)}:{}),...(graph.errors.find(e=>e.key===s.key)?{error:graph.errors.find(e=>e.key===s.key)!.code}:{}),...(s.kind==='loan'&&s.inputs.length>1?{variants:s.inputs.length}:{})}));
 }
 export function affectedCompositionSections(sections:readonly CompositionSection[],keys:readonly string[]){
  const dirty=new Set(keys);
- for(const s of sections)if(sectionBindings(s).some(b=>dirty.has(b.step))||s.kind==='explanation'&&s.subject.kind==='section'&&dirty.has(s.subject.step)||s.kind==='savings_review'&&s.sourceStep&&dirty.has(s.sourceStep))dirty.add(s.key);
+ for(const s of sections)if(sectionBindings(s).some(b=>dirty.has(b.step))||s.kind==='explanation'&&s.subject.kind==='section'&&dirty.has(s.subject.step)||s.kind==='savings_review'&&savingsReviewSourceSteps(s).some(key=>dirty.has(key)))dirty.add(s.key);
  return sections.flatMap((s,i)=>dirty.has(s.key)?[i+1]:[]);
 }
 export function selectedRevisionGraph(state:State,handle:string|null){
