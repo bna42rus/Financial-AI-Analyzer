@@ -1,0 +1,744 @@
+{
+  "version": "cashneuro-acceptance-fixture/1",
+  "id": "standard-ledger-isolated-savings-followup",
+  "dataSet": "standard_ledger",
+  "corpus": "public_dev",
+  "execution": "isolated_proposal",
+  "scenarios": [
+    {
+      "id": "savings-rationale-baseline",
+      "links": [
+        "A07-07"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "За октябрь 2026 посчитай экономию, если сократить расходы по категории «Еда вне дома» на 20%",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4
+          ],
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "saving",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "percent",
+              "path": "answer.analysis.savings.0.reductionPercent",
+              "op": "eq",
+              "value": 20
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Почему ты выбрал эту статью для сокращения?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "category",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённая статья «Еда вне дома»"
+            },
+            {
+              "id": "base",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "база 1 000,00 ₽, операций 1"
+            },
+            {
+              "id": "percent",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условное сокращение 20%"
+            },
+            {
+              "id": "saving",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "план экономии 200,00 ₽"
+            },
+            {
+              "id": "reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория и процент заданы в исходном запросе"
+            },
+            {
+              "id": "no-necessity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не доказательство регулярности или ненужности"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-rationale-conversational",
+      "links": [
+        "A07-07"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "За ноябрь 2026 посчитай экономию, если сократить расходы по категории «Продукты» на 10%",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            10,
+            12,
+            13
+          ],
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "460000"
+            },
+            {
+              "id": "saving",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "46000"
+            },
+            {
+              "id": "percent",
+              "path": "answer.analysis.savings.0.reductionPercent",
+              "op": "eq",
+              "value": 10
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Объясни основание экономии по категории «Продукты»",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "category",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённая статья «Продукты»"
+            },
+            {
+              "id": "base",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "база 4 600,00 ₽, операций 3"
+            },
+            {
+              "id": "percent",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условное сокращение 10%"
+            },
+            {
+              "id": "saving",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "план экономии 460,00 ₽"
+            },
+            {
+              "id": "reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория и процент заданы в исходном запросе"
+            },
+            {
+              "id": "no-necessity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не доказательство регулярности или ненужности"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-rationale-structural",
+      "links": [
+        "A07-07"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "За сентябрь 2026 посчитай экономию, если сократить расходы по категории «Еда вне дома» на 30%",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            21
+          ],
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "160000"
+            },
+            {
+              "id": "saving",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "48000"
+            },
+            {
+              "id": "percent",
+              "path": "answer.analysis.savings.0.reductionPercent",
+              "op": "eq",
+              "value": 30
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Почему ты выбрал категорию «Еда вне дома» для сокращения?",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "category",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённая статья «Еда вне дома»"
+            },
+            {
+              "id": "base",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "база 1 600,00 ₽, операций 1"
+            },
+            {
+              "id": "percent",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "условное сокращение 30%"
+            },
+            {
+              "id": "saving",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "план экономии 480,00 ₽"
+            },
+            {
+              "id": "reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Категория и процент заданы в исходном запросе"
+            },
+            {
+              "id": "no-necessity",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "не доказательство регулярности или ненужности"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-rationale-boundary",
+      "links": [
+        "A07-07"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "Почему ты выбрал эту статью для сокращения?",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Нужен сохранённый план экономии"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-review-baseline",
+      "links": [
+        "A07-09"
+      ],
+      "variant": "baseline",
+      "turns": [
+        {
+          "text": "За октябрь 2026 посчитай экономию, если сократить расходы по категории «Еда вне дома» на 20%",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4
+          ],
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "saving",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "percent",
+              "path": "answer.analysis.savings.0.reductionPercent",
+              "op": "eq",
+              "value": 20
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Проверь, сработал ли прошлый план экономии через месяц",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            4,
+            16
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "target",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Целевые расходы: 800,00 ₽"
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённые фактические расходы: 1 200,00 ₽"
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Наблюдаемая экономия относительно исходного плана: −200,00 ₽"
+            },
+            {
+              "id": "variance",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отклонение от плановой экономии: −400,00 ₽"
+            },
+            {
+              "id": "outcome",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "целевое сокращение не достигнуто"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-review-conversational",
+      "links": [
+        "A07-09"
+      ],
+      "variant": "conversational",
+      "turns": [
+        {
+          "text": "За сентябрь 2026 посчитай экономию, если сократить расходы по категории «Еда вне дома» на 20%",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            21
+          ],
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "160000"
+            },
+            {
+              "id": "saving",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "32000"
+            },
+            {
+              "id": "percent",
+              "path": "answer.analysis.savings.0.reductionPercent",
+              "op": "eq",
+              "value": 20
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Сравни фактическую экономию с прошлым планом через месяц",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            4,
+            21
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "target",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Целевые расходы: 1 280,00 ₽"
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённые фактические расходы: 1 000,00 ₽"
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Наблюдаемая экономия относительно исходного плана: 600,00 ₽"
+            },
+            {
+              "id": "variance",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отклонение от плановой экономии: 280,00 ₽"
+            },
+            {
+              "id": "outcome",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Арифметически цель достигается"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-review-structural",
+      "links": [
+        "A07-09"
+      ],
+      "variant": "structural",
+      "turns": [
+        {
+          "text": "За октябрь 2026 посчитай экономию, если сократить расходы по категории «Продукты» на 15%",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            1,
+            3
+          ],
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "400000"
+            },
+            {
+              "id": "saving",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "60000"
+            },
+            {
+              "id": "percent",
+              "path": "answer.analysis.savings.0.reductionPercent",
+              "op": "eq",
+              "value": 15
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Проверь экономию по категории «Продукты» через месяц",
+          "status": "explanation",
+          "route": "server",
+          "dependencySelection": [
+            1,
+            3,
+            10,
+            12,
+            13
+          ],
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "target",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Целевые расходы: 3 400,00 ₽"
+            },
+            {
+              "id": "actual",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Сохранённые фактические расходы: 4 600,00 ₽"
+            },
+            {
+              "id": "observed",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Наблюдаемая экономия относительно исходного плана: −600,00 ₽"
+            },
+            {
+              "id": "variance",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Отклонение от плановой экономии: −1 200,00 ₽"
+            },
+            {
+              "id": "outcome",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "целевое сокращение не достигнуто"
+            },
+            {
+              "id": "coverage",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Полнота выписок не подтверждена"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savings-review-boundary",
+      "links": [
+        "A07-09"
+      ],
+      "variant": "boundary",
+      "turns": [
+        {
+          "text": "За 1–15 октября 2026 посчитай экономию, если сократить расходы по категории «Еда вне дома» на 20%",
+          "status": "completed",
+          "route": "server",
+          "selection": [
+            4
+          ],
+          "checks": [
+            {
+              "id": "purpose",
+              "path": "answer.query.options.purpose",
+              "op": "eq",
+              "value": "savings"
+            },
+            {
+              "id": "base",
+              "path": "answer.analysis.savings.0.baseMinor",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "saving",
+              "path": "answer.analysis.savings.0.savingMinor",
+              "op": "eq",
+              "value": "20000"
+            },
+            {
+              "id": "percent",
+              "path": "answer.analysis.savings.0.reductionPercent",
+              "op": "eq",
+              "value": 20
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "Проверь, сработал ли предыдущий план экономии через месяц",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "reason",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Исходный план не охватывает ровно один полный календарный месяц"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

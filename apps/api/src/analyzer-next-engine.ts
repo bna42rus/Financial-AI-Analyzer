@@ -22,6 +22,7 @@ import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
 import {budgetRows} from './budgets.ts';
 import {compareCategoryBudget} from './analyzer-next-budget-decisions.ts';
 import {catalogAnalysis} from './analyzer-next-catalog-analysis.ts';
+import {inspectSavingsFollowup} from './analyzer-next-savings-followup.ts';
 import {calculateAnalyzerQuery} from './analyzer.ts';
 import {operationsDataset} from './operations.ts';
 import {readStatementCoverage} from './import-statement-coverage.ts';
@@ -170,6 +171,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
       return result.answer.result!;
      });
     }),
+    savingsFollowup:(request,prior)=>within(db=>inspectSavingsFollowup(db,userId,env,request,prior)),
     ledgerEvidence:request=>within(async db=>{
      const dataset=await timed('readMs',()=>operationsDataset(db,userId));
      if(request.kind==='scoped_selection'&&(request.mode==='party_rename_history'||request.mode==='category_structure'))return catalogAnalysis(db,userId,request,env,{catalog:dataset.state,rows:dataset.operations},calendar.timezone);

@@ -1,0 +1,3 @@
+# Saved savings followup
+
+A07-07: retrieve the exact server-produced saved scenario from the authenticated chat and explain its base, count and percentage without inventing spending motives. A07-09: compare one complete baseline month with the immediately following completed month, using the saved category and scope; show target, observed saving, variance and changed historical base, no inferred cause or automatic scheduling. Missing observations do not prove zero spend. Eight frozen multi-turn cases and calendar edge guards. This handles saved ordinary read-based savings scenarios, not every other plan family or arbitrary follow-up. No paid calls.

@@ -3635,6 +3635,14 @@ async function runLocalLedgerFixture(t:import('node:test').TestContext,fixtureNa
    const current=await financeView(db,'first');
    await db.query("INSERT INTO finance.classification_dispatch(user_id,generation,state) VALUES('first',$1,'queued') ON CONFLICT(user_id) DO UPDATE SET state='queued'",[current.generation]);
   }
+  if(fixture.id==='standard-ledger-isolated-savings-followup'){
+   const state=await financeView(db,'first'),accountId=state.accounts.find(a=>a.name==='Учебный счёт Т-Банка')!.id,cafe=state.categories.find(c=>c.name==='Еда вне дома'&&c.parentId===null)!;
+   const date={precision:'day' as const,date:'2026-09-10'},merchant='Учебное кафе сентября';
+   const row=await acceptObservation(db,'first',importEpoch(state),randomUUID(),null,{accountId,operationDate:date,postedDate:date,amountMinor:'-160000',currency:'RUB',merchantText:merchant,description:merchant,bankCategory:'Учебная категория',bankRefHmac:null,versions:{parser:'synthetic-savings-followup',normalizer:'1',sanitizer:'1'}},'purchase');
+   transactions.set(21,row.transactionId);
+   const {previewFinance,commitFinance}=await import('../src/finance.ts'),w=await financeView(db,'first'),actionId=randomUUID();
+   await previewFinance(db,'first',{actionId,generation:w.generation,revision:w.revision,intent:{kind:'operation',id:row.transactionId,patch:{role:'expense',categoryId:cafe.id,subcategoryId:null}}});await commitFinance(db,'first',{actionId});
+  }
   if(fixture.id==='standard-ledger-isolated-context-selection'){
    const {previewFinance,commitFinance}=await import('../src/finance.ts');
    const command=async(intent:unknown)=>{const w=await financeView(db,'first'),actionId=randomUUID();await previewFinance(db,'first',{actionId,generation:w.generation,revision:w.revision,intent});await commitFinance(db,'first',{actionId});};
@@ -4695,3 +4703,5 @@ test('R11 catalog history verifies stable party identity and non-mutating catego
 test('R11 explicit allocation and custom financial formula decisions use exact arithmetic without model or writes',async t=>runEmptyAcceptanceFixture(t,'empty-explicit-financial-decisions'));
 
 test('R11 exact unresolved operation selection and duplicate category correction preserve prior scope',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-context-selection'));
+
+test('R11 savings rationale and next-month review use saved scenario and matching actual scope',async t=>runLocalLedgerFixture(t,'standard-ledger-isolated-savings-followup'));

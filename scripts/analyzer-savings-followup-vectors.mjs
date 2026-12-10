@@ -1,0 +1,20 @@
+// Independent saved scenario and later actual arithmetic.
+export function buildSavingsFollowupFixtures(){
+ const fmt=n=>(n<0?'−':'')+String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0')+',00 ₽';
+ const eq=(id,path,value)=>({id,path,op:'eq',value}),has=(id,value)=>({id,path:'answer.text',op:'contains',value}),no={id:'no-write',path:'answer.proposal',op:'absent'};
+ const scenarios=[],vs=['baseline','conversational','structural','boundary'];
+ const add=(id,link,i,turns)=>scenarios.push({id:id+'-'+vs[i],links:[link],variant:vs[i],turns});
+ const plan=(period,category,base,pct,labels)=>({text:period+' посчитай экономию, если сократить расходы по категории «'+category+'» на '+pct+'%',status:'completed',route:'server',selection:labels,checks:[eq('purpose','answer.query.options.purpose','savings'),eq('base','answer.analysis.savings.0.baseMinor',String(base*100)),eq('saving','answer.analysis.savings.0.savingMinor',String(base*pct)),eq('percent','answer.analysis.savings.0.reductionPercent',pct),no]});
+ const explain=(text,category,base,count,pct,saving)=>({text,status:'explanation',route:'server',checks:[eq('mode','answer.mode','deterministic'),has('category','Сохранённая статья «'+category+'»'),has('base','база '+fmt(base)+', операций '+count),has('percent','условное сокращение '+pct+'%'),has('saving','план экономии '+fmt(saving)),has('reason','Категория и процент заданы в исходном запросе'),has('no-necessity','не доказательство регулярности или ненужности'),no]});
+ const clarify=(text,phrase)=>({text,status:'ambiguous',route:'server',checks:[eq('mode','answer.mode','clarification'),has('reason',phrase),no]});
+ const compare=(text,actual,target,saved,variance,reason,dependencySelection)=>({text,status:'explanation',route:'server',dependencySelection,checks:[eq('mode','answer.mode','deterministic'),has('target','Целевые расходы: '+fmt(target)),has('actual','Сохранённые фактические расходы: '+fmt(actual)),has('observed','Наблюдаемая экономия относительно исходного плана: '+fmt(saved)),has('variance','Отклонение от плановой экономии: '+fmt(variance)),has('outcome',reason),has('coverage','Полнота выписок не подтверждена'),no]});
+ add('savings-rationale','A07-07',0,[plan('За октябрь 2026','Еда вне дома',1000,20,[4]),explain('Почему ты выбрал эту статью для сокращения?','Еда вне дома',1000,1,20,200)]);
+ add('savings-rationale','A07-07',1,[plan('За ноябрь 2026','Продукты',4600,10,[10,12,13]),explain('Объясни основание экономии по категории «Продукты»','Продукты',4600,3,10,460)]);
+ add('savings-rationale','A07-07',2,[plan('За сентябрь 2026','Еда вне дома',1600,30,[21]),explain('Почему ты выбрал категорию «Еда вне дома» для сокращения?','Еда вне дома',1600,1,30,480)]);
+ add('savings-rationale','A07-07',3,[clarify('Почему ты выбрал эту статью для сокращения?','Нужен сохранённый план экономии')]);
+ add('savings-review','A07-09',0,[plan('За октябрь 2026','Еда вне дома',1000,20,[4]),compare('Проверь, сработал ли прошлый план экономии через месяц',1200,800,-200,-400,'целевое сокращение не достигнуто',[4,16])]);
+ add('savings-review','A07-09',1,[plan('За сентябрь 2026','Еда вне дома',1600,20,[21]),compare('Сравни фактическую экономию с прошлым планом через месяц',1000,1280,600,280,'Арифметически цель достигается',[4,21])]);
+ add('savings-review','A07-09',2,[plan('За октябрь 2026','Продукты',4000,15,[1,3]),compare('Проверь экономию по категории «Продукты» через месяц',4600,3400,-600,-1200,'целевое сокращение не достигнуто',[1,3,10,12,13])]);
+ add('savings-review','A07-09',3,[plan('За 1–15 октября 2026','Еда вне дома',1000,20,[4]),clarify('Проверь, сработал ли предыдущий план экономии через месяц','Исходный план не охватывает ровно один полный календарный месяц')]);
+ return [{version:'cashneuro-acceptance-fixture/1',id:'standard-ledger-isolated-savings-followup',dataSet:'standard_ledger',corpus:'public_dev',execution:'isolated_proposal',scenarios}];
+}
