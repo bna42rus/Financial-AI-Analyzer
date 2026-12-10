@@ -84,3 +84,20 @@ test('revision acceptance requires observed mutation, correct revision dimension
  }
  assert.throws(()=>verifyOfflineAcceptanceEvidence([iso],{...good,rows:[good.rows[0],{...good.rows[1],mutationObservation:{...observed,dataChanged:false}}]},commit),/ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED/);
 });
+
+test('paid admission rejects unexpected oracle metadata, extra counters and a non-public inventory',()=>{
+ const second={...row,case:'one-t02'},good=offlineEvidence([f],line(row)+line(second),commit);
+ assert.equal(verifyOfflineAcceptanceEvidence([f],good,commit).planned,2);
+ for(const extra of [
+  {calendarAnchor:'2026-12-10'},
+  {calendarOracle:{period:'previous_month',metric:'expenses'}},
+  {execution:'isolated_proposal'},
+  {proposalOracle:{source:'previous_read',labels:[1]}},
+  {revisionMutation:{kind:'category',label:1,name:'Продукты'}}
+ ])assert.throws(()=>verifyOfflineAcceptanceEvidence([f],{...good,rows:[good.rows[0],{...good.rows[1],...extra}]},commit),/ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED/);
+ assert.throws(()=>verifyOfflineAcceptanceEvidence([f],{...good,counts:{...good.counts,UNKNOWN:0}},commit),/ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED/);
+ assert.throws(()=>verifyOfflineAcceptanceEvidence([{...f,corpus:'independent_holdout'}],good,commit),/ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED/);
+ const badHash={...f,sha256:'invalid'},invalid={...good,rows:good.rows.map(r=>({...r,sha256:'invalid'}))};
+ assert.throws(()=>verifyOfflineAcceptanceEvidence([badHash],invalid,commit),/ACCEPTANCE_OFFLINE_EVIDENCE_REQUIRED/);
+ assert.equal(offlineEvidence([f],line(row)+line({...second,calendarAnchor:'2026-12-10'}),commit).status,'INCOMPLETE_OR_FAILED');
+});
