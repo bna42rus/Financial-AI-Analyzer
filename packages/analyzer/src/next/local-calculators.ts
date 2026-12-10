@@ -2,6 +2,7 @@ import {decisionCalculatorKinds,decisionScenarioMetadata} from './decision-scena
 import {scalarContextIntent} from './scalar-context.ts';
 import {independentReportClauses,explicitNewTaskBody,freshTaskParsingState,maxCompositionSections} from './independent-composition.ts';
 import {assertClosedSchema} from '../closed-schema.ts';
+import {depositContractLabels,isDepositContractKind} from '../deposit-contract-calculator.ts';
 import {calculateFinancial,calculatorCapabilities,calculatorRublesMinor,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,LoanInput} from '../calculators.ts';
 import {parseMoneyLiteral} from '../money-literals.ts';
@@ -336,6 +337,7 @@ export function calculatorGrammarInventory(){
  });
 }
 export function calculatorFieldLabel(kind:string,field:string){
+ if(isDepositContractKind(kind))return depositContractLabels[field];
  return decisionScenarioMetadata[kind]?.fields[field]?.[0]??calculators.find(c=>c.kind===kind)?.fields.find(f=>f[0]===field)?.[1];
 }
 function labelled(calculator:Calculator,body:string):Values|null{

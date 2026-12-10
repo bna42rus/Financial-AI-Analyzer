@@ -1,4 +1,5 @@
 /** Shared non-loan draft contract, backed by the existing closed calculators. */
+import {isDepositContractKind,contractMissing,verifyDepositContractEdit} from '../deposit-contract-calculator.ts';
 import {calculatorCapabilities,defaultDepositMonthlyAdditionRubles,parseCalculatorInput} from '../calculators.ts';
 import type {CalculatorInput,CalculatorResult,LoanInput} from '../calculators.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
@@ -24,9 +25,14 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  const draft:CalculationDraft={kind:'calculation',calculator:params.calculator,input:structuredClone(previous?.input??{})};
  for(const edit of params.edits){if(edit.op==='clear')delete draft.input[edit.field];else{
   if(!sourceOccurrences(edit.quote,question).length)throw new TypeError('TASK_EVIDENCE_MISSING');
+  if(isDepositContractKind(params.calculator))verifyDepositContractEdit(params.calculator,edit.field,edit.value,edit.quote);
   if(params.calculator==='cashflow_calendar'&&edit.field==='registrySelection')checkRegistrySelection(edit.value as RegistrySelection,edit.quote,question);
   draft.input[edit.field]=structuredClone(edit.value);
  }}
+ if(isDepositContractKind(draft.calculator)&&params.edits.some(edit=>edit.field==='closePolicy'&&edit.op==='set'&&edit.value==='preserve')){
+  if(params.edits.some(edit=>['closeRatePercent','closeCapitalization'].includes(edit.field)&&edit.op==='set'))throw new TypeError('TASK_EVIDENCE_MISSING');
+  delete draft.input.closeRatePercent;delete draft.input.closeCapitalization;
+ }
  // A self-contained change to a saved deposit supplies zero even if the
  // model omits the optional field. Compound requests still require review.
  if(params.calculator==='deposit'&&previous&&!params.edits.some(edit=>edit.field==='monthlyAdditionRubles')&&
@@ -53,4 +59,4 @@ export function calculatorDraft(params:CalculationParameters,question:string,pre
  }
 }
 
-export function calculationMissing(kind:GeneralCalculatorKind,input:Record<string,unknown>){return requiredCalculatorFields(kind).filter(field=>input[field]===undefined&&!(kind==='cashflow_calendar'&&field==='entries'&&input.registrySelection!==undefined&&input.scheduleAnchors===undefined));}
+export function calculationMissing(kind:GeneralCalculatorKind,input:Record<string,unknown>){return [...requiredCalculatorFields(kind).filter(field=>input[field]===undefined&&!(kind==='cashflow_calendar'&&field==='entries'&&input.registrySelection!==undefined&&input.scheduleAnchors===undefined)),...(isDepositContractKind(kind)?contractMissing(input):[])];}

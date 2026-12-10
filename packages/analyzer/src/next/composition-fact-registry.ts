@@ -92,8 +92,10 @@ export const registeredScenarioFacts:Partial<Record<GeneralCalculatorKind,Record
  definition.bindRole?[[key,{key:'semantic:'+key,label:definition.labels[0]!,unit:definition.unit,role:definition.bindRole}]]:[]))])
 );
 export const registeredScenarioFactKeys=[...new Set(Object.values(registeredScenarioFacts).flatMap(f=>Object.keys(f??{})))];
+export const depositContractFacts:Partial<Record<GeneralCalculatorKind,Record<string,D>>>=Object.fromEntries(['deposit_contract_daily','deposit_contract_monthly'].map(kind=>[kind,{contributed:m(1,'Внесено к закрытию'),interest:m(3,'Проценты по условию закрытия'),ending:m(8,'К выплате при закрытии'),tax:m(7,'Заданный налог')}])) as Partial<Record<GeneralCalculatorKind,Record<string,D>>>;
+export const depositContractFactKeys=['contributed','interest','ending','tax'];
 export function calculatorCompositionFacts(kind:GeneralCalculatorKind):Record<string,D>|undefined{
- return compositionCalculatorFacts[kind]??standaloneInvestmentFacts[kind]??investmentDiagnosticFacts[kind]??cashflowCalendarFacts[kind]??registeredScenarioFacts[kind];
+ return compositionCalculatorFacts[kind]??standaloneInvestmentFacts[kind]??investmentDiagnosticFacts[kind]??cashflowCalendarFacts[kind]??registeredScenarioFacts[kind]??depositContractFacts[kind];
 }
 /** Explicitly selected capital is a hypothetical next scenario input, not
  * a confirmed account balance. The new destination roles are deliberately
