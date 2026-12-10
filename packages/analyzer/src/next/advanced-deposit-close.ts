@@ -40,11 +40,13 @@ function sourceSchedule(state:State):DepositSchedule|null{
  const p=active.result.input;
  return {principalMinor:checked(BigInt(calculatorRublesMinor(p.principalRubles))),months:p.months,capitalization:p.capitalization,rates:[{month:1,annualRateBps:BigInt(calculatorRublesMinor(p.annualRatePercent))},...(p.rateChanges??[]).map(r=>({month:r.month,annualRateBps:BigInt(calculatorRublesMinor(r.annualRatePercent))}))],additions:Array.from({length:p.months},(_,i)=>({month:i+1,minor:checked(BigInt(calculatorRublesMinor(p.monthlyAdditionRubles??'0')))})).filter(a=>a.minor>0n)};
 }
+const monthlyHeader=/^(?:рассчитай|посчитай) (?:сложное )?досрочное закрытие вклада по месячной модели:\s*(.+)$/u;
+const previousMonthlyHeader=/^(?:рассчитай|посчитай) досрочное закрытие (?:предыдущего|сохраненного) вклада по месячной модели:\s*(.+)$/u;
+const dailyHeader=/^(?:(?:рассчитай|посчитай|вычисли) (?:сумму при )?(?:досрочном закрытии|досрочное закрытие) вклада|сколько (?:получу|мне выплатят) при досрочном закрытии вклада) (?:по (?:дневной|ежедневной|календарной) модели|по (?:реальным |фактическим )?датам|с ежедневным начислением)\s*:\s*(.+)$/u;
 export function advancedDepositRequest(question:string,state:State):AdvancedDepositRequest|null{
  const daily=dailyDepositRequest(question);if(daily)return daily;
  const q=foldSource(question).replace(/[.!?]+$/u,'');
- const fresh=/^(?:рассчитай|посчитай) (?:сложное )?досрочное закрытие вклада по месячной модели:\s*(.+)$/u.exec(q);
- const prior=/^(?:рассчитай|посчитай) досрочное закрытие (?:предыдущего|сохраненного) вклада по месячной модели:\s*(.+)$/u.exec(q);
+ const fresh=monthlyHeader.exec(q),prior=previousMonthlyHeader.exec(q);
  if(!fresh&&!prior){
   if(/^(?:что выйдет при закрытии вклада раньше,? если ставка менялась и были пополнения|сколько получу при досрочном закрытии вклада с изменениями ставки и пополнениями)$/u.test(q))return {kind:'missing',reason:'Условия договора, график ставок и пополнений не указаны.'};
   return null;
@@ -143,14 +145,18 @@ function dated<T>(s:string,parse:(s:string)=>T){
 const dailyFields=['начальная сумма','дата открытия','дата окончания','дата закрытия','база дней','округление','ставки','пополнения','снятия','капитализация','условие закрытия','капитализация при закрытии','уже выплаченные проценты','комиссии','налог'].sort((a,b)=>b.length-a.length);
 const fieldAliases:Readonly<Record<string,string>>={'сумма вклада':'начальная сумма','открытие':'дата открытия','плановое окончание':'дата окончания','досрочное закрытие':'дата закрытия','дневная база':'база дней','график ставок':'ставки','график пополнений':'пополнения','частичные снятия':'снятия','правило закрытия':'условие закрытия','выплачено процентов':'уже выплаченные проценты','комиссия':'комиссии'};
 const dailyKeys=[...dailyFields,...Object.keys(fieldAliases)].sort((a,b)=>b.length-a.length);
-export function dailyDepositRequest(question:string):AdvancedDepositRequest|null{
- const q=foldSource(question).replace(/[.!?]+$/u,'');
- const header=/^(?:(?:рассчитай|посчитай|вычисли) (?:сумму при )?(?:досрочном закрытии|досрочное закрытие) вклада|сколько (?:получу|мне выплатят) при досрочном закрытии вклада) (?:по (?:дневной|ежедневной|календарной) модели|по (?:реальным |фактическим )?датам|с ежедневным начислением)\s*:\s*(.+)$/u.exec(q);
- if(!header)return null;
- try{
-  const clauses=header[1]!.split(/\s*;\s*/u),raw=new Map<string,string>(),f=new Map<string,string>();
+function dailyFieldMap(body:string){
+  const clauses=body.split(/\s*;\s*/u),raw=new Map<string,string>(),f=new Map<string,string>();
   for(const clause of clauses){const key=dailyKeys.find(k=>clause.startsWith(k+' ')||clause.startsWith(k+':')||clause.startsWith(k+'='));if(!key||raw.has(key))return invalid();raw.set(key,clause.slice(key.length).trim());}
   for(const [key,value] of raw){const canonical=fieldAliases[key]??key;if(f.has(canonical))return invalid();f.set(canonical,value.replace(/^[:=]\s*/u,''));}
+ return f;
+}
+export function dailyDepositRequest(question:string):AdvancedDepositRequest|null{
+ const q=foldSource(question).replace(/[.!?]+$/u,'');
+ const header=dailyHeader.exec(q);
+ if(!header)return null;
+ try{
+  const f=dailyFieldMap(header[1]!);
   const get=(name:string)=>{const s=f.get(name);if(!s)return invalid();return s;};
   const b=get('база дней'),basis=b==='act/365'||b==='act/365 fixed'?'act365':b==='act/act'?'actact':invalid();
   const o=get('округление'),rounding=o==='ежедневно'?'daily':o==='при капитализации и выплате'||o==='при начислении на счет и выплате'?'at_credit':invalid();
@@ -216,4 +222,49 @@ function presentDailyDepositClose(input:DailyDepositCloseInput){
    'Ставки и движения действуют до начисления за указанную дату; ежемесячная капитализация производится в последний календарный день месяца. День закрытия и операции этого дня не входят в расчёт. Предыдущие выплаты указаны отдельно от частичных снятий. Иные правила банка требуют другого расчёта. Операции и обязательства не изменены.'
   ].join('\n\n')};
  }catch{return {clarification:true,text:'Проверьте даты, остаток при частичных снятиях, ставки, график и выплаты. Точный результат возможен только по согласованным условиям договора.'};}
+}
+
+
+/** Read any complete set of labelled clauses without inventing fields.
+ * Unknown/contradictory literals remain outside this deterministic proof.
+ * Numeric validation, conditional requirements and execution belong to the
+ * common calculator compiler. Both complete and partial forms use the same
+ * literal readers and calendar conventions as the original parser. */
+const decimalContract=(n:bigint)=>(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');
+export function literalDepositContractDraft(question:string,state:State){
+ const q=foldSource(question).replace(/[.!?]+$/u,'');
+ const daily=dailyHeader.exec(q),monthly=monthlyHeader.exec(q),prior=previousMonthlyHeader.exec(q);
+ if(!daily&&!monthly&&!prior)return null;
+ const kind=daily?'deposit_contract_daily' as const:'deposit_contract_monthly' as const;
+ try{
+  const f=daily?dailyFieldMap(daily[1]!):fields((monthly??prior)![1]!,prior?closureFields:allFields);
+  const input:Record<string,unknown>={};
+  if(prior){
+   const p=sourceSchedule(state);if(!p)return null;
+   Object.assign(input,{principalRubles:decimalContract(p.principalMinor),months:p.months,capitalizationType:p.capitalization?'monthly':'none',rateSchedule:p.rates.map(e=>({month:e.month,annualRatePercent:decimalContract(e.annualRateBps)})),contributionSchedule:p.additions.map(e=>({month:e.month,amountRubles:decimalContract(e.minor)}))});
+  }
+  for(const [name,value] of f){
+   if(!value)return invalid();
+   if(name==='начальная сумма')input.principalRubles=decimalContract(money(value));
+   else if(name==='срок')input.months=term(value);
+   else if(name==='прошло')input.elapsedMonths=term(value);
+   else if(name==='дата открытия')input.openingDate=dateLiteral(value);
+   else if(name==='дата окончания')input.maturityDate=dateLiteral(value);
+   else if(name==='дата закрытия')input.closingDate=dateLiteral(value);
+   else if(name==='база дней')input.dayBasis=value==='act/365'||value==='act/365 fixed'?'act365':value==='act/act'?'actact':invalid();
+   else if(name==='округление')input.accrualRounding=value==='ежедневно'?'daily':value==='при капитализации и выплате'||value==='при начислении на счет и выплате'?'at_credit':invalid();
+   else if(name==='капитализация'||name==='капитализация при закрытии')input[name==='капитализация'?'capitalizationType':'closeCapitalization']=daily?dailyCapital(value):capital(value)?'monthly':'none';
+   else if(name==='ставки')input.rateSchedule=daily?dated(value,rate).map(e=>({date:e.date,annualRatePercent:decimalContract(e.value)})):scheduled(value,rate).map(e=>({month:e.month,annualRatePercent:decimalContract(e.value)}));
+   else if(name==='пополнения'||name==='снятия')input[name==='пополнения'?'contributionSchedule':'withdrawalSchedule']=daily?dated(value,money).map(e=>({date:e.date,amountRubles:decimalContract(e.value)})):scheduled(value,money).map(e=>({month:e.month,amountRubles:decimalContract(e.value)}));
+   else if(name==='условие закрытия'){
+    if(value==='сохраняются начисленные проценты'){if(f.has('капитализация при закрытии'))return invalid();input.closePolicy='preserve';}
+    else if(value==='пересчет')input.closePolicy='recalculate';
+    else{const m=/^пересчет по (.+)$/u.exec(value);if(!m)return invalid();input.closePolicy='recalculate';input.closeRatePercent=decimalContract(rate(m[1]!));}
+   }else if(name==='уже выплаченные проценты')input.paidInterestRubles=decimalContract(money(value));
+   else if(name==='комиссии')input.feesRubles=decimalContract(money(value));
+   else if(name==='налог')input.taxRubles=decimalContract(money(value));
+   else return invalid();
+  }
+  return {kind,input,prior:!!prior};
+ }catch{return null;}
 }

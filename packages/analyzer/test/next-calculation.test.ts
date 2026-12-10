@@ -393,10 +393,25 @@ import {localDepositContractProof} from '../src/next/deposit-contract-proof.ts';
 test('local contract compiler re-derives a complete request and rejects a different model action, amount or source',()=>{
  const q='Рассчитай досрочное закрытие вклада по месячной модели: начальная сумма 100000 рублей; срок 6 месяцев; ставки 1: 12% / 3: 6%; пополнения 1: 10000 рублей / 3: 5000 рублей / 5: 20000 рублей; капитализация ежемесячно; прошло 3 месяца; условие закрытия пересчёт по 0%; капитализация при закрытии нет; уже выплаченные проценты 0 рублей; комиссии 100 рублей; налог 0 рублей';
  const s=new PrototypeSession(scope).snapshot(),proof=localDepositContractProof(q,s);
- assert.ok(proof);assert.equal(financialMetric(calculateFinancial(proof.input),'ending','money'),'11490000');
+ assert.ok(proof?.input);assert.equal(financialMetric(calculateFinancial(proof.input),'ending','money'),'11490000');
  const prepared=prepareTask(s,env(8915,q),proof.intent);assert.equal(prepared.status,'ready');
  assert.throws(()=>prepareTask(s,env(8916,q),intent('percentage',[])),/TASK_EVIDENCE_MISSING/);
  assert.throws(()=>prepareTask(s,env(8917,q),intent('deposit_contract_monthly',[{field:'principalRubles',op:'set',value:'100',quote:'100000 рублей'}])),/TASK_EVIDENCE_MISSING/);
  assert.equal(localDepositContractProof(q+'; удали операции',s),null);
  assert.equal(localDepositContractProof('Рассчитай досрочное закрытие предыдущего вклада по месячной модели: прошло 2 месяца; условие закрытия сохраняются начисленные проценты; уже выплаченные проценты 0 рублей; комиссии 0 рублей; налог 0 рублей',s),null);
+});
+
+
+test('partially specified labelled deposit contract preserves only established fields and accepts later explicit terms',async()=>{
+ let s=new PrototypeSession(scope);
+ const q='Рассчитай досрочное закрытие вклада по дневной модели: начальная сумма 36600 рублей; дата открытия 2024-02-28; дата окончания 2024-03-04; дата закрытия 2024-03-02; база дней ACT/ACT; округление при капитализации и выплате; ставки 2024-02-28: 10% / 2024-03-02: 20%; пополнения 2024-02-29: 3660 рублей; снятия 2024-03-01: 3660 рублей; капитализация нет; условие закрытия пересчёт по 5%; капитализация при закрытии нет';
+ const proof=localDepositContractProof(q,s.snapshot());assert.ok(proof);assert.equal(proof.input,null);assert.deepEqual(proof.missing,['paidInterestRubles','feesRubles','taxRubles']);
+ let r=await run(s,8920,q,proof.intent);assert.equal(r.status,'waiting');
+ s=PrototypeSession.fromTrustedCheckpoint(scope,JSON.parse(JSON.stringify(s.snapshot())));
+ const pending=s.snapshot().pending;assert.ok(pending?.draft.kind==='calculation');
+ assert.equal(pending.draft.input.principalRubles,'36600.00');assert.equal(Object.hasOwn(pending.draft.input,'feesRubles'),false);
+ const p2='Выплачено 5 рублей, комиссия 1 рубль, налог 0,50 рубля.';
+ r=await run(s,8921,p2,intent('deposit_contract_daily',[{field:'paidInterestRubles',op:'set',value:'5',quote:'5 рублей'},{field:'feesRubles',op:'set',value:'1',quote:'1 рубль'},{field:'taxRubles',op:'set',value:'0.50',quote:'0,50 рубля'}],{mode:'answer',clarification:pending.handle,option:null}));
+ if(r.status!=='completed'||r.outcome.kind!=='calculation')throw Error('partial deposit '+JSON.stringify(r));
+ assert.equal(financialMetric(r.outcome.result,'ending','money'),'3660900');
 });

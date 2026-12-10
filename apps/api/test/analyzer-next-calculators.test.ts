@@ -766,3 +766,16 @@ test('full local deposit contract uses the shared executor, saves inputs, and re
  assert.equal(next.result.status,'completed');assert.equal(next.result.understandingCalls,0);
  assert.match(next.answer.text,/К выплате при закрытии: 1,01 ₽/u);
 });
+
+
+test('local incomplete labelled deposit opens a durable clarification instead of discarding known conditions',async()=>{
+ const q='Рассчитай досрочное закрытие вклада по месячной модели: начальная сумма 100000 рублей; срок 6 месяцев; ставки 1: 12%; пополнения нет; капитализация нет; прошло 2 месяца; условие закрытия сохраняются начисленные проценты';
+ const no=()=>assert.fail('provider or ledger access');
+ const session=new PrototypeSession(scope);
+ const first=await executeNextTurn(session,environment(9813,q),no,journal().value,async()=>{},no);
+ assert.equal(first.result.status,'waiting');
+ assert.equal(first.result.understandingCalls,0);
+ const snapshot=session.snapshot();assert.equal(snapshot.pending?.draft.kind,'calculation');
+ assert.deepEqual(taskProjection(snapshot).pending?.missing,['paidInterestRubles','feesRubles','taxRubles']);
+ assert.match(first.answer.text,/комиссии/u);
+});
