@@ -9,3 +9,7 @@ The explicit whole-question grammar accepts 2–12 category/bank operands with a
 ## Authenticated dialogue continuation
 
 A scoped union is stored only after successful guarded execution, with owned category IDs, bank relationships, actual period, access/generation/data revision and canonical global scope. Exact add/remove, delivery exclusion removal, merchant grouping and period changes reuse that selection. Changed access/data/global scope requires an explicit restatement. An unrelated substantive turn clears the implicit selection, without deleting historical answers. Repeated pairs remain idempotent. Merchant grouping sums selected terminal portions only. The D17/X02/X03 public dialogue asserts all five exact operation sets, totals and no writes. This is not independent or live acceptance; arbitrary mixed free-form amendments are not yet proved.
+
+## Independent temporal roles and strict windows
+
+The new full-utterance temporal proof independently binds purchase and posting periods and rejects swapped or dropped roles. The bounded clock proof uses minute-strict lower and upper limits and one explicitly named weekday; missing time or posting evidence is not substituted. The event dialogue accepts an explicit two-week duration before asking for the actual event date. Public X15, X16 and X18 examples and positive/negative selector tests were added. Savings followup amounts are validated only in the guarded application stage, and goal contributions are capped at the required amount with unused scenario savings reported separately. No live model calls.

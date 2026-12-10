@@ -30,6 +30,18 @@ function build(sources){
  scenario("filter-new-task-no-leak",["X41"],[oct("Покажи расходы за октябрь 2026","expenses",610000,[1,2,3,4,8]),oct("То же самое, но без Такси","expenses",550000,[1,3,4,8]),nov("А теперь за ноябрь","expenses",650000,[10,12,13,15,16,17]),read("Начнём новый вопрос: мои доходы за 2026 год","income","2026-01-01","2026-12-31",9230000,[5,9,14])]),
  scenario("local-only-continuation",["X49"],[oct("Без ИИ. Сколько я потратил за октябрь 2026?","expenses",610000,[1,2,3,4,8]),nov("Без ИИ. А за ноябрь?","expenses",740000,[10,11,12,13,15,16,17])])
  ];
+
+ standard.push(scenario("operation-posting-role-independence",["X15"],[
+  turn("Покажи покупки за октябрь 2026, проведенные банком за ноябрь 2026",[eq("metric","answer.query.metric","operation_count"),eq("kind","answer.query.filter.kind","purchase"),eq("from","answer.query.filter.from","2026-10-01"),eq("through","answer.query.filter.through","2026-10-31"),eq("posted-from","answer.query.filter.postedFrom","2026-11-01"),eq("posted-through","answer.query.filter.postedThrough","2026-11-30"),eq("count","answer.analysis.value","0")],{selection:[]}),
+  oct("Покажи расходы за октябрь 2026","expenses",610000,[1,2,3,4,8])
+ ]));
+ standard.push(scenario("strict-friday-evening",["X16"],[
+  turn("Покажи платежи после 22 часов, но до полуночи, по пятницам за октябрь 2026",[eq("from","answer.query.filter.from","2026-10-01"),eq("through","answer.query.filter.through","2026-10-31"),eq("time-from","answer.query.filter.timeFrom","22:01"),eq("time-through","answer.query.filter.timeThrough","23:59"),eq("weekday","answer.query.filter.weekdays",[5]),eq("count","answer.analysis.value","0"),eq("unknown-time","answer.analysis.missingTemporalCount",6)],{selection:[]})
+ ]));
+ standard.push(scenario("two-weeks-around-event",["X18"],[
+  turn("Сравни расходы за две недели до переезда и после него",[eq("mode","answer.mode","clarification"),contains("date","answer.text","Укажите точную дату события"),contains("days","answer.text","по 14 дней сохранены")],{},"ambiguous"),
+  turn("2026-11-04",[eq("mode","answer.mode","deterministic"),contains("before","answer.text","2026-10-21 — 2026-11-03"),contains("after","answer.text","2026-11-04 — 2026-11-17"),contains("before-value","answer.text","3\u00a0500,00 ₽"),contains("after-value","answer.text","2\u00a0500,00 ₽"),contains("delta","answer.text","−1\u00a0000,00 ₽"),contains("not-causal","answer.text","Изменение не доказывает влияние события.")],{},"explanation")
+ ]));
  const metrics=(values)=>values.map((v,i)=>eq("metric-"+i,`answer.calculation.metrics.${i}.value`,String(v)));
  const tariff=get("empty-explicit-financial-decisions","bounded-tariff-dialogue");
  const deposit=get("empty-advanced-deposit-close","daily-deposit-unknown-contract");

@@ -10,6 +10,8 @@ import type {Query} from '../src/registry.ts';
 import type {OperationSelector} from '../../finance-core/src/operations.ts';
 import {sourceNameIndex} from '../src/next/source-literals.ts';
 import {localReportIntent} from '../src/next/local-report.ts';
+import {exactTemporalRead} from '../src/next/read-filters.ts';
+import {eventExpenseDialogue} from '../src/next/event-expense-dialogue.ts';
 import {resolveScopedSelection,newScopedUnionContext,scopedUnionPatch,applyScopedUnionPatch} from '../src/next/scoped-selection.ts';
 import {parseUnderstanding} from '../src/next/workflow.ts';
 import {periodExpression} from '../src/next/period.ts';
@@ -486,4 +488,31 @@ test('correlated union patches preserve owned pair identity, scope, exclusion an
  for(const q of ['В ноябре сколько я потратил?','В каких магазинах покупаю реже, но трачу больше?','С 1 ноября покажи доходы'])assert.equal(scopedUnionPatch(q,e.date,r.period),null,q);
  assert.deepEqual(scopedUnionPatch('А теперь за январь 2025',e.date,r.period),{kind:'period',period:'за январь 2025'});
  assert.throws(()=>resolveScopedSelection({kind:'scoped_selection',questionQuote:q+' и удали операции'},env(q+' и удали операции')),/TASK_PERIOD_UNSUPPORTED/);
+});
+
+test('operation and posting dates stay independent, including missing posting evidence',()=>{
+ const q='Покажи покупки за октябрь 2026, проведенные банком за ноябрь 2026',e=env(q),intent=localReportIntent(e,emptyState(scope));
+ assert.ok(intent);assert.equal(intent.action,'read');if(intent.action!=='read')assert.fail();
+ const p=prepareTask(emptyState(scope),e,intent);if(p.status!=='ready'||p.task.kind!=='read')assert.fail();
+ const f=p.task.node.query.filter;assert.equal(f.from,'2026-10-01');assert.equal(f.through,'2026-10-31');assert.equal(f.postedFrom,'2026-11-01');assert.equal(f.postedThrough,'2026-11-30');assert.equal(f.kind,'purchase');
+ const timed=[{...rows[0]!,date:{precision:'day' as const,date:'2026-10-31'},postedDate:{precision:'day' as const,date:'2026-11-01'}},{...rows[1]!,date:{precision:'day' as const,date:'2026-10-31'}},{...rows[2]!,date:{precision:'day' as const,date:'2026-11-01'},postedDate:{precision:'day' as const,date:'2026-10-31'}}];
+ assert.deepEqual(createOperationSelector(timed,catalog)(f).map(r=>r.id),[rows[0]!.id]);
+ const wrong=structuredClone(intent);const first=wrong.parameters.conditions.find(c=>c.field==='period')!,second=wrong.parameters.conditions.find(c=>c.field==='postedPeriod')!;
+ if(first.op!=='set'||second.op!=='set')assert.fail();[first.expression,second.expression]=[second.expression,first.expression];
+ assert.throws(()=>prepareTask(emptyState(scope),e,wrong),/TASK_(?:TEMPORAL|PERIOD)/);
+});
+test('strict evening and weekday constraints preserve both ends and reject model widening',()=>{
+ const q='Покажи платежи после 22 часов, но до полуночи, по пятницам за октябрь 2026',e=env(q),intent=localReportIntent(e,emptyState(scope));
+ assert.ok(intent);if(intent.action!=='read')assert.fail();const p=prepareTask(emptyState(scope),e,intent);if(p.status!=='ready'||p.task.kind!=='read')assert.fail();
+ const f=p.task.node.query.filter;assert.equal(f.timeFrom,'22:01');assert.equal(f.timeThrough,'23:59');assert.deepEqual(f.weekdays,[5]);
+ const dated=(n:number,date:string,time?:string)=>({...rows[0]!,id:id(n),date:{precision:'day' as const,date,...(time?{time}:{})}});
+ const timed=[dated(971,'2026-10-02','22:00'),dated(972,'2026-10-02','22:01'),dated(973,'2026-10-02','23:59'),dated(974,'2026-10-03','22:30'),dated(975,'2026-10-02')];
+ assert.deepEqual(createOperationSelector(timed,catalog)(f).map(r=>r.id).sort(),[id(972),id(973)]);
+ const wrong=structuredClone(intent);delete wrong.parameters.options.clock;assert.throws(()=>prepareTask(emptyState(scope),e,wrong),/TASK_TEMPORAL_SCOPE_CONFLICT/);
+ assert.equal(exactTemporalRead(q+' и удали операции',e.date),null);
+ assert.equal(exactTemporalRead(q.replace('полуночи','21:00'),e.date),null);
+});
+test('event comparison keeps two weeks explicit and requests the actual event date',()=>{
+ const initial=eventExpenseDialogue('Сравни расходы за две недели до переезда и после него','2026-12-03');assert.equal(initial?.kind,'waiting');if(initial?.kind!=='waiting')assert.fail();assert.equal(initial.fields.days,14);
+ const next=eventExpenseDialogue('2026-11-04','2026-12-03',initial.fields);if(next?.kind!=='ready')assert.fail();assert.deepEqual(next.request.before,{from:'2026-10-21',through:'2026-11-03'});assert.deepEqual(next.request.after,{from:'2026-11-04',through:'2026-11-17'});
 });

@@ -63,7 +63,7 @@ import {calculatorCapabilities} from '../calculators.ts';
 import {ambiguousLoanTreatment,ordinaryLoanTreatment,interestTreatmentField} from './loan-interest-treatment.ts';
 import type {CalculationDraft,GeneralCalculatorInput,GeneralCalculatorResult} from './calculation.ts';
 import {hasWeekdaySource} from './weekdays.ts';
-import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
+import {clockFromQuestion,literalReadFilter,exactTemporalRead} from './read-filters.ts';
 import {asksForSourceDate,resolveFinancialSource} from './local-source.ts';
 import type {FinancialSourceRequest,FinancialSourcesResult} from '../financial-sources.ts';
 import {reportFollowUp} from './report-followup.ts';
@@ -1401,13 +1401,25 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(p.options.comparisonPeriod&&canonical(p.options.comparisonPeriod)!==canonical(periods.base))fail('TASK_COMPARISON_PERIOD_MISMATCH');
   node.query={...node.query,filter:{...node.query.filter,...periods.current},options:{...node.query.options,comparisonPeriod:periods.base}};
  }
+ const temporal=exactTemporalRead(env.question,env.date);
+ if(temporal){
+  const f=node.query.filter,p=temporal.operationPeriod;
+  if(node.query.metric!=='operation_count'||node.query.grouping!=='operation'||node.query.comparison!=='none'||node.query.options?.dateBasis==='posted'||f.from!==p.from||f.through!==p.through)fail('TASK_TEMPORAL_SCOPE_CONFLICT');
+  if(temporal.kind==='dual'&&(f.kind!=='purchase'||f.postedFrom!==temporal.postedPeriod.from||f.postedThrough!==temporal.postedPeriod.through))fail('TASK_TEMPORAL_SCOPE_CONFLICT');
+  if(temporal.kind==='window'&&(f.amountThrough!=='-1'||f.amountBasis!=='signed_operation'||canonical(node.query.options?.clock)!==canonical(temporal.clock)||canonical(node.query.options?.weekdays)!==canonical(temporal.days)))fail('TASK_TEMPORAL_SCOPE_CONFLICT');
+ }
  if(p.options.weekdays?.length){
-  if(!hasWeekdaySource(p.options.weekdays,env.question)&&!analytical?.weekdayGroups?.some(days=>canonical(days)===canonical(p.options.weekdays)))fail('TASK_EVIDENCE_MISSING');
+  if(!hasWeekdaySource(p.options.weekdays,env.question)&&!analytical?.weekdayGroups?.some(days=>canonical(days)===canonical(p.options.weekdays))&&!(temporal?.kind==='window'&&canonical(temporal.days)===canonical(p.options.weekdays)))fail('TASK_EVIDENCE_MISSING');
   node.query={...node.query,filter:parseOperationsFilter({...node.query.filter,weekdays:p.options.weekdays})};
  }
  if(p.options.clock){
-  if(p.options.clock.through||!p.options.clock.from||p.options.clock.from!==clockFromQuestion(env.question))fail('TASK_EVIDENCE_MISSING');
-  node.query={...node.query,filter:parseOperationsFilter({...node.query.filter,timeFrom:p.options.clock.from})};
+  if(temporal?.kind==='window'){
+   if(canonical(p.options.clock)!==canonical(temporal.clock))fail('TASK_EVIDENCE_MISSING');
+   node.query={...node.query,filter:parseOperationsFilter({...node.query.filter,timeFrom:temporal.clock.from,timeThrough:temporal.clock.through})};
+  }else{
+   if(p.options.clock.through||!p.options.clock.from||p.options.clock.from!==clockFromQuestion(env.question))fail('TASK_EVIDENCE_MISSING');
+   node.query={...node.query,filter:parseOperationsFilter({...node.query.filter,timeFrom:p.options.clock.from})};
+  }
  }
  if(node.query.options?.purpose==='recurring'&&asksForRegularSubscriptions(env.question))
   node.query={...node.query,options:{...node.query.options,regularOnly:true}};

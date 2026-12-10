@@ -215,7 +215,7 @@ export function applyScopedUnionPatch(context:ScopedReadContext,patch:ScopedUnio
 
 type PartitionGroup='first'|'second'|'unknown';
 type PartitionPatch={kind:'partition_assign';label:string;group:PartitionGroup;partition?:'necessity'|'purpose'}|{kind:'partition_view';group:PartitionGroup;partition?:'necessity'|'purpose'}|{kind:'partition_all'}|{kind:'partition_read_only'};
-type SavingsPatch={kind:'savings_percent';index:0|1;percent:number}|{kind:'savings_combine'}|{kind:'savings_separate'}|{kind:'savings_target';targetMinor:string}|{kind:'savings_goal';goal:SavingsGoalProjection}|{kind:'savings_clear_bonus'};
+type SavingsPatch={kind:'savings_percent';index:0|1;percent:number}|{kind:'savings_combine'}|{kind:'savings_separate'}|{kind:'savings_target';targetRubles:string}|{kind:'savings_goal';goal:SavingsGoalProjection}|{kind:'savings_clear_bonus'};
 export type ScopedReadPatch=ScopedUnionPatch|PartitionPatch|SavingsPatch;
 function partitionGroup(word:string):{group:PartitionGroup;partition?:'necessity'|'purpose'}|null{
  if(/^обязательн/u.test(word))return {group:'first',partition:'necessity'};
@@ -232,7 +232,7 @@ export function scopedReadPatch(question:string,context:ScopedReadContext,date:s
  if(request.mode==='spending_target'||request.mode==='spending_alternatives'){
   if(request.mode==='spending_target'){
    const target=/^(?:а )?теперь цель экономии ([\d ]+(?:[.,]\d{1,2})?) (?:рублей|рубля|₽) (?:в месяц|ежемесячно)$/u.exec(q);
-   if(target)return {kind:'savings_target',targetMinor:calculatorRublesMinor(target[1]!.replace(/\s/gu,''))};
+   if(target)return {kind:'savings_target',targetRubles:target[1]!.replace(/\s/gu,'')};
   }else{
    const pct=/^(?:а )?теперь (?:первый|второй) вариант (?:на )?(\d{1,3}(?:[.,]\d{1,2})?)\s*%$/u.exec(q);
    if(pct){const percent=Number(pct[1]!.replace(',','.'));if(percent<=100)return {kind:'savings_percent',index:q.includes('первый')?0:1,percent};return null;}
@@ -271,12 +271,17 @@ export function applyScopedReadPatch(context:ScopedReadContext,patch:ScopedReadP
    if(!p.from||!p.through||p.through>=env.date)throw new TypeError('TASK_PERIOD_UNSUPPORTED');
    request.period={from:p.from,through:p.through};
   }else if(request.mode==='spending_target'&&patch.kind==='savings_target'){
-   if(BigInt(patch.targetMinor)<=0n)throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');request.targetMinor=patch.targetMinor;
+   let minor:string;try{minor=calculatorRublesMinor(patch.targetRubles);}catch{throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');}
+   if(BigInt(minor)<=0n)throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');request.targetMinor=minor;
   }else if(request.mode==='spending_alternatives'){
    if(patch.kind==='savings_percent')request.percents[patch.index]=patch.percent;
    else if(patch.kind==='savings_combine')request.combine=true;
    else if(patch.kind==='savings_separate'){delete request.combine;delete request.goal;}
-   else if(patch.kind==='savings_goal'){if(!request.combine)throw new TypeError('TASK_SCOPED_UNION_CONFLICT');request.goal=patch.goal;}
+   else if(patch.kind==='savings_goal'){
+    if(!request.combine)throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
+    try{if(BigInt(calculatorRublesMinor(patch.goal.targetRubles))<=0n)throw Error();calculatorRublesMinor(patch.goal.initialRubles);for(const entry of patch.goal.additions)calculatorRublesMinor(entry.amountRubles);}catch{throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');}
+    request.goal=patch.goal;
+   }
    else if(patch.kind==='savings_clear_bonus'){if(!request.goal)throw new TypeError('TASK_SCOPED_UNION_CONFLICT');request.goal.additions=[];}
    else throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
   }else throw new TypeError('TASK_SCOPED_UNION_CONFLICT');

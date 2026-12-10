@@ -16,3 +16,10 @@ export function hasWeekdaySource(days:readonly number[],question:string){
  return label==='Будни'?/(?:^|[^\p{L}])(?:в будни|будням|будние дни)(?!\p{L})/u.test(source):
   label==='Выходные'&&/(?:^|[^\p{L}])(?:в выходные|выходным|выходные дни)(?!\p{L})/u.test(source);
 }
+
+const singleDays=['воскресеньям','понедельникам','вторникам','средам','четвергам','пятницам','субботам'];
+export function singleWeekday(phrase:string):number|null{
+ const match=/^по (\p{L}+)$/u.exec(foldSource(phrase));
+ const index=match?singleDays.indexOf(match[1]!):-1;
+ return index<0?null:index;
+}

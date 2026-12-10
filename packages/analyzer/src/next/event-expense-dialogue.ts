@@ -20,10 +20,11 @@ export function eventExpenseWindow(eventDate:string,days:number,asOf:string):Pur
 export function eventExpenseDialogue(question:string,asOf:string,prior?:Fields):Resolution|null{
  const q=foldSource(question).replace(/[.!?]+$/u,'').replace(/^(?:а |теперь )+/u,'').trim();
  const initial=/^(?:сравни|сопоставь|покажи) (?:мои )?(?:расходы|траты) (?:за время )?до и после (?:смены работы|переезда|увольнения|события|свадьбы|покупки машины|"[^"]{1,100}")(?:[,:]?\s+(.+))?$/u.exec(q);
- if(!initial&&!prior)return null;
- const tail=initial?(initial[1]??''):q,fields:Fields=initial?{}:{...(prior?.eventDate?{eventDate:prior.eventDate}:{}),...(prior?.days?{days:prior.days}:{})};
+ const counted=/^(?:сравни|сопоставь|покажи) (?:мои )?(?:расходы|траты) за (две недели|одну неделю|\d{1,2} недель|\d{1,3} дней) до (?:переезда|смены работы|увольнения|свадьбы|события) и после (?:него|нее)(?:[,:]?\s+(.+))?$/u.exec(q);
+ if(!initial&&!counted&&!prior)return null;
+ const tail=counted?(counted[2]??''):initial?(initial[1]??''):q,fields:Fields=counted?{days:counted[1]==='две недели'?14:counted[1]==='одну неделю'?7:Number(counted[1]!.split(' ')[0])*(counted[1]!.endsWith('недель')?7:1)}:initial?{}:{...(prior?.eventDate?{eventDate:prior.eventDate}:{}),...(prior?.days?{days:prior.days}:{})};
  const clauses=tail?tail.split(/;\s*|,\s*|\s+и\s+(?=по \d|дата |событие )/u):[];
- let seenDate=false,seenDays=false;
+ let seenDate=false,seenDays=!!counted;
  for(const clause of clauses){
   const count=/^(?:по )?(\d{1,3}) (?:день|дню|дня|дней)(?: (?:с каждой стороны|до и после))?$/u.exec(clause);
   if(count){if(seenDays)return null;seenDays=true;fields.days=Number(count[1]);continue;}

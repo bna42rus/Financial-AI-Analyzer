@@ -1501,6 +1501,272 @@
           ]
         }
       ]
+    },
+    {
+      "id": "operation-posting-role-independence",
+      "links": [
+        "X15"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Покажи покупки за октябрь 2026, проведенные банком за ноябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "operation_count"
+            },
+            {
+              "id": "kind",
+              "path": "answer.query.filter.kind",
+              "op": "eq",
+              "value": "purchase"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "posted-from",
+              "path": "answer.query.filter.postedFrom",
+              "op": "eq",
+              "value": "2026-11-01"
+            },
+            {
+              "id": "posted-through",
+              "path": "answer.query.filter.postedThrough",
+              "op": "eq",
+              "value": "2026-11-30"
+            },
+            {
+              "id": "count",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        },
+        {
+          "text": "Покажи расходы за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "metric",
+              "path": "answer.query.metric",
+              "op": "eq",
+              "value": "expenses"
+            },
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "sum",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "610000"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": [
+            1,
+            2,
+            3,
+            4,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "strict-friday-evening",
+      "links": [
+        "X16"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Покажи платежи после 22 часов, но до полуночи, по пятницам за октябрь 2026",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "from",
+              "path": "answer.query.filter.from",
+              "op": "eq",
+              "value": "2026-10-01"
+            },
+            {
+              "id": "through",
+              "path": "answer.query.filter.through",
+              "op": "eq",
+              "value": "2026-10-31"
+            },
+            {
+              "id": "time-from",
+              "path": "answer.query.filter.timeFrom",
+              "op": "eq",
+              "value": "22:01"
+            },
+            {
+              "id": "time-through",
+              "path": "answer.query.filter.timeThrough",
+              "op": "eq",
+              "value": "23:59"
+            },
+            {
+              "id": "weekday",
+              "path": "answer.query.filter.weekdays",
+              "op": "eq",
+              "value": [
+                5
+              ]
+            },
+            {
+              "id": "count",
+              "path": "answer.analysis.value",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "unknown-time",
+              "path": "answer.analysis.missingTemporalCount",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ],
+          "selection": []
+        }
+      ]
+    },
+    {
+      "id": "two-weeks-around-event",
+      "links": [
+        "X18"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Сравни расходы за две недели до переезда и после него",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "date",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Укажите точную дату события"
+            },
+            {
+              "id": "days",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "по 14 дней сохранены"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "2026-11-04",
+          "status": "explanation",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "deterministic"
+            },
+            {
+              "id": "before",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-10-21 — 2026-11-03"
+            },
+            {
+              "id": "after",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2026-11-04 — 2026-11-17"
+            },
+            {
+              "id": "before-value",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "3 500,00 ₽"
+            },
+            {
+              "id": "after-value",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "2 500,00 ₽"
+            },
+            {
+              "id": "delta",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "−1 000,00 ₽"
+            },
+            {
+              "id": "not-causal",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Изменение не доказывает влияние события."
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

@@ -141,8 +141,8 @@ export function spendingPlan(input:SpendingPlan,env:Environment,dataset:{catalog
    if(projection.kind!=='bonus_goal')throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
    const required=projection.metrics.find(m=>m.metricId==='monthly_addition');
    if(!required)throw new TypeError('TASK_SCOPED_UNION_CONFLICT');
-   const regular=BigInt(required.value),gap=max(0n,regular-combined);
-   extra+=' Цель накоплений: '+money(BigInt(projection.metrics.find(m=>m.metricId==='target')!.value))+'. Минимальный регулярный взнос: '+money(regular)+'/мес. Из условной экономии: '+money(combined)+'/мес. Дополнительно к экономии нужно откладывать: '+money(gap)+'/мес. Премии: '+(input.goal.additions.length?'учтены в заданные месяцы':'не учитываются')+'. Экономия не добавляется к уже рассчитанному взносу повторно; текущие свободные деньги не подтверждены. Ставка задана пользователем, налоги и комиссии не включены.';
+   const regular=BigInt(required.value),gap=max(0n,regular-combined),used=min(regular,combined),surplus=combined-used;
+   extra+=' Цель накоплений: '+money(BigInt(projection.metrics.find(m=>m.metricId==='target')!.value))+'. Минимальный регулярный взнос: '+money(regular)+'/мес. Из условной экономии: '+money(used)+'/мес. Дополнительно к экономии нужно откладывать: '+money(gap)+'/мес. '+(surplus?'Не требуемый для цели остаток экономии: '+money(surplus)+'/мес. ':'')+'Премии: '+(input.goal.additions.length?'учтены в заданные месяцы':'не учитываются')+'. Экономия не добавляется к уже рассчитанному взносу повторно; текущие свободные деньги не подтверждены. Ставка задана пользователем, налоги и комиссии не включены.';
   }
  }
  return say(span(p)+'. '+line(a,0,av)+line(b,1,bv)+decision+extra+' Если хотите сравнить число поездок или заказов, нужны их стоимость и частота, а также стоимость замены.'+basisNote+note,[...a.ids,...b.ids],true);

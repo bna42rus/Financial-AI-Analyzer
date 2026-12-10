@@ -1,6 +1,8 @@
 import type {OperationsFilter} from '../../../finance-core/src/operations.ts';
 import type {Condition} from '../task-context.ts';
 import {foldSource} from './source-literals.ts';
+import {isExactPeriodLiteral,periodExpression} from './period.ts';
+import {singleWeekday} from './weekdays.ts';
 
 const banks=[
  {id:'tbank',name:/^(?:т[ -]?банк(?:у|а|е)?|тинькофф|t-?bank)$/u},
@@ -47,4 +49,25 @@ export function clockFromQuestion(question:string){
  const minutes=h*60+m+(explicit?.[1]==='с'?0:1);
  if(minutes>=24*60)return null;
  return String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
+}
+
+
+/** Two explicit date roles or an exact bounded local clock with one weekday.
+ * Only full utterances enter this proof; no partial match discards a clause. */
+export function exactTemporalRead(question:string,date:string){
+ const q=foldSource(question).replace(/[.!?]+$/u,'');
+ const dual=/^(?:найди|покажи|выведи) (покупки) ((?:за|в|с) .+?),? (?:проведенные|проведённые|проведенные банком|проведенные по счету) ((?:за|в|с) .+)$/u.exec(q);
+ if(dual&&isExactPeriodLiteral(dual[2]!,date)&&isExactPeriodLiteral(dual[3]!,date))
+  return {kind:'dual' as const,purchase:dual[1]!,operation:dual[2]!,posted:dual[3]!,operationPeriod:periodExpression(dual[2]!,dual[2]!,date),postedPeriod:periodExpression(dual[3]!,dual[3]!,date)};
+ const window=/^(?:найди|покажи|выведи) (платежи|списания) (?:после \d{1,2}(?::\d{2}| часов)|с \d{1,2}:\d{2}),? (?:но )?до (полуночи|\d{1,2}:\d{2}),? (по (?:понедельникам|вторникам|средам|четвергам|пятницам|субботам|воскресеньям)) ((?:за|в|с) .+)$/u.exec(q);
+ if(!window||!isExactPeriodLiteral(window[4]!,date))return null;
+ const from=clockFromQuestion(q),weekday=singleWeekday(window[3]!);
+ let through='23:59';
+ if(window[2]!=='полуночи'){
+  const [h,m]=window[2]!.split(':').map(Number);
+  if(h!>23||m!>59||h!*60+m!===0)return null;
+  const minute=h!*60+m!-1;through=String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
+ }
+ if(!from||from>through||weekday===null)return null;
+ return {kind:'window' as const,amount:window[1]!,period:window[4]!,days:[weekday],clock:{from,through},operationPeriod:periodExpression(window[4]!,window[4]!,date)};
 }

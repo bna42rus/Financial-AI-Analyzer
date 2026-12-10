@@ -8,7 +8,7 @@ import {foldSource,sourceNameIndex} from './source-literals.ts';
 import {isExactPeriodLiteral,matchedMonthPeriods,periodExpression,periodFacts} from './period.ts';
 import {comparisonPeriodOrder} from './comparison-periods.ts';
 import {weekend,workweek} from './weekdays.ts';
-import {clockFromQuestion,literalReadFilter} from './read-filters.ts';
+import {clockFromQuestion,literalReadFilter,exactTemporalRead} from './read-filters.ts';
 import {reportFollowUp} from './report-followup.ts';
 import {explicitNewTaskBody,freshTaskParsingState} from './independent-composition.ts';
 import {readScopeWithoutPeriod} from './source-intent.ts';
@@ -388,6 +388,9 @@ function additionalLocalReport(phrase:string,date:string):ReadIntent|Extract<Int
  const missingChild=/^(?:найди|покажи|какие) расходы,? (?:у которых )?(есть категория, но нет подкатегории)(?: (за .+|с .+|в .+))?$/u.exec(phrase);
  if(missingChild&&(!missingChild[2]||isExactPeriodLiteral(missingChild[2],date)))
   return baseRead('expenses',[{field:'categories',op:'set',expression:missingChild[1]!},...(missingChild[2]?[setPeriod(missingChild[2])]:[])],{},'operation');
+ const temporal=exactTemporalRead(phrase,date);
+ if(temporal?.kind==='dual')return baseRead('operation_count',[{field:'kind',op:'set',expression:temporal.purchase},setPeriod(temporal.operation),{field:'postedPeriod',op:'set',expression:temporal.posted}],{},'operation');
+ if(temporal?.kind==='window')return baseRead('operation_count',[{field:'amount',op:'set',expression:temporal.amount},setPeriod(temporal.period)],{clock:temporal.clock,weekdays:temporal.days},'operation');
  const clock=/^(?:найди|покажи) (платежи|списания) (?:после \d{1,2}(?::\d{2}| часов)|с \d{1,2}:\d{2})(?: (за .+))?$/u.exec(phrase);
  const from=clock&&clockFromQuestion(phrase);
  if(from&&(!clock[2]||isExactPeriodLiteral(clock[2],date)))
