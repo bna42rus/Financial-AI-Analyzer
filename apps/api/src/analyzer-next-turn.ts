@@ -1,3 +1,4 @@
+import {isMonthlyRateContinuation} from '../../../packages/analyzer/src/next/contextual-rate.ts';
 import {canonicalQuery} from '../../../packages/analyzer/src/next/financial-equality.ts';
 import {reportExclusionLiteral,resolveReportExclusion} from '../../../packages/analyzer/src/next/aggregate-read.ts';
 import {localReadRefresh,readRefreshSummary,readRefreshRequest} from '../../../packages/analyzer/src/next/read-refresh.ts';
@@ -225,6 +226,15 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const base={replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false} as const;
    const result:TurnResult=savedObligations.clarification?{...base,status:'ambiguous',code:'MEANING_UNCLEAR'}:{...base,status:'explanation',preparation:{status:'explanation',subject:{kind:'concept',question:env.question},historical:null}};
    const answer:Answer={registryVersion,mode:savedObligations.clarification?'clarification':'deterministic',text:savedObligations.text};return {result,answer,dependencyIds:savedObligations.dependencyIds};
+  }
+  if(initialState&&!initialState.pending&&!initialState.running&&!initialState.failure&&isMonthlyRateContinuation(localText)){
+   const active=initialState.history.find(task=>task.handle===initialState.active);
+   if(active?.kind==='loan'||active?.kind==='calculation'&&active.calculator==='deposit'){
+    recordRoutingTime();await authorize();
+    const result:TurnResult={status:'ambiguous',code:'TASK_ANNUAL_RATE_BASIS_REQUIRED',replayed:false,
+     understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
+    return {result,answer:presentNextResult(result,undefined)};
+   }
   }
   if(!hasRoute&&!explicitCalculatorLocal&&!dependent&&needsDailyDepositTerms(localText)){
    recordRoutingTime();

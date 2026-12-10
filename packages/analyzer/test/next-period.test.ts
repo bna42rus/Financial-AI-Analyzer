@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {periodExpression} from '../src/next/period.ts';
+import {periodExpression,seasonSource} from '../src/next/period.ts';
 import {intentVersion} from '../src/next/intent.ts';
 import {prepareTask,emptyState} from '../src/next/tasks.ts';
 import {pilotPreparationMatches,pilotCases} from '../src/next/pilot.ts';
@@ -117,4 +117,42 @@ test('calendar boundaries survive wording and partial quotes without accepting c
  assert.throws(()=>periodExpression('90 календарных дней','Вклад длительностью 90 календарных дней',date),/TASK_PERIOD_UNSUPPORTED/);
  assert.throws(()=>periodExpression('последние 30 дней','Последние 30 дней, считая сегодня седьмым',date),/TASK_(?:PERIOD|EVIDENCE)/);
  assert.deepEqual(periodExpression('семь дней, считая сегодня седьмым','Траты за семь дней, считая сегодня седьмым',date),interval('2026-11-19','2026-11-25'));
+});
+
+test('seasonal dates use explicit calendar years and cannot be replaced with a single month',()=>{
+ for(const [text,from,through] of [
+  ['за зиму 2023–2024','2023-12-01','2024-02-29'],
+  ['с зимы 2024 до конца февраля 2025','2024-12-01','2025-02-28'],
+  ['весной 2024','2024-03-01','2024-05-31'],
+  ['за лето 2024','2024-06-01','2024-08-31'],
+  ['осенью 2024','2024-09-01','2024-11-30']
+ ])assert.deepEqual(periodExpression(text!,text!,date),interval(from!,through!));
+ for(const text of ['с зимы до конца февраля','зима 2024','зима 2024–2026','лето 2024–2025'])
+  assert.throws(()=>periodExpression(text,text,date),/TASK_PERIOD_SEASON_/);
+ for(const text of ['с зимы до конца февраля 2026','с зимы 2024 до конца февраля 2026','зимой 2025–2026 до конца февраля 2027'])
+  assert.throws(()=>periodExpression('февраль 2026',text,date),/TASK_(?:PERIOD|EVIDENCE)/);
+ assert.throws(()=>periodExpression('2024-02','за зиму 2023–2024',date),/TASK_(?:PERIOD|EVIDENCE)/);
+});
+
+test('semantic read cannot omit an explicit season or default an ambiguous winter to the UI',()=>{
+ const intent={...retained.intent,parameters:{...retained.intent.parameters,conditions:[]}};
+ const exact=prepareTask(emptyState(scope),{...env,question:'Сколько расходов за зиму 2023–2024?'},intent);
+ assert.equal(exact.status,'ready');
+ if(exact.status!=='ready'||exact.task.kind!=='read')assert.fail('Expected a bounded read');
+ assert.deepEqual({from:exact.task.node.query.filter.from,through:exact.task.node.query.filter.through},interval('2023-12-01','2024-02-29'));
+ assert.throws(()=>prepareTask(emptyState(scope),{...env,question:'Сколько расходов с зимы до конца февраля?'},intent),/TASK_PERIOD_SEASON_YEAR_REQUIRED/);
+ assert.deepEqual(seasonSource('Покажи расходы за октябрь 2025 в магазине «Лето»'),[]);
+});
+
+test('ambiguous season surfaces as clarification before reading financial rows',async()=>{
+ const question='Сколько расходов с зимы до конца февраля?';
+ const intent={...retained.intent,parameters:{...retained.intent.parameters,conditions:[]}};
+ const session=new PrototypeSession(scope);
+ const result=await session.run({...env,question},{understand:async()=>({relevance:'financial',intent})},{
+  current:()=>({...env,question}),authorize:async()=>{},
+  tools:{guard:async()=>assert.fail('Unexpected authorization of a read task'),read:async()=>assert.fail('Unexpected finance read')}
+ });
+ assert.equal(result.status,'ambiguous');
+ assert.equal('code' in result?result.code:null,'TASK_PERIOD_SEASON_YEAR_REQUIRED');
+ assert.equal(session.snapshot().history.length,0);
 });

@@ -50,6 +50,7 @@ const fetcher: typeof fetch = async (_url, options) => {
   assert.equal(Number(reserved), 1);
   await onDispatch?.();
   if (behavior === 'timeout') throw Error('synthetic-timeout');
+  if (behavior === 'unavailable') return new Response(null,{status:503});
   let value: any;
   if(input.version===nextReviewVersion){value={version:nextReviewVersion,decision:reviewAccepted?'accept':'reject',conditions:[{quote:input.question,covered:reviewAccepted}],...(input.mode==='cashneuro-open-concept/1'?{explanation:conceptAnswer??''}:{})};}
   else if (input.candidate) {
@@ -849,6 +850,34 @@ test('HTTP unknown delivery keeps its reserve and cached error; another request 
  const b=await loanBody();outputs=[initialLoan()];behavior='timeout';const failed=await run(b);assert.equal(failed.statusCode,200,failed.body);assert.equal(failed.json().answer.notice.code,'ASSISTANT_DELIVERY_UNKNOWN');assert.equal(calls,1);
  assert.equal((await pg.owner.query('SELECT state FROM commerce.ai_cost_reservation')).rows[0].state,'unknown');
  assert.equal((await run(b)).json().result.replayed,true);behavior='normal';const blocked=await run(await loanBody());assert.equal(blocked.statusCode,200,blocked.body);assert.equal(blocked.json().answer.notice.code,'AI_COST_RECONCILIATION_REQUIRED');assert.equal(calls,1);
+});
+test('R11 provider outage preserves the last result and allows deterministic work in the same chat',async()=>{
+ const b={...await body(),text:'Покажи расходы за октябрь 2026'};
+ const baseline=await run(b);
+ assert.equal(baseline.statusCode,200,baseline.body);
+ assert.equal(baseline.json().result.status,'completed');
+ const checkpoint=await saved(b);
+ assert.equal(calls,0);
+
+ behavior='unavailable';
+ const availabilityFailure=await run({...b,id:randomUUID(),text:(await loanBody()).text});
+ assert.equal(availabilityFailure.statusCode,200,availabilityFailure.body);
+ assert.equal(availabilityFailure.json().answer.notice.code,'ASSISTANT_DELIVERY_UNKNOWN');
+ assert.equal(calls,1);
+ const preserved=await saved(b);
+ assert.equal(preserved.active,checkpoint.active);
+ assert.deepEqual(preserved.history,checkpoint.history);
+ const holds=async()=>(await pg.owner.query('SELECT state, reserved_atoms::text FROM commerce.ai_cost_reservation ORDER BY step')).rows;
+ const originalHolds=await holds();
+ assert.equal(originalHolds.length,1);
+ assert.equal(originalHolds[0].state,'unknown');
+
+ const local=await run({...b,id:randomUUID(),text:'Покажи расходы за ноябрь 2026'});
+ assert.equal(local.statusCode,200,local.body);
+ assert.equal(local.json().result.status,'completed');
+ assert.equal(local.json().answer.query.filter.from,'2026-11-01');
+ assert.equal(calls,1);
+ assert.deepEqual(await holds(),originalHolds);
 });
 test('enabling the slice preserves legacy history; disabling a signed chat fails before dispatch',async()=>{
  const legacy=await createServer({...config,analyzerNextEmails:undefined});const b=await body();outputs=[plan([set('metric','expenses')])];

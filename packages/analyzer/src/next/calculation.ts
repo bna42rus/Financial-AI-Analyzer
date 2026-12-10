@@ -1,3 +1,4 @@
+import {hasMonthlyRateBasis} from './contextual-rate.ts';
 import {expressionMissing,expressionPatch,sourceGroundedExpressionEdits} from './financial-expression.ts';
 import {isExtendedDecisionKind,verifyExtendedDecisionEdit} from './extended-financial-decisions.ts';
 import {resolveScalarClarification,sameScalar} from './clarification-scalars.ts';
@@ -24,6 +25,8 @@ export function explicitlyWithoutDepositContributions(question:string){
  return /^(?:(?:а )?(?:если |теперь )|пересчитай(?: вклад)?(?:, если)? )?(?:без (?:(?:ежемесячных|дополнительных) )?пополнений|пополнений (?:нет|не будет)|не пополня(?:ть|й)(?: вклад)?)(?:[,.] (?:остальные условия (?:те же|оставь|сохрани)|остальное (?:оставь|не меняй)))?[.!?]*$/u.test(foldSource(question));
 }
 export function calculatorDraft(params:CalculationParameters,question:string,previous?:CalculationDraft,proofQuestion=question){
+ if(params.calculator==='deposit'&&hasMonthlyRateBasis(proofQuestion))
+  throw new TypeError('TASK_ANNUAL_RATE_BASIS_REQUIRED');
  if(params.calculator==='loan')throw new TypeError('TASK_CALCULATOR_UNSUPPORTED');
  if(previous&&previous.calculator!==params.calculator)throw new TypeError('TASK_CONTEXT_INCOMPATIBLE');
  const draft:CalculationDraft={kind:'calculation',calculator:params.calculator,input:structuredClone(previous?.input??{})};

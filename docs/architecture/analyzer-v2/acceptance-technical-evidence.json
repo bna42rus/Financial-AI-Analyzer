@@ -294,6 +294,12 @@
       "path": "apps/api/test/analyzer-next-http.test.ts",
       "test": "R11 frozen public acceptance fixture preserves explicit category and bank context and refuses invented balances",
       "suite": "full"
+    },
+    {
+      "id": "provider-outage-local-continuation",
+      "path": "apps/api/test/analyzer-next-http.test.ts",
+      "test": "R11 provider outage preserves the last result and allows deterministic work in the same chat",
+      "suite": "full"
     }
   ]
 }

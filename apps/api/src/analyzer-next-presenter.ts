@@ -379,6 +379,8 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   return unavailable('Не удалось подготовить объяснение именно этого понятия. Уточните термин или контекст вопроса. Для расчёта по вашим данным укажите нужный показатель и условия.','NEXT_EXPLANATION_UNSUPPORTED',true);
  }
  if(result.status==='unrelated')return {registryVersion,mode:'redirect',text:'Я помогаю разбираться в финансах. Спросите о расходах, доходах или кредитном расчёте.'};
+ if('code'in result&&result.code==='TASK_ANNUAL_RATE_BASIS_REQUIRED')
+  return unavailable('В этом расчёте используется номинальная годовая ставка. Месячную ставку нельзя подставить вместо годовой. Укажите годовую ставку по условиям договора. Предыдущий расчёт сохранён.',result.code,true);
  if(result.status==='ambiguous'){
   if(result.code==='TASK_COMPARISON_SCOPE_MISMATCH')return unavailable('У этих отчётов разные условия выборки или не указан полный период. Уточните, какие общие фильтры, показатель и периоды использовать для сравнения.',result.code,true);
   return unavailable('Уточните, что нужно посчитать или сравнить и за какой период.','MEANING_UNCLEAR',true);

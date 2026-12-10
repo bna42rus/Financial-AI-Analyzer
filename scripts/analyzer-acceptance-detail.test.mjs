@@ -691,7 +691,7 @@ test('open dialogue corpus is frozen, substantive, and registered with exact sel
  const {readFile}=await import('node:fs/promises'),{buildOpenDialogueFixtures}=await import('./analyzer-open-dialogue-vectors.mjs');
  const fs=await buildOpenDialogueFixtures();assert.equal(fs.length,10);
  const seen=new Set();for(const f of fs){const bytes=await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+f.id+'.json',import.meta.url),'utf8');assert.deepEqual(JSON.parse(bytes),f);parseAcceptanceFixture(bytes);for(const s of f.scenarios){const k=JSON.stringify(s.turns.map(t=>t.text));assert.ok(!seen.has(k));seen.add(k);assert.ok(s.turns.every(t=>t.checks.length>1&&t.route==='server'));if(s.links.some(l=>/^D\d+$/.test(l)))assert.ok(s.turns.length>=4);}}
- assert.equal(seen.size,35);
+ assert.equal(seen.size,37);
  const aggregate=fs.find(f=>f.id==='standard-ledger-isolated-aggregate-reads');
  const parse=f=>parseAcceptanceFixture(JSON.stringify(f));
  for(const mutate of [

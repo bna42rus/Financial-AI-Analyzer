@@ -38,6 +38,9 @@ function build(sources){
  standard.push(scenario("strict-friday-evening",["X16"],[
   turn("Покажи платежи после 22 часов, но до полуночи, по пятницам за октябрь 2026",[eq("from","answer.query.filter.from","2026-10-01"),eq("through","answer.query.filter.through","2026-10-31"),eq("time-from","answer.query.filter.timeFrom","22:01"),eq("time-through","answer.query.filter.timeThrough","23:59"),eq("weekday","answer.query.filter.weekdays",[5]),eq("count","answer.analysis.value","0"),eq("unknown-time","answer.analysis.missingTemporalCount",6)],{selection:[]})
  ]));
+ standard.push(scenario("winter-crosses-calendar-years",["X17"],[
+  read("Сколько расходов за зиму 2025–2026?","expenses","2025-12-01","2026-02-28",0,[])
+ ]));
  standard.push(scenario("two-weeks-around-event",["X18"],[
   turn("Сравни расходы за две недели до переезда и после него",[eq("mode","answer.mode","clarification"),contains("date","answer.text","Укажите точную дату события"),contains("days","answer.text","по 14 дней сохранены")],{},"ambiguous"),
   turn("2026-11-04",[eq("mode","answer.mode","deterministic"),contains("before","answer.text","2026-10-21 — 2026-11-03"),contains("after","answer.text","2026-11-04 — 2026-11-17"),contains("before-value","answer.text","3\u00a0500,00 ₽"),contains("after-value","answer.text","2\u00a0500,00 ₽"),contains("delta","answer.text","−1\u00a0000,00 ₽"),contains("not-causal","answer.text","Изменение не доказывает влияние события.")],{},"explanation")
@@ -401,6 +404,15 @@ function build(sources){
  const tariff=get("empty-explicit-financial-decisions","bounded-tariff-dialogue");
  const deposit=get("empty-advanced-deposit-close","daily-deposit-unknown-contract");
  const empty=[
+ scenario("monthly-rate-needs-confirmed-annual-basis",["X37"],[
+  ...get("empty-deposit-capitalization-comparison","capitalization-paired-baseline").slice(0,1),
+  turn("А если ставка 1% в месяц, не годовых?",[eq("mode","answer.mode","clarification"),contains("basis","answer.text","Месячную ставку нельзя подставить вместо годовой"),abs("calculation","answer.calculation")],{},"ambiguous"),
+  turn("А если ставка 12% годовых?",[
+   eq("capitalization","answer.calculation.input.capitalization",true),eq("principal","answer.calculation.input.principalRubles","100000"),
+   eq("term","answer.calculation.input.months",6),eq("rate","answer.calculation.input.annualRatePercent","12"),
+   eq("ending","answer.calculation.endingMinor","10615201")
+  ])
+ ]),
  scenario("tariff-to-daily-deposit-missing-terms",["D30","X34"],[...tariff,...deposit.slice(0,2)]),
  scenario("cash-allowance-recalculate-commitment",["X39"],[5000,6000].map((c,i)=>turn(i===0?"Дневной лимит до зарплаты: доступно 15000 рублей; обязательства 5000 рублей; резерв 0 рублей; сегодня 2026-12-09; зарплата 2026-12-19; основа остаток средств":"Теперь обязательства 6000 рублей",[eq("kind","answer.calculation.kind","daily_allowance"),eq("cash","answer.calculation.input.availableRubles","15000"),eq("commitments","answer.calculation.input.commitmentsRubles",String(c)),eq("basis","answer.calculation.input.availabilityBasis","cash"),...metrics([10,(15000-c)*100,0,(15000-c)*10])]))),
  scenario("bonus-third-month-schedule",["X40"],[turn("Ежемесячный взнос с премиями: цель 120000 рублей; начальная сумма 0 рублей; ставка 0%; срок 12 месяцев; премии в конце месяца 3: 24000 рублей",[eq("kind","answer.calculation.kind","bonus_goal"),eq("additions","answer.calculation.input.additions",[{month:3,amountRubles:"24000"}]),...metrics([12000000,800000,12000000,2400000,0])]),turn("Теперь цель 144000 рублей",[eq("kind","answer.calculation.kind","bonus_goal"),eq("additions","answer.calculation.input.additions",[{month:3,amountRubles:"24000"}]),...metrics([14400000,1000000,14400000,2400000,0])])]),
@@ -709,7 +721,7 @@ function build(sources){
 
  return [fixture("standard-ledger-open-dialogues","standard_ledger",standard),fixture("standard-ledger-isolated-aggregate-reads","standard_ledger",aggregateReads,"isolated_read"),fixture("empty-open-dialogues","empty_workspace",empty),fixture("credit-ledger-open-dialogues","credit_ledger",credit),...[[ "classification",classify],["context-selection",context],["scoped-union",scoped],["purchase-analysis",purchase],["extended-analytics",mixed],["spending-plans",spending]].map(([k,s])=>fixture("standard-ledger-open-"+k,"standard_ledger",s,"isolated_proposal"))];
 }
-export async function buildOpenDialogueFixtures(){const ids=["standard-ledger-isolated-classification","standard-ledger-isolated-context-selection","empty-explicit-financial-decisions","empty-advanced-deposit-close","standard-ledger-purchase-context","standard-ledger-analytical-comparison","standard-ledger-isolated-scoped-union","standard-ledger-isolated-purchase-analysis","standard-ledger-isolated-extended-analytics","standard-ledger-isolated-spending-plans"];const sources=Object.fromEntries(await Promise.all(ids.map(async id=>[id,JSON.parse(await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+id+'.json',import.meta.url),'utf8'))])));return build(sources);}
+export async function buildOpenDialogueFixtures(){const ids=["standard-ledger-isolated-classification","standard-ledger-isolated-context-selection","empty-deposit-capitalization-comparison","empty-explicit-financial-decisions","empty-advanced-deposit-close","standard-ledger-purchase-context","standard-ledger-analytical-comparison","standard-ledger-isolated-scoped-union","standard-ledger-isolated-purchase-analysis","standard-ledger-isolated-extended-analytics","standard-ledger-isolated-spending-plans"];const sources=Object.fromEntries(await Promise.all(ids.map(async id=>[id,JSON.parse(await readFile(new URL('../docs/architecture/analyzer-v2/fixtures/'+id+'.json',import.meta.url),'utf8'))])));return build(sources);}
 
 function buildOpenRevisionFixtures(original){
  const copy=x=>JSON.parse(JSON.stringify(x));

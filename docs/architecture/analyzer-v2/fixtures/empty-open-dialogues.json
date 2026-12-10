@@ -5,6 +5,158 @@
   "corpus": "public_dev",
   "scenarios": [
     {
+      "id": "monthly-rate-needs-confirmed-annual-basis",
+      "links": [
+        "X37"
+      ],
+      "variant": "open",
+      "turns": [
+        {
+          "text": "Вклад: сумма 100000 рублей; ставка 12%; срок 6 месяцев; капитализация да; ежемесячное пополнение 0 рублей",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "kind",
+              "path": "answer.calculation.kind",
+              "op": "eq",
+              "value": "deposit"
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "term",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "addition",
+              "path": "answer.calculation.input.monthlyAdditionRubles",
+              "op": "eq",
+              "value": "0"
+            },
+            {
+              "id": "contributed",
+              "path": "answer.calculation.contributedMinor",
+              "op": "eq",
+              "value": "10000000"
+            },
+            {
+              "id": "interest",
+              "path": "answer.calculation.interestMinor",
+              "op": "eq",
+              "value": "615201"
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10615201"
+            },
+            {
+              "id": "rows",
+              "path": "answer.calculation.rows",
+              "op": "length",
+              "value": 6
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А если ставка 1% в месяц, не годовых?",
+          "status": "ambiguous",
+          "route": "server",
+          "checks": [
+            {
+              "id": "mode",
+              "path": "answer.mode",
+              "op": "eq",
+              "value": "clarification"
+            },
+            {
+              "id": "basis",
+              "path": "answer.text",
+              "op": "contains",
+              "value": "Месячную ставку нельзя подставить вместо годовой"
+            },
+            {
+              "id": "calculation",
+              "path": "answer.calculation",
+              "op": "absent"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        },
+        {
+          "text": "А если ставка 12% годовых?",
+          "status": "completed",
+          "route": "server",
+          "checks": [
+            {
+              "id": "capitalization",
+              "path": "answer.calculation.input.capitalization",
+              "op": "eq",
+              "value": true
+            },
+            {
+              "id": "principal",
+              "path": "answer.calculation.input.principalRubles",
+              "op": "eq",
+              "value": "100000"
+            },
+            {
+              "id": "term",
+              "path": "answer.calculation.input.months",
+              "op": "eq",
+              "value": 6
+            },
+            {
+              "id": "rate",
+              "path": "answer.calculation.input.annualRatePercent",
+              "op": "eq",
+              "value": "12"
+            },
+            {
+              "id": "ending",
+              "path": "answer.calculation.endingMinor",
+              "op": "eq",
+              "value": "10615201"
+            },
+            {
+              "id": "no-write",
+              "path": "answer.proposal",
+              "op": "absent"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "tariff-to-daily-deposit-missing-terms",
       "links": [
         "D30",

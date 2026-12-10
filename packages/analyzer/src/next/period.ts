@@ -69,6 +69,49 @@ function canonical(expression:string):Period|null{
  if(range)return parseOperationsFilter({from:range[1],through:range[2]});
  return null;
 }
+// Calendar seasons are whole calendar months, independent of the current
+// day or inherited UI dates. Winter needs both years to disambiguate it.
+const seasonStart:Record<string,string>={весна:'03',весну:'03',весной:'03',весны:'03',лето:'06',летом:'06',лета:'06',осень:'09',осенью:'09',осени:'09',зима:'12',зиму:'12',зимой:'12',зимы:'12'};
+const seasonWords=Object.keys(seasonStart).join('|');
+const hasSeasonWord=new RegExp('(?:^|[^\\p{L}])(?:'+seasonWords+')(?:$|[^\\p{L}])','u');
+const seasonLiteral=new RegExp('^(?:с )?('+seasonWords+')(?: (\\d{4})(?:\\s*[-–—/]\\s*(\\d{4}))?(?: года| годов)?)?(?: (?:по|до) (?:конца )?феврал(?:ь|я)(?: (\\d{4})(?: года)?)?)?$','u');
+function calendarSeason(value:string):Period|null{
+ const match=seasonLiteral.exec(foldSource(value).replace(/^(?:за|в) /u,'').replace(/[.!?]+$/u,''));
+ if(!match)return null;
+ const [,name,year,yearPair,februaryYear]=match,start=seasonStart[name!]!;
+ if(!year||start==='12'&&!yearPair&&!februaryYear)fail('TASK_PERIOD_SEASON_YEAR_REQUIRED');
+ if(start!=='12'&&(yearPair||februaryYear||/феврал/u.test(value)))fail('TASK_PERIOD_SEASON_CONFLICT');
+ const endYear=yearPair??februaryYear??year;
+ if(Number(year)<1||Number(endYear)<1)fail('TASK_PERIOD_SEASON_CONFLICT');
+ if(start==='12'&&(Number(endYear)!==Number(year)+1||februaryYear&&februaryYear!==endYear))
+  fail('TASK_PERIOD_SEASON_CONFLICT');
+ const last=start==='12'?'02':start==='03'?'05':start==='06'?'08':'11';
+ return parseOperationsFilter({from:year+'-'+start+'-01',through:canonical(endYear+'-'+last)!.through});
+}
+
+/** Detect an explicit seasonal calendar requirement independently of a
+ * candidate's optional period field. Keep complete source spans only. */
+export function seasonSource(question:string){
+ const source=foldSource(question);
+ if(!hasSeasonWord.test(source))return [];
+ // Quoted entity names such as «Лето» are catalogue values.
+ const unquoted=source.replace(/"[^"]*"|'[^']*'/gu,span=>' '.repeat(span.length));
+ const words=[...unquoted.matchAll(/[\p{L}\p{N}]+(?:[-–—/][\p{L}\p{N}]+)*|[-–—/]/gu)];
+ const spans:{start:number;end:number;period?:Period;error?:string}[]=[];
+ for(let i=0;i<words.length;i++){
+  const first=words[i]!;
+  if(!Object.hasOwn(seasonStart,first[0]))continue;
+  for(let j=i;j<Math.min(words.length,i+7);j++){
+   const last=words[j]!,start=first.index,end=last.index+last[0].length;
+   try{const period=calendarSeason(source.slice(start,end));if(period)spans.push({start,end,period});}
+   catch(error){if(error instanceof TypeError&&error.message.startsWith('TASK_PERIOD_SEASON_'))spans.push({start,end,error:error.message});}
+  }
+ }
+ return spans.filter(s=>!spans.some(t=>t.start===s.start&&t.end>s.end)).filter(s=>
+  !!s.period||source.slice(s.start,s.end).includes(' ')||
+  /(?:^|\s)(?:за|с|в) $/u.test(source.slice(0,s.start))||
+  ['зимой','весной','летом','осенью'].includes(source.slice(s.start,s.end)));
+}
 /** Paired calendar references licensed by a full period earlier in the
  * same question. Do not infer the year from an unrelated current filter. */
 function pairedCalendarFacts(question:string){
@@ -105,6 +148,7 @@ function literal(quote:string,date:string,previous:Period,allowBareTypos=true,re
  let normalized=source.replace(/^(?:за|в)\s+/u,'').replace(/[.?!]$/u,'').trim().replace(/^(\p{L}+)\s*[-–—]\s*(\d{4})$/u,'$1 $2')
   .replace(/^(январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)(?:[её]м|ю)(?=\s|$)/u,'$1ь')
   .replace(/^(март|август)(?:ом|у)(?=\s|$)/u,'$1').replace(/^ма(?:ем|ю)(?=\s|$)/u,'май');
+ const season=calendarSeason(normalized);if(season)return season;
  const adjective=/^(\p{L}+ск)(?:их|ие|им|ими) (?:расход\p{L}*|трат\p{L}*|списан\p{L}*|операц\p{L}*|доход\p{L}*|исходящ(?:их|ие) перевод(?:ов|ы))(?: (?:на|по категории|в категории) [«"][^«»"]{1,160}[»"])? (?:за )?(\d{4})(?: год[ау]?| г\.?)?$/u.exec(normalized);
  const monthIndex=adjective?monthAdjectives.indexOf(adjective[1]+'ий'):-1;
  if(adjective&&monthIndex>=0)return canonical(adjective[2]+'-'+String(monthIndex+1).padStart(2,'0'))!;
@@ -162,7 +206,7 @@ export function periodFacts(question:string,date:string,previous:Period={},refer
  for(let i=0;i<tokens.length;i++)for(let j=i;j<Math.min(tokens.length,i+8);j++){
   const start=tokens[i]!.index!,end=tokens[j]!.index!+tokens[j]![0].length;
   if(end-start>200)break;
-  try{const period=literal(question.slice(start,end),date,previous,bareContext,reference);found.push({start,end,period});}catch(error){if(error instanceof TypeError&&/^TASK_PERIOD_(?:YEAR_|DAY_LIST_)/u.test(error.message))blocked.push({start,end});continue;}
+  try{const period=literal(question.slice(start,end),date,previous,bareContext,reference);found.push({start,end,period});}catch(error){if(error instanceof TypeError&&/^TASK_PERIOD_(?:YEAR_|DAY_LIST_|SEASON_)/u.test(error.message))blocked.push({start,end});continue;}
   if(found.length>64)fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
  }
  // An unresolved qualifier must not leave a smaller bare-month interpretation.

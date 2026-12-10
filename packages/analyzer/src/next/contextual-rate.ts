@@ -9,6 +9,11 @@ const rateLiteral=String.raw`\d+(?:[.,]\d{1,2})?\s*(?:%|процент(?:а|ов
 const prefix=String.raw`(?:(?:а|и|тогда|теперь|если|пересчитай)[, ]+)*(?:(?:то же самое|те же условия|остальные условия те же)[, ]+(?:но |только )?)?(?:(?:со ставкой|ставка|ставку на|под)[, :]+)?`;
 const rateOnly=new RegExp('^'+prefix+'('+rateLiteral+')$','u');
 const replacement=new RegExp('^'+prefix+'('+rateLiteral+')\\s+(?:вместо|заместо)\\s+('+rateLiteral+')$','u');
+const monthlyRate=String.raw`\d+(?:[.,]\d{1,2})?\s*(?:%|процент(?:а|ов)?)\s+(?:в месяц|за месяц|ежемесячно|месячных)`;
+const monthlyBasis=new RegExp(monthlyRate+'(?![\\p{L}\\p{N}])','u');
+const monthlyOnly=new RegExp('^'+prefix+monthlyRate+'(?:,? (?:а )?не годовых)?$','u');
+export const hasMonthlyRateBasis=(question:string)=>monthlyBasis.test(foldSource(question));
+export const isMonthlyRateContinuation=(question:string)=>monthlyOnly.test(foldSource(question).replace(/[.!?]+$/u,''));
 export type RateContinuation={kind:'set';value:string}|{kind:'conflict'}|{kind:'ambiguous'}|null;
 export function contextualRate(question:string,previous:string):RateContinuation{
  const text=foldSource(question).replace(/[.!?]+$/u,'').trim();

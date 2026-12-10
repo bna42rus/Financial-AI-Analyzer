@@ -48,7 +48,7 @@ import type {WidgetResult} from '../../../finance-core/src/overview.ts';
 import {canonicalFinancial as canonical,canonicalFilter,canonicalGlobal,canonicalQuery} from './financial-equality.ts';
 import type {Catalog} from '../yandex-contract.ts';
 import {periodLiteral,questionQuote} from '../task-literals.ts';
-import {matchedMonthPeriods,periodExpression,periodFacts,requestsMatchedMonths} from './period.ts';
+import {matchedMonthPeriods,periodExpression,periodFacts,requestsMatchedMonths,seasonSource} from './period.ts';
 import {sourceNameIndex,sourceOccurrences,foldSource} from './source-literals.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {normalizeReadBinding} from './read-binding.ts';
@@ -60,6 +60,7 @@ import type {LoanInput,CalculatorResult,CalculatorInput} from '../calculators.ts
 import type {CashflowCalendarInput} from '../cashflow-calendar.ts';
 import {calculatorDraft,requiredCalculatorFields} from './calculation.ts';
 import {calculatorCapabilities} from '../calculators.ts';
+import {hasMonthlyRateBasis} from './contextual-rate.ts';
 import {ambiguousLoanTreatment,ordinaryLoanTreatment,interestTreatmentField} from './loan-interest-treatment.ts';
 import type {CalculationDraft,GeneralCalculatorInput,GeneralCalculatorResult} from './calculation.ts';
 import {hasWeekdaySource} from './weekdays.ts';
@@ -439,6 +440,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
     const input=clone(prior) as Record<string,unknown>;
     for(const e of edits){if(e.op==='set')input[e.field]=clone(e.value);else delete input[e.field];}
     if(calculator==='loan'){
+     if(hasMonthlyRateBasis(quote))return unsupported('TASK_ANNUAL_RATE_BASIS_REQUIRED');
      if(ambiguousLoanTreatment(quote,true))return unsupported('TASK_LOAN_INTEREST_TREATMENT_REQUIRED');
      const draft=input as LoanDraft;
      if(section.kind==='bound_loan'){
@@ -677,6 +679,7 @@ function loanInputs(input:LoanDraft):LoanInput[]{
 }
 function prepareLoan(state:State,env:Environment,intent:Extract<Intent,{action:'calculate'}>,previous:StoredTask|null):Preparation{
  const params=intent.parameters as Extract<CalculationParameters,{calculator:'loan'}>;
+ if(hasMonthlyRateBasis(env.question))fail('TASK_ANNUAL_RATE_BASIS_REQUIRED');
  const pending=intent.binding.mode==='answer'?state.pending?.draft:null;
  if(pending&&pending.kind!=='loan'||previous&&previous.kind!=='loan')fail('TASK_CONTEXT_INCOMPATIBLE');
  if(previous?.kind==='loan'&&previous.goal?.related?.kind==='mortgage'&&previous.results.length===4&&(intent.binding.mode!=='reference'||lookup(state,intent.binding.handle).variant===null))fail('TASK_CONTEXT_INCOMPATIBLE');
@@ -1400,6 +1403,15 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   if(comparison!=='custom'||from!==periods.current.from||through!==env.date||node.query.options?.dateBasis==='posted')fail('TASK_COMPARISON_PERIOD_MISMATCH');
   if(p.options.comparisonPeriod&&canonical(p.options.comparisonPeriod)!==canonical(periods.base))fail('TASK_COMPARISON_PERIOD_MISMATCH');
   node.query={...node.query,filter:{...node.query.filter,...periods.current},options:{...node.query.options,comparisonPeriod:periods.base}};
+ }
+ const seasonal=seasonSource(env.question);
+ if(seasonal.length){
+  const unresolved=seasonal.find(source=>source.error);
+  if(unresolved?.error)fail(unresolved.error);
+  const scope=node.query.filter;
+  const dates=[scope,{from:scope.postedFrom,through:scope.postedThrough},node.query.options?.comparisonPeriod];
+  if(seasonal.some(source=>!dates.some(period=>period?.from===source.period?.from&&period?.through===source.period?.through)))
+   fail('TASK_PERIOD_EVIDENCE_MISMATCH');
  }
  const temporal=exactTemporalRead(env.question,env.date);
  if(temporal){

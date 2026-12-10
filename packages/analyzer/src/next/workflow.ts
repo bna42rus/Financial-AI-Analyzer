@@ -248,6 +248,8 @@ export class PrototypeSession {
    if(task){
     try{const current=this.current(env,services);const finished=finishTask(this.state,current,task,{kind:'failed',code});this.state=finished.state;}catch{/* Original safe error is sufficient. */}
    }
+   if(!task&&(code==='TASK_PERIOD_SEASON_YEAR_REQUIRED'||code==='TASK_PERIOD_SEASON_CONFLICT'||code==='TASK_ANNUAL_RATE_BASIS_REQUIRED'))
+    return result({status:'ambiguous',code});
    return result({status:code==='TASK_SUPERSEDED'?'discarded':'failed',code});
   }
  }

@@ -547,3 +547,19 @@ test('unknown user-defined formula is a durable draft; definition, units, inputs
  if(r.outcome.result.input.kind==='financial_expression')assert.equal(r.outcome.result.input.formulaName,'финансовой свободы');
  assert.throws(()=>prepareTask(s.snapshot(),env(8993,'Теперь в процентах'),intent('financial_expression',[{field:'formulaOutput',op:'set',value:'percent',quote:'Теперь в процентах'}],{mode:'continue',conditions:'pin'})),/TASK_/);
 });
+
+test('model candidates cannot bind a monthly rate to the annual field of a deposit or loan',async()=>{
+ for(const [index,calculator] of ['deposit','loan'].entries()){
+  const question='Рассчитай 100000 рублей под 1% в месяц на 6 месяцев';
+  const session=new PrototypeSession(scope);
+  const candidate=intent(calculator,[
+   {field:'principalRubles',op:'set',value:'100000',quote:'100000 рублей'},
+   {field:'annualRatePercent',op:'set',value:'1',quote:'1%'},
+   {field:'months',op:'set',value:6,quote:'6 месяцев'}
+  ]);
+  const result=await run(session,9000+index,question,candidate);
+  assert.equal(result.status,'ambiguous');
+  assert.equal('code' in result?result.code:null,'TASK_ANNUAL_RATE_BASIS_REQUIRED');
+  assert.equal(session.snapshot().history.length,0);
+ }
+});
