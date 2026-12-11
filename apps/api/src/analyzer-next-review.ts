@@ -305,13 +305,16 @@ function semanticGraphReview(call:CompletionInput,reply:Understanding):Completio
  const grouped=children.some(child=>child?.action==='read'&&child.parameters.groupFilter);
  const rowSelection=children.some(child=>child?.action==='read'&&child.parameters.rowSelection);
  const aggregate=children.some(child=>child?.action==='explain'&&child.parameters.subject.kind==='aggregate_read');
- const partial=steps.some(step=>step.intent.action==='unavailable');
+ const unavailable=steps.filter(step=>step.intent.action==='unavailable');
+ const partial=unavailable.length>0;
+ const blocked=partial&&steps.some(step=>step.after.some(key=>unavailable.some(source=>source.key===key)));
  if(!grouped&&!partial&&!rowSelection&&!aggregate)return call;
  const requiredReportEvidence=partial?steps.flatMap(step=>step.sourceQuote?[step.sourceQuote]:[]):[];
  const groupGuide=grouped?'\nСверь условия на группы с question. Проверь каждую альтернативу, статистику, порог, включительность сравнения и единицу. Сверь область целых покупок или выбранной метрики и каждый фильтр до группировки. Итог относится к исходной выборке.':'';
  const rowGuide=rowSelection?'\nДля rowSelection проверь все пары измерений, отрицания и расположение условий в ветвях И/ИЛИ. Общие условия остаются в conditions. Условия применяются к частям операций, которые проходят хотя бы одну полную ветвь.':'';
  const aggregateGuide=aggregate?'\nСверь analytics: для доли возвратов знаменатель — валовые покупки из period, числитель — подтверждённые связанные возвраты из next. Для исключения проверь одну покупку, область текущего отчёта и требование сохранить возвраты. Для среднего проверь деление на все календарные дни месяца и исключение одной крупнейшей целой покупки. Отклони несовместимые цели и область.':'';
- const partialGuide=partial?'\nДля каждого раздела requiredReportEvidence верни отдельную дословную цитату. Для unavailable проверь указанную причину и независимость этого действия от всех остальных. Отклони план, если для такого раздела подходит имеющийся инструмент или требуется уточнение. Отклони план, если пропуск раздела меняет смысл остальных.':'';
+ const partialGuide=partial?(blocked?'\nДля каждого requiredReportEvidence верни отдельную дословную цитату. Для unavailable проверь причину и отсутствие входящих связей. Проверь каждую связь after: исходная реплика должна требовать результат именно этого шага. Проверь все доступные действия и общие условия. Отклони план, если имеется нужный инструмент, требуется уточнение или независимое действие отмечено как зависимое.':
+  '\nДля каждого раздела requiredReportEvidence верни отдельную дословную цитату. Для unavailable проверь указанную причину и независимость этого действия от всех остальных. Отклони план, если для такого раздела подходит имеющийся инструмент или требуется уточнение. Отклони план, если пропуск раздела меняет смысл остальных.'):'';
  return {...call,prompt:call.prompt+groupGuide+rowGuide+partialGuide+aggregateGuide,input:partial?{...call.input as object,requiredReportEvidence}:call.input};
 }
 function coversSeparateEvidence(required:readonly string[]|undefined,conditions:readonly {quote:string;covered:boolean}[]){

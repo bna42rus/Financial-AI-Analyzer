@@ -15,7 +15,7 @@ const identity=(s:string)=>s.normalize('NFKC').toLocaleLowerCase('ru-RU').replac
 const key=(step:string,fact:string)=>JSON.stringify([step,fact]);
 const cash=(n:bigint)=>(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');
 export function supportsCalendarSchedule(section:CompositionDraftSection,fact:string){
- if(section.kind==='read'||section.kind==='pending_read'||section.kind==='explanation'||section.kind==='monthly_report'||section.kind==='savings_review'||section.kind==='unavailable'||section.kind==='refund_cohort')return false;
+ if(section.kind==='read'||section.kind==='pending_read'||section.kind==='explanation'||section.kind==='monthly_report'||section.kind==='savings_review'||section.kind==='unavailable'||section.kind==='refund_cohort'||section.kind==='blocked')return false;
  if(section.kind==='loan')return fact==='payment_schedule'&&section.inputs.length===1;
  if(section.kind==='pending_loan'||section.kind==='bound_loan')return fact==='payment_schedule'&&!!section.input.payment;
  const kind=section.kind==='bound_calculation'?section.calculator:section.input.kind;

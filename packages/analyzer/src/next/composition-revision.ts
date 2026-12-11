@@ -101,6 +101,12 @@ export function sectionCalculator(section:CompositionDraftSection){
 export function sectionBindings(section:CompositionDraftSection){
  return section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'?section.bindings??[]:[];
 }
+function sectionDependencies(section:CompositionSection){
+ if(section.kind==='blocked')return section.after;
+ if(section.kind==='explanation'&&section.subject.kind==='section')return [section.subject.step];
+ if(section.kind==='savings_review')return [...new Set(savingsReviewSourceSteps(section))];
+ return [...new Set(sectionBindings(section).map(binding=>binding.step))];
+}
 export function commonLoanInput(section:Extract<CompositionSection,{kind:'loan'}>){
  const [first,...rest]=section.inputs;if(!first)return null;
  const {kind,payment,...other}=first;
@@ -115,11 +121,11 @@ export function revisionCalculatorInput(section:CompositionSection){
  return null;
 }
 export function savedGraphProjection(graph:SavedCompositionGraph,targets:readonly number[]=[]){
- return graph.sections.map((s,index)=>({key:s.key,section:index+1,kind:s.kind,calculator:sectionCalculator(s),...(s.kind==='read'?{metric:s.query.metric,grouping:s.query.grouping,period:{from:s.query.filter.from,through:s.query.filter.through},...(graph.groupFilterRevision&&targets.includes(index)&&s.query.options?.groupFilter?{groupFilter:structuredClone(s.query.options.groupFilter)}:{})}:{}),boundFields:sectionBindings(s).map(b=>b.field),dependsOn:[...new Set([...sectionBindings(s).map(b=>b.step),...(s.kind==='explanation'&&s.subject.kind==='section'?[s.subject.step]:[]),...(s.kind==='savings_review'?savingsReviewSourceSteps(s):[])])],...(targets.includes(index)&&s.kind!=='read'&&s.kind!=='explanation'?{input:(s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource?Object.fromEntries(Object.entries(s.obligationSource.registryDraft??{}).filter(([field])=>['asOf','through','initialRubles','reserveRubles','planCoverage','registrySelection'].includes(field))):revisionCalculatorInput(s)}:{}),...(graph.errors.find(e=>e.key===s.key)?{error:graph.errors.find(e=>e.key===s.key)!.code}:{}),...(s.kind==='loan'&&s.inputs.length>1?{variants:s.inputs.length}:{})}));
+ return graph.sections.map((s,index)=>({key:s.key,section:index+1,kind:s.kind,calculator:sectionCalculator(s),...(s.kind==='read'?{metric:s.query.metric,grouping:s.query.grouping,period:{from:s.query.filter.from,through:s.query.filter.through},...(graph.groupFilterRevision&&targets.includes(index)&&s.query.options?.groupFilter?{groupFilter:structuredClone(s.query.options.groupFilter)}:{})}:{}),boundFields:sectionBindings(s).map(b=>b.field),dependsOn:sectionDependencies(s),...(targets.includes(index)&&s.kind!=='read'&&s.kind!=='explanation'?{input:(s.kind==='calculation'||s.kind==='bound_calculation')&&s.obligationSource?Object.fromEntries(Object.entries(s.obligationSource.registryDraft??{}).filter(([field])=>['asOf','through','initialRubles','reserveRubles','planCoverage','registrySelection'].includes(field))):revisionCalculatorInput(s)}:{}),...(graph.errors.find(e=>e.key===s.key)?{error:graph.errors.find(e=>e.key===s.key)!.code}:{}),...(s.kind==='loan'&&s.inputs.length>1?{variants:s.inputs.length}:{})}));
 }
 export function affectedCompositionSections(sections:readonly CompositionSection[],keys:readonly string[]){
  const dirty=new Set(keys);
- for(const s of sections)if(sectionBindings(s).some(b=>dirty.has(b.step))||s.kind==='explanation'&&s.subject.kind==='section'&&dirty.has(s.subject.step)||s.kind==='savings_review'&&savingsReviewSourceSteps(s).some(key=>dirty.has(key)))dirty.add(s.key);
+ for(const s of sections)if(sectionDependencies(s).some(key=>dirty.has(key)))dirty.add(s.key);
  return sections.flatMap((s,i)=>dirty.has(s.key)?[i+1]:[]);
 }
 export function selectedRevisionGraph(state:State,handle:string|null){

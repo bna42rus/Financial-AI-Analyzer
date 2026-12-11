@@ -7,7 +7,7 @@ import {explicitNewTaskBody} from './independent-composition.ts';
 import {intentVersion} from './intent.ts';
 import type {Intent,ReportStep} from './intent.ts';
 import type {Environment,State} from './tasks.ts';
-import {runtimeExplicitGraphSignal,explicitDependencyReference,explicitDependencyReferences,runtimeReportClauses,sourceQuotedClauses} from './independent-composition.ts';
+import {runtimeExplicitGraphSignal,explicitDependencyReference,explicitDependencyReferences,compositionReference,runtimeReportClauses,sourceQuotedClauses} from './independent-composition.ts';
 import {localBoundCalculation,localCalculatorIntent} from './local-calculators.ts';
 import {localLoanIntent} from './local-loan.ts';
 import {localReportIntent} from './local-report.ts';
@@ -30,18 +30,51 @@ export function reviewableExplicitGraph(question:string){
  return references.some(list=>list.length>0)&&references.every((list,i)=>list.every(ref=>ref.index>=0&&ref.index<i&&ref.factPhrase));
 }
 
+/** An unavailable ancestor can block a requested action without publishing
+ * a placeholder fact or attempting to compile the blocked action's inputs. */
+export function blockedReportSteps(question:string,steps:readonly ReportStep[]):Map<string,string[]>|null{
+ const blocked=new Map<string,string[]>();
+ if(!steps.some(step=>step.intent.action==='unavailable'))return blocked;
+ const clauses=sourceQuotedClauses(question,steps);
+ if(!clauses)return null;
+ const unavailable=new Set<string>(),earlier=new Set<string>();
+ for(const [index,step] of steps.entries()){
+  const clause=clauses[index]!;
+  if(step.intent.action==='unavailable'){
+   if(step.after.length||step.bindings.length||compositionReference(clause))return null;
+   unavailable.add(step.key);
+  }else{
+   const causes=step.after.filter(key=>unavailable.has(key));
+   if(causes.length){
+    if(step.bindings.length||step.after.some(key=>!earlier.has(key))||!compositionReference(clause))return null;
+    const references=explicitDependencyReferences(clause);
+    if(references.length){
+     const named=new Set(references.map(ref=>ref.index>=0&&ref.index<index?steps[ref.index]?.key:undefined));
+     if(named.has(undefined)||named.size!==step.after.length||step.after.some(key=>!named.has(key)))return null;
+    }
+    blocked.set(step.key,[...step.after]);
+    unavailable.add(step.key);
+   }
+  }
+  earlier.add(step.key);
+ }
+ return unavailable.size<steps.length?blocked:null;
+}
+
 /** Prove source ordinal and fact independently from the model's target field.
  * If the local calculator recognizes the destination, also pin its fields
  * and literals. Only this stronger proof permits capital-specific bindings. */
 export function reviewedExplicitBindings(question:string,steps:readonly ReportStep[]):Set<string>|null{
  const clauses=sourceQuotedClauses(question,steps);
- if(!clauses)return null;
+ const blocked=blockedReportSteps(question,steps);
+ if(!clauses||!blocked)return null;
  const capitalProof=new Set<string>();
  let found=false;
  for(const [index,step] of steps.entries()){
   const clause=clauses[index]!,references=explicitDependencyReferences(clause);
   if(!references.length)continue;
   found=true;
+  if(blocked.has(step.key))continue;
   const expected=references.map(ref=>{
    const source=ref.index>=0&&ref.index<index?steps[ref.index]:undefined;
    const fact=referencedFact(source,ref.factPhrase);

@@ -7,7 +7,7 @@ import type {Answer} from '../types.ts';
 import {localExplicitDecisionProof} from './explicit-decision-proof.ts';
 import {localDepositContractProof} from './deposit-contract-proof.ts';
 import {readRefreshRequest,localReadRefresh,exactReadRefreshIntent,canOpenUnresolvedRead} from './read-refresh.ts';
-import {explicitDependencyIntent,reviewedExplicitBindings} from './explicit-dependencies.ts';
+import {blockedReportSteps,explicitDependencyIntent,reviewedExplicitBindings} from './explicit-dependencies.ts';
 import {explicitDependencyReference,runtimeExplicitGraphSignal,runtimeDependencySignal,maxCompositionSections,longReportClauses,runtimeReportClauses,independentActionClauses,sourceDependentCompositionSignal} from './independent-composition.ts';
 import {explicitCapitalFields} from './composition-fact-registry.ts';
 import {sameScalar} from './clarification-scalars.ts';
@@ -131,6 +131,7 @@ export type GraphReader=((read:ReportRead)=>Promise<WidgetResult>)&{reviewSaving
 export type GraphReadSnapshot=(run:(read:GraphReader)=>Promise<CompositionResult[]>)=>Promise<CompositionResult[]>;
 export type CompositionSection=BoundCalculationSection|BoundLoanSection|EducationSection|({key:string;presentation:Presentation}&(
  {kind:'unavailable';code:UnavailableSectionCode}|
+ {kind:'blocked';after:string[]}|
  {kind:'refund_cohort';request:RefundCohortRead}|
  {kind:'monthly_report';request:MonthlyReportRequest;global:GlobalSnapshot}|{kind:'savings_review';request:SavingsFollowup;prior:SavingsReviewPrior|null;date:string;sourceStep?:string;sourceSteps?:string[]}|{kind:'read';query:Query;bindings?:CompositionBinding[];asOf?:string}|{kind:'calculation';input:GeneralCalculatorInput;obligationSource?:RegistrySource}|{kind:'loan';inputs:LoanInput[]}));
 /** Authenticated pending state; these sections are not executable Work. */
@@ -1059,20 +1060,20 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   const hasDependency=sourceClauses?sourceClauses.slice(1).some(reference):runtimeDependencySignal(env.question);
   const dependent=steps.some(step=>step.after.length||step.bindings.length);
   const financialDependency=steps.some(step=>step.intent.action!=='explain'&&(step.after.length||step.bindings.length));
-  const unavailable=new Set(steps.filter(step=>step.intent.action==='unavailable').map(step=>step.key));
+  const unavailable=steps.some(step=>step.intent.action==='unavailable');
+  const blocked=blockedReportSteps(env.question,steps);
   const isCohort=(intent:SimpleIntent)=>intent.action==='explain'&&intent.parameters.subject.kind==='aggregate_read'&&intent.parameters.subject.analysis.mode==='cohort_refund_share';
-  if(unavailable.size&&(!sourceClauses||unavailable.size===steps.length||steps.some((step,index)=>
-    unavailable.has(step.key)?step.after.length||reference(sourceClauses[index]!):step.after.some(key=>unavailable.has(key)))))
+  if(!blocked)
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
   if(intent.binding.mode!=='new'||steps.length<2||steps.length>maxCompositionSections||
      steps.some(step=>!['read','calculate','explain','monthly_report','savings_review','unavailable'].includes(step.intent.action)||step.intent.binding.mode!=='new'&&step.intent.action!=='savings_review')||
-     steps.some(step=>step.intent.action==='explain'&&!isCohort(step.intent))&&!education)
+     steps.some(step=>step.intent.action==='explain'&&!blocked.has(step.key)&&!isCohort(step.intent))&&!education)
    return {status:'unsupported',state:clone(state),code:'TASK_ADAPTER_NOT_IN_PILOT'};
   if(hasDependency&&!dependent)
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
-  if(dependent&&(state.pending||state.running||state.failure||financialDependency&&!hasDependency||!financialDependency&&!education))
+  if(dependent&&(state.pending||state.running||state.failure||financialDependency&&!hasDependency||!financialDependency&&!education&&!blocked.size))
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
-  if(unavailable.size||steps.some(step=>['calculate','explain','monthly_report','savings_review'].includes(step.intent.action))||dependent){
+  if(unavailable||steps.some(step=>['calculate','explain','monthly_report','savings_review'].includes(step.intent.action))||dependent){
    // Every child uses the ordinary compiler. Ordered, typed edges can
    // supply missing required calculator fields, never overwrite literals
    // or expand a read filter at execution time.
@@ -1090,6 +1091,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     if(step.intent.action==='unavailable'){
      sections.push({key:step.key,kind:'unavailable',code:unavailableSectionCodes[step.intent.parameters.reason],presentation:step.intent.presentation});continue;
     }
+    const prerequisites=blocked.get(step.key);
+    if(prerequisites){sections.push({key:step.key,kind:'blocked',after:prerequisites,presentation:step.intent.presentation});continue;}
     if(step.intent.action==='monthly_report'||step.intent.action==='savings_review'){
      const fresh=step.intent.action==='savings_review'?freshSavingsFollowup(question):null;
      if(step.intent.action==='savings_review'&&fresh){
@@ -1572,6 +1575,7 @@ async function executeTaskInternal(task:Prepared,services:ExecutionServices):Pro
    if(section.kind==='unavailable'){
     sections.push({key:section.key,kind:'error',code:section.code});continue;
    }
+   if(section.kind==='blocked')fail('TASK_RESULT_KIND_MISMATCH');
    if(section.kind==='savings_review'&&savingsReviewSourceSteps(section).length){
     const source=resolveFreshSavingsReviewSource(savingsReviewSourceSteps(section),section.request,task.sections.slice(0,index),sections);
     if(!source){sections.push({key:section.key,kind:'error',code:'TASK_SAVINGS_PLAN_SELECTION_REQUIRED'});continue;}

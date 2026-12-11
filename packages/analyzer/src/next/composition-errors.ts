@@ -80,6 +80,7 @@ export function compositionReadError(query:Query,result:WidgetResult):typeof rea
  return result.comparisonFilter===null?readComparisonError:null;
 }
 export function compositionDependencyFailed(section:CompositionSection,previous:readonly CompositionResult[]):boolean{
+ if(section.kind==='blocked')return section.after.some(key=>previous.some(result=>result.key===key&&result.kind==='error'));
  if(section.kind==='explanation'&&section.subject.kind==='section'){
   const step=section.subject.step;return previous.some(result=>result.key===step&&result.kind==='error');
  }
@@ -96,6 +97,7 @@ export function compositionResultsValid(sections:readonly CompositionSection[],r
   if(section.key!==result.key)return false;
   const blocked=compositionDependencyFailed(section,results.slice(0,index));
   if(blocked)return result.kind==='error'&&result.code===dependencyError;
+  if(section.kind==='blocked')return false;
   if(section.kind==='unavailable')return result.kind==='error'&&result.code===section.code;
   if(section.kind==='refund_cohort')return result.kind==='refund_cohort'&&validRefundCohortResult(result.result);
   if(section.kind==='explanation'){

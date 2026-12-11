@@ -36,10 +36,10 @@ import {purchaseSubjectSchema,purchaseModelSignal,ledgerAnalysisGuide} from '../
 
 // Keep the pre-extension contracts available by their original receipt
 // fingerprints. Both providers use the same schema for ordinary and graph reads.
-export function extendSemanticGraph(call:CompletionInput,input:ProviderInput,version:'filters'|'group_facts'|'cohorts'='cohorts'):CompletionInput{
+export function extendSemanticGraph(call:CompletionInput,input:ProviderInput,version:'filters'|'group_facts'|'cohorts'|'blocked_edges'='blocked_edges'):CompletionInput{
  if(input.context.pending)return call;
  const schema=structuredClone(call.schema);
- const legacy=version==='filters',cohorts=version==='cohorts';
+ const legacy=version==='filters',blockedEdges=version==='blocked_edges',cohorts=version==='cohorts'||blockedEdges;
  const continuing=input.context.tasks.some(task=>task.kind==='read'&&task.groupFilter);
  const revision=!legacy&&reportRevisionSignal(input.question,true)&&!!(input.context.failedComposition||input.context.tasks.some(task=>task.kind==='composed_report'&&task.graph));
  let grouped=false,partial=false,groupedBindings=false,aggregate=false,cohort=false;
@@ -77,9 +77,18 @@ export function extendSemanticGraph(call:CompletionInput,input:ProviderInput,ver
  };
  visit(schema);
  if(cohorts&&!revision){
-  type SubjectBranch=ChildSchema&{properties?:{parameters?:{properties?:{subject?:{anyOf?:unknown[]}}}}};
+  type BindingBranch={properties?:{mode?:{enum?:unknown[]}}};
+  type SubjectBranch=ChildSchema&{properties?:{binding?:BindingBranch&{anyOf?:BindingBranch[]};parameters?:{properties?:{subject?:{anyOf?:unknown[]}}}}};
   const top=(schema as {anyOf?:{properties?:{intent?:{anyOf?:SubjectBranch[]}}}[]}).anyOf?.[0]?.properties?.intent?.anyOf;
-  if(top?.some(action=>action.properties?.action?.enum?.some(name=>name==='read'||name==='explain'))){
+  const allowsAggregate=top?.some(action=>{
+   const properties=action.properties;
+   if(properties?.action?.enum?.includes('explain'))return true;
+   if(!properties?.action?.enum?.includes('read'))return false;
+   if(!blockedEdges)return true;
+   const binding=properties.binding;
+   return !!binding&&(binding.anyOf??[binding]).some(branch=>branch.properties?.mode?.enum?.includes('new'));
+  });
+  if(top&&allowsAggregate){
    const subject=top.find(action=>action.properties?.action?.enum?.includes('explain'))?.properties?.parameters?.properties?.subject;
    if(subject?.anyOf)subject.anyOf.push(aggregateReadSubjectSchema);
    else top.push(aggregateReadIntentSchema);
@@ -91,7 +100,8 @@ export function extendSemanticGraph(call:CompletionInput,input:ProviderInput,ver
   '\nread.groupFilter — агрегаты metric или whole_purchase, valueQuote — порог с единицей. rowSelection — условия на части операций, negated означает НЕ. Общие область и даты в conditions. set.anyOf — ИЛИ между списками, И внутри списка. quote — полное условие или явное снятие для clear.'):'';
  const continuationGuide=grouped&&continuing?'\nДля изменения одного сохранённого порога используй continue/reference и replace_threshold: alternative и condition с 1, operator=null сохраняет сравнение, quote и valueQuote дословно из текущей реплики. Остальные условия сохраняются.':'';
  const revisionGuide=grouped&&revision?'\nВ revision/edit меняй порог выбранного раздела через groupFilter.replace_threshold. alternative и condition с 1, operator=null сохраняет сравнение, quote и valueQuote из текущей реплики.':'';
- const partialGuide=partial?(!cohorts?'\nШаг unavailable допустим в report с доступными действиями, если от этого шага ничего не зависит и он ничего не использует. Для всех шагов сохрани action целиком в sourceQuote. Причины: outside_finance — вне финансов, capability_unavailable — отсутствует инструмент. Недостаток данных или неоднозначность требуют уточнения.':
+ const partialGuide=partial?(blockedEdges?'\nunavailable — шаг вне финансов или без инструмента. Его зависимые шаги укажи с after, без bindings. Сохрани sourceQuote каждого шага и все доступные действия. При нехватке данных уточни.':
+  !cohorts?'\nШаг unavailable допустим в report с доступными действиями, если от этого шага ничего не зависит и он ничего не использует. Для всех шагов сохрани action целиком в sourceQuote. Причины: outside_finance — вне финансов, capability_unavailable — отсутствует инструмент. Недостаток данных или неоднозначность требуют уточнения.':
   '\nunavailable — независимый шаг без инструмента либо вне финансов, только при наличии доступных шагов. sourceQuote охватывает каждый шаг. Нехватка данных и неоднозначность требуют уточнения.'):'';
  const factGuide=groupedBindings?(cohorts?'\nselected_group_total — итог отобранных групп. cohort_refund_share — доля подтверждённых возвратов в процентах.':'\nДля суммы по всем отобранным группам свяжи read с groupFilter через selected_group_total. Это не общий итог исходной выборки.'):'';
  const aggregateGuide=aggregate?'\nexplain aggregate_read: cohort_refund_share — покупки и возвраты по отдельным датам, в report нужен sourceQuote. daily_without_largest — календарное среднее без крупнейшей покупки. report_exclude_purchase — пробный пересчёт с сохранением возвратов. Цитаты дословные.':
@@ -208,7 +218,7 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
     const semantic=semanticExpressionUnderstanding(operators,input);
     if(matches(semantic))return semantic;
     if(stored?.phase==='understand'){
-     for(const version of ['group_facts','filters'] as const){
+     for(const version of ['cohorts','group_facts','filters'] as const){
       const previousGraph=extendSemanticGraph(semantic,input,version);
       if(matches(previousGraph))return previousGraph;
      }

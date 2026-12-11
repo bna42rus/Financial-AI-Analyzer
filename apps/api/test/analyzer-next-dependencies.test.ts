@@ -151,6 +151,38 @@ test('a reviewed numbered reference cannot substitute another compatible source,
   if(result.status==='unsupported')assert.equal(result.code,'TASK_COMPOSITION_BINDING_UNSUPPORTED');
  }
 });
+test('an unavailable financial source blocks its descendants and preserves the independent ledger read',async()=>{
+ const quotes=['Получи из банка решение по моей заявке',
+  'Процент от суммы: сумма из раздела 1 (итог), процент 10%',
+  'По полученному результату посчитай долю',
+  'Расходы с 1 сентября по 31 октября 2025 года'];
+ const e={...env,question:quotes.join('. ')+'.'};
+ const raw=envelope('report',{steps:[
+  {key:'offer',sourceQuote:quotes[0],after:[],bindings:[],intent:envelope('unavailable',{reason:'capability_unavailable'})},
+  {key:'cost',sourceQuote:quotes[1],after:['offer'],bindings:[],intent:envelope('calculate',{calculator:'percentage',edits:[edit('percent','10','10%')]})},
+  {key:'share',sourceQuote:quotes[2],after:['cost'],bindings:[],intent:envelope('calculate',{calculator:'percentage',edits:[]})},
+  {key:'ledger',sourceQuote:quotes[3],after:[],bindings:[],intent:read},
+ ]});
+ const {reply,sends,batches,session}=await run({scenario:{env:e,raw},reviewEvidence:quotes});
+ assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));
+ assert.equal(sends,2);assert.equal(batches,1);
+ const report=reply.answer.report!;
+ assert.deepEqual(report.sections.map(section=>section.error?.code),[
+  'TASK_COMPOSITION_CAPABILITY_UNAVAILABLE','TASK_COMPOSITION_DEPENDENCY_FAILED','TASK_COMPOSITION_DEPENDENCY_FAILED',undefined,
+ ]);
+ assert.ok(report.sections[3]?.answer);
+ assert.ok(report.facts.some(fact=>fact.ref==='s4.total'&&fact.value==='28800'));
+ assert.ok(report.facts.every(fact=>fact.ref.startsWith('s4.')));
+ const saved=session.snapshot().history.at(-1);
+ assert.ok(saved?.kind==='composed_report'&&saved.partial);
+
+ const redirected=structuredClone(raw);redirected.parameters.steps[1]!.after=['ledger','offer'];
+ const fabricated=structuredClone(raw);(fabricated.parameters.steps[1]!.bindings as unknown[])=[{field:'baseRubles',step:'offer',fact:'total'}];
+ const unproven=structuredClone(raw);unproven.parameters.steps[2]!.sourceQuote='Посчитай 25% от 1000 рублей';
+ for(const [request,plan] of [[e,redirected],[e,fabricated],[{...e,question:e.question.replace(quotes[2]!,'Посчитай 25% от 1000 рублей')},unproven]] as const){
+  assert.equal(compileTask(emptyState(scope),request,plan).preparation.status,'unsupported');
+ }
+});
 test('real ledger total becomes monthly flow, then reserve, then a second derived calculator',async()=>{
  const {reply,sends,batches,session}=await run({chained:true});
  assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));assert.equal(sends,2);assert.equal(batches,1);
