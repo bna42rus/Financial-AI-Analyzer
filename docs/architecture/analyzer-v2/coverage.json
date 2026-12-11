@@ -11,6 +11,16 @@
     "scope": "Синтетические операции, локальный PostgreSQL и запрограммированные ответы модели. Без независимой языковой и Staging-приёмки.",
     "cases": [
       {
+        "tasks": ["A07-04"],
+        "test": "R11 semantically reviewed specialized reads share one graph and preserve transfer, catalog and scenario roles",
+        "verified": "Граф читает исходящие переводы, проверяет дерево категорий, рассчитывает условную экономию и передаёт денежный факт в калькулятор. Собственные переводы исключены, версия финансовых данных сохранена."
+      },
+      {
+        "tasks": [],
+        "test": "R11 a refund cohort shares the read snapshot and supplies a typed percentage to the graph",
+        "verified": "Адресная правка окна возвратов сохраняет период покупок, пересчитывает зависимый процент и сохраняет независимый отчёт."
+      },
+      {
         "tasks": [],
         "test": "live routing expectations work through authenticated HTTP with simulated model responses",
         "verified": "Десять исходных маршрутов, реальные сериализованные тела синтетических запросов, независимая проверка вклада и несовместимость двух отчётов."

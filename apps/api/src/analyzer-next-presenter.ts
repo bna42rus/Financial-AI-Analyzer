@@ -1,3 +1,4 @@
+import {specializedFacts} from '../../../packages/analyzer/src/next/specialized-read.ts';
 import {specialReportFacts} from '../../../packages/analyzer/src/next/special-report-facts.ts';
 import {cohortRefundFacts} from '../../../packages/analyzer/src/next/aggregate-read.ts';
 import {savingsPlanSnapshot} from '../../../packages/analyzer/src/next/savings-followup.ts';
@@ -159,6 +160,11 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+'. '+result.result.text});
      if(result.result.cohort&&prepared.sections.some(section=>section.kind==='bound_calculation'&&section.bindings.some(binding=>binding.step===result.key&&binding.fact==='cohort_refund_share')))
       narrative.push({kind:'limitation',text:'Доля возвратов, переданная в расчёт, округлена до 0,01 процентного пункта.'});
+    }else if(result.kind==='specialized_read'){
+     if(expected.kind!=='specialized_read')throw new TypeError('NEXT_RESULT_INVALID');
+     specialFacts.push(...specializedFacts(expected.request.mode,result.result,sections.length+1));
+     sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Аналитика'});
+     narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+'. '+result.result.text});
     }else if(result.kind==='monthly_report'){
      specialFacts.push(...specialReportFacts(result,sections.length+1));
      if(!result.answer.report)throw new TypeError('NEXT_RESULT_INVALID');
@@ -192,7 +198,8 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
       const sourceIndex=prepared.sections.findIndex(section=>section.key===binding.step)+1;
       const displayIndex=displayIndexes[sourceIndex-1]!;
       boundFacts.push({...fact,ref:fact.ref.replace(/^s\d+\./u,'s'+displayIndex+'.')});
-      narrative.push({kind:'explanation',text:'Расчёт '+displayIndexes[i]+' использует раздел '+displayIndex+': '+fact.label+' — '+fact.display+(fact.flowRole==='monthly_rate'||fact.flowRole===undefined&&fact.periodMonths===1?' в месяц':'')+'.'});
+      const interval=fact.flowRole==='daily_rate'?' в день':fact.flowRole==='monthly_rate'||fact.flowRole===undefined&&fact.periodMonths===1?' в месяц':'';
+      narrative.push({kind:'explanation',text:'Расчёт '+displayIndexes[i]+' использует раздел '+displayIndex+': '+fact.label+' — '+fact.display+interval+'.'});
      }
      if(expected.bindings.some(b=>b.fact==='deposit_maturity'&&!expected.bindings.some(o=>o.step===b.step&&o.fact==='deposit_opening')))narrative.push({kind:'limitation',text:'Выплата вклада предполагает, что первоначальный капитал уже находится вне начальных ликвидных средств. Если вклад открывается в периоде плана, необходимо учесть отдельный отток первоначального взноса.'});
      sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Расчёт по предыдущим результатам',calculation:structuredClone(result.result)});

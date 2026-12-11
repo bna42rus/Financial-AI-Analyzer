@@ -8,6 +8,7 @@ import {factDisplay} from '../../../packages/analyzer/src/report.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
 import {completeMonth,refundCohortSummary} from '../../../packages/analyzer/src/next/aggregate-read.ts';
 import type {AggregateRead,AggregateResult} from '../../../packages/analyzer/src/next/aggregate-read.ts';
+import type {SpecializedResult} from '../../../packages/analyzer/src/next/specialized-read.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 type Dataset={catalog:OperationsCatalog;rows:OperationRow[];links?:readonly {id:string;kind:string;source_id:string;target_id:string}[];activeLinkIds?:ReadonlySet<string>};
 const sum=(values:Iterable<bigint>)=>{let total=0n;for(const value of values)total+=value;return total;};
@@ -16,7 +17,7 @@ const round=(n:bigint,d:bigint)=>n<0n?-((-n+d/2n)/d):(n+d/2n)/d;
 const say=(text:string,ids:Iterable<string>=[])=>({text:text+' Расчёт по сохранённой истории; полнота выписок не подтверждена. Никаких изменений не сделано.',dependencyIds:[...new Set(ids)]});
 const name=(row:OperationRow)=>sanitizeText(row.classification.merchant.value?.trim()||'Без названия');
 const cmp=(a:bigint,b:bigint)=>a>b?-1:a<b?1:0;
-export function aggregateRead(input:AggregateRead,env:Environment,dataset:Dataset):AggregateResult&{dependencyIds:string[]}{
+export function aggregateRead(input:AggregateRead,env:Environment,dataset:Dataset):AggregateResult&SpecializedResult&{dependencyIds:string[]}{
  const global=input.mode==='report_exclude_purchase'?input.scopeFilter:env.global.filter;
  const metric:Metric=input.mode==='other_transfer_frequency'?'other_transfers_out':'expenses';
  if(global.metric&&global.metric!==metric)return say('Текущий показатель несовместим с этим расчётом. Фильтры не изменены.');
@@ -56,9 +57,11 @@ export function aggregateRead(input:AggregateRead,env:Environment,dataset:Datase
   }
   const eligible=[...groups].filter(([,g])=>g.count>0&&!g.partial&&g.net>threshold&&g.max<=cap).sort((a,b)=>cmp(a[1].net,b[1].net)||a[0].localeCompare(b[0],'ru'));
   const detail=eligible.slice(0,20).map(([m,g])=>sanitizeText(m)+': чистые расходы '+money(g.net)+', максимальная покупка '+money(g.max)+', покупок '+g.count+'.').join(' ');
-  return say(prefix+'Магазинов с чистой суммой строго больше '+money(threshold)+' и максимальной отдельной покупкой не больше '+money(cap)+': '+eligible.length+'. '+detail+
+  const incomplete=[...groups.values()].some(g=>g.partial)||unnamed>0;
+  return {...say(prefix+'Магазинов с чистой суммой строго больше '+money(threshold)+' и максимальной отдельной покупкой не больше '+money(cap)+': '+eligible.length+'. '+detail+
    (eligible.length>20?' Показаны первые 20.':'')+' Сумма и максимум проверены после группировки; крупные покупки не отфильтрованы из исходных данных.'+
-   ([...groups.values()].some(g=>g.partial)||unnamed?' Частично выбранные покупки и операции без названия не использованы для подтверждения максимума.':'')+uncertainty,ids);
+   (incomplete?' Частично выбранные покупки и операции без названия не использованы для подтверждения максимума.':'')+uncertainty,ids),
+   ...(!incomplete&&!data.unknown&&data.rows.length?{values:{matched_merchant_count:String(eligible.length),matched_merchant_expenses:sum(eligible.map(([,g])=>g.net)).toString()}}:{})};
  }
  if(input.mode==='other_transfer_frequency'){
   const groups=new Map<string,{count:number;total:bigint}>(),parties=new Map(dataset.catalog.counterparties.map(c=>[c.id,c.name]));
@@ -70,8 +73,10 @@ export function aggregateRead(input:AggregateRead,env:Environment,dataset:Datase
    const g=groups.get(id)??{count:0,total:0n};g.count++;g.total+=entry.net;groups.set(id,g);max=Math.max(max,g.count);
   }
   const leaders=[...groups].filter(([,g])=>g.count===max).sort((a,b)=>a[0].localeCompare(b[0]));
-  return say(prefix+'Контрагентов с наибольшим числом исходящих переводов: '+leaders.length+'. '+leaders.slice(0,20).map(([id,g])=>sanitizeText(parties.get(id)!)+': переводов '+g.count+', '+money(g.total)+'.').join(' ')+(leaders.length>20?' Показаны первые 20 равных лидеров.':'')+
-   ' Свои подтверждённые переводы исключены по финансовым частям, не по похожему имени. Без установленного контрагента: '+unknown+' операций на '+money(unknownSum)+'. Неизвестные получатели не объединены в одного.'+uncertainty,ids);
+  const leader=leaders.length===1&&!unknown&&!data.unknown?leaders[0]![1]:null;
+  return {...say(prefix+'Контрагентов с наибольшим числом исходящих переводов: '+leaders.length+'. '+leaders.slice(0,20).map(([id,g])=>sanitizeText(parties.get(id)!)+': переводов '+g.count+', '+money(g.total)+'.').join(' ')+(leaders.length>20?' Показаны первые 20 равных лидеров.':'')+
+   ' Свои подтверждённые переводы исключены по финансовым частям, не по похожему имени. Без установленного контрагента: '+unknown+' операций на '+money(unknownSum)+'. Неизвестные получатели не объединены в одного.'+uncertainty,ids),
+   ...(leader?{values:{leading_transfer_total:leader.total.toString(),leading_transfer_count:String(leader.count)}}:{})};
  }
  if(input.mode==='cohort_refund_share'){
   if(!dataset.links||!dataset.activeLinkIds)return say(prefix+'Нет подтверждённых сведений о связях возвратов; доля не рассчитана.',ids);
@@ -114,5 +119,7 @@ export function aggregateRead(input:AggregateRead,env:Environment,dataset:Datase
  const detail='Исходные чистые расходы: '+money(total)+'. Исключена только покупка '+operationDay(chosen.row.date)+' '+name(chosen.row)+' на '+money(chosen.net)+'. Возвраты сохранены: '+money(refunds)+'. Чистые расходы после исключения: '+money(remaining)+'. Операций после исключения: '+(data.rows.length-1)+'.';
  if(input.mode==='report_exclude_purchase')return say(prefix+detail+' Это предварительный пересчёт, исходный отчёт не изменён.'+uncertainty,ids);
  const days=BigInt(Math.round((Date.parse(p.through)-Date.parse(p.from))/86400000)+1);
- return say(prefix+detail+' Все календарные дни месяца: '+days+'. Средние расходы на день: '+money(round(remaining,days))+'. Дни без операций входят в знаменатель; крупнейшая покупка выбрана один раз до исключения.'+uncertainty,ids);
+ const average=round(remaining,days);
+ return {...say(prefix+detail+' Все календарные дни месяца: '+days+'. Средние расходы на день: '+money(average)+'. Дни без операций входят в знаменатель; крупнейшая покупка выбрана один раз до исключения.'+uncertainty,ids),
+  ...(!data.unknown?{values:{expenses_without_largest:remaining.toString(),daily_expenses_without_largest:average.toString()}}:{})};
 }

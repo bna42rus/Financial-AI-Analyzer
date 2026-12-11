@@ -16,7 +16,7 @@ import {seedAnalyzerStandardLedger,seedAnalyzerStandardBudgets} from './analyzer
 import { createServer } from '../src/server.ts';
 import type { Config } from '../src/types.ts';
 import { token, hashPassword } from '../src/crypto.ts';
-import { prepareFinance, financeView, acceptAccount, acceptObservation, editFinance, importEpoch } from '../src/finance.ts';
+import { prepareFinance, financeView, acceptAccount, acceptObservation, editFinance, importEpoch, previewFinance, commitFinance } from '../src/finance.ts';
 import {calendarDay} from '../../../packages/finance-core/src/budgets.ts';
 import { createTestAssistantProvider } from '../src/analyzer-assistant-provider.ts';
 import {intentVersion} from '../../../packages/analyzer/src/next/intent.ts';
@@ -289,6 +289,18 @@ test('R11 typed aggregate evidence uses independently quoted cohort dates and pr
  const dependencyIds=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE message_id=$1',[b.id])).rows.map(row=>row.transaction_id);
  assert.ok(dependencyIds.includes(transactions.get(1))&&dependencyIds.includes(transactions.get(13)));
  assert.equal(calls,2);
+ const amend='Поменяй период покупок на ноябрь 2026, окно возвратов оставь прежним.';
+ outputs=[intent('explain',{subject:{kind:'cohort_edit',purchaseQuote:'ноябрь 2026',refundWindow:null}})];
+ const changed=await run({...b,id:randomUUID(),text:amend});
+ assert.equal(changed.statusCode,200,changed.body);
+ assert.equal(changed.json().result.status,'explanation',changed.body);
+ assert.match(changed.json().answer.text,/Валовая сумма покупок: 7\s800,00 ₽/u);
+ assert.match(changed.json().answer.text,/Подтверждённые возвраты за 2026-11-01 — 2026-11-30: 0,00 ₽/u);
+ const retained=(await saved(b)).scopedReadContext;
+ assert.equal(retained?.request.mode,'cohort_refund_share');
+ if(retained?.request.mode!=='cohort_refund_share')assert.fail('expected a saved cohort');
+ assert.deepEqual(retained.request.period,{from:'2026-11-01',through:'2026-11-30'});
+ assert.deepEqual(retained.request.next,{from:'2026-11-01',through:'2026-11-30'});
 
  const base=await run({...b,id:randomUUID(),text:'Сколько потратил за ноябрь 2026?' });
  assert.equal(base.statusCode,200,base.body);
@@ -306,7 +318,7 @@ test('R11 typed aggregate evidence uses independently quoted cohort dates and pr
  assert.equal(after.active,before.active);
  assert.deepEqual(after.history,before.history);
  assert.equal(financeAfter.revision,financeBefore.revision);
- assert.equal(calls,4);
+ assert.equal(calls,6);
 });
 test('R11 a refund cohort shares the read snapshot and supplies a typed percentage to the graph',async()=>{
  const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
@@ -332,6 +344,18 @@ test('R11 a refund cohort shares the read snapshot and supplies a typed percenta
  const ids=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE message_id=$1',[b.id])).rows.map(row=>row.transaction_id);
  for(const index of [1,10,13])assert.ok(ids.includes(transactions.get(index)));
  assert.equal(calls,2);
+ const update='В разделе 1: передвинь окно возвратов на период с 1 по 9 ноября 2026, покупки оставь за прежний период';
+ const revision=intent('explain',{subject:{kind:'cohort_edit',purchaseQuote:null,refundWindow:{kind:'period',quote:'с 1 по 9 ноября 2026'}}}).intent;
+ outputs=[intent('report',{revision:'edit',steps:[{key:'cohort',sourceQuote:update,after:[],bindings:[],intent:revision}]},{mode:'continue',conditions:'pin'})];
+ const changed=await run({...b,id:randomUUID(),text:update});
+ assert.equal(changed.statusCode,200,changed.body);
+ assert.equal(changed.json().result.status,'completed',changed.body);
+ const revised=changed.json().answer.report;
+ assert.equal(revised.sections[1].answer.analysis.value,'740000');
+ assert.equal(revised.sections[2].calculation.metrics[1].value,'0');
+ assert.ok(revised.facts.some((fact:any)=>fact.ref==='s1.cohort_purchase_total'&&fact.value==='610000'));
+ assert.ok(revised.facts.some((fact:any)=>fact.ref==='s1.cohort_refund_share'&&fact.value==='0'));
+ assert.deepEqual(outgoing.at(-1).effect.revision,{mode:'edit',edited:[1],affected:[1,3],refreshed:false});
  outputs=[candidate('август 2026')];
  const incomplete=await run({...b,id:randomUUID(),text:text.replace('октябрь 2026','август 2026')});
  assert.equal(incomplete.statusCode,200,incomplete.body);
@@ -340,6 +364,49 @@ test('R11 a refund cohort shares the read snapshot and supplies a typed percenta
  assert.equal(partial.sections[1].answer.analysis.value,'740000');
  assert.equal(partial.sections[2].error.code,'TASK_COMPOSITION_FACT_UNAVAILABLE');
  assert.ok(!partial.facts.some((fact:any)=>fact.ref==='s1.cohort_refund_share'));
+});
+test('R11 semantically reviewed specialized reads share one graph and preserve transfer, catalog and scenario roles',async()=>{
+ const entries=await within(db=>seedAnalyzerStandardLedger(db,'first',['2026-10-04','T','transfer_out',-1500,'Учебный получатель']));
+ const party=randomUUID();
+ await within(async db=>{
+  await db.query("INSERT INTO finance.counterparty(user_id,id,name,state) VALUES('first',$1,'Учебный получатель','registered')",[party]);
+  const view=await financeView(db,'first');
+  await editFinance(db,'first',{actionId:randomUUID(),generation:view.generation,revision:view.revision,intent:{kind:'operation',id:entries.get(21),patch:{counterpartyId:party}}});
+  const current=await financeView(db,'first'),actionId=randomUUID();
+  await previewFinance(db,'first',{actionId,generation:current.generation,revision:current.revision,intent:{kind:'category',id:randomUUID(),create:true,patch:{name:'Такси',role:'expense',parentId:null,hidden:false}}});
+  await commitFinance(db,'first',{actionId});
+ });
+ const b=await body();
+ const reads=[
+  {key:'transfers',quote:'Кто был наиболее частым получателем переводов за октябрь 2026, убери перечисления между моими счетами',analysis:{mode:'other_transfer_frequency',periodQuote:'за октябрь 2026',ownTransfers:'exclude'}},
+  {key:'share',quote:'Процент от суммы: сумма из раздела 1 (сумма переводов лидеру), процент 10%'},
+  {key:'catalog',quote:'Оцени, есть ли одноимённые узлы в дереве моих расходных категорий за октябрь 2026',analysis:{mode:'category_structure',periodQuote:'за октябрь 2026'}},
+  {key:'saving',quote:'Как высвободить 700 рублей ежемесячно в категории «Продукты» на базе истории за октябрь 2026',analysis:{mode:'spending_target',periodQuote:'за октябрь 2026',targetQuote:'700 рублей',categories:['Продукты']}},
+ ];
+ const text=reads.map(step=>step.quote).join('. ')+'.';
+ const steps=reads.map(({key,quote,analysis})=>({key,sourceQuote:quote,after:analysis?[]:['transfers'],
+  bindings:analysis?[]:[{field:'baseRubles',step:'transfers',fact:'leading_transfer_total'}],
+  intent:analysis?intent('explain',{subject:{kind:'specialized_read',analysis}}).intent:intent('calculate',{calculator:'percentage',edits:[setLoan('percent','10','10%')]}).intent,
+ }));
+ const revision=(await within(db=>financeView(db,'first'))).revision;
+ outputs=[intent('report',{steps})];
+ const checked=await run({...b,text});
+ assert.equal(checked.statusCode,200,checked.body);
+ const {answer,result}=checked.json();
+ assert.equal(result.status,'completed',checked.body);
+ const facts=Object.fromEntries(answer.report.facts.map((fact:any)=>[fact.ref,[fact.unit,fact.value]]));
+ assert.deepEqual(facts['s1.leading_transfer_total'],['money','150000']);
+ assert.deepEqual(facts['s1.leading_transfer_count'],['count','1']);
+ assert.equal(answer.report.sections[1].calculation.metrics[1].value,'15000');
+ assert.deepEqual(facts['s3.duplicate_category_groups'],['count','2']);
+ assert.deepEqual(facts['s4.projected_monthly_saving'],['money','70000']);
+ assert.ok(answer.report.facts.some((fact:any)=>fact.ref==='s4.projected_monthly_saving'&&fact.flowRole==='monthly_rate'&&fact.periodMonths===1));
+ assert.ok(!JSON.stringify(outgoing.at(-1)).includes(party));
+ const used=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE message_id=$1',[b.id])).rows.map(row=>row.transaction_id);
+ assert.ok(used.includes(entries.get(21)));
+ assert.ok(!used.includes(entries.get(6))&&!used.includes(entries.get(7)));
+ assert.equal((await within(db=>financeView(db,'first'))).revision,revision);
+ assert.equal(calls,2);
 });
 test('standard S-A HTTP baseline resolves financial reads without AI',async(t)=>{
  const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));

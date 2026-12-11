@@ -6,14 +6,18 @@ import type {Environment,State} from './tasks.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import {resolveLexeme} from './lexicon.ts';
-import {resolveScopedSelection} from './scoped-selection.ts';
+import {applyScopedCohortEdit,isCohortContext,resolveScopedSelection} from './scoped-selection.ts';
 import type {ScopedSelection,ScopedSelectionSubject} from './scoped-selection.ts';
 import {resolveAggregateSubject} from './aggregate-read.ts';
-import type {AggregateReadSubject} from './aggregate-read.ts';
+import type {AggregateReadSubject,CohortEditSubject} from './aggregate-read.ts';
+import {resolveSpecializedRead} from './specialized-read.ts';
+import type {SpecializedSubject} from './specialized-read.ts';
 
 export type LedgerSubject=
  |ScopedSelectionSubject
  |AggregateReadSubject
+ |SpecializedSubject
+ |CohortEditSubject
  |{kind:'category_children';categoryQuote:string}
  |{kind:'operation_dates';dateQuote:string;amountQuote:string}
  |{kind:'category_origin';merchantQuote:string;categoryQuote:string;periodQuote:string}
@@ -51,6 +55,12 @@ export function localLedgerEvidenceIntent(question:string):SimpleIntent|null{
 export function resolveLedgerEvidence(subject:LedgerSubject,env:Environment,state?:State):LedgerEvidence{
  if(subject.kind==='scoped_selection')return resolveScopedSelection(subject,env);
  if(subject.kind==='aggregate_read')return {kind:'scoped_selection',...resolveAggregateSubject(subject,env,state)};
+ if(subject.kind==='specialized_read')return resolveSpecializedRead(subject,env);
+ if(subject.kind==='cohort_edit'){
+  const context=state?.scopedReadContext;
+  if(!state||state.active||state.running||state.pending||state.failure||!context||!isCohortContext(context))throw new TypeError('TASK_CONTEXT_INCOMPATIBLE');
+  return applyScopedCohortEdit(context,subject,env);
+ }
  if(subject.kind==='refund_origin'){
   const match=refundQuestion(env.question);
   if(!match||match.purchaseQuote!==questionQuote(subject.purchaseQuote,env.question)||match.refundQuote!==questionQuote(subject.refundQuote,env.question))

@@ -43,6 +43,46 @@ async function strongBytes(c:CompletionInput){
 }
 const actions=(c:CompletionInput)=>(c.schema as any).anyOf[0].properties.intent.anyOf as any[];
 
+test('both model transports expose specialized sources in a dependent graph and reject a count as money',async t=>{
+ const quotes=[
+  'Кто был наиболее частым получателем исходящих переводов за октябрь 2025 без перечислений между моими счетами',
+  'Процент от суммы: сумма из раздела 1 (сумма переводов лидеру), процент 10%',
+  'Оцени, есть ли одноимённые узлы в дереве расходных категорий за октябрь 2025',
+  'Как высвободить 700 рублей ежемесячно в категории «Продукты» на базе истории за октябрь 2025',
+ ];
+ const i=input(quotes.join('. ')+'.');
+ const transfer=envelope('explain',{subject:{kind:'specialized_read',analysis:{mode:'other_transfer_frequency',periodQuote:'за октябрь 2025',ownTransfers:'exclude'}}});
+ const catalogCheck=envelope('explain',{subject:{kind:'specialized_read',analysis:{mode:'category_structure',periodQuote:'за октябрь 2025'}}});
+ const percentage=envelope('calculate',{calculator:'percentage',edits:[{field:'percent',op:'set',quote:'10%',value:'10'}]});
+ const saving=envelope('explain',{subject:{kind:'specialized_read',analysis:{mode:'spending_target',periodQuote:'за октябрь 2025',categories:['Продукты'],targetQuote:'700 рублей'}}});
+ const steps=[
+  {key:'transfer',sourceQuote:quotes[0],after:[],bindings:[],intent:transfer},
+  {key:'percent',sourceQuote:quotes[1],after:['transfer'],bindings:[{field:'baseRubles',step:'transfer',fact:'leading_transfer_total'}],intent:percentage},
+  {key:'catalog',sourceQuote:quotes[2],after:[],bindings:[],intent:catalogCheck},
+  {key:'saving',sourceQuote:quotes[3],after:[],bindings:[],intent:saving},
+ ];
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const c=build(i),schemas=actions(c).filter(a=>a.properties.action.enum[0]==='report');
+  assert.ok(schemas.some(s=>{
+   const step=s.properties.parameters.properties.steps.items;
+   try{for(const child of steps)assertClosedSchema(child,step);return true;}catch{return false;}
+  }));
+  const bytes=build===nextUnderstandingCall?weakBytes(c):await strongBytes(c);
+  t.diagnostic('SPECIALIZED_GRAPH_WIRE '+bytes);
+  assert.ok(bytes<=(build===nextUnderstandingCall?98304:65536));
+  assert.deepEqual(build(i,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(c)}),c);
+ }
+ const state=emptyState(scope);
+ const question={...env,question:i.question};
+ const wrong=structuredClone(steps);
+ wrong[1]!.bindings[0]!.fact='leading_transfer_count';
+ wrong[1]!.sourceQuote=quotes[1]!.replace('сумма переводов лидеру','число переводов единственному лидеру');
+ assert.equal(compileTask(state,{...question,question:i.question.replace(quotes[1]!,wrong[1]!.sourceQuote)},envelope('report',{steps:wrong})).preparation.status,'unsupported');
+ const short=structuredClone(transfer) as any;
+ short.parameters.subject.analysis.periodQuote='октябрь';
+ assert.throws(()=>compileTask(state,{...env,question:quotes[0]!},short),/TASK_PERIOD_EVIDENCE_MISMATCH/);
+});
+
 test('pending composition advertises only the actual missing fields, explanation and terminal decisions',async t=>{
  const i=input('Сейчас у меня отложено пять тысяч рублей.',pending.state);
  const current=nextUnderstandingCall(i),old=previousNextUnderstandingCall(i);

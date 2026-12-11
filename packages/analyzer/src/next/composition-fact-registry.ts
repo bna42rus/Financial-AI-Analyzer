@@ -7,6 +7,7 @@ import {registeredScenarioMetrics,depositContractMetricInventory,explicitDecisio
 import type {FinancialFactRole} from '../financial-metrics.ts';
 import {selectedGroupTotalFact,selectedGroupTotalLabel} from '../group-filter.ts';
 import {cohortRefundFactFields} from './aggregate-read.ts';
+import {isSpecializedMode,specializedFields} from './specialized-read.ts';
 export type CompositionFactDescriptor={key:string;label:string;unit:Exclude<Fact['unit'],'text'>;role:FinancialFactRole;monthly?:true};
 type D=CompositionFactDescriptor;
 const money=(key:string,label:string,role:D['role']='money'):D=>({key,label,role,unit:'money'});
@@ -128,6 +129,8 @@ export const specialReportFactDescriptors:Record<'monthly_report'|'savings_revie
 export const specialReportFactKeys=Object.values(specialReportFactDescriptors).flatMap(f=>Object.keys(f));
 const factAliases:Readonly<Record<string,readonly string[]>>={
  cohort_refund_share:['доля возвратов'],cohort_purchase_total:['валовая сумма покупок'],cohort_refund_total:['сумма связанных возвратов'],
+ leading_transfer_total:['сумма переводов лидеру','сумма переводов получателю с наибольшим количеством'],
+ transfers_before_rename:['сумма переводов до переименования'],transfers_after_rename:['сумма переводов после переименования'],
  total:['итог','сумма по операциям','сумма за период','всего'],
  monthly_average:['среднемесячное значение','среднемесячные расходы','среднемесячные доходы','в среднем за месяц'],
  ending:['итог','итоговая сумма','итог накоплений','итог вклада','накопленная сумма','конечная сумма'],
@@ -167,7 +170,7 @@ export function explicitFactKey(kind:string,phrase:string,metric?:string|null,gr
   total:{label:'Сумма по выбранным операциям'},
   ...(groupFiltered?{[selectedGroupTotalFact]:{label:selectedGroupTotalLabel}}:{}),
   ...(['income','expenses','gross_expenses'].includes(metric??'')?{monthly_average:{label:metric==='income'?'Среднемесячные доходы':'Среднемесячные расходы'}}:{})
- }:kind==='loan'?compositionLoanFacts:kind==='refund_cohort'?cohortRefundFactDescriptors:kind==='monthly_report'||kind==='savings_review'?specialReportFactDescriptors[kind]:calculatorCompositionFacts(kind as GeneralCalculatorKind);
+ }:kind==='loan'?compositionLoanFacts:kind==='refund_cohort'?cohortRefundFactDescriptors:kind==='monthly_report'||kind==='savings_review'?specialReportFactDescriptors[kind]:isSpecializedMode(kind)?specializedFields(kind):calculatorCompositionFacts(kind as GeneralCalculatorKind);
  if(!facts)return null;
  const matches=Object.entries(facts).filter(([key,d])=>{
   // A named income average must not read an expense average and vice versa.

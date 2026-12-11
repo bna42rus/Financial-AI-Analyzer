@@ -33,6 +33,7 @@ import {compactCompositionContract,extendedCompositionFactContract,boundLoanComp
 import {goalUnderstandingContract} from './analyzer-next-goal-contract.ts';
 import {reportRevisionSignal} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {purchaseSubjectSchema,purchaseModelSignal,ledgerAnalysisGuide} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
+import {extendTypedAnalysisContract} from './analyzer-next-analysis-contract.ts';
 
 // Keep the pre-extension contracts available by their original receipt
 // fingerprints. Both providers use the same schema for ordinary and graph reads.
@@ -223,7 +224,8 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
       if(matches(previousGraph))return previousGraph;
      }
     }
-    return extendSemanticGraph(semantic,input);
+    const analytical=extendSemanticGraph(semantic,input);
+    return matches(analytical)?analytical:extendTypedAnalysisContract(analytical,input);
  };
  if(input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return registered(current);
  const schema=structuredClone(current.schema) as any;

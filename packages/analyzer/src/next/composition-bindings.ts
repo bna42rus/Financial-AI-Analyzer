@@ -3,6 +3,7 @@ import {expressionFactKeys,extendedDecisionFactKeys,specialReportFactDescriptors
 import {financialMetric} from '../financial-metrics.ts';
 import {selectedGroupTotalFact,selectedGroupTotalLabel} from '../group-filter.ts';
 import {cohortRefundFacts,validRefundCohortResult} from './aggregate-read.ts';
+import {specializedFacts,specializedFields,validSpecializedResult} from './specialized-read.ts';
 import {cohortRefundFactDescriptors} from './composition-fact-registry.ts';
 /** Bounded report fact dependencies. The model names a semantic fact;
  * only the existing financial executor supplies its value. No inferred
@@ -50,6 +51,13 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
  if(section.kind==='refund_cohort'){
   const d=Object.hasOwn(cohortRefundFactDescriptors,fact)?cohortRefundFactDescriptors[fact]:null;
   return d&&compositionFactAccepts(d,field)?d:null;
+ }
+ if(section.kind==='specialized_read'){
+  const fields=specializedFields(section.request.mode);
+  const output=Object.hasOwn(fields,fact)?fields[fact]:null;
+  if(output?.unit!=='money'||field==='principalRubles'&&output.flowRole==='daily_rate')return null;
+  const d:Descriptor={key:fact,label:output.label,unit:'money',role:output.flowRole==='monthly_rate'?'monthly_money':'money'};
+  return compositionFactAccepts(d,field)?d:null;
  }
  if(section.kind==='monthly_report'||section.kind==='savings_review'){
   const d=specialReportFactDescriptors[section.kind][fact];
@@ -108,6 +116,10 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
  const prefix='s'+index+'.';
  if(result.kind==='monthly_report'||result.kind==='savings_review')return specialReportFacts(result,index).find(f=>f.ref===prefix+binding.fact)??unavailable();
  if(result.kind==='refund_cohort')return validRefundCohortResult(result.result)?cohortRefundFacts(result.result,index).find(f=>f.ref===prefix+binding.fact)??unavailable():unavailable();
+ if(result.kind==='specialized_read'&&section.kind==='specialized_read'){
+  if(!validSpecializedResult(section.request.mode,result.result))return unavailable();
+  return specializedFacts(section.request.mode,result.result,index).find(f=>f.ref===prefix+binding.fact)??unavailable();
+ }
  let report:ReportSection;
  let evidence:MonthlyFlowEvidence[]=[];
  if(section.kind==='read'&&result.kind==='read'){
@@ -161,7 +173,7 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
  const periodic:Pick<Fact,'flow'|'periodMonths'|'flowRole'>=isMonthlyCompositionFact(d)?{flow:true,periodMonths:1,flowRole:'monthly_rate'}:
   section.kind==='read'&&(binding.fact==='total'||binding.fact===selectedGroupTotalFact)?{flow:true,flowRole:'period_total'}:
   base?.flow?{flow:true,flowRole:base.flowRole??(base.periodMonths===1?'monthly_rate':'period_total'),...(base.periodMonths!==undefined?{periodMonths:base.periodMonths}:{})}:{};
- if(binding.field==='principalRubles'&&periodic.flowRole==='monthly_rate')return unavailable();
+ if(binding.field==='principalRubles'&&(periodic.flowRole==='monthly_rate'||periodic.flowRole==='daily_rate'))return unavailable();
  return {...fact,...periodic,ref:prefix+binding.fact,label:d.label,display:factDisplay(fact.value,d.unit),...(evidence.length?{monthlyFlowEvidence:[...new Map(evidence.map(e=>[JSON.stringify(e),e])).values()]}:{})};
 }
 /** Called on already completed preceding sections only. All facts remain

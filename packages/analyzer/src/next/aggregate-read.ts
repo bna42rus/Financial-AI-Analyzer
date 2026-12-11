@@ -1,6 +1,6 @@
 /** Aggregate conditions and exact hypothetical edits of an existing report. */
 import {foldSource,sourceOccurrences} from './source-literals.ts';
-import {isExactPeriodLiteral,periodExpression} from './period.ts';
+import {isExactPeriodLiteral,periodExpression,quotedRolePeriod} from './period.ts';
 import {calculatorRublesMinor} from '../calculators.ts';
 import {parseQuotedMoney} from '../money-literals.ts';
 import {questionQuote} from '../task-literals.ts';
@@ -20,20 +20,24 @@ export type AggregateRead =
 export type RefundCohortRead=Extract<AggregateRead,{mode:'cohort_refund_share'}>;
 export type RefundCohortSummary={purchaseMinor:string;returnedMinor:string;shareBps:string};
 export type AggregateResult={text:string;cohort?:RefundCohortSummary};
+type RefundWindowQuote={kind:'period'|'following_month';quote:string};
+export type CohortEditSubject={kind:'cohort_edit';purchaseQuote:string|null;refundWindow:RefundWindowQuote|null};
 export type ParsedAggregate =
  |{mode:'merchant_threshold';period?:string;sumAbove:string;purchaseAtMost:string}
  |{mode:'daily_without_largest';period?:string}
  |{mode:'cohort_refund_share';period?:string}
  |{mode:'other_transfer_frequency';period?:string};
 export type AggregateReadSubject={kind:'aggregate_read';analysis:
- |{mode:'cohort_refund_share';purchaseQuote:string;refundWindow:{kind:'period'|'following_month';quote:string}}
+ |{mode:'cohort_refund_share';purchaseQuote:string;refundWindow:RefundWindowQuote}
  |{mode:'daily_without_largest';periodQuote:string;exclusionQuote:string;divisorQuote:string}
  |{mode:'report_exclude_purchase';reportQuote:string;amountQuote:string;refundQuote:string}};
 
 const quote={type:'string',minLength:1,maxLength:160};
 const enumeration=(...values:string[])=>({type:'string',enum:values});
 const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
-const cohortModeSchema=closed({mode:enumeration('cohort_refund_share'),purchaseQuote:quote,refundWindow:closed({kind:enumeration('period','following_month'),quote})});
+const windowQuoteSchema=closed({kind:enumeration('period','following_month'),quote});
+const cohortModeSchema=closed({mode:enumeration('cohort_refund_share'),purchaseQuote:quote,refundWindow:windowQuoteSchema});
+export const cohortEditSubjectSchema=closed({kind:enumeration('cohort_edit'),purchaseQuote:{anyOf:[quote,{type:'null'}]},refundWindow:{anyOf:[windowQuoteSchema,{type:'null'}]}});
 export const cohortReadSubjectSchema=closed({kind:enumeration('aggregate_read'),analysis:cohortModeSchema});
 export const aggregateReadSubjectSchema=closed({kind:enumeration('aggregate_read'),analysis:{anyOf:[
  cohortModeSchema,
@@ -94,10 +98,38 @@ function followingMonth(p:Period):Period{
  const end=new Date(start);end.setUTCMonth(end.getUTCMonth()+1,0);
  return {from:start.toISOString().slice(0,10),through:end.toISOString().slice(0,10)};
 }
-function quotedClosedPeriod(quote:string,env:Environment):Period{
- const {from,through}=periodExpression(questionQuote(quote,env.question),env.question,env.date);
+function quotedClosedPeriod(quote:string,env:Environment,prior?:Period):Period{
+ const {from,through}=quotedRolePeriod(quote,env.question,env.date,prior);
  if(!from||!through||through>env.date)return fail('TASK_PERIOD_UNSUPPORTED');
  return {from,through};
+}
+function refundPeriod(period:Period,window:RefundWindowQuote,env:Environment,prior?:Period):Period{
+ const evidence=questionQuote(window.quote,env.question);
+ if(window.kind==='period')return quotedClosedPeriod(evidence,env,prior);
+ if(!completeMonth(period)||!/(?:следующ\p{L}+\s+месяц|месяц\p{L}*\s+(?:спустя|позже|после)|через\s+месяц)/u.test(foldSource(evidence)))return fail('TASK_PERIOD_UNSUPPORTED');
+ const next=followingMonth(period);
+ if(next.through>=env.date)return fail('TASK_PERIOD_UNSUPPORTED');
+ return next;
+}
+function checkCohortSpans(purchaseQuote:string,windowQuote:string,question:string){
+ const purchaseSpans=sourceOccurrences(purchaseQuote,question);
+ if(!sourceOccurrences(windowQuote,question).some(span=>purchaseSpans.some(p=>span.end<=p.start||p.end<=span.start)))
+  return fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
+}
+export function resolveCohortEdit(subject:CohortEditSubject,prior:RefundCohortRead,env:Environment):RefundCohortRead{
+ if(!subject.purchaseQuote&&!subject.refundWindow)return fail('TASK_EVIDENCE_MISSING');
+ if(subject.purchaseQuote&&subject.refundWindow)checkCohortSpans(subject.purchaseQuote,subject.refundWindow.quote,env.question);
+ const source=foldSource(env.question);
+ const verifyRole=(quote:string,opposite:string)=>{
+  const spans=sourceOccurrences(quote,env.question);
+  const explicitRole=/(?:период|окно|даты) (покупок|возвратов)(?:\s+(?:на|теперь|только|за|в|будет|составит))*\s*$/u;
+  if(spans.length&&spans.every(span=>explicitRole.exec(source.slice(0,span.start))?.[1]===opposite))return fail('TASK_PERIOD_EVIDENCE_MISMATCH');
+ };
+ if(subject.purchaseQuote)verifyRole(subject.purchaseQuote,'возвратов');
+ if(subject.refundWindow)verifyRole(subject.refundWindow.quote,'покупок');
+ const period=subject.purchaseQuote?quotedClosedPeriod(subject.purchaseQuote,env,prior.period):prior.period;
+ const next=subject.refundWindow?refundPeriod(period,subject.refundWindow,env,prior.next):prior.next;
+ return {mode:prior.mode,period:structuredClone(period),next:structuredClone(next)};
 }
 /** Resolve the model's operation and individual literal roles using the
  * same calendar and saved report guards as the deterministic route. */
@@ -121,15 +153,8 @@ export function resolveAggregateSubject(subject:AggregateReadSubject,env:Environ
   return {mode:request.mode,period};
  }
  const period=quotedClosedPeriod(request.purchaseQuote,env),window=request.refundWindow;
- const windowQuote=questionQuote(window.quote,env.question);
- const purchaseSpans=sourceOccurrences(request.purchaseQuote,env.question);
- if(!sourceOccurrences(windowQuote,env.question).some(span=>purchaseSpans.some(p=>span.end<=p.start||p.end<=span.start)))
-  return fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
- if(window.kind==='period')return {mode:request.mode,period,next:quotedClosedPeriod(window.quote,env)};
- if(!completeMonth(period)||!/(?:следующ\p{L}+\s+месяц|месяц\p{L}*\s+(?:спустя|позже|после)|через\s+месяц)/u.test(foldSource(windowQuote)))return fail('TASK_PERIOD_UNSUPPORTED');
- const next=followingMonth(period);
- if(next.through>=env.date)return fail('TASK_PERIOD_UNSUPPORTED');
- return {mode:request.mode,period,next};
+ checkCohortSpans(request.purchaseQuote,window.quote,env.question);
+ return {mode:request.mode,period,next:refundPeriod(period,window,env)};
 }
 export function resolveAggregateRead(parsed:ParsedAggregate,env:Environment):AggregateRead{
  let period:OperationsFilter;

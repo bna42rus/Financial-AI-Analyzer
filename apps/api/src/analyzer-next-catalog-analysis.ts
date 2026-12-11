@@ -48,8 +48,11 @@ export async function catalogAnalysis(db:PoolClient,userId:string,input:CatalogA
    groups[i]!.minor+=amount;groups[i]!.count++;ids.push(row.id);
   }
   const lines=groups.map((g,i)=>['До даты переименования','После даты переименования','В день переименования (отдельно)'][i]+': '+money(g.minor)+', операций '+g.count+'.');
-  return say('Карточка «'+sanitizeText(party.name)+'»: подтверждённое переименование «'+sanitizeText(event.before_name)+'» → «'+sanitizeText(event.after_name)+'», дата '+day+'. '+(history.rows.length>1?'Использовано последнее подтверждённое переименование. ':'')+
-   'Обе части по одному сохранённому идентификатору контрагента. Период: '+(f.from??'с начала доступной истории')+' — '+f.through+'. '+lines.join(' ')+' Операции в день изменения не отнесены автоматически к периоду до или после. Сравнение не доказывает личное назначение переводов.'+note,ids);
+  const {weekdays,timeFrom,timeThrough,...withoutClock}=f;
+  const uncertain=!!(weekdays?.length||timeFrom||timeThrough)&&createOperationSelector(data.rows,data.catalog)(withoutClock).some(row=>!temporalInformationKnown(row,f));
+  const values=uncertain?{}:Object.fromEntries(['transfers_before_rename','transfers_after_rename'].flatMap((key,i)=>groups[i]!.count?[[key,groups[i]!.minor.toString()]]:[]));
+  return {...say('Карточка «'+sanitizeText(party.name)+'»: подтверждённое переименование «'+sanitizeText(event.before_name)+'» → «'+sanitizeText(event.after_name)+'», дата '+day+'. '+(history.rows.length>1?'Использовано последнее подтверждённое переименование. ':'')+
+   'Обе части по одному сохранённому идентификатору контрагента. Период: '+(f.from??'с начала доступной истории')+' — '+f.through+'. '+lines.join(' ')+' Операции в день изменения не отнесены автоматически к периоду до или после. Сравнение не доказывает личное назначение переводов.'+note,ids),values};
  }
  if(global.metric&&global.metric!=='expenses')return say('Для проекта структуры выберите расходы или снимите ограничение показателя.'+note);
  const f:OperationsFilter={...filter,metric:'expenses'};
@@ -75,9 +78,10 @@ export async function catalogAnalysis(db:PoolClient,userId:string,input:CatalogA
   const st=stats.get(c.id)!,children=active.filter(x=>x.parentId===c.id&&stats.has(x.id)).slice(0,10).map(x=>sanitizeText(x.name));
   return sanitizeText(c.name)+': '+money(st.minor)+', операций '+st.ids.size+(children.length?' → '+children.join(', '):'');
  });
- return say('Проект структуры расходных категорий. Период: '+(f.from??'с начала доступной истории')+' — '+f.through+'. '+ 
+ return {...say('Проект структуры расходных категорий. Период: '+(f.from??'с начала доступной истории')+' — '+f.through+'. '+
   'Используемые корневые категории: '+observed.length+'. Корневые категории без наблюдений: '+unused.length+'. '+(outline.length?'Оставить в основном дереве: '+outline.join('; ')+'. ':'Нет наблюдаемых корневых категорий. ')+
   (duplicate.length?'Одноимённые категории для ручной проверки (не объединять автоматически): '+duplicate.slice(0,20).join('; ')+'. ':'Одноимённых активных расходных категорий не найдено. ')+
   'Неразмеченные расходные операции: '+unassigned.size+', сумма '+money(unknown)+'. '+(unused.length?'Неиспользованные в выбранном периоде категории оставить для проверки, а не удалять. ':'')+
-  'Сохранить существующие идентификаторы и полные пути; суммы родителя уже включают дочерние части и не складываются с ними. Скрытые категории не возвращаю автоматически. Для изменения дерева нужен отдельный согласованный перечень перемещений и подтверждение.'+note,dependencies);
+  'Сохранить существующие идентификаторы и полные пути; суммы родителя уже включают дочерние части и не складываются с ними. Скрытые категории не возвращаю автоматически. Для изменения дерева нужен отдельный согласованный перечень перемещений и подтверждение.'+note,dependencies),
+  values:{duplicate_category_groups:String(duplicate.length)}};
 }

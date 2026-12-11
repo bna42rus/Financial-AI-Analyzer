@@ -264,3 +264,14 @@ export function periodExpression(expression:string,question:string,date:string,p
  if(!same(proposed,maximal[0]!.period))fail('TASK_PERIOD_EVIDENCE_MISMATCH');
  return proposed;
 }
+
+/** A typed tool may own several non-overlapping date roles. Each quoted
+ * period must match its own maximal source evidence, including ISO dates. */
+export function quotedRolePeriod(quote:string,question:string,date:string,previous:Period={}):Period{
+ if(!question.includes(quote)||!sourceOccurrences(quote,question).length)fail('TASK_EVIDENCE_MISSING');
+ const matches=periodFacts(question,date,previous).filter(fact=>sourceOccurrences(quote,fact.source).length);
+ if(!matches.length)return periodExpression(quote,question,date,previous);
+ const value=periodExpression(quote,quote,date,previous);
+ if(matches.some(fact=>!same(fact.period,value)))fail('TASK_PERIOD_EVIDENCE_MISMATCH');
+ return value;
+}

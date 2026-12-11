@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseAggregateRead,resolveAggregateRead,resolveAggregateSubject,reportExclusionLiteral,resolveReportExclusion,refundCohortSummary,validRefundCohortResult} from '../src/next/aggregate-read.ts';
+import {parseAggregateRead,resolveAggregateRead,resolveAggregateSubject,resolveCohortEdit,reportExclusionLiteral,resolveReportExclusion,refundCohortSummary,validRefundCohortResult} from '../src/next/aggregate-read.ts';
 import {scope,catalog,id,rows} from './fixtures/next-finances.ts';
 import {aggregateRead} from '../../../apps/api/src/analyzer-next-aggregate-read.ts';
 import {emptyState} from '../src/next/tasks.ts';
@@ -57,4 +57,13 @@ test('aggregate reads retain the ordinary operation date and disclose missing cl
  assert.match(late.text,/Исходные чистые расходы: 500,00 ₽/u);
  assert.match(late.text,/без достаточных сведений о дате или времени: 1\./u);
  assert.deepEqual(late.dependencyIds,[data.rows[1]!.id]);
+});
+
+test('cohort editing proves both ISO periods independently and rejects swapped explicit roles',()=>{
+ const prior={mode:'cohort_refund_share',period:{from:'2026-08-01',through:'2026-08-31'},next:{from:'2026-09-01',through:'2026-09-30'}} as const;
+ const e={...env,question:'Измени период покупок на 2026-10, окно возвратов на 2026-11.'};
+ const update={kind:'cohort_edit',purchaseQuote:'2026-10',refundWindow:{kind:'period',quote:'2026-11'}} as const;
+ assert.deepEqual(resolveCohortEdit(update,prior,e),{mode:'cohort_refund_share',period:{from:'2026-10-01',through:'2026-10-31'},next:{from:'2026-11-01',through:'2026-11-30'}});
+ assert.throws(()=>resolveCohortEdit({...update,purchaseQuote:'2026-11',refundWindow:{kind:'period',quote:'2026-10'}},prior,e),/TASK_PERIOD_EVIDENCE_MISMATCH/);
+ assert.deepEqual(resolveCohortEdit({...update,refundWindow:null},prior,e).next,prior.next);
 });

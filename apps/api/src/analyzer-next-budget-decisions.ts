@@ -1,6 +1,6 @@
 import type {Budget} from '../../../packages/finance-core/src/budgets.ts';
 import {budgetWindow,calendarDay,limitAt,budgetIndicator,calculateBudget} from '../../../packages/finance-core/src/budgets.ts';
-import {queryOperations} from '../../../packages/finance-core/src/operations.ts';
+import {createOperationSelector,queryOperations,temporalInformationKnown} from '../../../packages/finance-core/src/operations.ts';
 import type {OperationsCatalog,OperationRow,OperationsFilter} from '../../../packages/finance-core/src/operations.ts';
 import {canonicalFilter} from '../../../packages/analyzer/src/next/financial-equality.ts';
 import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts';
@@ -48,8 +48,13 @@ export function compareCategoryBudget(input:BudgetComparison,env:Environment,dat
  const budgetRows=queryOperations(data.rows,data.catalog,{filter:actual.filter,sort:'date',direction:'asc',group:'none'}).operations;
  const why=differences.length?'Установленные различия условий: '+differences.join('; ')+'. Разность не распределяю по причинам без независимого сопоставления частей.':
   delta===0n?'При одинаковом периоде, фильтрах и базе факты совпадают.':'При одинаковых условиях обнаружено расхождение; требуется техническая сверка, причину не предполагаю.';
- return say('Категория «'+sanitizeText(category.name)+'», '+span(period)+': '+money(categoryFact)+'. Бюджет «'+label(b)+'», '+span(actual.period)+': факт '+money(fact)+'. Разница (категория минус бюджет): '+money(delta)+'. '+why+
-  ' По бюджету валовые расходы '+money(actual.summary.grossExpensesMinor)+', уменьшения '+money(actual.summary.expenseReductionsMinor)+', чистые расходы '+money(actual.summary.netExpensesMinor)+'. Лимит бюджета не является его фактом. Никаких изменений не сделано.',[...report.operations,...budgetRows].map(o=>o.id));
+ const uncertainClock=(filter:OperationsFilter)=>{
+  const {weekdays,timeFrom,timeThrough,...withoutClock}=filter;
+  return !!(weekdays?.length||timeFrom||timeThrough)&&createOperationSelector(data.rows,data.catalog)(withoutClock).some(row=>!temporalInformationKnown(row,filter));
+ };
+ return {...say('Категория «'+sanitizeText(category.name)+'», '+span(period)+': '+money(categoryFact)+'. Бюджет «'+label(b)+'», '+span(actual.period)+': факт '+money(fact)+'. Разница (категория минус бюджет): '+money(delta)+'. '+why+
+  ' По бюджету валовые расходы '+money(actual.summary.grossExpensesMinor)+', уменьшения '+money(actual.summary.expenseReductionsMinor)+', чистые расходы '+money(actual.summary.netExpensesMinor)+'. Лимит бюджета не является его фактом. Никаких изменений не сделано.',[...report.operations,...budgetRows].map(o=>o.id)),
+  values:{...(report.operations.length&&!uncertainClock(f)?{category_expense_fact:categoryFact}:{}),...(budgetRows.length&&!uncertainClock(actual.filter)?{budget_expense_fact:fact}:{})}};
 }
 type Planned={budget:Budget;window:ReturnType<typeof budgetWindow>;before:bigint;after:bigint;description:string[]};
 function planOne(b:Budget,applyFrom:'current'|'next',now:Date,data:Dataset,change:(before:bigint)=>bigint):Planned{

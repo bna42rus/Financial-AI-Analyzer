@@ -10,8 +10,8 @@ import {canonicalGlobal} from './financial-equality.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import {parseSpendingPlan,resolveSpendingPlan} from './spending-plans.ts';
-import {parseAggregateRead,resolveAggregateRead} from './aggregate-read.ts';
-import type {AggregateRead,ParsedAggregate} from './aggregate-read.ts';
+import {parseAggregateRead,resolveAggregateRead,resolveCohortEdit} from './aggregate-read.ts';
+import type {AggregateRead,ParsedAggregate,CohortEditSubject} from './aggregate-read.ts';
 import type {SpendingPlan,ParsedSpendingPlan,SavingsGoalProjection} from './spending-plans.ts';
 import {parseBudgetComparison,resolveBudgetComparison} from './budget-decisions.ts';
 import type {BudgetComparison,ParsedBudgetComparison} from './budget-decisions.ts';
@@ -165,8 +165,16 @@ export type ExpenseUnion=Extract<ScopedSelection,{mode:'expense_union'}>;
 export type SpendingPartition=Extract<ScopedSelection,{mode:'spending_partition'}>;
 export type SpendingSavings=Extract<ScopedSelection,{mode:'spending_target'|'spending_alternatives'}>;
 export type ContextualScopedRead=ExpenseUnion|SpendingPartition|SpendingSavings;
-export type ScopedReadContext<T extends ContextualScopedRead=ContextualScopedRead>={request:T;generation:string;accessRevision:string;dataRevision:string;globalKey:string};
+export type CohortSelection=Extract<ScopedSelection,{mode:'cohort_refund_share'}>;
+export type ScopedReadContext<T extends ContextualScopedRead|CohortSelection=ContextualScopedRead>={request:T;generation:string;accessRevision:string;dataRevision:string;globalKey:string;timezone?:string|null};
+export type SavedScopedReadContext=ScopedReadContext<ContextualScopedRead|CohortSelection>;
 export type ScopedUnionContext=ScopedReadContext<ExpenseUnion>;
+export function isCohortContext(context:SavedScopedReadContext):context is ScopedReadContext<CohortSelection>{return context.request.mode==='cohort_refund_share';}
+export function isOrdinaryScopedContext(context:SavedScopedReadContext):context is ScopedReadContext{return context.request.mode!=='cohort_refund_share';}
+export function cohortEditSignal(question:string){
+ const q=foldSource(question);
+ return /замен|измени|поменя|смени|передвин|сдвин|теперь|пересчита|остав|сохрани/u.test(q)&&/покуп|возврат|когорт|окно/u.test(q);
+}
 export function isContextualScopedRead(request:ScopedSelection):request is ContextualScopedRead{return request.mode==='expense_union'||request.mode==='spending_partition'||request.mode==='spending_target'||request.mode==='spending_alternatives';}
 export type ScopedUnionPatch={kind:'add'|'remove';category:string;bank:string}|{kind:'clear_delivery'}|{kind:'clear_exclusion'}|{kind:'merchant'}|{kind:'period';period:string};
 export function scopedUnionPatch(question:string,date?:string,previous:Period={}):ScopedUnionPatch|null{
@@ -179,13 +187,18 @@ export function scopedUnionPatch(question:string,date?:string,previous:Period={}
  const period=/^(?:(?:а )?теперь |а |и )?(за .+|с .+|в .+)$/u.exec(q);
  return period&&date&&isExactPeriodLiteral(period[1]!,date,previous)?{kind:'period',period:period[1]!}:null;
 }
-export function newScopedReadContext<T extends ContextualScopedRead>(request:T,env:Environment):ScopedReadContext<T>{
+export function newScopedReadContext<T extends ContextualScopedRead|CohortSelection>(request:T,env:Environment):ScopedReadContext<T>{
  const through=request.period.through??env.global.filter.through??env.date;
- return {request:{...structuredClone(request),period:{from:request.period.from??env.global.filter.from,through:through>env.date?env.date:through}} as T,generation:env.scope.generation,accessRevision:env.accessRevision,dataRevision:env.dataRevision,globalKey:canonicalGlobal(env.global)};
+ return {request:{...structuredClone(request),period:{from:request.period.from??env.global.filter.from,through:through>env.date?env.date:through}} as T,generation:env.scope.generation,accessRevision:env.accessRevision,dataRevision:env.dataRevision,globalKey:canonicalGlobal(env.global),...(request.mode==='cohort_refund_share'?{timezone:env.timezone??null}:{})};
 }
 export function newScopedUnionContext(request:ExpenseUnion,env:Environment):ScopedUnionContext{return newScopedReadContext(request,env);}
-function assertScopedContext(context:ScopedReadContext,env:Environment){
+function assertScopedContext(context:SavedScopedReadContext,env:Environment){
  if(context.generation!==env.scope.generation||context.accessRevision!==env.accessRevision||context.dataRevision!==env.dataRevision||context.globalKey!==canonicalGlobal(env.global))throw new TypeError('TASK_SCOPED_UNION_STALE');
+}
+export function applyScopedCohortEdit(context:ScopedReadContext<CohortSelection>,subject:CohortEditSubject,env:Environment):CohortSelection{
+ assertScopedContext(context,env);
+ if(context.timezone!==(env.timezone??null)||!cohortEditSignal(env.question))throw new TypeError('TASK_COMPOSITION_CONTEXT_CHANGED');
+ return {kind:'scoped_selection',...resolveCohortEdit(subject,context.request,env)};
 }
 export function applyScopedUnionPatch(context:ScopedReadContext,patch:ScopedUnionPatch,env:Environment):ExpenseUnion{
  assertScopedContext(context,env);

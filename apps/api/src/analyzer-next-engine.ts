@@ -1,7 +1,10 @@
 import {readRefreshRequest} from '../../../packages/analyzer/src/next/read-refresh.ts';
 import {assertReferences} from './operations.ts';
 import {isAggregateRead} from '../../../packages/analyzer/src/next/aggregate-read.ts';
-import type {RefundCohortRead} from '../../../packages/analyzer/src/next/aggregate-read.ts';
+import type {AggregateResult,RefundCohortRead} from '../../../packages/analyzer/src/next/aggregate-read.ts';
+import {isSpecializedMode} from '../../../packages/analyzer/src/next/specialized-read.ts';
+import type {SpecializedRead,SpecializedResult} from '../../../packages/analyzer/src/next/specialized-read.ts';
+import type {LedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
 import {connectedDependencies} from '../../../packages/analyzer/src/dependencies.ts';
 import {HttpError} from './types.ts';
 import {reportRevisionSignal,revisionReportHandle,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
@@ -19,7 +22,6 @@ import {registryReferenceSignal} from '../../../packages/analyzer/src/obligation
 import type {AssistantModel} from './assistant-workflow.ts';
 import {prepareAssistantChange} from './assistant-changes.ts';
 import {ledgerEvidence} from './analyzer-next-ledger-evidence.ts';
-import {aggregateRead} from './analyzer-next-aggregate-read.ts';
 import {inspectAnalyzerChange} from './analyzer-next-inspection.ts';
 import {readAnalyzerClassification} from './classification-store.ts';
 import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
@@ -117,6 +119,18 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
    const days=(Date.parse(through)-Date.parse(from))/86400000+1;
    if(days>=1&&days<=maxStatementCoverageDays)result.answer.result.statementCoverage=await timed('readMs',()=>readStatementCoverage(db,userId,dataset,{from,through}));
   };
+  const readLedger=async(db:PoolClient,request:LedgerEvidence,dataset:Dataset):Promise<AggregateResult&SpecializedResult&{dependencyIds:string[];scopedContextAccepted?:true}>=>{
+   const data={catalog:dataset.state,rows:dataset.operations};
+   if(request.kind==='scoped_selection'&&(isAggregateRead(request)||isSpecializedMode(request.mode)||request.mode==='expense_union')){
+    if(dataset.state.generation!==env.scope.generation||dataset.state.revision!==env.dataRevision)throw new TypeError('TASK_SCOPED_UNION_STALE');
+    await assertReferences(db,userId,request.mode==='report_exclude_purchase'?request.scopeFilter:env.global.filter);
+   }
+   if(request.kind==='scoped_selection'){
+    if(request.mode==='party_rename_history'||request.mode==='category_structure')return catalogAnalysis(db,userId,request,env,data,calendar.timezone);
+    if(request.mode==='budget_compare')return compareCategoryBudget(request,env,data,await budgetRows(db,userId),calendar.now);
+   }
+   return ledgerEvidence(request,env,{...data,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id))});
+  };
   const snapshot=session.snapshot(),pending=snapshot.pending?.draft;
   const candidateGraph=selectedRevisionGraph(snapshot,revisionReportHandle(env.question))?.graph;
   const revisionGraph=reportRevisionSignal(env.question,!!candidateGraph)?candidateGraph:undefined;
@@ -171,6 +185,13 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
      // Graph edges may consume historical facts: keep all of them in one
      // request-local snapshot, even when individual reads look ordinary.
      const snapshot=reportSnapshot(db,true);
+     const readEvidence=(request:LedgerEvidence)=>timed('readMs',async()=>{
+      const dataset=await snapshot.dataset();
+      if(dataset.state.generation!==env.scope.generation||dataset.state.revision!==env.dataRevision)throw new PreparationError('TASK_RESULT_STALE');
+      const result=await readLedger(db,request,dataset);
+      onEvidence(connectedDependencies(result.dependencyIds,dataset.links));
+      return result;
+     });
      return run(Object.assign(async ({query,presentation,monthlyEvidence}:ReportRead)=>{
       const result=await read(db,query,modelVersion,false,snapshot,monthlyEvidence);
       if(monthlyEvidence)await attachMonthlyCoverage(db,await snapshot.dataset(),query,result);
@@ -178,14 +199,14 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
       return result.answer.result!;
      },{
       reviewSavings:(request:SavingsFollowup,source:SavingsPlanSource)=>timed('readMs',()=>inspectFreshSavingsFollowup(db,userId,env,request,source,snapshot.dataset)),
-      readCohort:(request:RefundCohortRead)=>timed('readMs',async()=>{
-       const dataset=await snapshot.dataset();
-       if(dataset.state.generation!==env.scope.generation||dataset.state.revision!==env.dataRevision)throw new PreparationError('TASK_RESULT_STALE');
-       await assertReferences(db,userId,env.global.filter);
-       const {dependencyIds,...result}=aggregateRead(request,env,{catalog:dataset.state,rows:dataset.operations,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id))});
-       onEvidence(connectedDependencies(dependencyIds,dataset.links));
-       return result;
-      }),
+      readCohort:async (request:RefundCohortRead)=>{
+       const {text,cohort}=await readEvidence({kind:'scoped_selection',...request});
+       return {text,...(cohort?{cohort}:{})};
+      },
+      readSpecialized:async (request:SpecializedRead)=>{
+       const {text,values}=await readEvidence(request);
+       return {text,...(values?{values}:{})};
+      },
      }));
     }),
     monthlyReport:(request,global)=>within(async db=>{
@@ -195,16 +216,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
      return buildMonthlyFinancialReport(request,{...env,global},dataset,await budgetRows(db,userId),calendar.now,query=>read(db,query,null,false,snapshot));
     }),
     savingsFollowup:(request,prior)=>within(db=>inspectSavingsFollowup(db,userId,env,request,prior)),
-    ledgerEvidence:request=>within(async db=>{
-     const dataset=await timed('readMs',()=>operationsDataset(db,userId));
-     if(request.kind==='scoped_selection'&&(isAggregateRead(request)||request.mode==='expense_union'||request.mode==='spending_partition'||request.mode==='spending_target'||request.mode==='spending_alternatives')){
-      if(dataset.state.generation!==env.scope.generation||dataset.state.revision!==env.dataRevision)throw new TypeError('TASK_SCOPED_UNION_STALE');
-      await assertReferences(db,userId,request.mode==='report_exclude_purchase'?request.scopeFilter:env.global.filter);
-     }
-     if(request.kind==='scoped_selection'&&(request.mode==='party_rename_history'||request.mode==='category_structure'))return catalogAnalysis(db,userId,request,env,{catalog:dataset.state,rows:dataset.operations},calendar.timezone);
-     if(request.kind==='scoped_selection'&&request.mode==='budget_compare')return compareCategoryBudget(request,env,{catalog:dataset.state,rows:dataset.operations},await budgetRows(db,userId),calendar.now);
-     return ledgerEvidence(request,env,{catalog:dataset.state,rows:dataset.operations,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id))});
-    }),
+    ledgerEvidence:request=>within(async db=>readLedger(db,request,await timed('readMs',()=>operationsDataset(db,userId)))),
     budgets:({view,...request})=>within(db=>readAnalyzerBudgets(db,userId,request,calendar.now,view)),
     inspect:(inspection,sourceAnswerId)=>within(db=>inspectAnalyzerChange(db,userId,inspection,sourceAnswerId,{...calendar,currentDate:env.date},env.global.filter)),
     source:async request=>{

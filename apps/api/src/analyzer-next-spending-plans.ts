@@ -10,6 +10,7 @@ import {factDisplay} from '../../../packages/analyzer/src/report.ts';
 import {calculateFinancial} from '../../../packages/analyzer/src/calculators.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
 import type {SpendingPlan} from '../../../packages/analyzer/src/next/spending-plans.ts';
+import type {SpecializedResult} from '../../../packages/analyzer/src/next/specialized-read.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 const money=(n:bigint)=>factDisplay(n.toString(),'money');
 const sum=(values:Iterable<bigint>)=>[...values].reduce((a,b)=>a+b,0n);
@@ -17,7 +18,7 @@ const max=(a:bigint,b:bigint)=>a>b?a:b;
 const min=(a:bigint,b:bigint)=>a<b?a:b;
 const cmp=(a:bigint,b:bigint)=>a>b?-1:a<b?1:0;
 const note=' Расчёт по сохранённой истории; полнота выписок не подтверждена. Никаких изменений не сделано.';
-const say=(text:string,ids:Iterable<string>=[],scopedContextAccepted?:true):{text:string;dependencyIds:string[];scopedContextAccepted?:true}=>({text,dependencyIds:[...new Set(ids)],...(scopedContextAccepted?{scopedContextAccepted}:{})});
+const say=(text:string,ids:Iterable<string>=[],scopedContextAccepted?:true,values?:SpecializedResult['values']):SpecializedResult&{dependencyIds:string[];scopedContextAccepted?:true}=>({text,dependencyIds:[...new Set(ids)],...(scopedContextAccepted?{scopedContextAccepted}:{}),...(values?{values}:{})});
 const span=(p:{from:string;through:string})=>p.from+' — '+p.through;
 const uncertainty=new Set(['possible_duplicate','category_conflict','conflicting_rules','low_category_confidence','category_not_defined','unresolved_role','dependency_conflict','component_conflict']);
 const protectedKind=new Set(['loan_payment','credit_card_repayment','interest','fee','insurance']);
@@ -32,8 +33,13 @@ export function spendingPlan(input:SpendingPlan,env:Environment,dataset:{catalog
  const categories=new Map(dataset.catalog.categories.map(c=>[c.id,c]));
  const label=(id:string)=>sanitizeText(categories.get(id)?.name??'Категория');
  const select=createOperationSelector(dataset.rows,dataset.catalog);
+ const periodFilter=(period:{from:string;through:string}):OperationsFilter=>({...global,...period,through:period.through>env.date?env.date:period.through,metric:'expenses'});
+ const uncertainClock=(period:{from:string;through:string})=>{
+  const filter=periodFilter(period),{weekdays,timeFrom,timeThrough,...withoutClock}=filter;
+  return !!(weekdays?.length||timeFrom||timeThrough)&&select(withoutClock).some(row=>!temporalInformationKnown(row,filter));
+ };
  const read=(period:{from:string;through:string})=>{
-  const filter:OperationsFilter={...global,...period,through:period.through>env.date?env.date:period.through,metric:'expenses'};
+  const filter=periodFilter(period);
   const rows=select(filter).filter(row=>temporalInformationKnown(row,filter));
   return rows.flatMap(row=>row.parts.filter(part=>operationPartMatches(part,row,filter)&&(part.included||filter.includeExcluded)&&part.role==='expense').map(part=>({row,part,amount:metricAmount('expenses',part,row)})));
  };
@@ -67,7 +73,8 @@ export function spendingPlan(input:SpendingPlan,env:Environment,dataset:{catalog
   return say(span(p)+'. '+(input.method==='mixed'?'Часть критерия задана вами; остальные группы условные. ':input.method==='illustrative'?'Условный критерий по категориям, а не установленные личные обязательства. ':input.method==='explicit'?'Критерий задан вами; это временный разрез, а не подтверждение назначения каждой покупки. ':'Рабочую или личную цель по выписке установить нельзя. Укажите категории или подтверждённые операции для каждой группы. ')+
    'Первая группа: '+first+'. Вторая группа: '+second+'. '+(overrideText?'Уточнения временного критерия: '+overrideText+'. ':'')+lines.join(' ')+' Всего чистых расходов: '+money(total)+'. Каждая выбранная часть учтена один раз. Группы и неопределённый остаток в сумме равны итогу.'+
    (input.partition==='purpose'?' Постоянные группы такого типа не сохраняю: сначала нужен согласованный критерий и поддерживаемый механизм сохранения. Категории и правила не созданы.':' Необходимость отдельного платежа зависит от ваших обстоятельств; кредитные обязательства не отменяются.')+
-   (p.through>env.date?' Будущие даты не включены.':'')+note,records.map(e=>e.row.id),true);
+   (p.through>env.date?' Будущие даты не включены.':'')+note,records.map(e=>e.row.id),true,
+   uncertainClock(p)?undefined:Object.fromEntries(['first_group_expenses','second_group_expenses','unassigned_expenses'].flatMap((key,i)=>selected[i]!.length?[[key,groups[i]!.toString()]]:[])));
  }
  if(input.mode==='spending_comparison'){
   const a=input.previous,b=p,days=(x:{from:string;through:string})=>Math.round((Date.parse(x.through)-Date.parse(x.from))/86400000)+1;
@@ -93,7 +100,10 @@ export function spendingPlan(input:SpendingPlan,env:Environment,dataset:{catalog
   const comparable=days(a)===days(b)||(fullCalendarMonths(a)!==null&&fullCalendarMonths(a)===fullCalendarMonths(b));
   return say('Категория: '+input.categories.map(label).join(', ')+'. '+full(a,x)+full(b,y)+'Разница сохранённых чистых расходов: '+money(delta)+'. '+(!comparable?'Длительность периодов различается; сравнивайте также расходы за день. ':'')+
    (noData?'В одном из периодов нет наблюдений: отсутствие операций не доказывает нулевые расходы. ':'')+
-   'По выписке можно сопоставить сумму, количество покупок, средний чек и получателей. Без состава корзины нельзя установить изменение цены конкретного товара; нельзя выводить диагноз, состояние здоровья, причины покупки или личные мотивы. Назначения не меняю.'+note,[...x.records,...y.records].map(e=>e.row.id));
+   'По выписке можно сопоставить сумму, количество покупок, средний чек и получателей. Без состава корзины нельзя установить изменение цены конкретного товара; нельзя выводить диагноз, состояние здоровья, причины покупки или личные мотивы. Назначения не меняю.'+note,[...x.records,...y.records].map(e=>e.row.id),undefined,{
+    ...(x.records.length&&!uncertainClock(a)?{earlier_category_expenses:x.net.toString()}:{}),
+    ...(y.records.length&&!uncertainClock(b)?{later_category_expenses:y.net.toString()}:{}),
+   });
  }
  const months=fullCalendarMonths(p);
  if(months===null||months<1||months>24||p.through>=env.date)
@@ -120,7 +130,8 @@ export function spendingPlan(input:SpendingPlan,env:Environment,dataset:{catalog
   const total=target-remaining;
   return say(span(p)+'. Цель экономии: '+money(target)+'/мес. Условный сценарий: не более 20% каждой выбранной категории. '+(plan.length?plan.join('; ')+'. ':'Нет категорий с достаточной наблюдаемой базой. ')+
    'Доступно в сценарии: '+money(capacity)+'/мес. Предлагаемая экономия: '+money(total)+'/мес. Не покрыто: '+money(remaining)+'/мес. '+(remaining?'Цель не подтверждена выбранным сценарием; оставшийся разрыв не скрываю. ':'Арифметически цель достигается в условном сценарии; проверьте выполнимость сокращений. ')+
-   (skipped.length?'Не включены: '+skipped.join('; ')+'.':'')+basisNote+note,bases.flatMap(b=>b.ids),true);
+   (skipped.length?'Не включены: '+skipped.join('; ')+'.':'')+basisNote+note,bases.flatMap(b=>b.ids),true,
+   known.length&&!uncertainClock(p)?{projected_monthly_saving:total.toString()}:undefined);
  }
  const a=baseFor(input.groups.first),b=baseFor(input.groups.second),names=input.labels,percents=input.percents;
  const amount=(x:typeof a,i:number)=>x.base===null?null:x.base*BigInt(Math.round(percents[i]!*100))/10000n;
@@ -145,5 +156,6 @@ export function spendingPlan(input:SpendingPlan,env:Environment,dataset:{catalog
    extra+=' Цель накоплений: '+money(BigInt(projection.metrics.find(m=>m.metricId==='target')!.value))+'. Минимальный регулярный взнос: '+money(regular)+'/мес. Из условной экономии: '+money(used)+'/мес. Дополнительно к экономии нужно откладывать: '+money(gap)+'/мес. '+(surplus?'Не требуемый для цели остаток экономии: '+money(surplus)+'/мес. ':'')+'Премии: '+(input.goal.additions.length?'учтены в заданные месяцы':'не учитываются')+'. Экономия не добавляется к уже рассчитанному взносу повторно; текущие свободные деньги не подтверждены. Ставка задана пользователем, налоги и комиссии не включены.';
   }
  }
- return say(span(p)+'. '+line(a,0,av)+line(b,1,bv)+decision+extra+' Если хотите сравнить число поездок или заказов, нужны их стоимость и частота, а также стоимость замены.'+basisNote+note,[...a.ids,...b.ids],true);
+ return say(span(p)+'. '+line(a,0,av)+line(b,1,bv)+decision+extra+' Если хотите сравнить число поездок или заказов, нужны их стоимость и частота, а также стоимость замены.'+basisNote+note,[...a.ids,...b.ids],true,
+  uncertainClock(p)?undefined:{...(av===null?{}:{first_projected_saving:av.toString()}),...(bv===null?{}:{second_projected_saving:bv.toString()})});
 }

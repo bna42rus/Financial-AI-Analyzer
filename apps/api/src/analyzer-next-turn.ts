@@ -44,7 +44,7 @@ import type {BudgetTaskRequest,BudgetReadExecution} from '../../../packages/anal
 import {classificationDialogRequest} from '../../../packages/analyzer/src/next/classification-dialog.ts';
 import type {ClassificationDialogRequest} from '../../../packages/analyzer/src/next/classification-dialog.ts';
 import {localLedgerEvidenceIntent} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
-import {localScopedSelectionIntent,parseScopedSelection,resolveScopedSelection,scopedReadPatch,applyScopedReadPatch,newScopedReadContext,isContextualScopedRead} from '../../../packages/analyzer/src/next/scoped-selection.ts';
+import {localScopedSelectionIntent,parseScopedSelection,resolveScopedSelection,scopedReadPatch,applyScopedReadPatch,newScopedReadContext,isContextualScopedRead,isOrdinaryScopedContext} from '../../../packages/analyzer/src/next/scoped-selection.ts';
 import {explicitFinancialDecision,evaluateExplicitFinancialDecision} from '../../../packages/analyzer/src/next/explicit-financial-decisions.ts';
 import {categoryCorrection} from '../../../packages/analyzer/src/next/category-correction.ts';
 import {localMonthlyReportPlan} from '../../../packages/analyzer/src/next/monthly-financial-report.ts';
@@ -128,7 +128,8 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:{registryVersion,mode:'clarification' as const,text:'Сначала покажите исходный отчёт чистых расходов на актуальных данных с точным периодом. Исключить можно только одну однозначно найденную целую покупку; возвраты и остальные условия сохраняются.'}};
    }
   }
-  const scopedPrior=initialState?.scopedReadContext;
+  const savedScope=initialState?.scopedReadContext;
+  const scopedPrior=savedScope&&isOrdinaryScopedContext(savedScope)?savedScope:null;
   const scopedReady=initialState&&!initialState.pending&&!initialState.running&&!initialState.failure&&additional?.ledgerEvidence;
   const scopedParsed=scopedReady?parseScopedSelection(localText):null;
   const scopedFresh=scopedParsed?.mode==='expense_union'||scopedParsed?.mode==='spending_partition'||scopedParsed?.mode==='spending_target'||scopedParsed?.mode==='spending_alternatives';
@@ -538,7 +539,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
      if(!provider||index!==1||journal.receipt.route&&!recovering||
        (!recovering&&(dispatch!=='allow'||journal.receipt.calls.length!==2||performance.now()>=deadline))||
        completeProof||sharedReportEvidence(env.question,env.date)||snapshot.pending||snapshot.running||snapshot.failure||
-       !(p?.status==='ready'&&['read','calculation','loan','read_report','composed_report'].includes(p.task.kind)&&reply.intent&&['read','calculate','report'].includes(reply.intent.action)||p?.status==='explanation'&&(p.subject.kind==='purchase_analysis'||p.subject.kind==='aggregate_read')&&reply.intent?.action==='explain'&&reply.intent.parameters.subject.kind===p.subject.kind)||
+       !(p?.status==='ready'&&['read','calculation','loan','read_report','composed_report'].includes(p.task.kind)&&reply.intent&&['read','calculate','report'].includes(reply.intent.action)||p?.status==='explanation'&&['purchase_analysis','aggregate_read','specialized_read','cohort_edit'].includes(p.subject.kind)&&reply.intent?.action==='explain'&&reply.intent.parameters.subject.kind===p.subject.kind)||
        initial?.state!=='received'||!initial.usage||failed?.usage?.modelVersion!==initial.usage.modelVersion){
       if(recovering)throw new AssistantError('ASSISTANT_REQUEST_CHANGED');
       throw error;
@@ -596,8 +597,13 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
     return {result,answer:{registryVersion,mode:inspected.clarification?'clarification' as const:'deterministic' as const,text:inspected.text},dependencyIds:inspected.dependencyIds};
    }
    if(subject.kind!=='concept'&&subject.kind!=='result'&&additional?.ledgerEvidence){
-    const inspected=await additional.ledgerEvidence(resolveLedgerEvidence(subject,env,preExecutionState));
+    const request=resolveLedgerEvidence(subject,env,preExecutionState);
+    const inspected=await additional.ledgerEvidence(request);
     await authorize();
+    if(request.kind==='scoped_selection'){
+     if(request.mode==='cohort_refund_share')session.rememberScopedReadContext(newScopedReadContext(request,env));
+     else if(subject.kind==='specialized_read'&&isContextualScopedRead(request)&&inspected.scopedContextAccepted)session.rememberScopedReadContext(newScopedReadContext(request,env));
+    }
     return {result,answer:{registryVersion,mode:local?'deterministic' as const:'ai' as const,text:inspected.text},dependencyIds:inspected.dependencyIds};
    }
   }

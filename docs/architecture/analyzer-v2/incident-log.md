@@ -591,3 +591,7 @@ Period-only budget continuation retains the prior named scope and resolves the a
 ### R11 — portable calendar oracle
 
 S-A calendar checks no longer freeze a relative date against an outdated wall clock. An independently transcribed ledger and independent UTC+3 calendar arithmetic establish exact date bounds, totals and selected transaction labels for today, yesterday, week-to-date, previous calendar month, rolling three months, three completed months and 90 days. Both synthetic and live evidence must record the anchor; crossing midnight fails instead of passing stale data. 24 scenario variants/28 turns, including S38. CI pending, paid calls 0.
+
+### R11 — специализированные чтения и правка когорты
+
+Семантический маршрут использует те же исполнители частоты переводов, проверки справочника и сценариев расходов, что и локальный. Категории, суммы и даты проверяются по исходным цитатам. Каждый числовой факт определяется своим режимом и единицей, а зависимые разделы используют один авторизованный снимок. Правка окна возвратов в графе пересчитывает долю и её потребителей. При продолжении отдельной когорты сервер проверяет версию данных, область и часовой пояс. Две явные ISO-даты проверяются независимо по своим ролям. Технические проверки используют синтетическую книгу и скриптовые провайдеры.

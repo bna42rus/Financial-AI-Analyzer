@@ -212,7 +212,8 @@ export class PrototypeSession {
    const preparation=compiled!.preparation;
    this.state=preparation.state;
    // A new task supersedes the last educational subject, not the calculation history.
-   delete this.state.education;delete this.state.scopedReadContext;
+   delete this.state.education;
+   if(!(reply.intent?.action==='explain'&&reply.intent.parameters.subject.kind==='cohort_edit'))delete this.state.scopedReadContext;
    if(!(reply.intent?.action==='explain'&&reply.intent.parameters.subject.kind==='purchase_analysis')){delete this.state.purchaseContext;delete this.state.eventExpenseDraft;}
    if(preparation.status!=='ready'){
     // The mutable server state is never part of a client/provider result.
