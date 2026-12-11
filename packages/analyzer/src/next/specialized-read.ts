@@ -74,7 +74,7 @@ export function suggestedSpecializedModes(question:string):Set<SpecializedMode>{
  if(/магазин|торгов\p{L}* точк|продавц/u.test(q)&&/выше|больше|дороже|превыш|максим|предел/u.test(q))modes.add('merchant_threshold');
  if(/алиас|(?:разн|подтвержден)\p{L}* (?:вариант\p{L}* (?:имен|названи)|написани)|подтвержденн\p{L}* профил/u.test(q))modes.add('merchant_profile');
  if(/отключ\p{L}*|исключ\p{L}* из аналитик/u.test(q)&&/счет/u.test(q))modes.add('disabled_account');
- if(/покупк/u.test(q)&&/диапазон|примерно|приблизительн|около|от\s+\d+.{0,50}\s+до\s+\d+/u.test(q))modes.add('approximate_purchase');
+ if(/покупк/u.test(q)&&/диапазон|примерно|приблизительн|около|(?:от|между)\s+\d+.{0,50}\s+(?:до|и)\s+\d+|\d\s*[–—-]\s*\d+(?=[\d ,.]*(?:₽|руб))/u.test(q))modes.add('approximate_purchase');
  if(/перевод|перевел|перевела/u.test(q)&&/контрагент|работодател|исходящ|входящ/u.test(q))modes.add('counterparty_transfer');
  if(/последн/u.test(q)&&/(?:пять|5)(?![\p{L}\p{N}])/u.test(q)&&/связ[ьи]/u.test(q))modes.add('latest_communication');
  if(/расход|трат|потрат/u.test(q)&&/доставк|категори/u.test(q)&&/кроме|исключ|\sбез\s|т[ -]?банк|сбер|тинькофф/u.test(q))modes.add('expense_union');
@@ -172,7 +172,8 @@ export function percentLiteral(text:string,question:string){
 }
 
 export function purchaseRange(quote:string){
- const match=/^от (.+?) до (.+)$/u.exec(foldSource(quote));
+ const text=foldSource(quote).replace(/^(?:в )?диапазон(?:е)?\s*/u,'');
+ const match=/^от (.+?) до (.+)$/u.exec(text)??/^между (.+?) и (.+)$/u.exec(text)??/^(\d[^–—-]*?)\s*[–—-]\s*(\d.*)$/u.exec(text);
  if(!match)throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
  const range=parseMoneyRange(match[1],match[2]);
  if(BigInt(range.from)<0n||BigInt(range.from)>BigInt(range.through))throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');

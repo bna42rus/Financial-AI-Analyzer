@@ -80,4 +80,3 @@ export function resolveOwnedCategory(label:string,env:Environment,implicit=false
   if(!['expense','both'].includes(c.role)||('hidden'in c&&c.hidden===true))throw new TypeError('TASK_ENTITY_MISSING');
   return c.id;
 }
-

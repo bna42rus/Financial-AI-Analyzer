@@ -60,7 +60,7 @@ export function extendTypedAnalysisContract(call:CompletionInput,input:ProviderI
  if(!(hasSpecialized&&standalone)&&!cohort&&!graph)return call;
  const guides=[
   hasSpecialized?'explain specialized_read — существующие чтения по именованной схеме. periodQuote, имена, суммы и проценты копируй дословно. null сохраняет обычный период инструмента. '+
-   (directScopedModes.some(mode=>modes.has(mode))?'Для диапазона покупок rangeQuote — целиком «от … до …», для приблизительной суммы без границ — null. Для объединения сохрани пару категории и банка в каждой группе. ':'')+
+   (directScopedModes.some(mode=>modes.has(mode))?'Для диапазона покупок rangeQuote — полное выражение с обеими границами, для приблизительной суммы без границ — null. Для объединения сохрани пару категории и банка в каждой группе. ':'')+
    'Проверь каждую группу, роль и границу; изменение данных требует отдельного действия.':'',
   graph?'В report сохрани sourceQuote каждого шага и свяжи только явно запрошенные факты соответствующего режима. Количество операций не является сроком.':'',
   cohort?'explain cohort_edit меняет сохранённую когорту. purchaseQuote — новый период покупок, refundWindow — новое окно возвратов. null сохраняет прежнюю сторону.':'',
