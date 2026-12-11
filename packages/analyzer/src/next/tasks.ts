@@ -7,8 +7,8 @@ import type {Answer} from '../types.ts';
 import {localExplicitDecisionProof} from './explicit-decision-proof.ts';
 import {localDepositContractProof} from './deposit-contract-proof.ts';
 import {readRefreshRequest,localReadRefresh,exactReadRefreshIntent,canOpenUnresolvedRead} from './read-refresh.ts';
-import {explicitDependencyIntent} from './explicit-dependencies.ts';
-import {runtimeExplicitGraphSignal,runtimeDependencySignal,maxCompositionSections,longReportClauses,runtimeReportClauses,independentActionClauses,sourceDependentCompositionSignal} from './independent-composition.ts';
+import {explicitDependencyIntent,reviewedExplicitBindings} from './explicit-dependencies.ts';
+import {explicitDependencyReference,runtimeExplicitGraphSignal,runtimeDependencySignal,maxCompositionSections,longReportClauses,runtimeReportClauses,independentActionClauses,sourceDependentCompositionSignal} from './independent-composition.ts';
 import {explicitCapitalFields} from './composition-fact-registry.ts';
 import {sameScalar} from './clarification-scalars.ts';
 import {resolveContextEdits,matchesContextEdits} from './local-calculators.ts';
@@ -350,7 +350,7 @@ function savedCompositionGraph(task:Extract<Prepared,{kind:'composed_report'}>,e
   if(section?.kind==='read'&&result.kind==='read'&&result.savingsPlan&&freshSavingsPlanSection([section],section.key))savingsSources.push({step:section.key,displayIndex,query:clone(section.query),result:clone(result.result),savingsPlan:clone(result.savingsPlan)});
   displayIndex+=result.kind==='monthly_report'?(result.answer.report?.sections.length??1):result.kind==='loan'?result.results.length:1;
  }
- return {sections:clone(task.sections),...(savingsSources.length?{savingsSources}:{}),presentation:clone(task.presentation),date:env.date,timezone:env.timezone??null,generation:env.scope.generation,global:clone(env.global),accessRevision:env.accessRevision,errors:results.flatMap(r=>r.kind==='error'?[{key:r.key,code:r.code}]:[]),...(task.alternatives?{alternatives:true as const}:{}),...(task.scenarioCriterion?{scenarioCriterion:task.scenarioCriterion}:{})};
+ return {sections:clone(task.sections),...(task.sections.some(section=>section.kind==='read'&&section.query.options?.groupFilter)?{groupFilterRevision:true as const}:{}),...(savingsSources.length?{savingsSources}:{}),presentation:clone(task.presentation),date:env.date,timezone:env.timezone??null,generation:env.scope.generation,global:clone(env.global),accessRevision:env.accessRevision,errors:results.flatMap(r=>r.kind==='error'?[{key:r.key,code:r.code}]:[]),...(task.alternatives?{alternatives:true as const}:{}),...(task.scenarioCriterion?{scenarioCriterion:task.scenarioCriterion}:{})};
 }
 /** The existing authenticated checkpoint has a hard 2 MiB byte limit. Keep
  * all graph definitions that fit; preferentially discard oldest optional
@@ -412,7 +412,7 @@ function prepareCompositionRevision(state:State,env:Environment,intent:Extract<I
    if(section.kind==='read'){
     if(change.action!=='read'||change.parameters.conditions.some(c=>c.op==='use_current'||c.field==='amount'&&section.bindings?.length))return unsupported('TASK_COMPOSITION_REVISION_CONFLICT');
     const p=change.parameters;
-    if(p.metric===null&&p.grouping===null&&p.comparison===null&&!p.conditions.length&&!Object.keys(p.options).length)return unsupported();
+    if(p.metric===null&&p.grouping===null&&p.comparison===null&&!p.conditions.length&&!p.groupFilter&&!p.rowSelection&&!Object.keys(p.options).length)return unsupported();
     const child=clone(state);child.running=null;child.failure=null;child.active=null;
     child.pending={handle:'q'+(child.revision+1),parent:null,draft:{kind:'read',metric:section.query.metric,grouping:section.query.grouping,comparison:section.query.comparison,filter:clone(section.query.filter),options:clone(section.query.options??{}),global:clone(env.global)}};
     const prepared=prepareTask(child,{...env,question:quote},{...change,binding:{mode:'answer',clarification:child.pending.handle,option:null}});
@@ -863,12 +863,14 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  const extended=longReportClauses(env.question);
  if(extended&&intent.action!=='clarify'&&(extended.length>maxCompositionSections||intent.action!=='report'||intent.parameters.steps.length!==extended.length))
   return {status:'unsupported',state:clone(state),code:extended.length>maxCompositionSections?'TASK_COMPOSITION_LIMIT':'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
- const explicitGraph=runtimeExplicitGraphSignal(env.question);
+ const explicitGraph=runtimeExplicitGraphSignal(env.question)||intent.action==='report'&&intent.parameters.steps.some(step=>step.sourceQuote&&explicitDependencyReference(step.sourceQuote));
+ let capitalProof:ReadonlySet<string>|null=null;
  if(explicitGraph&&intent.action!=='clarify'){
   const proved=explicitDependencyIntent(state,env);
-  // A full explicit source reference is a deterministic contract: the
-  // model cannot pick another source, drop the clause, or set a literal.
-  if(!proved||JSON.stringify(proved)!==JSON.stringify(intent))
+  capitalProof=intent.action==='report'&&!intent.parameters.revision?reviewedExplicitBindings(env.question,intent.parameters.steps):null;
+  // Keep the full local proof when available. Otherwise validate the
+  // explicit source anchors before the ordinary semantic review.
+  if(!capitalProof||proved&&canonical(proved)!==canonical(intent))
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_BINDING_UNSUPPORTED'};
  }
  if(intent.action==='report'&&!explicitGraph&&intent.parameters.steps.some(s=>s.bindings.some(b=>(explicitCapitalFields as readonly string[]).includes(b.field))))
@@ -1105,9 +1107,8 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
     if((financialDependency||quoted)&&reference(question)!==!!step.bindings.length)
      return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
     if(step.after.length||step.bindings.length){
-     // The proof marker is created exclusively after the complete local
-     // graph has been matched against the source. It is not a wire field.
-     const checkedBindings:CompositionBinding[]=step.bindings.map(b=>explicitGraph&&(explicitCapitalFields as readonly string[]).includes(b.field)?{...b,explicitCapital:true as const}:b);
+     // Only a locally proved destination can use an explicit capital edge.
+     const checkedBindings:CompositionBinding[]=step.bindings.map(b=>capitalProof?.has(step.key)&&(explicitCapitalFields as readonly string[]).includes(b.field)?{...b,explicitCapital:true as const}:b);
      const dependencies=[...new Set(step.bindings.map(binding=>binding.step))];
      if(!step.bindings.length||dependencies.length!==step.after.length||step.after.some(key=>!dependencies.includes(key))||
        !['calculate','read'].includes(step.intent.action)||
@@ -1351,14 +1352,16 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   try{const edit=sourcePeriodEdit(env.question,env.date,node.query,yearReference);if(edit)conditions.push(edit);}catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/.test(error.message))fail(error.message);throw error;}
  }
  const options={...(pending?.kind==='read'?pending.options:prior?.node.query.options),...p.options};
+ const inheritedMetric=prior?.node.query.metric??(pending?.kind==='read'?pending.metric:null);
+ const changesMetric=!!(p.metric&&inheritedMetric&&p.metric!==inheritedMetric);
  if(p.groupFilter){
-  if(p.groupFilter.operation==='replace_threshold'&&prior&&p.metric&&p.metric!==prior.node.query.metric)fail('TASK_GROUP_THRESHOLD_UNIT_CONFLICT');
+  if(p.groupFilter.operation==='replace_threshold'&&changesMetric)fail('TASK_GROUP_THRESHOLD_UNIT_CONFLICT');
   try{
    const groupFilter=compileGroupFilter(p.groupFilter,env.question,metric??'expenses',options.groupFilter);
    if(groupFilter)options.groupFilter=groupFilter;
    else delete options.groupFilter;
   }catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
- }else if(options.groupFilter&&prior&&p.metric&&p.metric!==prior.node.query.metric)fail('TASK_GROUP_THRESHOLD_UNIT_CONFLICT');
+ }else if(options.groupFilter&&changesMetric)fail('TASK_GROUP_THRESHOLD_UNIT_CONFLICT');
  if(options.groupFilter&&(!metric||['none','operation'].includes(node.query.grouping)||options.purpose&&options.purpose!=='summary'||
     options.statistic&&options.statistic!=='sum'))fail('TASK_GROUP_SCOPE_CONFLICT');
 

@@ -1,4 +1,4 @@
-import {groupFilterEditSchema,continuedGroupFilterEditSchema} from '../../../packages/analyzer/src/group-filter.ts';
+import {groupFilterEditSchema,continuedGroupFilterEditSchema,selectedGroupTotalFact} from '../../../packages/analyzer/src/group-filter.ts';
 import {rowSelectionEditSchema} from '../../../packages/analyzer/src/next/row-selection.ts';
 import {expressionUnderstanding,extendedExpressionOperatorGuide,semanticExpressionUnderstanding} from './analyzer-next-expression-contract.ts';
 import {extendedDecisionUnderstanding} from './analyzer-next-extended-decision-contract.ts';
@@ -30,16 +30,19 @@ import {compositionBindingFields,compositionFactKeys,compositionReadBindingField
 import {compactCompositionContract,extendedCompositionFactContract,boundLoanCompositionContract,typedCompositionContract,coherentTypedCompositionContract,educationalCompositionContract} from './analyzer-next-composition-contract.ts';
 
 import {goalUnderstandingContract} from './analyzer-next-goal-contract.ts';
+import {reportRevisionSignal} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {purchaseSubjectSchema,purchaseModelSignal,ledgerAnalysisGuide} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
 
 // Keep the pre-extension contracts available by their original receipt
 // fingerprints. Both providers use the same schema for ordinary and graph reads.
-export function extendSemanticGraph(call:CompletionInput,input:ProviderInput):CompletionInput{
+export function extendSemanticGraph(call:CompletionInput,input:ProviderInput,legacy=false):CompletionInput{
  if(input.context.pending)return call;
  const schema=structuredClone(call.schema);
  const continuing=input.context.tasks.some(task=>task.kind==='read'&&task.groupFilter);
- let grouped=false,partial=false;
- type StepSchema={properties:{sourceQuote?:unknown;intent:{anyOf?:unknown[];properties?:unknown}}};
+ const revision=!legacy&&reportRevisionSignal(input.question,true)&&!!(input.context.failedComposition||input.context.tasks.some(task=>task.kind==='composed_report'&&task.graph));
+ let grouped=false,partial=false,groupedBindings=false;
+ type ChildSchema={properties?:Record<string,unknown>&{action?:{enum?:unknown[]}}};
+ type StepSchema={properties:{sourceQuote?:unknown;intent:ChildSchema&{anyOf?:ChildSchema[]};bindings?:{items?:{properties?:{fact?:{enum?:unknown[]}}}}}};
  type Parameters=Record<string,unknown>&{steps?:{items?:StepSchema}};
  const visit=(value:unknown)=>{
   if(value===null||typeof value!=='object')return;
@@ -47,7 +50,7 @@ export function extendSemanticGraph(call:CompletionInput,input:ProviderInput):Co
   const entry=value as {properties?:{action?:{enum?:unknown[]};parameters?:{properties?:Parameters}}};
   const action=entry.properties?.action?.enum,fields=entry.properties?.parameters?.properties;
   if(action?.length===1&&action[0]==='read'&&fields&&Object.hasOwn(fields,'conditions')){
-   fields.groupFilter=continuing?continuedGroupFilterEditSchema:groupFilterEditSchema;
+   fields.groupFilter=continuing||revision?continuedGroupFilterEditSchema:groupFilterEditSchema;
    fields.rowSelection=rowSelectionEditSchema;
    grouped=true;
   }
@@ -55,7 +58,12 @@ export function extendSemanticGraph(call:CompletionInput,input:ProviderInput):Co
    const step=fields.steps?.items?.properties;
    if(step?.intent&&(step.intent.anyOf||step.intent.properties)){
     step.sourceQuote??={type:'string',minLength:1,maxLength:1000};
-    step.intent={anyOf:[...(step.intent.anyOf??[step.intent]),unavailableReportStepSchema]};
+    const children=step.intent.anyOf??[step.intent],fact=step.bindings?.items?.properties?.fact;
+    if(!legacy&&fact?.enum&&children.some(child=>child.properties?.action?.enum?.includes('read'))){
+     fact.enum=[...new Set([...fact.enum,selectedGroupTotalFact])];
+     groupedBindings=true;
+    }
+    step.intent={anyOf:[...children,unavailableReportStepSchema]};
     partial=true;
    }
   }
@@ -65,8 +73,10 @@ export function extendSemanticGraph(call:CompletionInput,input:ProviderInput):Co
  if(!grouped&&!partial)return call;
  const groupGuide=grouped?'\nread.groupFilter: условия на агрегаты групп; population=metric или whole_purchase. quote — точная фраза, valueQuote — буквальный порог с единицей. Итог относится к исходной выборке. read.rowSelection: логический отбор частей операций; field и expression те же, что в conditions, quote охватывает всё условие, negated инвертирует его. Область и даты, общие для всех альтернатив, передай в conditions. У обоих фильтров set.anyOf — ИЛИ между списками, И внутри списка, clear — явная цитата о снятии.':'';
  const continuationGuide=grouped&&continuing?'\nДля изменения одного сохранённого порога используй continue/reference и replace_threshold: alternative и condition с 1, operator=null сохраняет сравнение, quote и valueQuote дословно из текущей реплики. Остальные условия сохраняются.':'';
+ const revisionGuide=grouped&&revision?'\nВ revision/edit меняй порог выбранного раздела через groupFilter.replace_threshold. alternative и condition с 1, operator=null сохраняет сравнение, quote и valueQuote из текущей реплики.':'';
  const partialGuide=partial?'\nШаг unavailable допустим в report с доступными действиями, если от этого шага ничего не зависит и он ничего не использует. Для всех шагов сохрани action целиком в sourceQuote. Причины: outside_finance — вне финансов, capability_unavailable — отсутствует инструмент. Недостаток данных или неоднозначность требуют уточнения.':'';
- const expanded={...call,schema,prompt:call.prompt+groupGuide+continuationGuide+partialGuide};
+ const factGuide=groupedBindings?'\nДля суммы по всем отобранным группам свяжи read с groupFilter через selected_group_total. Это не общий итог исходной выборки.':'';
+ const expanded={...call,schema,prompt:call.prompt+groupGuide+continuationGuide+revisionGuide+partialGuide+factGuide};
  const compacted=boundedExtendedUnderstandingContract(expanded,input,Math.min(understandingEnvelopeBytes(call),64500));
  return boundedIndependentActionContract(compacted,input);
 }
@@ -173,7 +183,12 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
     const operators=extendedExpressionOperatorGuide(saving,input);
     if(matches(operators))return operators;
     const semantic=semanticExpressionUnderstanding(operators,input);
-    return matches(semantic)?semantic:extendSemanticGraph(semantic,input);
+    if(matches(semantic))return semantic;
+    if(stored?.phase==='understand'){
+     const previousGraph=extendSemanticGraph(semantic,input,true);
+     if(matches(previousGraph))return previousGraph;
+    }
+    return extendSemanticGraph(semantic,input);
  };
  if(input.context.pending||!input.context.purchaseAnalytics&&!purchaseModelSignal(input.question))return registered(current);
  const schema=structuredClone(current.schema) as any;

@@ -6,6 +6,9 @@ import type {Metric} from '../../finance-core/src/metrics.ts';
 import type {OperationRow} from '../../finance-core/src/operations.ts';
 import type {WidgetGroupPredicate} from '../../finance-core/src/overview.ts';
 
+export const selectedGroupTotalFact='selected_group_total';
+export const selectedGroupTotalLabel='Сумма по отобранным группам';
+
 const statistics=['sum','count','min','max','mean','median'] as const;
 const operators=['eq','ne','gt','gte','lt','lte'] as const;
 const populations=['metric','whole_purchase'] as const;

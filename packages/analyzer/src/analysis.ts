@@ -1,4 +1,5 @@
-import {groupFilterSchema,parseGroupFilter} from './group-filter.ts';
+import {groupFilterSchema,parseGroupFilter,selectedGroupTotalLabel} from './group-filter.ts';
+import {factDisplay} from './fact-display.ts';
 import type {GroupFilter} from './group-filter.ts';
 import {assertClosedSchema} from './closed-schema.ts';
 import {dateFact,operationDay} from '../../finance-core/src/model.ts';
@@ -288,6 +289,7 @@ export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:Operati
  if(query.options?.groupFilter){
   analysis.notes.push('Условия применены после группировки. Общий итог относится к исходной выборке.');
   if(result.undeterminedGroupCount)analysis.notes.push('Недостаточно данных для оценки условий в '+result.undeterminedGroupCount+' группах.');
+  else if(result.selectedGroupTotalMinor!==undefined)analysis.notes.push(selectedGroupTotalLabel+' — '+factDisplay(result.selectedGroupTotalMinor,'money')+'.');
  }
  const mode=query.options?.analysisMode;
  if(mode==='category_declines'){

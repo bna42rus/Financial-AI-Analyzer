@@ -131,6 +131,26 @@ test('an unavailable branch leaves a separate typed calculation chain executable
  wrong.parameters.steps[1].after=['booking'];wrong.parameters.steps[1].bindings[0].step='booking';
  assert.equal(compileTask(emptyState(scope),e,wrong).preparation.status,'unsupported');
 });
+test('a reviewed numbered reference cannot substitute another compatible source, fact or literal',()=>{
+ const quotes=['Собери денежные траты с 1 сентября по 31 октября 2025 года',
+  'Сгруппировывать не нужно, просто сложи доходы за тот же период с 1 сентября по 31 октября 2025 года',
+  'Процент от суммы: сумма из раздела 1 (итог), процент 10%'];
+ const e={...env,question:quotes.join('. ')+'.'};
+ const raw=envelope('report',{steps:[
+  {key:'spending',sourceQuote:quotes[0],after:[],bindings:[],intent:read},
+  {key:'income',sourceQuote:quotes[1],after:[],bindings:[],intent:envelope('read',{...read.parameters,metric:'income'})},
+  {key:'percent',sourceQuote:quotes[2],after:['spending'],bindings:[{field:'baseRubles',step:'spending',fact:'total'}],intent:envelope('calculate',{calculator:'percentage',edits:[edit('percent','10','10%')]})},
+ ]});
+ assert.equal(compileTask(emptyState(scope),e,raw).preparation.status,'ready');
+ const misplaced=structuredClone(raw);misplaced.parameters.steps[2]!.after=['income'];misplaced.parameters.steps[2]!.bindings[0]!.step='income';
+ const wrongFact=structuredClone(raw);wrongFact.parameters.steps[2]!.bindings[0]!.fact='monthly_average';
+ const overwritten=structuredClone(raw);overwritten.parameters.steps[2]!.intent=envelope('calculate',{calculator:'percentage',edits:[edit('percent','25','10%')]});
+ for(const candidate of [misplaced,wrongFact,overwritten]){
+  const result=compileTask(emptyState(scope),e,candidate).preparation;
+  assert.equal(result.status,'unsupported');
+  if(result.status==='unsupported')assert.equal(result.code,'TASK_COMPOSITION_BINDING_UNSUPPORTED');
+ }
+});
 test('real ledger total becomes monthly flow, then reserve, then a second derived calculator',async()=>{
  const {reply,sends,batches,session}=await run({chained:true});
  assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));assert.equal(sends,2);assert.equal(batches,1);

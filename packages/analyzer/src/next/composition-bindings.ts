@@ -1,6 +1,7 @@
 import {specialReportFacts} from './special-report-facts.ts';
 import {expressionFactKeys,extendedDecisionFactKeys,specialReportFactDescriptors} from './composition-fact-registry.ts';
 import {financialMetric} from '../financial-metrics.ts';
+import {selectedGroupTotalFact,selectedGroupTotalLabel} from '../group-filter.ts';
 /** Bounded report fact dependencies. The model names a semantic fact;
  * only the existing financial executor supplies its value. No inferred
  * bank balance, placeholder money, arbitrary formula, or runtime tool. */
@@ -49,12 +50,17 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
   return field==='baseRubles'&&d?d:null;
  }
  if(![...compositionBindingFields,...compositionLoanBindingFields,...compositionExtraBindingFields,...explicitCapitalFields].includes(field as never)||
-    ![...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys,...registeredScenarioFactKeys,...depositContractFactKeys,...explicitDecisionFactKeys,...extendedDecisionFactKeys,...expressionFactKeys].includes(fact))return null;
+    ![...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys,...registeredScenarioFactKeys,...depositContractFactKeys,...explicitDecisionFactKeys,...extendedDecisionFactKeys,...expressionFactKeys,selectedGroupTotalFact].includes(fact))return null;
  if(section.kind==='pending_read'||section.kind==='explanation'||section.kind==='unavailable')return null;
  if(section.kind==='read'){
   const q=section.query;
-  if(q.grouping!=='none'||q.comparison!=='none'||q.options?.statistic&&q.options.statistic!=='sum'||
+  if(q.comparison!=='none'||q.options?.statistic&&q.options.statistic!=='sum'||
    q.options?.purpose&&q.options.purpose!=='summary'||readCapability.factUnit(q.metric)!=='minor_rub')return null;
+  if(fact===selectedGroupTotalFact){
+   const d:Descriptor={key:fact,label:selectedGroupTotalLabel,unit:'money',role:'money'};
+   return q.options?.groupFilter&&compositionFactAccepts(d,field)?d:null;
+  }
+  if(q.grouping!=='none')return null;
   if(fact==='total'){
    const d:Descriptor={key:'total',label:'Сумма по выбранным операциям',unit:'money',role:'money'};
    return compositionFactAccepts(d,field)?d:null;
@@ -146,7 +152,7 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
  // A total for one calendar month is still a one-time selected sum.
  // Do not turn it into a monthly rate merely because its span equals one.
  const periodic:Pick<Fact,'flow'|'periodMonths'|'flowRole'>=isMonthlyCompositionFact(d)?{flow:true,periodMonths:1,flowRole:'monthly_rate'}:
-  section.kind==='read'&&binding.fact==='total'?{flow:true,flowRole:'period_total'}:
+  section.kind==='read'&&(binding.fact==='total'||binding.fact===selectedGroupTotalFact)?{flow:true,flowRole:'period_total'}:
   base?.flow?{flow:true,flowRole:base.flowRole??(base.periodMonths===1?'monthly_rate':'period_total'),...(base.periodMonths!==undefined?{periodMonths:base.periodMonths}:{})}:{};
  if(binding.field==='principalRubles'&&periodic.flowRole==='monthly_rate')return unavailable();
  return {...fact,...periodic,ref:prefix+binding.fact,label:d.label,display:factDisplay(fact.value,d.unit),...(evidence.length?{monthlyFlowEvidence:[...new Map(evidence.map(e=>[JSON.stringify(e),e])).values()]}:{})};

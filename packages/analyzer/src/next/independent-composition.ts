@@ -33,7 +33,11 @@ export function independentReportClauses(question:string,limit=5):string[]|null{
 /** A reference to a preceding result is an affordance, not semantic proof.
  * Quoted merchant/category names must not create dependencies. */
 export function explicitDependencyReference(clause:string){
- return /(?<!\p{L})из раздела\s+\d+\s*\([^()]+\)/iu.test(clause.replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' '));
+ return explicitDependencyReferences(clause).length>0;
+}
+export function explicitDependencyReferences(clause:string){
+ const unquoted=clause.replace(/«[^»]*»|"[^"]*"|“[^”]*”|'[^']*'/gu,' ');
+ return [...unquoted.matchAll(/(?<!\p{L})из раздела\s+(\d+)\s*\(([^()]+)\)/giu)].map(match=>({index:Number(match[1])-1,factPhrase:match[2]!.trim()}));
 }
 export function explicitDependencyGraphSignal(question:string,limit=5){return !!independentReportClauses(question,limit)?.slice(1).some(explicitDependencyReference);}
 export function compositionReference(clause:string):boolean{

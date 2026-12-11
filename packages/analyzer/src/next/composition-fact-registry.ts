@@ -5,6 +5,7 @@ import type {GeneralCalculatorKind} from './calculation.ts';
 import type {Fact} from '../report.ts';
 import {registeredScenarioMetrics,depositContractMetricInventory,explicitDecisionMetricInventory,extendedDecisionMetricInventory,expressionMetricInventory} from '../financial-metrics.ts';
 import type {FinancialFactRole} from '../financial-metrics.ts';
+import {selectedGroupTotalFact,selectedGroupTotalLabel} from '../group-filter.ts';
 export type CompositionFactDescriptor={key:string;label:string;unit:Exclude<Fact['unit'],'text'>;role:FinancialFactRole;monthly?:true};
 type D=CompositionFactDescriptor;
 const money=(key:string,label:string,role:D['role']='money'):D=>({key,label,role,unit:'money'});
@@ -157,10 +158,11 @@ const factAliases:Readonly<Record<string,readonly string[]>>={
 const fold=(s:string)=>s.toLocaleLowerCase('ru-RU').replaceAll('ё','е').replace(/\s+/gu,' ').trim();
 /** Resolve names only in the actual earlier tool inventory. Ambiguous
  * aliases are not chosen by order or a default metric index. */
-export function explicitFactKey(kind:string,phrase:string,metric?:string|null){
+export function explicitFactKey(kind:string,phrase:string,metric?:string|null,groupFiltered=false){
  const q=fold(phrase);
  const facts=kind==='read'?{
   total:{label:'Сумма по выбранным операциям'},
+  ...(groupFiltered?{[selectedGroupTotalFact]:{label:selectedGroupTotalLabel}}:{}),
   ...(['income','expenses','gross_expenses'].includes(metric??'')?{monthly_average:{label:metric==='income'?'Среднемесячные доходы':'Среднемесячные расходы'}}:{})
  }:kind==='loan'?compositionLoanFacts:kind==='monthly_report'||kind==='savings_review'?specialReportFactDescriptors[kind]:calculatorCompositionFacts(kind as GeneralCalculatorKind);
  if(!facts)return null;

@@ -7,11 +7,60 @@ import {explicitNewTaskBody} from './independent-composition.ts';
 import {intentVersion} from './intent.ts';
 import type {Intent,ReportStep} from './intent.ts';
 import type {Environment,State} from './tasks.ts';
-import {runtimeExplicitGraphSignal,explicitDependencyReference,runtimeReportClauses,sourceQuotedClauses} from './independent-composition.ts';
+import {runtimeExplicitGraphSignal,explicitDependencyReference,explicitDependencyReferences,runtimeReportClauses,sourceQuotedClauses} from './independent-composition.ts';
 import {localBoundCalculation,localCalculatorIntent} from './local-calculators.ts';
 import {localLoanIntent} from './local-loan.ts';
 import {localReportIntent} from './local-report.ts';
 import {explicitFactKey} from './composition-fact-registry.ts';
+import {canonicalFinancial} from './financial-equality.ts';
+
+function referencedFact(source:ReportStep|undefined,factPhrase:string){
+ const intent=source?.intent;
+ if(!intent||!['calculate','read','monthly_report','savings_review'].includes(intent.action))return null;
+ const read=intent.action==='read'?intent.parameters:null;
+ return explicitFactKey(intent.action==='calculate'?intent.parameters.calculator:intent.action,factPhrase,read?.metric,read?.groupFilter?.operation==='set');
+}
+
+/** Reviewable syntax still requires backward, whole-section references. */
+export function reviewableExplicitGraph(question:string){
+ const clauses=runtimeReportClauses(question);
+ if(!clauses)return false;
+ const references=clauses.map(explicitDependencyReferences);
+ return references.some(list=>list.length>0)&&references.every((list,i)=>list.every(ref=>ref.index>=0&&ref.index<i&&ref.factPhrase));
+}
+
+/** Prove source ordinal and fact independently from the model's target field.
+ * If the local calculator recognizes the destination, also pin its fields
+ * and literals. Only this stronger proof permits capital-specific bindings. */
+export function reviewedExplicitBindings(question:string,steps:readonly ReportStep[]):Set<string>|null{
+ const clauses=sourceQuotedClauses(question,steps);
+ if(!clauses)return null;
+ const capitalProof=new Set<string>();
+ let found=false;
+ for(const [index,step] of steps.entries()){
+  const clause=clauses[index]!,references=explicitDependencyReferences(clause);
+  if(!references.length)continue;
+  found=true;
+  const expected=references.map(ref=>{
+   const source=ref.index>=0&&ref.index<index?steps[ref.index]:undefined;
+   const fact=referencedFact(source,ref.factPhrase);
+   return source&&fact?canonicalFinancial([source.key,fact]):null;
+  });
+  const actual=step.bindings.map(binding=>canonicalFinancial([binding.step,binding.fact]));
+  if(expected.includes(null)||canonicalFinancial(expected.sort())!==canonicalFinancial(actual.sort()))return null;
+  const local=localBoundCalculation(clause);
+  if(!local)continue;
+  const child=step.intent;
+  const edits=(value:typeof local.intent.parameters)=>value.edits.map(edit=>edit.op==='set'?{field:edit.field,op:edit.op,value:edit.value}:edit)
+   .sort((a,b)=>a.field.localeCompare(b.field));
+  if(child.action!=='calculate'||child.parameters.calculator!==local.intent.parameters.calculator||
+    canonicalFinancial(edits(child.parameters))!==canonicalFinancial(edits(local.intent.parameters))||
+    local.references.some(ref=>!step.bindings.some(binding=>binding.field===ref.field&&binding.step===steps[ref.index]?.key&&binding.fact===referencedFact(steps[ref.index],ref.factPhrase))))return null;
+  capitalProof.add(step.key);
+ }
+ return found?capitalProof:null;
+}
+
 export function explicitDependencyIntent(state:State,env:Environment):Extract<Intent,{action:'report'}>|null{
  if(state.running||state.pending||state.failure||!runtimeExplicitGraphSignal(env.question))return null;
  const clauses=runtimeReportClauses(env.question);
@@ -28,9 +77,8 @@ export function explicitDependencyIntent(state:State,env:Environment):Extract<In
    const bindings:ReportStep['bindings']=[];
    for(const reference of part.references){
     const source=steps[reference.index];
-    if(!source||!['calculate','read','monthly_report','savings_review'].includes(source.intent.action))return null;
-    const fact=explicitFactKey(source.intent.action==='calculate'?source.intent.parameters.calculator:source.intent.action,reference.factPhrase,source.intent.action==='read'?source.intent.parameters.metric:null);
-    if(!fact)return null;
+    const fact=referencedFact(source,reference.factPhrase);
+    if(!source||!fact)return null;
     bindings.push({field:reference.field,step:source.key,fact});
    }
    steps.push({key,sourceQuote:question,after:[...new Set(bindings.map(b=>b.step))],bindings,intent:part.intent});

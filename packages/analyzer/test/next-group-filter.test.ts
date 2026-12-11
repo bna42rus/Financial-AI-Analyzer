@@ -43,6 +43,10 @@ test('aggregate predicates evaluate exact fractions and do not treat clipped pur
  assert.equal(result.groupCount,1);
  assert.deepEqual(result.points.map(p=>[p.key,p.values.expenses]),[['A','201']]);
  assert.equal(result.totals.expenses,'502');
+ assert.equal(result.selectedGroupTotalMinor,'201');
  const clipped={...data[0]!,parts:[{...data[0]!.parts[0]!,amountMinor:'-50'}]};
  assert.equal(filter([clipped],false),null);
+ const partial=calculateWidget(widget,[clipped,...data.slice(1)],catalog,{},new Date('2026-12-11T00:00:00Z'),'Europe/Moscow',true,false,undefined,filter);
+ assert.equal(partial.undeterminedGroupCount,1);
+ assert.equal(partial.selectedGroupTotalMinor,undefined);
 });

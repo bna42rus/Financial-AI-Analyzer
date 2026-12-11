@@ -3,6 +3,7 @@ import {fullCalendarMonths} from '../../finance-core/src/monthly-flow-evidence.t
 import type {BudgetReadRequest,BudgetReadResult} from './budget-read.ts';
 import {sanitizeText} from '../../privacy/src/text.ts';
 import {assertClosedSchema} from './closed-schema.ts';
+import {selectedGroupTotalFact,selectedGroupTotalLabel} from './group-filter.ts';
 import {calculatorRublesMinor} from './calculators.ts';
 import type {CalculatorInput,CalculatorResult} from './calculators.ts';
 import type {AssistantPlan,PlanChange} from './assistant-plan.ts';
@@ -53,6 +54,7 @@ export function sectionFacts(section:ReportSection):Fact[]{
   if(groupFiltered){
    add('matching_groups','Групп, прошедших условия',String(a.result.groupCount),'count');
    if(a.result.undeterminedGroupCount)add('undetermined_groups','Групп с недостаточными данными',String(a.result.undeterminedGroupCount),'count');
+   else if(unit==='money')add(selectedGroupTotalFact,selectedGroupTotalLabel,a.result.selectedGroupTotalMinor);
   }
   if(a.query.grouping!=='operation')for(const [i,g]of a.result.points.slice(0,10).entries())add('group'+(i+1),a.query.grouping==='counterparty'?'Получатель '+(i+1):sanitizeText(g.label),g.values[m],unit);
   for(const [i,s]of (a.analysis?.savings??[]).entries())add('saving'+(i+1),'Сценарная экономия · '+s.label,s.savingMinor);

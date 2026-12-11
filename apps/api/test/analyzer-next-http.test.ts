@@ -131,6 +131,7 @@ test('R11 semantic group filters compose thresholds, preserve scope on continuat
  assert.equal(reply.result.status,'completed',first.body);
  assert.equal(reply.answer.result.groupCount,2);
  assert.equal(reply.answer.analysis.value,'610000');
+ assert.equal(reply.answer.result.selectedGroupTotalMinor,'300000');
  assert.deepEqual(reply.answer.result.points.map((point:any)=>point.values.expenses),['240000']);
  assert.equal(reply.answer.actionOperationCount,0);
  assert.equal(calls,2);
@@ -231,6 +232,47 @@ test('R11 logical operation selection preserves correlated conditions, exclusion
  assert.equal(next.json().answer.analysis.value,'300000');
  assert.deepEqual(next.json().answer.query.filter.rowSelection,answer.query.filter.rowSelection);
  assert.equal(calls,2);
+});
+test('R11 a numbered dependency can use the full sum of semantically selected groups',async()=>{
+ await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const first='Разложи октябрь 2026 по магазинам, оставь разрезы, где расход перевалил за 2000 рублей или составил ровно 600 рублей, на экран выведи первую строку';
+ const second='Процент от суммы: сумма из раздела 1 (сумма по отобранным группам), процент 10%';
+ const text=first+'. '+second+'.';
+ const leaf=(operator:string,quote:string,valueQuote:string)=>({statistic:'sum',operator,quote,valueQuote,population:'metric'});
+ const source=intent('read',{metric:'expenses',grouping:'merchant',comparison:'none',conditions:[{field:'period',op:'set',expression:'октябрь 2026'}],options:{topN:1},
+  groupFilter:{operation:'set',anyOf:[[leaf('gt','расход перевалил за 2000 рублей','2000 рублей')],[leaf('eq','ровно 600 рублей','600 рублей')]]}}).intent;
+ const target=intent('calculate',{calculator:'percentage',edits:[{field:'percent',op:'set',value:'10',quote:'10%'}]}).intent;
+ outputs=[intent('report',{steps:[
+  {key:'shops',sourceQuote:first,after:[],bindings:[],intent:source},
+  {key:'share',sourceQuote:second,after:['shops'],bindings:[{step:'shops',field:'baseRubles',fact:'selected_group_total'}],intent:target},
+ ]})];
+ const b=await body();
+ const checked=await run({...b,text});
+ assert.equal(checked.statusCode,200,checked.body);
+ const {answer,result}=checked.json();
+ assert.equal(result.status,'completed',checked.body);
+ const [ledger,calculation]=answer.report.sections;
+ assert.deepEqual(ledger.answer.result.points.map((point:any)=>point.values.expenses),['240000']);
+ assert.equal(ledger.answer.result.selectedGroupTotalMinor,'300000');
+ assert.equal(ledger.answer.analysis.value,'610000');
+ assert.equal(calculation.calculation.input.baseRubles,'3000.00');
+ assert.equal(calculation.calculation.metrics[1].value,'30000');
+ assert.ok(answer.report.facts.some((fact:any)=>fact.ref==='s1.selected_group_total'&&fact.value==='300000'));
+ assert.equal(calls,2);
+ const amendment='В разделе 1: подними порог суммы в первом варианте до 3500 рублей';
+ const edit=intent('read',{metric:null,grouping:null,comparison:null,conditions:[],options:{},
+  groupFilter:{operation:'replace_threshold',alternative:1,condition:1,operator:null,quote:'подними порог суммы в первом варианте до 3500 рублей',valueQuote:'3500 рублей'}}).intent;
+ outputs=[intent('report',{revision:'edit',steps:[{key:'shops',sourceQuote:amendment,after:[],bindings:[],intent:edit}]},{mode:'continue',conditions:'pin'})];
+ const changed=await run({...b,id:randomUUID(),text:amendment});
+ assert.equal(changed.statusCode,200,changed.body);
+ assert.equal(changed.json().result.status,'completed',changed.body);
+ const [edited,downstream]=changed.json().answer.report.sections;
+ const expected=structuredClone(ledger.answer.query.options.groupFilter);
+ expected[0][0].threshold='350000';
+ assert.deepEqual(edited.answer.query.options.groupFilter,expected);
+ assert.equal(edited.answer.result.selectedGroupTotalMinor,'60000');
+ assert.equal(downstream.calculation.metrics[1].value,'6000');
+ assert.equal(calls,4);
 });
 test('standard S-A HTTP baseline resolves financial reads without AI',async(t)=>{
  const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));

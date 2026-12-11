@@ -35,6 +35,7 @@ import {foldSource} from '../../../packages/analyzer/src/next/source-literals.ts
 import {conceptDialogue} from '../../../packages/analyzer/src/next/concept-dialogue.ts';
 import {courtesyText} from '../../../packages/analyzer/src/next/courtesy.ts';
 import {runtimeDependencySignal,explicitNewCompositionTask,runtimeExplicitGraphSignal,maxCompositionSections,longReportClauses} from '../../../packages/analyzer/src/next/independent-composition.ts';
+import {reviewableExplicitGraph} from '../../../packages/analyzer/src/next/explicit-dependencies.ts';
 import {compositionReadError} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import type {AssistantProposal} from '../../../packages/analyzer/src/assistant-changes.ts';
 import {ChangeError} from '../../../packages/analyzer/src/assistant-changes.ts';
@@ -372,7 +373,7 @@ export async function executeNextTurn(session:PrototypeSession,env:Environment,g
    const code='TASK_COMPOSITION_LIMIT';const result:TurnResult={status:'unsupported',preparation:{status:'unsupported',code},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    return {result,answer:presentNextResult(result,undefined)};
   }
-  if(explicitGraph&&!composed&&!hasRoute){
+  if(explicitGraph&&!composed&&!hasRoute&&!reviewableExplicitGraph(localText)){
    recordRoutingTime();await authorize();additional?.reviewDecision?.('local_grammar');
    const code='TASK_COMPOSITION_BINDING_UNSUPPORTED';const result:TurnResult={status:'unsupported',preparation:{status:'unsupported',code},replayed:false,understandingCalls:0,asOfRevision:env.dataRevision,historical:false};
    return {result,answer:presentNextResult(result,undefined)};
