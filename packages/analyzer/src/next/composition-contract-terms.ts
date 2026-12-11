@@ -20,8 +20,15 @@ export function compositionPlanRequirements(question:string){
  if(!clauses&&!sourceDependentCompositionSignal(question))return null;
  const goal=goalRequestSignal(question),contract=contractEvidenceSignal(question)&&/услови|проверь|используй|из раздела/iu.test(question);
  if(!goal&&!contract)return null;
- const actions=clauses?.filter(clause=>explicitFinancialAction(clause)||goal&&/^(?:хочу|как|сколько)\s+накоп/iu.test(clause.trim())||
-  contract&&/^(?:проверь|подтверди|зафиксируй)\s+услови/iu.test(clause.trim())||compositionReference(clause))??[];
+ const actions=clauses?.filter(clause=>{
+  const text=foldSource(clause);
+  if(compositionReference(clause))return true;
+  // A question about the contribution or horizon of the same goal can
+  // follow its budget details in a separate sentence.
+  if(goal&&/^(?:(?:а|и|тогда) )?(?:(?:сколько|как) (?:мне |нужно )?(?:откладывать|копить)(?: в месяц| ежемесячно| на эту цель)?|(?:за какой срок|когда) (?:смогу |удастся )?накопить)[.!?]*$/u.test(text))return false;
+  return explicitFinancialAction(clause)||goal&&/^(?:хочу|как|сколько)\s+накоп/u.test(text)||
+   contract&&/^(?:проверь|подтверди|зафиксируй)\s+услови/u.test(text);
+ })??[];
  return actions.length>=2||sourceDependentCompositionSignal(question)?{goal,contract}:null;
 }
 export function isContractTerms(input:{kind:string}):input is ContractTerms{

@@ -120,6 +120,16 @@ test('a disclosed deposit contract is checked once and its calculation may chang
  }
 });
 
+test('a follow-up question within a single savings goal keeps the ordinary goal contract',()=>{
+ const q='Хочу накопить на отпуск, нужно 180 тысяч рублей. Зарплата 90 тысяч, на жизнь 70 тысяч, уже накоплено 20 тысяч. Сколько откладывать?';
+ const e={...env,question:q},value=envelope('goal',{purpose:'отпуск',edits:[]});
+ assert.equal(compileTask(emptyState(scope),e,value).preparation.status,'ready');
+ for(const build of [nextUnderstandingCall,strongPilotUnderstanding]){
+  const current=build(input(q));
+  assert.ok(actions(current).some(action=>action.properties.action.enum[0]==='goal'));
+ }
+});
+
 test('both model transports expose specialized sources in a dependent graph and reject a count as money',async t=>{
  const quotes=[
   'Кто был наиболее частым получателем исходящих переводов за октябрь 2025 без перечислений между моими счетами',
