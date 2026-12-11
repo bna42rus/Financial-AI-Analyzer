@@ -5,7 +5,7 @@ import {explicitNewTaskBody} from './independent-composition.ts';
  * No generated number, extra prerequisite or source action is accepted.
  * Natural requests outside this narrow proof keep the reviewed graph path. */
 import {intentVersion} from './intent.ts';
-import type {Intent,ReportStep} from './intent.ts';
+import type {CalculationParameters,Intent,ReportStep} from './intent.ts';
 import type {CompositionDraftSection,Environment,State} from './tasks.ts';
 import {runtimeExplicitGraphSignal,explicitDependencyReference,explicitDependencyReferences,compositionReference,runtimeReportClauses,sourceQuotedClauses} from './independent-composition.ts';
 import {localBoundCalculation,localCalculatorIntent} from './local-calculators.ts';
@@ -73,6 +73,10 @@ function restoredFact(section:CompositionDraftSection|undefined,phrase:string){
  if(section.kind==='specialized_read')return explicitFactKey(section.request.mode,phrase);
  return explicitFactKey(sectionCalculator(section)??section.kind,phrase);
 }
+function comparableEdits(parameters:CalculationParameters){
+ return parameters.edits.map(edit=>edit.op==='set'?{field:edit.field,op:edit.op,value:edit.value}:edit)
+  .sort((a,b)=>a.field.localeCompare(b.field));
+}
 
 /** Re-prove numbered edges against the actual replacement output. Missing
  * bindings can be reconstructed only when the destination has a complete
@@ -92,8 +96,9 @@ export function restoreReportStep(step:ReportStep,quote:string,sections:readonly
   if(bindings.some(binding=>!binding.step||!binding.fact))return null;
   const edges=new Set(bindings.map(binding=>binding.step));
   if(edges.size!==step.after.length||step.after.some(key=>!edges.has(key)))return null;
-  if(step.bindings.length&&canonicalFinancial(step.bindings)!==canonicalFinancial(bindings))return null;
-  if(step.bindings.length&&canonicalFinancial(step.intent.parameters)!==canonicalFinancial(local.intent.parameters))return null;
+  const ordered=(edges:ReportStep['bindings'])=>[...edges].sort((a,b)=>a.field.localeCompare(b.field));
+  if(step.bindings.length&&(canonicalFinancial(ordered(step.bindings))!==canonicalFinancial(ordered(bindings))||
+   canonicalFinancial(comparableEdits(step.intent.parameters))!==canonicalFinancial(comparableEdits(local.intent.parameters))))return null;
   return {step:{...step,bindings,intent:local.intent},capitalProof:new Set([step.key])};
  }
  const fields=step.bindings.map(({step,fact})=>({step,fact}));
@@ -125,10 +130,8 @@ export function reviewedExplicitBindings(question:string,steps:readonly ReportSt
   const local=localBoundCalculation(clause);
   if(!local)continue;
   const child=step.intent;
-  const edits=(value:typeof local.intent.parameters)=>value.edits.map(edit=>edit.op==='set'?{field:edit.field,op:edit.op,value:edit.value}:edit)
-   .sort((a,b)=>a.field.localeCompare(b.field));
   if(child.action!=='calculate'||child.parameters.calculator!==local.intent.parameters.calculator||
-    canonicalFinancial(edits(child.parameters))!==canonicalFinancial(edits(local.intent.parameters))||
+    canonicalFinancial(comparableEdits(child.parameters))!==canonicalFinancial(comparableEdits(local.intent.parameters))||
     local.references.some(ref=>!step.bindings.some(binding=>binding.field===ref.field&&binding.step===steps[ref.index]?.key&&binding.fact===referencedFact(steps[ref.index],ref.factPhrase))))return null;
   capitalProof.add(step.key);
  }

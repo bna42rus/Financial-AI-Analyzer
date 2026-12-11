@@ -71,6 +71,16 @@ test('a saved partial report exposes only explicitly replaced nodes on both tran
  assert.deepEqual(next.task.sections.map(s=>s.kind),['read','blocked','explanation']);
  assert.equal(next.task.revisionInfo?.mode,'replace');
  assert.equal(compileTask(state,{...env,question:q},envelope('report',{revision:'replace',steps:[{...step,key:'kept'}]},{mode:'continue',conditions:'pin'})).preparation.status,'unsupported');
+ const dependent='Замени раздел 2: Процент от суммы: сумма из раздела 1 (итог), процент 10%';
+ const repaired=envelope('report',{revision:'replace',steps:[step,{
+  key:'share',sourceQuote:dependent,after:['source'],bindings:[{field:'baseRubles',step:'source',fact:'total'}],
+  intent:envelope('calculate',{calculator:'percentage',edits:[{field:'percent',op:'set',value:'10',quote:'10%'}]}),
+ }]},{mode:'continue',conditions:'pin'});
+ const both=compileTask(state,{...env,question:q+'. '+dependent},repaired).preparation;
+ assert.equal(both.status,'ready');
+ if(both.status!=='ready'||both.task.kind!=='composed_report')assert.fail('expected composed report');
+ assert.deepEqual(both.task.sections.map(section=>section.kind),['read','bound_calculation','explanation']);
+ assert.deepEqual(both.task.revisionInfo?.affected,[1,2]);
 });
 
 test('a disclosed deposit contract is checked once and its calculation may change only the proposed closure',async t=>{
