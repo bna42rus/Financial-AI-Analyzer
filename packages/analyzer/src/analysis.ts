@@ -285,7 +285,10 @@ export function decorateAnalysis(query:Query,rows:OperationRow[],catalog:Operati
    }
   }
  }
- if(query.options?.groupFilter)analysis.notes.push('Условия применены к группам после расчёта. Итог по исходной выборке не является суммой показанных групп.');
+ if(query.options?.groupFilter){
+  analysis.notes.push('Условия применены после группировки. Общий итог относится к исходной выборке.');
+  if(result.undeterminedGroupCount)analysis.notes.push('Недостаточно данных для оценки условий в '+result.undeterminedGroupCount+' группах.');
+ }
  const mode=query.options?.analysisMode;
  if(mode==='category_declines'){
   if(query.metric!=='expenses'||query.grouping!=='category'||!result.comparisonFilter||!result.tablePoints)throw new TypeError('ANALYSIS_DECLINE_SCOPE_REQUIRED');

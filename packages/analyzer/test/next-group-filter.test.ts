@@ -17,6 +17,18 @@ test('group threshold literals preserve currency scale, sign, negation and unit'
  assert.throws(()=>compile({},'Оставь группы свыше 5 рублей.'),/TASK_EVIDENCE_MISSING/);
 });
 
+test('a threshold edit changes one saved clause and requires evidence for a new comparator',()=>{
+ const previous=[[{statistic:'sum',operator:'gt',population:'metric',threshold:'200000'},
+  {statistic:'max',operator:'lte',population:'whole_purchase',threshold:'250000'}]] as const;
+ const saved=structuredClone(previous) as import('../src/group-filter.ts').GroupFilter;
+ const quote='подними денежный порог до 3500 рублей';
+ const edit={operation:'replace_threshold',alternative:1,condition:1,operator:null,quote,valueQuote:'3500 рублей'} as const;
+ assert.deepEqual(compileGroupFilter(edit,quote,'expenses',saved),[[{...saved[0]![0]!,threshold:'350000'},saved[0]![1]]]);
+ assert.deepEqual(saved,previous);
+ assert.throws(()=>compileGroupFilter({...edit,operator:'lt'},quote,'expenses',saved),/TASK_GROUP_COMPARATOR_CONFLICT/);
+ assert.throws(()=>compileGroupFilter({...edit,condition:3},quote,'expenses',saved),/TASK_GROUP_FILTER_CONTEXT_REQUIRED/);
+});
+
 function purchase(index:number,merchant:string,cents:bigint):OperationRow{
  const row=rows[index%rows.length]!;
  return {...row,id:id(900+index),amountMinor:String(-cents),classification:{...row.classification,

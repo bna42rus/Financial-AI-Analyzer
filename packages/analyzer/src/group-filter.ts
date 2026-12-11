@@ -14,10 +14,13 @@ const text={type:'string',minLength:1,maxLength:160};
 const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
 const clause={statistic:enumeration(statistics),operator:enumeration(operators),population:enumeration(populations)};
 const disjunction=(leaf:unknown)=>({type:'array',minItems:1,maxItems:4,items:{type:'array',minItems:1,maxItems:4,items:leaf}});
+const position={type:'integer',minimum:1,maximum:4};
 export const groupFilterEditSchema={anyOf:[
  closed({operation:enumeration(['set']),anyOf:disjunction(closed({...clause,quote:text,valueQuote:text}))}),
  closed({operation:enumeration(['clear']),quote:text}),
 ]};
+export const continuedGroupFilterEditSchema={anyOf:[...groupFilterEditSchema.anyOf,closed({operation:enumeration(['replace_threshold']),
+ alternative:position,condition:position,operator:{anyOf:[enumeration(operators),{type:'null'}]},quote:text,valueQuote:text})]};
 export const groupFilterSchema=disjunction(closed({...clause,threshold:{type:'string',pattern:'^-?[0-9]{1,30}$'}}));
 type Predicate={
  statistic:typeof statistics[number];
@@ -25,7 +28,9 @@ type Predicate={
  population:typeof populations[number];
 };
 export type GroupFilter=Array<Array<Predicate&{threshold:string}>>;
-export type GroupFilterEdit={operation:'set';anyOf:Array<Array<Predicate&{quote:string;valueQuote:string}>>}|{operation:'clear';quote:string};
+type QuotedPredicate=Predicate&{quote:string;valueQuote:string};
+export type GroupFilterEdit={operation:'set';anyOf:QuotedPredicate[][]}|{operation:'clear';quote:string}|
+ {operation:'replace_threshold';alternative:number;condition:number;operator:Predicate['operator']|null;quote:string;valueQuote:string};
 
 const countMetric=(metric:Metric)=>metric==='operation_count'||metric==='attention';
 const countPredicate=(predicate:Predicate,metric:Metric)=>predicate.statistic==='count'||predicate.population==='metric'&&countMetric(metric);
@@ -33,45 +38,55 @@ const rubleSuffix=/^\s*(?:₽|руб\p{L}*|коп\p{L}*)(?![\p{L}\p{N}])/u;
 const foreignSuffix=/^\s*(?:[$€¥£]|(?:usd|eur|доллар\p{L}*|евро)(?![\p{L}\p{N}]))/u;
 const fail=(code:string):never=>{throw new TypeError(code);};
 const contradiction:readonly [Predicate['operator'],RegExp][]=[
- ['gte',/(?:^|\s)(?:не меньше|не менее|как минимум|от)\s*$/u],
- ['lte',/(?:^|\s)(?:не больше|не более|не выше|не дороже|до)\s*$/u],
+ ['gte',/(?:^|\s)(?:не меньше|не менее|не ниже|не дешевле|как минимум)\s*$/u],
+ ['lte',/(?:^|\s)(?:не больше|не более|не выше|не дороже|как максимум)\s*$/u],
+ ['ne',/(?:^|\s)(?:не равно|не ровно|отличается от)\s*$/u],
  ['gt',/(?:^|\s)(?:больше|более|выше|дороже|свыше)\s*$/u],
  ['lt',/(?:^|\s)(?:меньше|менее|ниже|дешевле)\s*$/u],
  ['eq',/(?:^|\s)(?:ровно|равно)\s*$/u],
 ];
 const symbols:Record<string,Predicate['operator']>={'>':'gt','>=':'gte','≥':'gte','<':'lt','<=':'lte','≤':'lte','=':'eq','!=':'ne','≠':'ne'};
-export function compileGroupFilter(edit:GroupFilterEdit,question:string,metric:Metric):GroupFilter|undefined{
+export function compileGroupFilter(edit:GroupFilterEdit,question:string,metric:Metric,previous?:GroupFilter):GroupFilter|undefined{
  if(edit.operation==='clear'){
+  if(!previous)fail('TASK_GROUP_FILTER_CONTEXT_REQUIRED');
   if(!sourceOccurrences(edit.quote,question).length||
    !/(?:сним|убер|отмен|отключ|без )/u.test(foldSource(edit.quote)))fail('TASK_EVIDENCE_MISSING');
   return undefined;
  }
- return edit.anyOf.map(group=>group.map(({quote,valueQuote,...predicate})=>{
-  const occurrences=sourceOccurrences(quote,question),valueSpans=sourceOccurrences(valueQuote,quote);
-  if(!occurrences.length||valueSpans.length!==1)fail('TASK_EVIDENCE_MISSING');
-  const source=foldSource(question),phrase=foldSource(quote),value=foldSource(valueQuote);
-  const {start,end}=valueSpans[0]!;
-  const prefix=phrase.slice(0,start),suffix=phrase.slice(end);
-  if(/\d/u.test(prefix+suffix)||/[%$€¥£]|(?<!\p{L})(?:usd|eur|доллар\p{L}*|евро)(?!\p{L})/u.test(value+suffix))fail('TASK_GROUP_THRESHOLD_LITERAL_REQUIRED');
-  // A shorter quote cannot cut off a written negation, sign, comparator
-  // or a scale/decimal suffix belonging to its numeric literal.
-  const tails=occurrences.map(span=>source.slice(span.start+end));
-  if(occurrences.some(span=>/(?:^|\s)не\s*$/u.test(source.slice(0,span.start))||
-   /[<>=!−-]$/u.test(source.slice(0,span.start))||
-   /^(?:[.,]\d|\s+(?:\d|(?:тыс\p{L}*|млн|миллион\p{L}*|коп\p{L}*)(?![\p{L}\p{N}]))|\s*%)/u.test(source.slice(span.start+end))))
-   fail('TASK_GROUP_THRESHOLD_LITERAL_REQUIRED');
-  if(tails.some(tail=>foreignSuffix.test(tail)))fail('TASK_GROUP_THRESHOLD_LITERAL_REQUIRED');
-  const sign=/([<>]=?|!=|[=≥≤≠])\s*$/u.exec(prefix)?.[1];
-  const known=sign?symbols[sign]:contradiction.find(([,pattern])=>pattern.test(prefix))?.[0];
-  if(known&&known!==predicate.operator)fail('TASK_GROUP_COMPARATOR_CONFLICT');
-  const count=countPredicate(predicate,metric),digits=value.replaceAll(' ','');
-  if(count&&(!/^\d{1,25}$/u.test(digits)||tails.some(tail=>rubleSuffix.test(tail))))
-   fail('TASK_GROUP_THRESHOLD_UNIT_CONFLICT');
-  if(!count&&/(?:^|\s)(?:шт\.?|раз(?:а|ов)?)(?:\s|$)/u.test(suffix))fail('TASK_GROUP_THRESHOLD_UNIT_CONFLICT');
-  let threshold:string;
-  try{threshold=count?BigInt(digits).toString():parseQuotedMoney(value,phrase);}catch{return fail('TASK_GROUP_THRESHOLD_LITERAL_REQUIRED');}
-  return {...predicate,threshold};
- }));
+ if(edit.operation==='replace_threshold'){
+  const updated=previous&&structuredClone(previous),group=updated?.[edit.alternative-1],target=group?.[edit.condition-1];
+  if(!updated||!group||!target)return fail('TASK_GROUP_FILTER_CONTEXT_REQUIRED');
+  const {statistic,population,operator}=target;
+  group[edit.condition-1]=compilePredicate({statistic,population,operator:edit.operator??operator,quote:edit.quote,valueQuote:edit.valueQuote},question,metric,edit.operator!==null&&edit.operator!==operator);
+  return updated;
+ }
+ return edit.anyOf.map(group=>group.map(predicate=>compilePredicate(predicate,question,metric)));
+}
+function compilePredicate({quote,valueQuote,...predicate}:QuotedPredicate,question:string,metric:Metric,changesComparison=false){
+ const occurrences=sourceOccurrences(quote,question),valueSpans=sourceOccurrences(valueQuote,quote);
+ if(!occurrences.length||valueSpans.length!==1)fail('TASK_EVIDENCE_MISSING');
+ const source=foldSource(question),phrase=foldSource(quote),value=foldSource(valueQuote);
+ const {start,end}=valueSpans[0]!;
+ const prefix=phrase.slice(0,start),suffix=phrase.slice(end);
+ if(/\d/u.test(prefix+suffix)||/[%$€¥£]|(?<!\p{L})(?:usd|eur|доллар\p{L}*|евро)(?!\p{L})/u.test(value+suffix))fail('TASK_GROUP_THRESHOLD_LITERAL_REQUIRED');
+ // A shorter quote cannot cut off a written negation, sign, comparator
+ // or a scale/decimal suffix belonging to its numeric literal.
+ const tails=occurrences.map(span=>source.slice(span.start+end));
+ if(occurrences.some(span=>/(?:^|\s)не\s*$/u.test(source.slice(0,span.start))||
+  /[<>=!−-]$/u.test(source.slice(0,span.start))||
+  /^(?:[.,]\d|\s+(?:\d|(?:тыс\p{L}*|млн|миллион\p{L}*|коп\p{L}*)(?![\p{L}\p{N}]))|\s*%)/u.test(source.slice(span.start+end))))
+  fail('TASK_GROUP_THRESHOLD_LITERAL_REQUIRED');
+ if(tails.some(tail=>foreignSuffix.test(tail)))fail('TASK_GROUP_THRESHOLD_LITERAL_REQUIRED');
+ const sign=/([<>]=?|!=|[=≥≤≠])\s*$/u.exec(prefix)?.[1];
+ const known=sign?symbols[sign]:contradiction.find(([,pattern])=>pattern.test(prefix))?.[0];
+ if((known||changesComparison)&&known!==predicate.operator)fail('TASK_GROUP_COMPARATOR_CONFLICT');
+ const count=countPredicate(predicate,metric),digits=value.replaceAll(' ','');
+ if(count&&(!/^\d{1,25}$/u.test(digits)||tails.some(tail=>rubleSuffix.test(tail))))
+  fail('TASK_GROUP_THRESHOLD_UNIT_CONFLICT');
+ if(!count&&/(?:^|\s)(?:шт\.?|раз(?:а|ов)?)(?:\s|$)/u.test(suffix))fail('TASK_GROUP_THRESHOLD_UNIT_CONFLICT');
+ let threshold:string;
+ try{threshold=count?BigInt(digits).toString():parseQuotedMoney(value,phrase);}catch{return fail('TASK_GROUP_THRESHOLD_LITERAL_REQUIRED');}
+ return {...predicate,threshold};
 }
 export function parseGroupFilter(raw:unknown):GroupFilter{
  assertClosedSchema(raw,groupFilterSchema);

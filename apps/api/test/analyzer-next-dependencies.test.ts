@@ -26,7 +26,7 @@ import type {AssistantJournal,AssistantModel} from '../src/assistant-workflow.ts
 const question='Расходы с 1 сентября по 31 октября 2025 года. На основе среднемесячных расходов рассчитай финансовую подушку на 6 месяцев, доступно 50 рублей.';
 const env:Environment={scope,requestId:id(1990),question,date:'2026-12-05',global:{revision:0,filter:{accountIds:[account]},touched:{}},catalog,dataRevision:'1',accessRevision:'1'};
 const presentation={format:'auto',detail:'normal'};
-const envelope=(action:string,parameters:unknown)=>({version:intentVersion,action,binding:{mode:'new'},parameters,presentation});
+const envelope=<P>(action:string,parameters:P)=>({version:intentVersion,action,binding:{mode:'new'},parameters,presentation});
 const edit=(field:string,value:unknown,quote:string)=>({field,op:'set',value,quote});
 const read=envelope('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'с 1 сентября по 31 октября 2025 года'}],options:{}});
 const reserve=envelope('calculate',{calculator:'reserve',edits:[edit('reserveMonths',6,'6 месяцев'),edit('availableRubles','50','50 рублей')]});
@@ -95,7 +95,7 @@ test('wrong units/roles, incomplete or future months, missing/overwritten inputs
  assert.deepEqual(state,emptyState(scope));
 });
 
-async function run(options:{empty?:boolean;accept?:boolean;chained?:boolean;noAI?:boolean;scenario?:{env:Environment;raw:unknown}}={}){
+async function run(options:{empty?:boolean;accept?:boolean;chained?:boolean;noAI?:boolean;reviewEvidence?:string[];scenario?:{env:Environment;raw:unknown}}={}){
  const chosen=options.scenario?.env??(options.chained?chain:env),raw=options.scenario?.raw??(options.chained?chained:candidate);
  const actual=options.noAI?{...chosen,question:'Без ИИ. '+chosen.question}:chosen;
  const journal:AssistantJournal={receipt:{fingerprint:'a'.repeat(64),calls:[]},async persist(){},async reserve(){},async settle(){}};
@@ -103,7 +103,7 @@ async function run(options:{empty?:boolean;accept?:boolean;chained?:boolean;noAI
  const model:AssistantModel={bound:{modelVersion:'synthetic',inputTokens:131072,outputTokens:2400},async complete(call,before){
   await before();sends++;
   const accept=options.accept!==false;
-  return {value:call.phase==='understand'?{relevance:'financial',intent:raw}:{version:nextReviewVersion,decision:accept?'accept':'reject',conditions:[{quote:actual.question,covered:accept}]},usage:{modelVersion:'synthetic',inputTokens:100,outputTokens:50}};
+  return {value:call.phase==='understand'?{relevance:'financial',intent:raw}:{version:nextReviewVersion,decision:accept?'accept':'reject',conditions:(options.reviewEvidence??[actual.question]).map(quote=>({quote,covered:accept}))},usage:{modelVersion:'synthetic',inputTokens:100,outputTokens:50}};
  }};
  const session=new PrototypeSession(scope);
  const reply=await executeNextTurn(session,actual,()=>model,journal,async()=>{},async()=>assert.fail('separate read forbidden'),'allow',{
@@ -112,6 +112,25 @@ async function run(options:{empty?:boolean;accept?:boolean;chained?:boolean;noAI
  });
  return {reply,sends,batches,session};
 }
+test('an unavailable branch leaves a separate typed calculation chain executable',async()=>{
+ const quotes=['Расходы с 1 сентября по 31 октября 2025 года','На основе среднемесячных расходов рассчитай финансовую подушку на 6 месяцев, доступно 50 рублей','Забронируй стол на четверых'];
+ const e={...env,question:quotes.join('. ')+'.'};
+ const raw=envelope('report',{steps:[
+  ...candidate.parameters.steps.map((step,index)=>({...step,sourceQuote:quotes[index]})),
+  {key:'booking',sourceQuote:quotes[2],after:[],bindings:[],intent:envelope('unavailable',{reason:'outside_finance'})},
+ ]});
+ const {reply,sends,batches}=await run({scenario:{env:e,raw},reviewEvidence:quotes});
+ assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));
+ assert.equal(sends,2);assert.equal(batches,1);
+ const sections=reply.answer.report!.sections;
+ const funding=sections[1]?.calculation;
+ if(funding?.kind!=='reserve')assert.fail('expected reserve calculation');
+ assert.equal(funding.metrics[0]!.value,'86400');
+ assert.equal(sections[2]?.error?.code,'TASK_COMPOSITION_OUTSIDE_FINANCE');
+ const wrong=structuredClone(raw) as any;
+ wrong.parameters.steps[1].after=['booking'];wrong.parameters.steps[1].bindings[0].step='booking';
+ assert.equal(compileTask(emptyState(scope),e,wrong).preparation.status,'unsupported');
+});
 test('real ledger total becomes monthly flow, then reserve, then a second derived calculator',async()=>{
  const {reply,sends,batches,session}=await run({chained:true});
  assert.equal(reply.result.status,'completed',JSON.stringify(reply.result));assert.equal(sends,2);assert.equal(batches,1);

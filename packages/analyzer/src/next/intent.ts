@@ -1,4 +1,4 @@
-import {groupFilterEditSchema} from '../group-filter.ts';
+import {continuedGroupFilterEditSchema} from '../group-filter.ts';
 import type {GroupFilterEdit} from '../group-filter.ts';
 import {maxCompositionSections} from './independent-composition.ts';
 /** Next semantic wire contract. Parsing proves structure only. Preparation, semantic review and authorization
@@ -115,7 +115,7 @@ export const bankOfferIntentSchema=envelope('source',bankOfferSchema);
 const readSchema=envelope('read',closed({metric:nullable(en(readCapability.metrics)), grouping:nullable(en(readCapability.groupings)), comparison:nullable(en(readCapability.comparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema}));
 export const groupFilterReadSchema={...readSchema,properties:{...readSchema.properties,parameters:{
  ...readSchema.properties.parameters as ReturnType<typeof closed>,
- properties:{...(readSchema.properties.parameters as ReturnType<typeof closed>).properties,groupFilter:groupFilterEditSchema}
+ properties:{...(readSchema.properties.parameters as ReturnType<typeof closed>).properties,groupFilter:continuedGroupFilterEditSchema}
 }}};
 export const ledgerSubjectSchemas=[
   closed({kind:en(['scoped_selection']),questionQuote:text}),

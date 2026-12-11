@@ -149,6 +149,16 @@ test('R11 semantic group filters compose thresholds, preserve scope on continuat
  assert.equal(a.json().answer.result.groupCount,0);
  assert.deepEqual(a.json().answer.query.options.groupFilter,reply.answer.query.options.groupFilter);
  assert.equal(calls,priorCalls);
+ const redoQuote='подними порог общей суммы в первом варианте до 3500 рублей';
+ outputs=[intent('read',{metric:null,grouping:null,comparison:null,conditions:[period('октябрь 2026')],options:{},
+  groupFilter:{operation:'replace_threshold',alternative:1,condition:1,operator:null,quote:redoQuote,valueQuote:'3500 рублей'}},{mode:'continue',conditions:'pin'})];
+ const revised=await run({...b,id:randomUUID(),text:'Верни октябрь 2026 и '+redoQuote+'.'});
+ assert.equal(revised.statusCode,200,revised.body);
+ assert.equal(revised.json().result.status,'completed',revised.body);
+ assert.deepEqual(revised.json().answer.result.points.map((point:any)=>point.values.expenses),['60000']);
+ const expected=structuredClone(reply.answer.query.options.groupFilter);
+ expected[0][0].threshold='350000';
+ assert.deepEqual(revised.json().answer.query.options.groupFilter,expected);
 });
 test('R11 partial report executes a reviewed group read and records an unavailable independent request',async()=>{
  await within(db=>seedAnalyzerStandardLedger(db,'first'));
@@ -175,6 +185,8 @@ test('R11 partial report executes a reviewed group read and records an unavailab
  assert.equal(response.result.status,'completed',accepted.body);
  const sections=response.answer.report.sections;
  assert.deepEqual(sections.map((part:any)=>part.error?.code??[part.answer.result.groupCount,part.answer.result.points[0]?.values.expenses]),[[1,'240000'],'TASK_COMPOSITION_OUTSIDE_FINANCE']);
+ assert.ok(response.answer.report.facts.some((fact:any)=>fact.ref==='s1.total'&&fact.label==='Итог по исходной выборке'&&fact.value==='610000'));
+ assert.ok(response.answer.report.facts.some((fact:any)=>fact.ref==='s1.matching_groups'&&fact.unit==='count'&&fact.value==='1'));
  const state=await saved(b),last=state.history.at(-1);
  assert.ok(last?.kind==='composed_report'&&last.partial);
  const beforeReplay=calls;

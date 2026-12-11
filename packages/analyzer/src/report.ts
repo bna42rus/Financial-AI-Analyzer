@@ -44,7 +44,19 @@ export function deriveReportFact(step:Extract<ReportStep,{kind:'derive'}>,index:
 export function sectionFacts(section:ReportSection):Fact[]{
  const p='s'+section.index+'.',out:Fact[]=[],add=(key:string,label:string,value:string|undefined|null,unit:Fact['unit']='money')=>{if(value!==undefined&&value!==null)out.push({ref:p+key,label,value,unit,display:factDisplay(value,unit)});};
  const {answer:a,calculation:c,sources}=section;
- if(a?.query&&a.result){const m=a.query.metric,unit=m==='operation_count'||m==='attention'?'count':'money';add('total',section.label,a.analysis?a.analysis.value:a.result.totals[m],unit);add('sum','Сумма за период',a.analysis?.sum??a.result.totals[m],unit);add('count','Операций в области расчёта',String(a.analysis?.count??a.result.operationCount),'count');for(const key of ['mean','median','minimum','maximum'] as const)add(key,key,a.analysis?.[key],unit);if(a.query.grouping!=='operation')for(const [i,g]of a.result.points.slice(0,10).entries())add('group'+(i+1),a.query.grouping==='counterparty'?'Получатель '+(i+1):sanitizeText(g.label),g.values[m],unit);for(const [i,s]of (a.analysis?.savings??[]).entries())add('saving'+(i+1),'Сценарная экономия · '+s.label,s.savingMinor);}
+ if(a?.query&&a.result){
+  const m=a.query.metric,unit=m==='operation_count'||m==='attention'?'count':'money',groupFiltered=!!a.query.options?.groupFilter;
+  add('total',groupFiltered?'Итог по исходной выборке':section.label,a.analysis?a.analysis.value:a.result.totals[m],unit);
+  add('sum',groupFiltered?'Сумма по исходной выборке':'Сумма за период',a.analysis?.sum??a.result.totals[m],unit);
+  add('count',groupFiltered?'Операций в исходной выборке':'Операций в области расчёта',String(a.analysis?.count??a.result.operationCount),'count');
+  for(const key of ['mean','median','minimum','maximum'] as const)add(key,groupFiltered?key+' · исходная выборка':key,a.analysis?.[key],unit);
+  if(groupFiltered){
+   add('matching_groups','Групп, прошедших условия',String(a.result.groupCount),'count');
+   if(a.result.undeterminedGroupCount)add('undetermined_groups','Групп с недостаточными данными',String(a.result.undeterminedGroupCount),'count');
+  }
+  if(a.query.grouping!=='operation')for(const [i,g]of a.result.points.slice(0,10).entries())add('group'+(i+1),a.query.grouping==='counterparty'?'Получатель '+(i+1):sanitizeText(g.label),g.values[m],unit);
+  for(const [i,s]of (a.analysis?.savings??[]).entries())add('saving'+(i+1),'Сценарная экономия · '+s.label,s.savingMinor);
+ }
  if(a?.analysis?.comparison){const c=a.analysis.comparison,unit=a.analysis.unit;add('previous_total','Значение периода сравнения',c.previousValue,unit);add('change','Изменение за период',c.difference,unit);if(c.largestIncrease)add('largest_increase',a.query?.grouping==='counterparty'?'Контрагент с наибольшим ростом':sanitizeText(c.largestIncrease.label),c.largestIncrease.difference,unit);if(c.largestDecrease)add('largest_decrease',a.query?.grouping==='counterparty'?'Контрагент с наибольшим снижением':sanitizeText(c.largestDecrease.label),c.largestDecrease.difference,unit);}
  if(a?.query&&a.result){const f=a.result.filter,from=f.from,through=f.through;let months:number|undefined;
   if(from&&through){const start=Date.parse(from+'T00:00:00Z'),end=Date.parse(through+'T00:00:00Z'),periodDays=Math.round((end-start)/86400000)+1;add('period_days','Дней в выбранном интервале',String(periodDays),'count');if(section.asOf){const elapsed=Math.max(0,Math.round((Math.min(end,Date.parse(section.asOf+'T00:00:00Z'))-start)/86400000)+1);add('elapsed_days','Прошедших дней выбранного интервала',String(elapsed),'count');}

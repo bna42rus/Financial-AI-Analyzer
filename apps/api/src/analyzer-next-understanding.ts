@@ -1,4 +1,4 @@
-import {groupFilterEditSchema} from '../../../packages/analyzer/src/group-filter.ts';
+import {groupFilterEditSchema,continuedGroupFilterEditSchema} from '../../../packages/analyzer/src/group-filter.ts';
 import {expressionUnderstanding,extendedExpressionOperatorGuide,semanticExpressionUnderstanding} from './analyzer-next-expression-contract.ts';
 import {extendedDecisionUnderstanding} from './analyzer-next-extended-decision-contract.ts';
 import {specialReportUnderstanding,freshSavingsGraphUnderstanding} from './analyzer-next-special-report-contract.ts';
@@ -36,6 +36,7 @@ import {purchaseSubjectSchema,purchaseModelSignal,ledgerAnalysisGuide} from '../
 export function extendSemanticGraph(call:CompletionInput,input:ProviderInput):CompletionInput{
  if(input.context.pending)return call;
  const schema=structuredClone(call.schema);
+ const continuing=input.context.tasks.some(task=>task.kind==='read'&&task.groupFilter);
  let grouped=false,partial=false;
  type StepSchema={properties:{sourceQuote?:unknown;intent:{anyOf?:unknown[];properties?:unknown}}};
  type Parameters=Record<string,unknown>&{steps?:{items?:StepSchema}};
@@ -45,10 +46,10 @@ export function extendSemanticGraph(call:CompletionInput,input:ProviderInput):Co
   const entry=value as {properties?:{action?:{enum?:unknown[]};parameters?:{properties?:Parameters}}};
   const action=entry.properties?.action?.enum,fields=entry.properties?.parameters?.properties;
   if(action?.length===1&&action[0]==='read'&&fields&&Object.hasOwn(fields,'conditions')){
-   fields.groupFilter=groupFilterEditSchema;
+   fields.groupFilter=continuing?continuedGroupFilterEditSchema:groupFilterEditSchema;
    grouped=true;
   }
-  if(action?.length===1&&action[0]==='report'&&fields&&!fields.revision&&!dependentCompositionSignal(input.question)){
+  if(action?.length===1&&action[0]==='report'&&fields&&!fields.revision){
    const step=fields.steps?.items?.properties;
    if(step?.intent&&(step.intent.anyOf||step.intent.properties)){
     step.sourceQuote??={type:'string',minLength:1,maxLength:1000};
@@ -61,8 +62,9 @@ export function extendSemanticGraph(call:CompletionInput,input:ProviderInput):Co
  visit(schema);
  if(!grouped&&!partial)return call;
  const groupGuide=grouped?'\nДля условий после группировки используй read.groupFilter: set, anyOf — список альтернатив, внутри каждой все условия обязательны. Для каждого условия: statistic, operator, population, дословная quote всего условия и valueQuote дословного порога с единицей. metric относится к выбранному показателю, whole_purchase — к целым покупкам. Обычные условия отдельных строк остаются в read.conditions. Для явного снятия отбора групп используй clear с цитатой. Итог относится к исходной выборке.':'';
- const partialGuide=partial?'\nДля нескольких полностью независимых действий, хотя бы одно из которых доступно, report может включать шаг unavailable. Сохрани полный исходный текст каждого действия в sourceQuote. reason=outside_finance для действия вне финансовой области, capability_unavailable при отсутствии финансового инструмента. При недостатке обязательных данных или неоднозначности используй уточнение. При зависимостях между шагами нельзя применять unavailable.':'';
- const expanded={...call,schema,prompt:call.prompt+groupGuide+partialGuide};
+ const continuationGuide=grouped&&continuing?'\nДля изменения одного сохранённого порога используй continue/reference и replace_threshold: alternative и condition с 1, operator=null сохраняет сравнение, quote и valueQuote дословно из текущей реплики. Остальные условия сохраняются.':'';
+ const partialGuide=partial?'\nШаг unavailable допустим в report с доступными действиями, если от этого шага ничего не зависит и он ничего не использует. Для всех шагов сохрани action целиком в sourceQuote. Причины: outside_finance — вне финансов, capability_unavailable — отсутствует инструмент. Недостаток данных или неоднозначность требуют уточнения.':'';
+ const expanded={...call,schema,prompt:call.prompt+groupGuide+continuationGuide+partialGuide};
  const compacted=boundedExtendedUnderstandingContract(expanded,input,Math.min(understandingEnvelopeBytes(call),64500));
  return boundedIndependentActionContract(compacted,input);
 }

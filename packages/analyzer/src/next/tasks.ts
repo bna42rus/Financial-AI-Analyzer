@@ -1054,8 +1054,9 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   const hasDependency=sourceClauses?sourceClauses.slice(1).some(reference):runtimeDependencySignal(env.question);
   const dependent=steps.some(step=>step.after.length||step.bindings.length);
   const financialDependency=steps.some(step=>step.intent.action!=='explain'&&(step.after.length||step.bindings.length));
-  const unavailable=steps.filter(step=>step.intent.action==='unavailable').length;
-  if(unavailable&&(!sourceClauses||dependent||sourceClauses.some(reference)||unavailable===steps.length))
+  const unavailable=new Set(steps.filter(step=>step.intent.action==='unavailable').map(step=>step.key));
+  if(unavailable.size&&(!sourceClauses||unavailable.size===steps.length||steps.some((step,index)=>
+    unavailable.has(step.key)?step.after.length||reference(sourceClauses[index]!):step.after.some(key=>unavailable.has(key)))))
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
   if(intent.binding.mode!=='new'||steps.length<2||steps.length>maxCompositionSections||
      steps.some(step=>!['read','calculate','explain','monthly_report','savings_review','unavailable'].includes(step.intent.action)||step.intent.binding.mode!=='new'&&step.intent.action!=='savings_review')||
@@ -1065,7 +1066,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_DEPENDENCY_REQUIRED'};
   if(dependent&&(state.pending||state.running||state.failure||financialDependency&&!hasDependency||!financialDependency&&!education))
    return {status:'unsupported',state:clone(state),code:'TASK_COMPOSITION_SCOPE_UNRESOLVED'};
-  if(unavailable||steps.some(step=>['calculate','explain','monthly_report','savings_review'].includes(step.intent.action))||dependent){
+  if(unavailable.size||steps.some(step=>['calculate','explain','monthly_report','savings_review'].includes(step.intent.action))||dependent){
    // Every child uses the ordinary compiler. Ordered, typed edges can
    // supply missing required calculator fields, never overwrite literals
    // or expand a read filter at execution time.
@@ -1351,9 +1352,9 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  }
  const options={...(pending?.kind==='read'?pending.options:prior?.node.query.options),...p.options};
  if(p.groupFilter){
-  if(p.groupFilter.operation==='clear'&&!options.groupFilter)fail('TASK_GROUP_FILTER_CONTEXT_REQUIRED');
+  if(p.groupFilter.operation==='replace_threshold'&&prior&&p.metric&&p.metric!==prior.node.query.metric)fail('TASK_GROUP_THRESHOLD_UNIT_CONFLICT');
   try{
-   const groupFilter=compileGroupFilter(p.groupFilter,env.question,metric??'expenses');
+   const groupFilter=compileGroupFilter(p.groupFilter,env.question,metric??'expenses',options.groupFilter);
    if(groupFilter)options.groupFilter=groupFilter;
    else delete options.groupFilter;
   }catch(error){if(error instanceof TypeError&&/^TASK_[A-Z_]+$/u.test(error.message))fail(error.message);throw error;}
