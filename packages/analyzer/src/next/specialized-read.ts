@@ -58,8 +58,8 @@ export function suggestedSpecializedModes(question:string):Set<SpecializedMode>{
  if(/категори/u.test(q)&&/структур|дерев|одноим|повторяющ|дубл|реорганиз/u.test(q))modes.add('category_structure');
  if(/магазин|торгов\p{L}* точк|продавц/u.test(q)&&/выше|больше|дороже|превыш|максим|предел/u.test(q))modes.add('merchant_threshold');
  if(/категори/u.test(q)&&/бюджет/u.test(q)&&/свер|сравн|отлич|разниц|расхожд/u.test(q))modes.add('budget_compare');
- if(/необязател|обязател|рабочи.{0,70}личн|личн.{0,70}рабочи/u.test(q))modes.add('spending_partition');
- if(/эконом|сократ|освобод|высвобод/u.test(q)){
+ if(/необязательн|обязательн.{0,30}(?:расход|трат|категори)|(?:расход|трат|категори).{0,30}обязательн|рабочи.{0,70}личн|личн.{0,70}рабочи/u.test(q))modes.add('spending_partition');
+ if(/эконом|освобод|высвобод/u.test(q)||/сократ|выгод/u.test(q)&&/трат|расход|категори|такси|доставк/u.test(q)){
   if(/месяц|ежемесяч|цел/u.test(q))modes.add('spending_target');
   if(/сравн|выгод|вариант|сократ/u.test(q))modes.add('spending_alternatives');
  }
