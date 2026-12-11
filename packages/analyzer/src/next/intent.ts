@@ -1,4 +1,6 @@
 import {continuedGroupFilterEditSchema} from '../group-filter.ts';
+import {rowSelectionEditSchema} from './row-selection.ts';
+import type {RowSelectionEdit} from './row-selection.ts';
 import type {GroupFilterEdit} from '../group-filter.ts';
 import {maxCompositionSections} from './independent-composition.ts';
 /** Next semantic wire contract. Parsing proves structure only. Preparation, semantic review and authorization
@@ -72,7 +74,7 @@ const standaloneInvestmentCalculationSchema=calculatorEdits(standaloneInvestment
 type Envelope<A extends string,P> = {version:typeof intentVersion; action:A; binding:Binding; parameters:P; presentation:Presentation};
 export type SimpleIntent =
   | Envelope<'goal',GoalParameters>
-  | Envelope<'read',{metric:Query['metric']|null; grouping:Query['grouping']|null; comparison:Query['comparison']|null; conditions:ConditionEdit[]; options:AnalysisOptions; groupFilter?:GroupFilterEdit}>
+  | Envelope<'read',{metric:Query['metric']|null; grouping:Query['grouping']|null; comparison:Query['comparison']|null; conditions:ConditionEdit[]; options:AnalysisOptions; groupFilter?:GroupFilterEdit;rowSelection?:RowSelectionEdit}>
   | Envelope<'budgets',BudgetTaskRequest>
   | Envelope<'monthly_report',{requestQuote:string}>
   | Envelope<'savings_review',{requestQuote:string}>
@@ -115,7 +117,7 @@ export const bankOfferIntentSchema=envelope('source',bankOfferSchema);
 const readSchema=envelope('read',closed({metric:nullable(en(readCapability.metrics)), grouping:nullable(en(readCapability.groupings)), comparison:nullable(en(readCapability.comparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema}));
 export const groupFilterReadSchema={...readSchema,properties:{...readSchema.properties,parameters:{
  ...readSchema.properties.parameters as ReturnType<typeof closed>,
- properties:{...(readSchema.properties.parameters as ReturnType<typeof closed>).properties,groupFilter:continuedGroupFilterEditSchema}
+ properties:{...(readSchema.properties.parameters as ReturnType<typeof closed>).properties,groupFilter:continuedGroupFilterEditSchema,rowSelection:rowSelectionEditSchema}
 }}};
 export const ledgerSubjectSchemas=[
   closed({kind:en(['scoped_selection']),questionQuote:text}),

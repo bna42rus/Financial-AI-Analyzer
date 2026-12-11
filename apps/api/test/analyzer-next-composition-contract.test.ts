@@ -95,7 +95,10 @@ test('dependent graph retains all prior child capabilities and omits impossible 
  if(!oldStep.sourceQuote)delete graphWithoutLoan.properties.steps.items.properties.sourceQuote;
  child.anyOf=child.anyOf.filter((a:any)=>a.properties.action.enum[0]!=='unavailable');
  for(const action of child.anyOf??[child]){
-  if(action.properties.action.enum[0]==='read')delete action.properties.parameters.properties.groupFilter;
+  if(action.properties.action.enum[0]==='read'){
+   delete action.properties.parameters.properties.groupFilter;
+   delete action.properties.parameters.properties.rowSelection;
+  }
   if(action.properties.action.enum[0]!=='calculate')continue;
   const oldParameters=oldStep.intent.anyOf.find((a:any)=>a.properties.action.enum[0]==='calculate').properties.parameters;
   const branchFrame=(branch:any,kind:string)=>({...branch,properties:{...branch.properties,

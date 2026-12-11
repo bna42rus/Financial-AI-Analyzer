@@ -8,6 +8,21 @@ const account=randomUUID(),cat=randomUUID(),sub=randomUUID(),party=randomUUID(),
 const catalog={accounts:[{id:account,bankId:'tbank',name:'Тестовый счёт',type:'bank_account' as const,analyticsEnabled:true,defaultVisible:true,loanMode:null}],categories:[{id:cat,name:'Продукты',parentId:null,role:'expense' as const,hidden:false},{id:sub,name:'Магазины',parentId:cat,role:'expense' as const,hidden:false}],counterparties:[{id:party,name:'Тестовый получатель'}]};
 function row():OperationRow{return {id:randomUUID(),date:{precision:'instant',instant:'2026-09-01T22:00:00Z',sourceOffsetMinutes:180},postedDate:{precision:'day',date:'2026-09-03'},accountId:account,amountMinor:'-12345',analyticsRole:'expense',decompositionActive:false,reviewReasons:['possible_duplicate'],unresolvedMinor:'0',neutralMinor:'0',excludedMinor:'0',parts:[{id:'part',componentId:null,allocationId:null,amountMinor:'-12345',role:'expense',categoryId:cat,subcategoryId:sub,basis:[],included:true}],classification:{kind:facet('purchase','bank'),role:facet('expense','user',true),category:{...facet(cat,'personal_rule',false,82),ruleId:rule},subcategory:facet(sub),counterparty:facet(party),merchant:facet('Тестовый магазин')},comment:'Тестовый комментарий',description:'Очищенная покупка',bankCategory:'Банковская категория',linked:true,imports:[{batchId:batch,fileId:file}]};}
 function query(rows:OperationRow[],filter:OperationsFilter={},options={}){return queryOperations(rows,catalog,parseOperationsQuery({filter,...options}));}
+test('logical alternatives intersect on the same terminal part and overlapping branches do not duplicate it',()=>{
+ const purchase=row();
+ purchase.amountMinor='-30000';purchase.analyticsRole='mixed';purchase.decompositionActive=true;
+ const food={...purchase.parts[0]!,amountMinor:'-12000'};
+ purchase.parts=[food,{...food,id:'other',amountMinor:'-18000',categoryId:null,subcategoryId:null}];
+ const ref={negated:false,filter:{categoryIds:[cat]}};
+ const rowSelection=[[ref],[{negated:false,filter:{bankId:'tbank'}},{negated:true,filter:{uncategorized:true}}]];
+ const result=query([purchase],{rowSelection,metric:'expenses'});
+ assert.deepEqual(result.operations[0]?.parts,[food]);
+ assert.equal(result.summary.metricMinor,'12000');
+ assert.equal(result.total,1);
+ assert.equal(purchase.parts.length,2);
+ assert.equal(query([purchase],{rowSelection,uncategorized:true}).total,0);
+ assert.throws(()=>parseOperationsFilter({rowSelection:[[{negated:true,filter:{operationIds:[purchase.id]}}]]}),/invalid|INVALID|UNKNOWN/u);
+});
 test('absolute operation thresholds are explicit; legacy signed filters, refund signs and mixed-part totals retain their meaning',()=>{
  const debit=row(),refund=structuredClone(debit),mixed=structuredClone(debit);refund.id=randomUUID();refund.amountMinor='12345';refund.parts[0]!.amountMinor='12345';refund.classification.kind=facet('refund');
  mixed.id=randomUUID();mixed.amountMinor='-20000';mixed.analyticsRole='mixed';mixed.decompositionActive=true;mixed.parts[0]!.amountMinor='-5000';mixed.parts.push({...mixed.parts[0]!,id:'neutral',amountMinor:'-15000',role:'neutral',categoryId:null,subcategoryId:null});

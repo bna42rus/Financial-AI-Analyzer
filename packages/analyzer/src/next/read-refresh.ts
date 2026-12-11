@@ -30,7 +30,7 @@ export function localReadRefresh(question:string,state:State):ReadIntent|null{
  return {version:intentVersion,action:'read',binding:{mode:'continue',conditions:'pin'},parameters:{metric:null,grouping:null,comparison:null,conditions:[],options:{}},presentation:{format:request.kind==='open_unresolved'?'operations':'auto',detail:'normal'}};
 }
 export function exactReadRefreshIntent(intent:Intent):boolean{
- return intent.action==='read'&&intent.binding.mode==='continue'&&intent.binding.conditions==='pin'&&intent.parameters.metric===null&&intent.parameters.grouping===null&&intent.parameters.comparison===null&&!intent.parameters.conditions.length&&!Object.keys(intent.parameters.options).length;
+ return intent.action==='read'&&intent.binding.mode==='continue'&&intent.binding.conditions==='pin'&&intent.parameters.metric===null&&intent.parameters.grouping===null&&intent.parameters.comparison===null&&!intent.parameters.conditions.length&&!Object.keys(intent.parameters.options).length&&!intent.parameters.groupFilter&&!intent.parameters.rowSelection;
 }
 /** Only a complete, additive partition of the exact totals is evidence of
  * where the observed difference occurred. Truncated top-N never qualifies. */
@@ -76,6 +76,6 @@ export function readRefreshSummary(previous:ReadTask,query:Query,current:WidgetR
  * revision changed. The normal owner-scoped operations endpoint remains
  * responsible for access at the moment the user opens the list. */
 export function canOpenUnresolvedRead(task:ReadTask,env:Pick<Environment,'dataRevision'|'global'>):boolean{
- return task.dataRevision===env.dataRevision&&task.node.query.metric==='unresolved'&&task.node.query.comparison==='none'&&
+ return task.dataRevision===env.dataRevision&&task.node.query.metric==='unresolved'&&task.node.query.comparison==='none'&&!task.node.query.options?.groupFilter&&
   canonicalGlobal(task.node.global)===canonicalGlobal(env.global);
 }

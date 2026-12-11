@@ -70,7 +70,7 @@ function keys(value:unknown,allowed:string[]):value is Record<string,any>{return
  * only recognised presentation keys with no disagreement across the two slots. */
 export function normalizeModelReadFrame(raw:unknown):unknown{
  if(!keys(raw,['version','action','binding','parameters','presentation'])||raw.action!=='read'||
-    !keys(raw.parameters,['metric','grouping','comparison','conditions','options'])||
+    !keys(raw.parameters,['metric','grouping','comparison','conditions','options','groupFilter','rowSelection'])||
     !raw.parameters.options||typeof raw.parameters.options!=='object'||Array.isArray(raw.parameters.options)||
     !keys(raw.presentation,['format','detail']))return raw;
  const {format,detail,...options}=raw.parameters.options;

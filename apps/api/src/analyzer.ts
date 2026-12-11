@@ -1,4 +1,5 @@
 import {groupPredicate} from '../../../packages/analyzer/src/group-filter.ts';
+import {maxCompositionSections} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {connectedDependencies} from '../../../packages/analyzer/src/dependencies.ts';
 import {decorateAnalysis,operationExtremum} from '../../../packages/analyzer/src/analysis.ts';
@@ -140,7 +141,7 @@ export async function analyzerPropose(db:PoolClient,userId:string,value:unknown)
   return {status:'previewed',actionId,intent:existing.intent.canonical,impact:existing.preview,generation:state.generation,requiresConfirmation:existing.intent.analyzer.confirmation};
  }
  const answer=message.answer as Answer,query=answer.query,proposal=answer.proposal;
- if(query?.options?.groupFilter&&!proposal)throw new HttpError(409,'ANALYZER_SCOPE_CHANGED');
+ if((query?.options?.groupFilter||query?.filter.rowSelection)&&!proposal)throw new HttpError(409,'ANALYZER_SCOPE_CHANGED');
  if(proposal&&(proposal.version!=='cashneuro-change-proposal/1'||tool.name!=='finance_action'||stableJSON(tool.intent)!==stableJSON(proposal.intent)))throw new HttpError(409,'ANALYZER_PROPOSAL_CHANGED');
  if(state.generation!==answer.generation||state.revision!==answer.revision)throw new HttpError(409,'FINANCE_CHANGED');
  let raw:unknown;
@@ -186,7 +187,7 @@ export async function calculateAnalyzerQuery(db:PoolClient,userId:string,query:Q
   let dependencyIds=selected.map(o=>o.id);if(result.comparisonFilter)dependencyIds=[...new Set([...dependencyIds,...select(result.comparisonFilter).map(o=>o.id)])];
   // Linked source facts outside the visible period contribute to terminal allocations.
   dependencyIds=connectedDependencies(dependencyIds,links);
-  const answer:Answer={text:result.operationCount?'Расчёт по вашим сохранённым операциям.':'По этим условиям операций нет.',mode:options.mode,registryVersion,query,result,widget,generation:state.generation,revision:state.revision,accountCount:new Set(selected.map(o=>o.accountId)).size,actionOperationCount:query.options?.groupFilter?0:select({...query.filter,metric:query.metric}).length,computedAt:now.toISOString(),timezone,periodFromQuestion:options.periodFromQuestion,followUp:options.followUp,...(options.provider?{provider:options.provider}:{})};
+  const answer:Answer={text:result.operationCount?'Расчёт по вашим сохранённым операциям.':'По этим условиям операций нет.',mode:options.mode,registryVersion,query,result,widget,generation:state.generation,revision:state.revision,accountCount:new Set(selected.map(o=>o.accountId)).size,actionOperationCount:query.options?.groupFilter||query.filter.rowSelection?0:select({...query.filter,metric:query.metric}).length,computedAt:now.toISOString(),timezone,periodFromQuestion:options.periodFromQuestion,followUp:options.followUp,...(options.provider?{provider:options.provider}:{})};
  answer.analysis=decorateAnalysis(query,operations,state,result,query.options?.purpose==='recurring'?calendarDay(now,timezone):undefined,select);
  if(result.tablePoints)delete result.tablePoints;
  return {answer,dependencyIds};
@@ -196,7 +197,7 @@ export async function calculateAnalyzerQuery(db:PoolClient,userId:string,query:Q
 /** Open only the saved answer's exact authorized filter. A changed data revision
  * requires a new calculation, so expanded rows cannot contradict a saved total. */
 export async function analyzerAnswerRows(db:PoolClient,userId:string,input:unknown){
- const r=object(input,['answerId','offset','section']),id=uuid(r.answerId);if(r.section!==undefined&&(!Number.isInteger(r.section)||Number(r.section)<1||Number(r.section)>5))throw new HttpError(400,'INVALID_INPUT');
+ const r=object(input,['answerId','offset','section']),id=uuid(r.answerId);if(r.section!==undefined&&(!Number.isInteger(r.section)||Number(r.section)<1||Number(r.section)>maxCompositionSections))throw new HttpError(400,'INVALID_INPUT');
  if(!Number.isSafeInteger(r.offset)||Number(r.offset)<0)throw new HttpError(400,'INVALID_INPUT');
  const parent=(await db.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,id])).rows[0]?.answer as Answer|undefined;
  const a=r.section===undefined?parent:parent?.report?.sections.find(s=>s.index===r.section)?.answer;

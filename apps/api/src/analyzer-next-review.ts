@@ -295,13 +295,16 @@ function formulaEvidenceReview(call:CompletionInput,reply:Understanding):Complet
 function semanticGraphReview(call:CompletionInput,reply:Understanding):CompletionInput{
  const intent=reply.intent;
  const steps=intent?.action==='report'?intent.parameters.steps:[];
- const grouped=(steps.length?steps.map(step=>step.intent):[intent]).some(child=>child?.action==='read'&&child.parameters.groupFilter);
+ const children=steps.length?steps.map(step=>step.intent):[intent];
+ const grouped=children.some(child=>child?.action==='read'&&child.parameters.groupFilter);
+ const rowSelection=children.some(child=>child?.action==='read'&&child.parameters.rowSelection);
  const partial=steps.some(step=>step.intent.action==='unavailable');
- if(!grouped&&!partial)return call;
+ if(!grouped&&!partial&&!rowSelection)return call;
  const requiredReportEvidence=partial?steps.flatMap(step=>step.sourceQuote?[step.sourceQuote]:[]):[];
  const groupGuide=grouped?'\nСверь условия на группы с question. Проверь каждую альтернативу, статистику, порог, включительность сравнения и единицу. Сверь область целых покупок или выбранной метрики и каждый фильтр до группировки. Итог относится к исходной выборке.':'';
+ const rowGuide=rowSelection?'\nДля rowSelection проверь все пары измерений, отрицания и расположение условий в ветвях И/ИЛИ. Общие условия остаются в conditions. Условия применяются к частям операций, которые проходят хотя бы одну полную ветвь.':'';
  const partialGuide=partial?'\nДля каждого раздела requiredReportEvidence верни отдельную дословную цитату. Для unavailable проверь указанную причину и независимость этого действия от всех остальных. Отклони план, если для такого раздела подходит имеющийся инструмент или требуется уточнение. Отклони план, если пропуск раздела меняет смысл остальных.':'';
- return {...call,prompt:call.prompt+groupGuide+partialGuide,input:partial?{...call.input as object,requiredReportEvidence}:call.input};
+ return {...call,prompt:call.prompt+groupGuide+rowGuide+partialGuide,input:partial?{...call.input as object,requiredReportEvidence}:call.input};
 }
 function coversSeparateEvidence(required:readonly string[]|undefined,conditions:readonly {quote:string;covered:boolean}[]){
  if(!required?.length)return true;

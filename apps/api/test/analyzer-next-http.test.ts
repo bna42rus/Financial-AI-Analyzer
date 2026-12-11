@@ -195,6 +195,43 @@ test('R11 partial report executes a reviewed group read and records an unavailab
  assert.deepEqual(replay.json().answer.report.sections,sections);
  assert.equal(calls,beforeReplay);
 });
+test('R11 logical operation selection preserves correlated conditions, exclusions and exact drill down',async()=>{
+ const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b=await body();
+ const leaf=(field:string,expression:string,quote=expression,negated=false)=>({field,expression,quote,negated});
+ const rowSelection={operation:'set',anyOf:[
+  [leaf('bank','Т-Банка'),leaf('categories','«Продукты»')],
+  [leaf('bank','Сбера'),leaf('categories','«Продукты»'),leaf('merchant','«Магазин B»','кроме «Магазин B»',true)],
+  [leaf('bank','Сбера'),leaf('categories','«Еда вне дома»')],
+  [leaf('bank','Т-Банка'),leaf('kind','покупки'),leaf('amount','дороже 2000 рублей')],
+ ]};
+ const text='Разложи по категориям валовые расходы октября 2026 по таким вариантам: «Продукты» у Т-Банка, «Продукты» у Сбера кроме «Магазин B», «Еда вне дома» у Сбера, а ещё покупки у Т-Банка дороже 2000 рублей.';
+ outputs=[intent('read',{metric:'gross_expenses',grouping:'category',comparison:'none',conditions:[{field:'period',op:'set',expression:'октября 2026'}],options:{},rowSelection})];
+ const checked=await run({...b,text});
+ assert.equal(checked.statusCode,200,checked.body);
+ const {answer,result}=checked.json();
+ assert.equal(result.status,'completed',checked.body);
+ assert.equal(answer.analysis.value,'340000');
+ assert.deepEqual(answer.result.points.map((point:any)=>point.values.gross_expenses),['240000','100000']);
+ assert.equal(answer.actionOperationCount,0);
+ assert.equal(calls,2);
+
+ const page=(filter:unknown)=>request('/finance/operations-page',{query:{filter,sort:'date',direction:'asc',group:'none'}});
+ const drillDown=await page({...answer.result.filter,metric:'gross_expenses'});
+ assert.equal(drillDown.statusCode,200,drillDown.body);
+ assert.equal(drillDown.json().summary.metricMinor,'340000');
+ assert.deepEqual(drillDown.json().operations.map((operation:any)=>operation.id),[transactions.get(1),transactions.get(4)]);
+ const foreignAccount=randomUUID();
+ await within(async db=>{const foreign=await financeView(db,'second');await acceptAccount(db,'second',importEpoch(foreign),{id:foreignAccount,bankId:'sber',systemName:'Foreign synthetic account',type:'bank_account'});},'second');
+ const foreign=await page({rowSelection:[[{negated:true,filter:{accountIds:[foreignAccount]}}]]});
+ assert.equal(foreign.statusCode,409,foreign.body);
+ const next=await run({...b,id:randomUUID(),text:'А теперь за ноябрь'});
+ assert.equal(next.statusCode,200,next.body);
+ assert.equal(next.json().result.status,'completed',next.body);
+ assert.equal(next.json().answer.analysis.value,'300000');
+ assert.deepEqual(next.json().answer.query.filter.rowSelection,answer.query.filter.rowSelection);
+ assert.equal(calls,2);
+});
 test('standard S-A HTTP baseline resolves financial reads without AI',async(t)=>{
  const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
  const october=['2026-10-01','2026-10-31'] as const, november=['2026-11-01','2026-11-30'] as const;

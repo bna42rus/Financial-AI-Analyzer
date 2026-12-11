@@ -1337,7 +1337,7 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
  if(pending?.kind==='read'){
   const proved=localComposedReadClarification(env.question,state);
   // A complete metric-only reply may not carry model-invented changes.
-  if(proved?.action==='read'&&(p.metric!==proved.parameters.metric||p.conditions.length||p.groupFilter||
+  if(proved?.action==='read'&&(p.metric!==proved.parameters.metric||p.conditions.length||p.groupFilter||p.rowSelection||
      p.grouping!==null&&p.grouping!==pending.grouping||p.comparison!==null&&p.comparison!==pending.comparison||
      Object.keys(p.options).length))fail('TASK_CLARIFICATION_FIELD_CONFLICT');
   // The pending selection is fixed even if the UI changes before the answer.
@@ -1377,6 +1377,19 @@ function prepareResolvedTask(state:State,env:Environment,intent:Intent):Preparat
   const value=pick(env.global.filter,edit.field);return [Object.keys(value).length?{field:edit.field,op:'set',value}:{field:edit.field,op:'clear'}];
  });
  node=readBase(state,env,prior,pin,metric??'expenses',grouping,comparison,edits,initial);
+ if(p.rowSelection?.operation==='clear'){
+  if(!node.query.filter.rowSelection)fail('TASK_ROW_SELECTION_CONTEXT_REQUIRED');
+  if(!sourceOccurrences(p.rowSelection.quote,env.question).length||!/(?:сним|убер|отмен|отключ|без )/u.test(foldSource(p.rowSelection.quote)))fail('TASK_EVIDENCE_MISSING');
+  delete node.query.filter.rowSelection;
+ }else if(p.rowSelection?.operation==='set'){
+  const rowSelection=p.rowSelection.anyOf.map(alternative=>alternative.map(({field,expression,quote,negated})=>{
+   if(!sourceOccurrences(quote,env.question).length||!sourceOccurrences(expression,quote).length)fail('TASK_EVIDENCE_MISSING');
+   const compiled=expressionEdit(field,expression,env,{...node.query,filter:{}});
+   if(compiled.op!=='set')return fail('TASK_EVIDENCE_MISSING');
+   return {filter:compiled.value,negated};
+  }));
+  node.query.filter=parseOperationsFilter({...node.query.filter,rowSelection});
+ }
  if(options.purpose==='savings'&&protectedIds.size)options.savingsProtectedCategoryIds=[...protectedIds];
  else delete options.savingsProtectedCategoryIds;
  if(options.purpose!=='recurring')delete options.regularOnly;
@@ -1806,7 +1819,7 @@ export function taskProjection(state:State,question?:string){
  const missing=composition?composition.missing:pending?.draft.kind==='goal'?(pending.draft.questionFields??goalMissing(pending.draft)):pending?.draft.kind==='loan'?[...new Set([...['principalRubles','annualRatePercent','months'].filter(k=>(pending.draft as {input:Record<string,unknown>}).input[k]===undefined),...pending.draft.unresolvedFields??[]])]:pending?.draft.kind==='calculation'?[...new Set([...calculationMissing(pending.draft.calculator,pending.draft.input),...pending.draft.unresolvedFields??[]])]:['metric'];
  const pendingProjection:{handle:string;kind:Draft['kind'];missing:string[];calculator?:CalculationDraft['calculator']|'loan';composition?:CompositionQuestion;goal?:ReturnType<typeof goalProjection>}|null=
   pending?{handle:pending.handle,kind:pending.draft.kind,missing,...(pending.draft.kind==='goal'?{goal:goalProjection(pending.draft)}:pending.draft.kind==='calculation'?{calculator:pending.draft.calculator}:composition?{...(composition.section.kind==='pending_read'?{}:{calculator:composition.section.calculator}),composition:compositionQuestion(composition)}:{})}:null;
- return {active:state.active,pending:pendingProjection,...(state.purchaseContext&&state.purchaseContext.generation===state.scope.generation?{purchaseAnalytics:purchaseContextProjection(state.purchaseContext)}:{}),...(state.eventExpenseDraft?{eventExpenseDraft:{eventDate:state.eventExpenseDraft.eventDate??null,days:state.eventExpenseDraft.days??null}}:{}),...(revision&&state.failedComposition?{failedComposition:savedGraphProjection(state.failedComposition.graph,selectedGraph?.handle===null?targets:[])}:{}),tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through},...(task.node.query.options?.groupFilter&&(task.handle===state.active||question?.includes(task.handle))?{groupFilter:clone(task.node.query.options.groupFilter)}:{})}:
+ return {active:state.active,pending:pendingProjection,...(state.purchaseContext&&state.purchaseContext.generation===state.scope.generation?{purchaseAnalytics:purchaseContextProjection(state.purchaseContext)}:{}),...(state.eventExpenseDraft?{eventExpenseDraft:{eventDate:state.eventExpenseDraft.eventDate??null,days:state.eventExpenseDraft.days??null}}:{}),...(revision&&state.failedComposition?{failedComposition:savedGraphProjection(state.failedComposition.graph,selectedGraph?.handle===null?targets:[])}:{}),tasks:state.history.map(task=>task.kind==='read'?{handle:task.handle,kind:task.kind,metric:task.node.query.metric,grouping:task.node.query.grouping,comparison:task.node.query.comparison,period:{from:task.node.query.filter.from,through:task.node.query.filter.through},...(task.node.query.options?.groupFilter&&(task.handle===state.active||question?.includes(task.handle))?{groupFilter:clone(task.node.query.options.groupFilter)}:{}),...(task.node.query.filter.rowSelection?{logicalSelection:true as const}:{})}:
   task.kind==='composed_report'?{handle:task.handle,kind:task.kind,count:task.count,...(task.graph?.alternatives?{alternatives:true,...(task.graph.scenarioCriterion?{scenarioCriterion:task.graph.scenarioCriterion}:{}),variants:scenarioVariantProjection(task,state.active,question)}:{}),...(revision&&task.graph?{graph:savedGraphProjection(task.graph,selectedGraph?.handle===task.handle?targets:[])}:{}),...(task.partial?{partial:true as const}:{}),...(task.calendar?{calendar:{section:task.calendar.section,...(task.handle===state.active?{input:clone(task.calendar.obligationSource?.selectedCount!==undefined?registryProjection(task.calendar.input,task.calendar.obligationSource):task.calendar.input)}:{})}}:{})}:
   task.kind==='read_report'?{handle:task.handle,kind:task.kind,...(task.monthly?{monthlyReport:{from:task.monthly.request.from,through:task.monthly.request.through,observedThrough:task.monthly.request.observedThrough}}:{}),...(task.savingsReview?{savingsReview:{planHandle:task.savingsReview.planHandle,kind:task.savingsReview.evidence.kind}}:{}),...(task.partial?{partial:true as const}:{})}:
   task.kind==='proposal'?{handle:task.handle,kind:task.kind}:

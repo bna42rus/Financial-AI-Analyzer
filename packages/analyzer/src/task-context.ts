@@ -47,7 +47,7 @@ function scope(value: unknown): TaskScope {
 }
 export function globalSnapshot(value: unknown): GlobalSnapshot {
   const r = object(value, ['revision', 'filter', 'touched']), current = revision(r.revision), filter = parseOperationsFilter(r.filter);
-  if (filter.metric) return invalid();
+  if (filter.metric || filter.rowSelection) return invalid();
   const stamps = object(r.touched, conditions), touched: GlobalSnapshot['touched'] = {};
   for (const key of Object.keys(stamps) as Condition[]) { const n = revision(stamps[key]); if (n > current) return invalid(); touched[key] = n; }
   return { revision: current, filter, touched };

@@ -146,19 +146,24 @@ const fingerprintPaths = [
   '../../../packages/analyzer/src/cost.ts', '../../../packages/finance-core/src/operations.ts', '../../../packages/finance-core/src/overview.ts', '../../../packages/finance-core/src/model.ts',
 ];
 export async function taskTrialManifest() {
-  const { corpus, hash } = await loadTrialCorpus(), hashes: Record<string, string> = {}, root = new URL('../../../', import.meta.url).href, seen = new Set<string>();
+  const { corpus, hash } = await loadTrialCorpus(), hashes: Record<string, string> = {}, root = new URL('../../../', import.meta.url).href;
   const pending = fingerprintPaths.map(key => ({ key, url: new URL(key.startsWith('../../../') ? key : '../' + key, import.meta.url) }));
+  const queued = new Set(pending.map(entry => entry.url.href));
   for (let at = 0; at < pending.length; at++) {
     const { key, url } = pending[at]!;
     if (!url.href.startsWith(root) || pending.length > 300) throw new BenchmarkFailure('TASK_TRIAL_SOURCE_INVALID');
-    if (seen.has(url.href)) continue; seen.add(url.href);
     const text = await readFile(url, 'utf8'); hashes[key] = digest(text);
     if (!/\.(?:ts|tsx|js|mjs)$/.test(url.pathname)) continue;
     // Closed static relative imports/re-exports include the budget ledger,
     // literal arithmetic, privacy helpers and other local transitive code.
     // Bare npm/node imports are bound through pinned package/lock files.
     for (const pattern of [/^\s*import\s+(?:[^;'"`]+\s+from\s+)?['"](\.[^'"`]+)['"]/gmu, /^\s*export\s+(?:type\s+)?(?:\{[^}]*\}|\*)\s+from\s+['"](\.[^'"`]+)['"]/gmu]) {
-      for (const match of text.matchAll(pattern)) { const dependency = new URL(match[1]!, url); if (!seen.has(dependency.href)) pending.push({ key: 'dependency:' + dependency.href.slice(root.length), url: dependency }); }
+      for (const match of text.matchAll(pattern)) {
+        const dependency = new URL(match[1]!, url);
+        if (queued.has(dependency.href)) continue;
+        queued.add(dependency.href);
+        pending.push({ key: 'dependency:' + dependency.href.slice(root.length), url: dependency });
+      }
     }
   }
   const source = Object.fromEntries(Object.entries(hashes).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));

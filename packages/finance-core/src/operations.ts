@@ -19,7 +19,9 @@ const roles=['expense','income','neutral','unresolved','mixed'] as const;
 const facets=['kind','role','category','subcategory','merchant','counterparty'] as const;
 const sources=['user','personal_rule','global_rule','ai','bank','deterministic_system_rule'] as const;
 export const operationFilterKinds=[...kinds,'expense_reimbursement'] as const;
-export type OperationsFilter={weekdays?:number[];timeFrom?:string;timeThrough?:string;calendarBasis?:'operation'|'posted';kinds?:(typeof operationFilterKinds[number])[];roles?:typeof roles[number][];facets?:typeof facets[number][];sources?:typeof sources[number][];ruleIds?:string[];reasons?:string[];statuses?:ReviewStatus[];description?:string;excludedCategoryIds?:string[];merchantExact?:boolean;noSubcategory?:boolean;noCounterparty?:boolean;metric?:Metric;from?:string;through?:string;accountIds?:string[];bankId?:string;excludedBank?:string;categoryIds?:string[];subcategoryIds?:string[];kind?:string;role?:string;amountFrom?:string;amountThrough?:string;amountBasis?:'signed_operation'|'absolute_operation';search?:string;merchant?:string;counterpartyIds?:string[];reason?:string;status?:string;facet?:'kind'|'role'|'category'|'subcategory';confidenceFrom?:number;confidenceThrough?:number;source?:string;inclusion?:'any'|'included'|'excluded';includeExcluded?:boolean;refund?:boolean;transfer?:boolean;linked?:boolean;refundRemainder?:true;comment?:string;ruleId?:string;postedFrom?:string;postedThrough?:string;batchId?:string;fileId?:string;possibleDuplicate?:boolean;attention?:boolean;uncategorized?:boolean;operationIds?:string[]};
+export type OperationsFilter={rowSelection?:RowSelection;weekdays?:number[];timeFrom?:string;timeThrough?:string;calendarBasis?:'operation'|'posted';kinds?:(typeof operationFilterKinds[number])[];roles?:typeof roles[number][];facets?:typeof facets[number][];sources?:typeof sources[number][];ruleIds?:string[];reasons?:string[];statuses?:ReviewStatus[];description?:string;excludedCategoryIds?:string[];merchantExact?:boolean;noSubcategory?:boolean;noCounterparty?:boolean;metric?:Metric;from?:string;through?:string;accountIds?:string[];bankId?:string;excludedBank?:string;categoryIds?:string[];subcategoryIds?:string[];kind?:string;role?:string;amountFrom?:string;amountThrough?:string;amountBasis?:'signed_operation'|'absolute_operation';search?:string;merchant?:string;counterpartyIds?:string[];reason?:string;status?:string;facet?:'kind'|'role'|'category'|'subcategory';confidenceFrom?:number;confidenceThrough?:number;source?:string;inclusion?:'any'|'included'|'excluded';includeExcluded?:boolean;refund?:boolean;transfer?:boolean;linked?:boolean;refundRemainder?:true;comment?:string;ruleId?:string;postedFrom?:string;postedThrough?:string;batchId?:string;fileId?:string;possibleDuplicate?:boolean;attention?:boolean;uncategorized?:boolean;operationIds?:string[]};
+const rowSelectionFields=['accountIds','bankId','excludedBank','categoryIds','subcategoryIds','excludedCategoryIds','uncategorized','noSubcategory','counterpartyIds','noCounterparty','merchant','merchantExact','amountFrom','amountThrough','amountBasis','kind','role'] as const;
+export type RowSelection=Array<Array<{negated:boolean;filter:Pick<OperationsFilter,typeof rowSelectionFields[number]>}>>;
 export type OperationsQuery={filter:OperationsFilter;sort:typeof sortFields[number];direction:'asc'|'desc';group:typeof groupFields[number]};
 export type OperationsView={filter:OperationsFilter;period:'all'|'fixed'|'current_month'|'previous_month'|'last_30_days';columns:Column[];widths:Partial<Record<Column,number>>;sort:OperationsQuery['sort'];direction:OperationsQuery['direction'];group:OperationsQuery['group'];density:'comfortable'|'compact';pageSize?:number|'all'};
 export const standardOperationsViewId='10000000-0000-4000-8000-999999999998';
@@ -29,7 +31,7 @@ export type OperationRow=Projection&{displayName?:OperationDisplayName;component
 export type OperationsCatalog={accounts:Account[];categories:Category[];counterparties:{id:string;name:string}[]};
 function strings(value:unknown,max=100){if(!Array.isArray(value)||value.length>max)throw new TypeError('INVALID_FILTER');const ids=value.map(uuid);if(new Set(ids).size!==ids.length)throw new TypeError('DUPLICATE_FILTER');return ids;}
 export function parseOperationsFilter(value:unknown):OperationsFilter{
- const r=object(value,['weekdays','timeFrom','timeThrough','calendarBasis','excludedCategoryIds','merchantExact','noSubcategory','noCounterparty','metric','from','through','accountIds','bankId','excludedBank','categoryIds','subcategoryIds','kind','role','amountFrom','amountThrough','amountBasis','search','merchant','counterpartyIds','reason','status','facet','confidenceFrom','confidenceThrough','source','inclusion','includeExcluded','refund','transfer','linked','refundRemainder','comment','ruleId','postedFrom','postedThrough','batchId','fileId','possibleDuplicate','attention','uncategorized','operationIds','kinds','roles','facets','sources','ruleIds','description','reasons','statuses']),f:OperationsFilter={};
+ const r=object(value,['rowSelection','weekdays','timeFrom','timeThrough','calendarBasis','excludedCategoryIds','merchantExact','noSubcategory','noCounterparty','metric','from','through','accountIds','bankId','excludedBank','categoryIds','subcategoryIds','kind','role','amountFrom','amountThrough','amountBasis','search','merchant','counterpartyIds','reason','status','facet','confidenceFrom','confidenceThrough','source','inclusion','includeExcluded','refund','transfer','linked','refundRemainder','comment','ruleId','postedFrom','postedThrough','batchId','fileId','possibleDuplicate','attention','uncategorized','operationIds','kinds','roles','facets','sources','ruleIds','description','reasons','statuses']),f:OperationsFilter={};
  if('metric'in r)f.metric=choice(r.metric,metrics);
  if('calendarBasis'in r)f.calendarBasis=choice(r.calendarBasis,['operation','posted']);
  for(const key of ['timeFrom','timeThrough'] as const)if(key in r){if(typeof r[key]!=='string'||! /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(r[key]))throw new TypeError('INVALID_CLOCK_FILTER');f[key]=r[key] as string;}
@@ -56,7 +58,22 @@ export function parseOperationsFilter(value:unknown):OperationsFilter{
  if(f.confidenceFrom!==undefined&&f.confidenceThrough!==undefined&&f.confidenceFrom>f.confidenceThrough)throw new TypeError('INVALID_RANGE');
  if('refundRemainder' in r){if(r.refundRemainder!==true)throw new TypeError('INVALID_REFUND_REMAINDER');f.refundRemainder=true;}
  for(const k of ['includeExcluded','refund','transfer','linked','possibleDuplicate','attention','uncategorized','merchantExact','noSubcategory','noCounterparty'] as const)if(k in r){if(typeof r[k]!=='boolean')throw new TypeError('INVALID_BOOLEAN');f[k]=r[k];}
+ if('rowSelection' in r)f.rowSelection=parseRowSelection(r.rowSelection);
  return f;
+}
+function parseRowSelection(value:unknown):RowSelection{
+ const bounded=(items:unknown):unknown[]=>{
+  if(!Array.isArray(items)||!items.length||items.length>4)throw new TypeError('INVALID_ROW_SELECTION');
+  return items;
+ };
+ return bounded(value).map(alternative=>bounded(alternative).map(raw=>{
+  const clause=object(raw,['negated','filter']);
+  if(typeof clause.negated!=='boolean')throw new TypeError('INVALID_ROW_SELECTION');
+  const filter=parseOperationsFilter(object(clause.filter,[...rowSelectionFields]));
+  const effective=Object.keys(filter).some(key=>!['amountBasis','merchantExact'].includes(key));
+  if(!effective)throw new TypeError('INVALID_ROW_SELECTION');
+  return {negated:clause.negated,filter};
+ }));
 }
 export function parseOperationsQuery(value:unknown):OperationsQuery{const r=object(value,['filter','sort','direction','group']);return {filter:parseOperationsFilter(r.filter??{}),sort:choice(r.sort??'date',sortFields),direction:choice(r.direction??'desc',['asc','desc']),group:choice(r.group??'none',groupFields)};}
 export function parseOperationsView(value:unknown):OperationsView{const r=object(value,['filter','period','columns','widths','sort','direction','group','density','pageSize']),q=parseOperationsQuery({filter:r.filter??{},sort:r.sort,direction:r.direction,group:r.group});
@@ -96,19 +113,21 @@ function temporalMatches(o:OperationRow,f:OperationsFilter){
  if(!f.timeFrom&&!f.timeThrough)return true;const time=d.precision==='day'?d.time!.slice(0,5):new Date(Date.parse(d.instant)+d.sourceOffsetMinutes!*60000).toISOString().slice(11,16);
  return f.timeFrom&&f.timeThrough&&f.timeFrom>f.timeThrough?time>=f.timeFrom||time<=f.timeThrough:(!f.timeFrom||time>=f.timeFrom)&&(!f.timeThrough||time<=f.timeThrough);
 }
-function selectOperationRows(rows:OperationRow[],catalog:OperationsCatalog,q:OperationsQuery){
+function selectOperationRows(rows:OperationRow[],catalog:OperationsCatalog,q:OperationsQuery,sortRows=true){
  const f=q.filter,accounts=new Map(catalog.accounts.map(a=>[a.id,a])),categories=new Map(catalog.categories.map(c=>[c.id,c.name])),parties=new Map(catalog.counterparties.map(p=>[p.id,p.name])),selected=f.operationIds?new Set(f.operationIds):null;
  const matchesSearch=operationSearch(f.search),matchesMerchant=operationSearch(f.merchant),matchesComment=operationSearch(f.comment),matchesDescription=operationSearch(f.description);
  const facet=(o:OperationRow)=>o.classification[f.facet??f.facets?.[0]??'category'];
  const matchesFacet=(o:OperationRow)=>(f.facets??[f.facet??'category']).some(key=>{const v=o.classification[key];return (f.confidenceFrom===undefined||v.confidence>=f.confidenceFrom)&&(f.confidenceThrough===undefined||v.confidence<=f.confidenceThrough)&&(!f.source||v.source===f.source)&&(!f.sources||f.sources.includes(v.source))&&(!f.ruleIds||!f.facets||v.ruleId!=null&&f.ruleIds.includes(v.ruleId));});
  const partMatches=(p:Projection['parts'][number],o:OperationRow)=>operationPartMatches(p,o,f);
- const found=rows.filter(o=>{const day=operationDay(o.date),posted=o.postedDate?operationDay(o.postedDate):null,s=o.classification,a=accounts.get(o.accountId),amount=BigInt(o.amountMinor);
+ const baseRows=rows.filter(o=>{const day=operationDay(o.date),posted=o.postedDate?operationDay(o.postedDate):null,s=o.classification,a=accounts.get(o.accountId),amount=BigInt(o.amountMinor);
  const testedAmount=f.amountBasis==='absolute_operation'&&amount<0n?-amount:amount;
  return temporalMatches(o,f)&&(!selected||selected.has(o.id))&&(!f.from||day>=f.from)&&(!f.through||day<=f.through)&&(!f.accountIds||f.accountIds.includes(o.accountId))&&(!f.bankId||a?.bankId===f.bankId)&&(!f.excludedBank||a?.bankId!==f.excludedBank)&&(!f.kind||s.kind.value===f.kind)&&(!f.role||f.role!=='mixed'||o.analyticsRole==='mixed')&&o.parts.some(p=>partMatches(p,o))&&
  (f.amountFrom===undefined||testedAmount>=BigInt(f.amountFrom))&&(f.amountThrough===undefined||testedAmount<=BigInt(f.amountThrough))&&(f.merchantExact?s.merchant.value===(f.merchant??''):matchesMerchant([s.merchant.value,o.displayName?.compositeLabel??''].join(' ')))&&(f.noCounterparty===undefined||(s.counterparty.value===null)===f.noCounterparty)&&(!f.counterpartyIds||s.counterparty.value!==null&&f.counterpartyIds.includes(s.counterparty.value))&&(!f.reason||o.reviewReasons.includes(f.reason))&&(!f.reasons||f.reasons.some(reason=>o.reviewReasons.includes(reason)))&&(f.attention===undefined||!!o.reviewReasons.length===f.attention)&&(!f.status||(o.reviewStatus??reviewStatus(o.reviewReasons,s))===f.status)&&(!f.statuses||f.statuses.includes(o.reviewStatus??reviewStatus(o.reviewReasons,s)))&&
  matchesFacet(o)&&(f.transfer===undefined||['transfer_in','transfer_out','own_transfer'].includes(s.kind.value)===f.transfer)&&(f.refund===undefined||['refund','expense_reimbursement','reversal'].includes(s.kind.value)===f.refund)&&(f.linked===undefined||!!o.linked===f.linked)&&matchesComment(o.comment)&&matchesDescription(o.description??'')&&(!f.ruleId||Object.values(s).some(v=>v.ruleId===f.ruleId))&&(!f.ruleIds||!!f.facets||Object.values(s).some(v=>v.ruleId!=null&&f.ruleIds!.includes(v.ruleId)))&&
  (!f.postedFrom||posted!==null&&posted>=f.postedFrom)&&(!f.postedThrough||posted!==null&&posted<=f.postedThrough)&&(!f.batchId||!!o.imports?.some(i=>i.batchId===f.batchId&&(!f.fileId||i.fileId===f.fileId)))&&(!f.fileId||!!o.imports?.some(i=>i.fileId===f.fileId))&&(f.possibleDuplicate===undefined||o.reviewReasons.includes('possible_duplicate')===f.possibleDuplicate)&&
  (!f.search?.trim()||matchesSearch([s.merchant.value,(()=>{const e=recognizeCatalogEvidence({merchantText:s.merchant.value,description:o.description??''});return e.status==='recognized'?e.entry.aliases.join(' '):'';})(),o.displayName?.compositeLabel??'',o.description??'',o.comment,a?.name??'',categories.get(s.category.value??'')??'',parties.get(s.counterparty.value??'')??''].join(' ')));});
+ const found=f.rowSelection?selectLogicalParts(baseRows,catalog,f.rowSelection,partMatches):baseRows;
+ if(!sortRows)return {found,ordered:found};
  const groupKey=(o:OperationRow)=>q.group==='date'?operationDay(o.date):q.group==='category'?[...new Set(o.parts.map(p=>p.categoryId?categories.get(p.categoryId)??'Без категории':'Без категории'))].sort().join(' / '):q.group==='subcategory'?[...new Set(o.parts.map(p=>p.subcategoryId?categories.get(p.subcategoryId)??'Без подкатегории':'Без подкатегории'))].sort().join(' / '):q.group==='merchant'?(o.displayName?.title??o.classification.merchant.value):q.group==='counterparty'?parties.get(o.classification.counterparty.value??'')??'Без контрагента':q.group==='account'?accounts.get(o.accountId)?.name??'Счёт':q.group==='kind'?o.classification.kind.value:'';
  // Date and source-local time conversion is independent of the other
  // row being compared. Cache the exact existing sort keys once per row.
@@ -122,6 +141,20 @@ function selectOperationRows(rows:OperationRow[],catalog:OperationsCatalog,q:Ope
  const ordered=found.map(o=>({...o,groupKey:groupKey(o)})).sort((a,b)=>(q.group!=='none'?a.groupKey.localeCompare(b.groupKey,'ru'):0)||(q.direction==='desc'?-1:1)*compare(a,b)||a.id.localeCompare(b.id));
  return {found,ordered};
 }
+/** Evaluate OR/AND/NOT over authorized terminal parts. A part that
+ * satisfies overlapping alternatives contributes once. */
+function selectLogicalParts(rows:OperationRow[],catalog:OperationsCatalog,selection:RowSelection,baseMatches:(part:Projection['parts'][number],row:OperationRow)=>boolean):OperationRow[]{
+ const alternatives=selection.map(clause=>clause.map(({negated,filter})=>{
+  const ids=new Set(selectOperationRows(rows,catalog,{filter,sort:'date',direction:'asc',group:'none'},false).found.map(row=>row.id));
+  return (part:Projection['parts'][number],row:OperationRow)=>negated!==(ids.has(row.id)&&operationPartMatches(part,row,filter));
+ }));
+ const selected:OperationRow[]=[];
+ for(const row of rows){
+  const parts=row.parts.filter(part=>baseMatches(part,row)&&alternatives.some(clause=>clause.every(predicate=>predicate(part,row))));
+  if(parts.length)selected.push(parts.length===row.parts.length?row:{...row,parts});
+ }
+ return selected;
+}
 /** A calculation reads selection only. It does not need the operations page's
  * independent aggregate and metric total. Use exactly the same predicates
  * and deterministic ordering as queryOperations. */
@@ -131,8 +164,8 @@ export function createOperationSelector(rows:OperationRow[],catalog:OperationsCa
  // requests or edits. Bounded LRU limits temporary row references for groups.
  const memo=new Map<string,readonly OperationRow[]>();
  return filter=>{
-  // The parsed filter is flat (scalar/array fields); preserve array order and
-  // distinguish explicit empty arrays, false and absent fields.
+  // Preserve ordered expressions and distinguish empty arrays, false
+  // and absent fields.
   const key=JSON.stringify(Object.fromEntries(Object.keys(filter).sort().map(k=>[k,filter[k as keyof OperationsFilter]])));
   const old=memo.get(key);
   if(old){memo.delete(key);memo.set(key,old);return old;}

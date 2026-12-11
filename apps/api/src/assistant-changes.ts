@@ -26,7 +26,7 @@ import {budgetLimitProposal} from './analyzer-next-budget-decisions.ts';
 export async function currentAssistantAnswer(db:PoolClient,userId:string,sourceAnswerId:string|null,state:{generation:string;revision:string}){
  if(!sourceAnswerId)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
  const row=(await db.query('SELECT answer FROM finance.analyzer_message WHERE user_id=$1 AND id=$2',[userId,sourceAnswerId])).rows[0],answer=row?.answer as Answer|undefined;
- if(!answer?.query||answer.query.options?.groupFilter||answer.generation!==state.generation||answer.revision!==state.revision)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
+ if(!answer?.query||answer.query.options?.groupFilter||answer.query.filter.rowSelection||answer.generation!==state.generation||answer.revision!==state.revision)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');
  return answer as Answer&{query:Query};
 }
 
@@ -170,7 +170,7 @@ export async function prepareAssistantChange(db:PoolClient,userId:string,request
 export async function prepareAssistantBatch(db:PoolClient,userId:string,requestId:string,steps:{change:AssistantChange;query?:Query}[]){
  await prepareFinance(db,userId);const data=await operationsDataset(db,userId),catalog:ChangeCatalog={accounts:data.state.accounts,categories:data.state.categories,counterparties:data.state.counterparties,rules:(await db.query('SELECT id,name,enabled,priority,conditions,assignments FROM finance.rule WHERE user_id=$1 LIMIT 1001',[userId])).rows,budgets:(await db.query('SELECT id,name FROM finance.budget WHERE user_id=$1 LIMIT 1001',[userId])).rows};
  if(Object.values(catalog).some(rows=>rows.length>1000))throw new ChangeError('ASSISTANT_CHANGE_NEEDS_CHOICE');
- const changes=[];for(const s of steps){if(s.query?.options?.groupFilter)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');if(s.query)await assertReferences(db,userId,s.query.filter);const operationIds=s.query?queryOperations(data.operations,data.state,{filter:{...s.query.filter,metric:s.query.metric},sort:'date',direction:'asc',group:'none'}).operations.map(o=>o.id):undefined;const rememberConditions=s.change.kind==='remember_answer'?await rememberedConditions(db,userId,operationIds,s.change):undefined;changes.push({change:s.change,operationIds,rememberConditions});}
+ const changes=[];for(const s of steps){if(s.query?.options?.groupFilter||s.query?.filter.rowSelection)throw new ChangeError('ASSISTANT_CHANGE_SCOPE_REQUIRED');if(s.query)await assertReferences(db,userId,s.query.filter);const operationIds=s.query?queryOperations(data.operations,data.state,{filter:{...s.query.filter,metric:s.query.metric},sort:'date',direction:'asc',group:'none'}).operations.map(o=>o.id):undefined;const rememberConditions=s.change.kind==='remember_answer'?await rememberedConditions(db,userId,operationIds,s.change):undefined;changes.push({change:s.change,operationIds,rememberConditions});}
  const ids=steps.map((_,i)=>{const h=createHash('sha256').update(requestId+':change:'+i).digest('hex');return h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);});
  const proposal=compileAssistantBatch(changes,catalog,{requestId,ids,sourceAnswerId:requestId,parseRubles:calculatorRublesMinor,timezone:await financialTimezone(db,userId)??undefined});parseIntent(proposal.intent);return proposal;
 }

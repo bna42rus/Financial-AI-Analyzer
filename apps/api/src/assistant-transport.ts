@@ -63,12 +63,17 @@ export function compactAssistantSchema(schema: unknown,minLength=96): unknown {
 /** JSON Schema string enums imply their type. Keep every accepted value and
  * the original journal fingerprint, which uses the server contract. */
 export function compactUnderstandingWireSchema(schema:unknown):unknown{
+ let logicalSelection=false;
  const strip=(value:unknown):unknown=>{
   if(Array.isArray(value))return value.map(strip);
   if(!value||typeof value!=='object')return value;
   const object=value as Record<string,unknown>;
+  if(Object.hasOwn(object,'rowSelection')&&Object.hasOwn(object,'groupFilter'))logicalSelection=true;
   const stringEnum=object.type==='string'&&Array.isArray(object.enum)&&object.enum.every(entry=>typeof entry==='string');
   return Object.fromEntries(Object.entries(object).filter(([key])=>!stringEnum||key!=='type').map(([key,entry])=>[key,strip(entry)]));
  };
- return compactAssistantSchema(strip(schema),48);
+ const stripped=strip(schema);
+ // The extended analytical contract repeats smaller schema nodes. Older
+ // logical contracts retain their original serialized transport schema.
+ return compactAssistantSchema(stripped,logicalSelection?40:48);
 }

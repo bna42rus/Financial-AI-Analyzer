@@ -1,4 +1,5 @@
 import {groupFilterEditSchema,continuedGroupFilterEditSchema} from '../../../packages/analyzer/src/group-filter.ts';
+import {rowSelectionEditSchema} from '../../../packages/analyzer/src/next/row-selection.ts';
 import {expressionUnderstanding,extendedExpressionOperatorGuide,semanticExpressionUnderstanding} from './analyzer-next-expression-contract.ts';
 import {extendedDecisionUnderstanding} from './analyzer-next-extended-decision-contract.ts';
 import {specialReportUnderstanding,freshSavingsGraphUnderstanding} from './analyzer-next-special-report-contract.ts';
@@ -47,6 +48,7 @@ export function extendSemanticGraph(call:CompletionInput,input:ProviderInput):Co
   const action=entry.properties?.action?.enum,fields=entry.properties?.parameters?.properties;
   if(action?.length===1&&action[0]==='read'&&fields&&Object.hasOwn(fields,'conditions')){
    fields.groupFilter=continuing?continuedGroupFilterEditSchema:groupFilterEditSchema;
+   fields.rowSelection=rowSelectionEditSchema;
    grouped=true;
   }
   if(action?.length===1&&action[0]==='report'&&fields&&!fields.revision){
@@ -61,7 +63,7 @@ export function extendSemanticGraph(call:CompletionInput,input:ProviderInput):Co
  };
  visit(schema);
  if(!grouped&&!partial)return call;
- const groupGuide=grouped?'\nДля условий после группировки используй read.groupFilter: set, anyOf — список альтернатив, внутри каждой все условия обязательны. Для каждого условия: statistic, operator, population, дословная quote всего условия и valueQuote дословного порога с единицей. metric относится к выбранному показателю, whole_purchase — к целым покупкам. Обычные условия отдельных строк остаются в read.conditions. Для явного снятия отбора групп используй clear с цитатой. Итог относится к исходной выборке.':'';
+ const groupGuide=grouped?'\nread.groupFilter: условия на агрегаты групп; population=metric или whole_purchase. quote — точная фраза, valueQuote — буквальный порог с единицей. Итог относится к исходной выборке. read.rowSelection: логический отбор частей операций; field и expression те же, что в conditions, quote охватывает всё условие, negated инвертирует его. Область и даты, общие для всех альтернатив, передай в conditions. У обоих фильтров set.anyOf — ИЛИ между списками, И внутри списка, clear — явная цитата о снятии.':'';
  const continuationGuide=grouped&&continuing?'\nДля изменения одного сохранённого порога используй continue/reference и replace_threshold: alternative и condition с 1, operator=null сохраняет сравнение, quote и valueQuote дословно из текущей реплики. Остальные условия сохраняются.':'';
  const partialGuide=partial?'\nШаг unavailable допустим в report с доступными действиями, если от этого шага ничего не зависит и он ничего не использует. Для всех шагов сохрани action целиком в sourceQuote. Причины: outside_finance — вне финансов, capability_unavailable — отсутствует инструмент. Недостаток данных или неоднозначность требуют уточнения.':'';
  const expanded={...call,schema,prompt:call.prompt+groupGuide+continuationGuide+partialGuide};

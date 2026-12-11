@@ -14,6 +14,10 @@ const setFields=['weekdays','kinds','roles','facets','sources','ruleIds','reason
 export function normalizedFinancialFilter(filter:OperationsFilter):OperationsFilter{
  const result=structuredClone(filter);
  for(const field of setFields){const values=result[field];if(Array.isArray(values))Object.assign(result,{[field]:[...values].sort((a,b)=>canonicalFinancial(a).localeCompare(canonicalFinancial(b)))});}
+ if(result.rowSelection){
+  const compare=(a:unknown,b:unknown)=>canonicalFinancial(a).localeCompare(canonicalFinancial(b));
+  result.rowSelection=result.rowSelection.map(alternative=>alternative.map(clause=>({...clause,filter:normalizedFinancialFilter(clause.filter)})).sort(compare)).sort(compare);
+ }
  return result;
 }
 export const canonicalFilter=(filter:OperationsFilter)=>canonicalFinancial(normalizedFinancialFilter(filter));
