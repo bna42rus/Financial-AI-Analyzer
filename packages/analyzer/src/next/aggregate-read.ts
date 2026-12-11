@@ -1,7 +1,12 @@
 /** Aggregate conditions and exact hypothetical edits of an existing report. */
-import {foldSource} from './source-literals.ts';
+import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {isExactPeriodLiteral,periodExpression} from './period.ts';
 import {calculatorRublesMinor} from '../calculators.ts';
+import {parseQuotedMoney} from '../money-literals.ts';
+import {questionQuote} from '../task-literals.ts';
+import {assertClosedSchema} from '../closed-schema.ts';
+import {factDisplay} from '../fact-display.ts';
+import type {Fact} from '../report.ts';
 import {canonicalGlobal} from './financial-equality.ts';
 import type {OperationsFilter} from '../../../finance-core/src/operations.ts';
 import type {Environment,State,ReadTask} from './tasks.ts';
@@ -12,11 +17,52 @@ export type AggregateRead =
  |{mode:'cohort_refund_share';period:Period;next:Period}
  |{mode:'other_transfer_frequency';period:Period}
  |{mode:'report_exclude_purchase';period:Period;scopeFilter:OperationsFilter;expectedTotalMinor:string;expectedCount:number;amountMinor:string};
+export type RefundCohortRead=Extract<AggregateRead,{mode:'cohort_refund_share'}>;
+export type RefundCohortSummary={purchaseMinor:string;returnedMinor:string;shareBps:string};
+export type AggregateResult={text:string;cohort?:RefundCohortSummary};
 export type ParsedAggregate =
  |{mode:'merchant_threshold';period?:string;sumAbove:string;purchaseAtMost:string}
  |{mode:'daily_without_largest';period?:string}
  |{mode:'cohort_refund_share';period?:string}
  |{mode:'other_transfer_frequency';period?:string};
+export type AggregateReadSubject={kind:'aggregate_read';analysis:
+ |{mode:'cohort_refund_share';purchaseQuote:string;refundWindow:{kind:'period'|'following_month';quote:string}}
+ |{mode:'daily_without_largest';periodQuote:string;exclusionQuote:string;divisorQuote:string}
+ |{mode:'report_exclude_purchase';reportQuote:string;amountQuote:string;refundQuote:string}};
+
+const quote={type:'string',minLength:1,maxLength:160};
+const enumeration=(...values:string[])=>({type:'string',enum:values});
+const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
+const cohortModeSchema=closed({mode:enumeration('cohort_refund_share'),purchaseQuote:quote,refundWindow:closed({kind:enumeration('period','following_month'),quote})});
+export const cohortReadSubjectSchema=closed({kind:enumeration('aggregate_read'),analysis:cohortModeSchema});
+export const aggregateReadSubjectSchema=closed({kind:enumeration('aggregate_read'),analysis:{anyOf:[
+ cohortModeSchema,
+ closed({mode:enumeration('daily_without_largest'),periodQuote:quote,exclusionQuote:quote,divisorQuote:quote}),
+ closed({mode:enumeration('report_exclude_purchase'),reportQuote:quote,amountQuote:quote,refundQuote:quote}),
+]}});
+const unsigned={type:'string',pattern:'^(?:0|[1-9][0-9]{0,29})$'};
+const aggregateResultSchema={...closed({text:{type:'string',minLength:1,maxLength:4000},cohort:closed({purchaseMinor:unsigned,returnedMinor:unsigned,shareBps:unsigned})}),required:['text']};
+export function refundCohortSummary(purchase:bigint,returned:bigint):RefundCohortSummary{
+ if(purchase<=0n||returned<0n||returned>purchase)throw new TypeError('TASK_RESULT_KIND_MISMATCH');
+ return {purchaseMinor:purchase.toString(),returnedMinor:returned.toString(),shareBps:((returned*10000n+purchase/2n)/purchase).toString()};
+}
+export function validRefundCohortResult(result:AggregateResult):boolean{
+ try{
+  assertClosedSchema(result,aggregateResultSchema);
+  if(!result.cohort)return true;
+  const {purchaseMinor,returnedMinor,shareBps}=result.cohort;
+  return refundCohortSummary(BigInt(purchaseMinor),BigInt(returnedMinor)).shareBps===shareBps;
+ }catch{return false;}
+}
+export const cohortRefundFactFields={
+ cohort_purchase_total:{field:'purchaseMinor',label:'Валовая сумма покупок когорты',unit:'money'},
+ cohort_refund_total:{field:'returnedMinor',label:'Подтверждённые возвраты по когорте',unit:'money'},
+ cohort_refund_share:{field:'shareBps',label:'Доля подтверждённых возвратов',unit:'percent'},
+} as const;
+export function cohortRefundFacts(result:AggregateResult,index:number):Fact[]{
+ const facts=result.cohort;
+ return facts?Object.entries(cohortRefundFactFields).map(([key,{field,label,unit}])=>({ref:'s'+index+'.'+key,label,unit,value:facts[field],display:factDisplay(facts[field],unit)})):[];
+}
 export function isAggregateRead(request:{mode:string}):request is AggregateRead{
  return ['merchant_threshold','daily_without_largest','cohort_refund_share','other_transfer_frequency','report_exclude_purchase'].includes(request.mode);
 }
@@ -48,6 +94,43 @@ function followingMonth(p:Period):Period{
  const end=new Date(start);end.setUTCMonth(end.getUTCMonth()+1,0);
  return {from:start.toISOString().slice(0,10),through:end.toISOString().slice(0,10)};
 }
+function quotedClosedPeriod(quote:string,env:Environment):Period{
+ const {from,through}=periodExpression(questionQuote(quote,env.question),env.question,env.date);
+ if(!from||!through||through>env.date)return fail('TASK_PERIOD_UNSUPPORTED');
+ return {from,through};
+}
+/** Resolve the model's operation and individual literal roles using the
+ * same calendar and saved report guards as the deterministic route. */
+export function resolveAggregateSubject(subject:AggregateReadSubject,env:Environment,state?:State):AggregateRead{
+ const request=subject.analysis;
+ if(request.mode==='report_exclude_purchase'){
+  if(!state)return fail('TASK_REPORT_EXCLUSION_STALE');
+  const report=foldSource(questionQuote(request.reportQuote,env.question)),refund=foldSource(questionQuote(request.refundQuote,env.question));
+  if(!/отчет|сводк|расчет|выборк/u.test(report)||!/возврат/u.test(refund))return fail('TASK_EVIDENCE_MISSING');
+  const literal=questionQuote(request.amountQuote,env.question);
+  let minor:string;
+  try{minor=parseQuotedMoney(literal,env.question);}catch{return fail('TASK_AMOUNT_LITERAL_REQUIRED');}
+  return reportExclusionFromMinor(minor,state,env);
+ }
+ if(request.mode==='daily_without_largest'){
+  const period=quotedClosedPeriod(request.periodQuote,env);
+  if(!completeMonth(period)||period.through>=env.date)return fail('TASK_PERIOD_UNSUPPORTED');
+  const exclusion=foldSource(questionQuote(request.exclusionQuote,env.question));
+  const divisor=foldSource(questionQuote(request.divisorQuote,env.question));
+  if(!/(?:крупнейш|сам\p{L}+\s+(?:дорог|крупн)|максимальн)/u.test(exclusion)||!/(?:все\s+(?:календарн\p{L}+\s+)?дни|кажд\p{L}+\s+календарн\p{L}+\s+день|календарн\p{L}+\s+(?:день|дн\p{L}*))/u.test(divisor))return fail('TASK_EVIDENCE_MISSING');
+  return {mode:request.mode,period};
+ }
+ const period=quotedClosedPeriod(request.purchaseQuote,env),window=request.refundWindow;
+ const windowQuote=questionQuote(window.quote,env.question);
+ const purchaseSpans=sourceOccurrences(request.purchaseQuote,env.question);
+ if(!sourceOccurrences(windowQuote,env.question).some(span=>purchaseSpans.some(p=>span.end<=p.start||p.end<=span.start)))
+  return fail('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
+ if(window.kind==='period')return {mode:request.mode,period,next:quotedClosedPeriod(window.quote,env)};
+ if(!completeMonth(period)||!/(?:следующ\p{L}+\s+месяц|месяц\p{L}*\s+(?:спустя|позже|после)|через\s+месяц)/u.test(foldSource(windowQuote)))return fail('TASK_PERIOD_UNSUPPORTED');
+ const next=followingMonth(period);
+ if(next.through>=env.date)return fail('TASK_PERIOD_UNSUPPORTED');
+ return {mode:request.mode,period,next};
+}
 export function resolveAggregateRead(parsed:ParsedAggregate,env:Environment):AggregateRead{
  let period:OperationsFilter;
  if(parsed.period){
@@ -68,12 +151,15 @@ export function reportExclusionLiteral(question:string):string|null{
  return m?m[1]!:null;
 }
 export function resolveReportExclusion(literal:string,state:State,env:Environment):AggregateRead{
+ return reportExclusionFromMinor(amount(literal),state,env);
+}
+function reportExclusionFromMinor(minor:string,state:State,env:Environment):AggregateRead{
  const task=state.history.find((t):t is ReadTask=>t.kind==='read'&&t.handle===state.active);
  if(!task||state.pending||state.running||state.failure||task.dataRevision!==env.dataRevision||canonicalGlobal(task.node.global)!==canonicalGlobal(env.global))
   return fail('TASK_REPORT_EXCLUSION_STALE');
  const q=task.node.query,o=q.options,f=task.result.filter,total=task.result.totals.expenses;
  if(q.metric!=='expenses'||q.comparison!=='none'||task.result.comparisonFilter!==null||o?.statistic&&o.statistic!=='sum'||o?.purpose&&o.purpose!=='summary'||o?.analysisMode||o?.groupFilter||o?.dateBasis==='posted'||o?.topN||!f.from||!f.through||f.calendarBasis==='posted'||f.postedFrom||f.postedThrough||total===undefined)
   return fail('TASK_REPORT_EXCLUSION_SCOPE');
- const minor=amount(literal);if(BigInt(minor)<=0n)return fail('TASK_AMOUNT_LITERAL_REQUIRED');
+ if(BigInt(minor)<=0n)return fail('TASK_AMOUNT_LITERAL_REQUIRED');
  return {mode:'report_exclude_purchase',period:{from:f.from,through:f.through},scopeFilter:structuredClone(f),expectedTotalMinor:total,expectedCount:task.result.operationCount,amountMinor:minor};
 }

@@ -2,15 +2,18 @@ import {questionQuote} from '../task-literals.ts';
 import {calculatorRublesMinor} from '../calculators.ts';
 import {periodExpression} from './period.ts';
 import {foldSource,sourceNameIndex} from './source-literals.ts';
-import type {Environment} from './tasks.ts';
+import type {Environment,State} from './tasks.ts';
 import {intentVersion} from './intent.ts';
 import type {SimpleIntent} from './intent.ts';
 import {resolveLexeme} from './lexicon.ts';
 import {resolveScopedSelection} from './scoped-selection.ts';
 import type {ScopedSelection,ScopedSelectionSubject} from './scoped-selection.ts';
+import {resolveAggregateSubject} from './aggregate-read.ts';
+import type {AggregateReadSubject} from './aggregate-read.ts';
 
 export type LedgerSubject=
  |ScopedSelectionSubject
+ |AggregateReadSubject
  |{kind:'category_children';categoryQuote:string}
  |{kind:'operation_dates';dateQuote:string;amountQuote:string}
  |{kind:'category_origin';merchantQuote:string;categoryQuote:string;periodQuote:string}
@@ -45,8 +48,9 @@ export function localLedgerEvidenceIntent(question:string):SimpleIntent|null{
  if(!subject)return null;
  return {version:intentVersion,action:'explain',binding:{mode:'new'},presentation:{format:'auto',detail:'normal'},parameters:{subject}};
 }
-export function resolveLedgerEvidence(subject:LedgerSubject,env:Environment):LedgerEvidence{
+export function resolveLedgerEvidence(subject:LedgerSubject,env:Environment,state?:State):LedgerEvidence{
  if(subject.kind==='scoped_selection')return resolveScopedSelection(subject,env);
+ if(subject.kind==='aggregate_read')return {kind:'scoped_selection',...resolveAggregateSubject(subject,env,state)};
  if(subject.kind==='refund_origin'){
   const match=refundQuestion(env.question);
   if(!match||match.purchaseQuote!==questionQuote(subject.purchaseQuote,env.question)||match.refundQuote!==questionQuote(subject.refundQuote,env.question))

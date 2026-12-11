@@ -6,7 +6,8 @@ import type {Metric} from '../../../packages/finance-core/src/metrics.ts';
 import {operationDay} from '../../../packages/finance-core/src/model.ts';
 import {factDisplay} from '../../../packages/analyzer/src/report.ts';
 import {sanitizeText} from '../../../packages/privacy/src/text.ts';
-import type {AggregateRead} from '../../../packages/analyzer/src/next/aggregate-read.ts';
+import {completeMonth,refundCohortSummary} from '../../../packages/analyzer/src/next/aggregate-read.ts';
+import type {AggregateRead,AggregateResult} from '../../../packages/analyzer/src/next/aggregate-read.ts';
 import type {Environment} from '../../../packages/analyzer/src/next/tasks.ts';
 type Dataset={catalog:OperationsCatalog;rows:OperationRow[];links?:readonly {id:string;kind:string;source_id:string;target_id:string}[];activeLinkIds?:ReadonlySet<string>};
 const sum=(values:Iterable<bigint>)=>{let total=0n;for(const value of values)total+=value;return total;};
@@ -15,7 +16,7 @@ const round=(n:bigint,d:bigint)=>n<0n?-((-n+d/2n)/d):(n+d/2n)/d;
 const say=(text:string,ids:Iterable<string>=[])=>({text:text+' Расчёт по сохранённой истории; полнота выписок не подтверждена. Никаких изменений не сделано.',dependencyIds:[...new Set(ids)]});
 const name=(row:OperationRow)=>sanitizeText(row.classification.merchant.value?.trim()||'Без названия');
 const cmp=(a:bigint,b:bigint)=>a>b?-1:a<b?1:0;
-export function aggregateRead(input:AggregateRead,env:Environment,dataset:Dataset){
+export function aggregateRead(input:AggregateRead,env:Environment,dataset:Dataset):AggregateResult&{dependencyIds:string[]}{
  const global=input.mode==='report_exclude_purchase'?input.scopeFilter:env.global.filter;
  const metric:Metric=input.mode==='other_transfer_frequency'?'other_transfers_out':'expenses';
  if(global.metric&&global.metric!==metric)return say('Текущий показатель несовместим с этим расчётом. Фильтры не изменены.');
@@ -90,9 +91,9 @@ export function aggregateRead(input:AggregateRead,env:Environment,dataset:Datase
   }
   const deps=[...new Set([...ids,...returns.rows.map(r=>r.row.id)])];
   if([...matched].some(([id,v])=>v>cohort.get(id)!))return say(prefix+'Есть противоречивые суммы возвратов; процент не рассчитан.',deps);
-  const returned=sum(matched.values()),bps=round(returned*10000n,gross);
-  return say(prefix+'Валовая сумма покупок: '+money(gross)+'. Подтверждённые возвраты за '+input.next.from+' — '+input.next.through+': '+money(returned)+'. Доля подтверждённых возвратов: '+(bps/100n).toString()+','+(bps%100n).toString().padStart(2,'0')+'%. Связанных операций возврата: '+used.size+'. Неоднозначные возвраты: '+unclear.size+'. Знаменатель — валовые выбранные покупки исходного месяца, не чистые расходы. Возвраты других покупок и неподтверждённые связи не включены; фильтры сохранены.'+uncertainty+
-   (returns.unknown?' Возвратов без достаточных сведений о дате или времени: '+returns.unknown+'.':''),deps);
+  const returned=sum(matched.values()),summary=refundCohortSummary(gross,returned),bps=BigInt(summary.shareBps);
+  return {...say(prefix+'Валовая сумма покупок: '+money(gross)+'. Подтверждённые возвраты за '+input.next.from+' — '+input.next.through+': '+money(returned)+'. Доля подтверждённых возвратов: '+(bps/100n).toString()+','+(bps%100n).toString().padStart(2,'0')+'%. Связанных операций возврата: '+used.size+'. Неоднозначные возвраты: '+unclear.size+'. Знаменатель — валовые выбранные покупки исходного '+(completeMonth(p)?'месяца, не чистые расходы':'периода')+'. Возвраты других покупок и неподтверждённые связи не включены; фильтры сохранены.'+uncertainty+
+   (returns.unknown?' Возвратов без достаточных сведений о дате или времени: '+returns.unknown+'.':''),deps),...(data.unknown||returns.unknown?{}:{cohort:summary})};
  }
  let chosen:typeof purchases[number]|undefined;
  if(input.mode==='report_exclude_purchase'){

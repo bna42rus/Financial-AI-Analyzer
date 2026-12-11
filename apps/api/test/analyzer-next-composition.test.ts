@@ -109,7 +109,8 @@ test('expanded wire exposes independent calculate steps and retains exact earlie
  assert.match(call.prompt,/read и calculate/u);
  const schema=call.schema as any;
  const step=schema.anyOf[0].properties.intent.anyOf.find((action:any)=>action.properties.action.enum[0]==='report').properties.parameters.properties.steps.items.properties.intent;
- assert.deepEqual(step.anyOf.map((action:any)=>action.properties.action.enum[0]),['read','calculate','unavailable']);
+ assert.deepEqual(step.anyOf.map((action:any)=>action.properties.action.enum[0]),['read','calculate','unavailable','explain']);
+ assert.equal(step.anyOf[3].properties.parameters.properties.subject.properties.analysis.properties.mode.enum[0],'cohort_refund_share');
  const body=assistantWireBody(call,{modelVersion:'openai/gpt-oss-120b',outputTokens:2400},'cashneuro-intent-prototype/1');
  assert.ok(Buffer.byteLength(body)<=65536);
  assert.deepEqual(nextUnderstandingCall(input,{phase:'understand',state:'sent',fingerprint:nextCallFingerprint(call)}),call);

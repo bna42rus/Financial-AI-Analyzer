@@ -1,4 +1,5 @@
 import {continuedGroupFilterEditSchema} from '../group-filter.ts';
+import {aggregateReadSubjectSchema,cohortReadSubjectSchema} from './aggregate-read.ts';
 import {rowSelectionEditSchema} from './row-selection.ts';
 import type {RowSelectionEdit} from './row-selection.ts';
 import type {GroupFilterEdit} from '../group-filter.ts';
@@ -91,6 +92,8 @@ export type SimpleIntent =
 export type ReportStep = {key:string; sourceQuote?:string; after:string[]; intent:SimpleIntent; bindings:{field:string; step:string; fact:string}[]};
 export type Intent = SimpleIntent | Envelope<'report',{steps:ReportStep[];revision?:'edit'|'retry'}>;
 const envelope = (action:string, parameters:unknown) => closed({version:en([intentVersion]), action:en([action]), binding:bindingSchema, parameters, presentation:presentationSchema});
+export const aggregateReadIntentSchema=envelope('explain',closed({subject:aggregateReadSubjectSchema}));
+export const cohortReadIntentSchema=envelope('explain',closed({subject:cohortReadSubjectSchema}));
 const unavailableIntent=envelope('unavailable',closed({reason:en(['outside_finance','capability_unavailable'])}));
 export const unavailableReportStepSchema={...unavailableIntent,properties:{...unavailableIntent.properties,
  binding:closed({mode:en(['new'])}),presentation:closed({format:en(['auto']),detail:en(['normal'])})}};
@@ -187,8 +190,8 @@ export function parseIntent(raw:unknown):Intent {
        assertClosedSchema(frame,reportRevisionSchema({type:'null'},params.revision,maxCompositionSections));
       }else assertClosedSchema(frame,reportSchema({type:'null'},quoted));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
-        assertClosedSchema(step.intent,{anyOf:params?.revision?[...reportRevisionChildSchemas.map(s=>s===readSchema?groupFilterReadSchema:s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:s),depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema]:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,...(quoted?[unavailableReportStepSchema]:[])]});
-    } else assertClosedSchema(raw,{anyOf:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,registryReadIntentSchema,purchaseIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
+        assertClosedSchema(step.intent,{anyOf:params?.revision?[...reportRevisionChildSchemas.map(s=>s===readSchema?groupFilterReadSchema:s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:s),depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema]:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,...(quoted?[unavailableReportStepSchema,cohortReadIntentSchema]:[])]});
+    } else assertClosedSchema(raw,{anyOf:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,registryReadIntentSchema,purchaseIntentSchema,aggregateReadIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
   if(intent.action!=='report') {checkSimple(intent); return intent;}

@@ -8,6 +8,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {assertClosedSchema} from '../../../packages/analyzer/src/closed-schema.ts';
 import {compileTask,reportComparisonProjection,taskProjection,resolvePurchaseContext} from '../../../packages/analyzer/src/next/tasks.ts';
 import {purchaseContextProjection} from '../../../packages/analyzer/src/next/purchase-analytics.ts';
+import {resolveAggregateSubject} from '../../../packages/analyzer/src/next/aggregate-read.ts';
 import {defaultDepositMonthlyAdditionRubles} from '../../../packages/analyzer/src/calculators.ts';
 import type {State,Environment,Preparation,Prepared,CompiledTask} from '../../../packages/analyzer/src/next/tasks.ts';
 import type {Intent} from '../../../packages/analyzer/src/next/intent.ts';
@@ -79,7 +80,12 @@ function reviewContext(input:ProviderInput,reply:Understanding,state:State,env:E
  const resolved=compiled??(reply.intent?compileTask(state,env,reply.intent):null);
  const candidate=resolved?{...reply,intent:resolved.intent}:reply;
  const preparation=resolved?.preparation;
- const inputEffect=preparation?.status==='explanation'&&preparation.subject.kind==='purchase_analysis'?{status:'explanation',subject:preparation.subject,analytics:purchaseContextProjection(resolvePurchaseContext(state,env,preparation.subject))}:preparation?effect(preparation):{status:reply.relevance};
+ let inputEffect=preparation?.status==='explanation'&&preparation.subject.kind==='purchase_analysis'?{status:'explanation',subject:preparation.subject,analytics:purchaseContextProjection(resolvePurchaseContext(state,env,preparation.subject))}:preparation?effect(preparation):{status:reply.relevance};
+ if(preparation?.status==='explanation'&&preparation.subject.kind==='aggregate_read'){
+  const request=resolveAggregateSubject(preparation.subject,env,state);
+  const analytics=request.mode==='report_exclude_purchase'?{mode:request.mode,period:request.period,scopeFilter:request.scopeFilter,amountMinor:request.amountMinor,preserveRefunds:true}:request;
+  inputEffect={status:'explanation',subject:preparation.subject,analytics};
+ }
  const pending=state.pending?.draft;
  const pendingInputs=pending?.kind==='composed_report'?{kind:pending.kind,sections:pending.sections.map(section=>section.kind==='savings_review'?{key:section.key,kind:section.kind,request:section.request,prior:section.prior?.handle??null,presentation:section.presentation}:section.kind==='monthly_report'?{key:section.key,kind:section.kind,request:section.request,scope:section.global.filter,presentation:section.presentation}:(section.kind==='calculation'||section.kind==='bound_calculation')&&section.obligationSource?{key:section.key,kind:section.kind,input:registryEffect(section.input,section.obligationSource),presentation:section.presentation,...(section.kind==='bound_calculation'?{calculator:section.calculator,bindings:section.bindings}: {})}:section),
   target:taskProjection(state).pending?.composition}:pending?.kind==='goal'?reviewGoal(pending):pending??null;
@@ -298,13 +304,15 @@ function semanticGraphReview(call:CompletionInput,reply:Understanding):Completio
  const children=steps.length?steps.map(step=>step.intent):[intent];
  const grouped=children.some(child=>child?.action==='read'&&child.parameters.groupFilter);
  const rowSelection=children.some(child=>child?.action==='read'&&child.parameters.rowSelection);
+ const aggregate=children.some(child=>child?.action==='explain'&&child.parameters.subject.kind==='aggregate_read');
  const partial=steps.some(step=>step.intent.action==='unavailable');
- if(!grouped&&!partial&&!rowSelection)return call;
+ if(!grouped&&!partial&&!rowSelection&&!aggregate)return call;
  const requiredReportEvidence=partial?steps.flatMap(step=>step.sourceQuote?[step.sourceQuote]:[]):[];
  const groupGuide=grouped?'\nСверь условия на группы с question. Проверь каждую альтернативу, статистику, порог, включительность сравнения и единицу. Сверь область целых покупок или выбранной метрики и каждый фильтр до группировки. Итог относится к исходной выборке.':'';
  const rowGuide=rowSelection?'\nДля rowSelection проверь все пары измерений, отрицания и расположение условий в ветвях И/ИЛИ. Общие условия остаются в conditions. Условия применяются к частям операций, которые проходят хотя бы одну полную ветвь.':'';
+ const aggregateGuide=aggregate?'\nСверь analytics: для доли возвратов знаменатель — валовые покупки из period, числитель — подтверждённые связанные возвраты из next. Для исключения проверь одну покупку, область текущего отчёта и требование сохранить возвраты. Для среднего проверь деление на все календарные дни месяца и исключение одной крупнейшей целой покупки. Отклони несовместимые цели и область.':'';
  const partialGuide=partial?'\nДля каждого раздела requiredReportEvidence верни отдельную дословную цитату. Для unavailable проверь указанную причину и независимость этого действия от всех остальных. Отклони план, если для такого раздела подходит имеющийся инструмент или требуется уточнение. Отклони план, если пропуск раздела меняет смысл остальных.':'';
- return {...call,prompt:call.prompt+groupGuide+rowGuide+partialGuide,input:partial?{...call.input as object,requiredReportEvidence}:call.input};
+ return {...call,prompt:call.prompt+groupGuide+rowGuide+partialGuide+aggregateGuide,input:partial?{...call.input as object,requiredReportEvidence}:call.input};
 }
 function coversSeparateEvidence(required:readonly string[]|undefined,conditions:readonly {quote:string;covered:boolean}[]){
  if(!required?.length)return true;

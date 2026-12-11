@@ -93,7 +93,7 @@ test('dependent graph retains all prior child capabilities and omits impossible 
  const child=graphWithoutLoan.properties.steps.items.properties.intent;
  const oldStep=oldGraph.properties.parameters.properties.steps.items.properties;
  if(!oldStep.sourceQuote)delete graphWithoutLoan.properties.steps.items.properties.sourceQuote;
- child.anyOf=child.anyOf.filter((a:any)=>a.properties.action.enum[0]!=='unavailable');
+ child.anyOf=child.anyOf.filter((a:any)=>a.properties.action.enum[0]!=='unavailable'&&a.properties.parameters.properties?.subject?.properties?.kind?.enum?.[0]!=='aggregate_read');
  for(const action of child.anyOf??[child]){
   if(action.properties.action.enum[0]==='read'){
    delete action.properties.parameters.properties.groupFilter;

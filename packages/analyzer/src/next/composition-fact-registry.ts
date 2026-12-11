@@ -6,6 +6,7 @@ import type {Fact} from '../report.ts';
 import {registeredScenarioMetrics,depositContractMetricInventory,explicitDecisionMetricInventory,extendedDecisionMetricInventory,expressionMetricInventory} from '../financial-metrics.ts';
 import type {FinancialFactRole} from '../financial-metrics.ts';
 import {selectedGroupTotalFact,selectedGroupTotalLabel} from '../group-filter.ts';
+import {cohortRefundFactFields} from './aggregate-read.ts';
 export type CompositionFactDescriptor={key:string;label:string;unit:Exclude<Fact['unit'],'text'>;role:FinancialFactRole;monthly?:true};
 type D=CompositionFactDescriptor;
 const money=(key:string,label:string,role:D['role']='money'):D=>({key,label,role,unit:'money'});
@@ -13,6 +14,7 @@ const duration=(key:string,label='Срок, месяцев'):D=>({key,label,role
 const percent=(key:string,label:string):D=>({key,label,role:'percent',unit:'percent'});
 const m=(index:number,label:string,role:D['role']='money')=>money('metric'+index,label,role);
 const d=(index:number,label?:string)=>duration('metric'+index,label);
+export const cohortRefundFactDescriptors:Record<string,D>=Object.fromEntries(Object.entries(cohortRefundFactFields).map(([key,{unit,label}])=>[key,{key,label,unit,role:unit}]));
 const goalFacts={target:m(1,'Цель накопления','goal'),monthly_addition:m(2,'Расчётное ежемесячное пополнение','monthly_addition'),months:d(3),ending:m(4,'Расчётный итог накоплений')};
 export const compositionCalculatorFacts:Partial<Record<GeneralCalculatorKind,Record<string,D>>>={
  deposit:{ending:money('ending','Итог вклада'),interest:money('interest','Проценты по вкладу'),contributed:money('contributed','Внесено во вклад')},
@@ -125,6 +127,7 @@ export const specialReportFactDescriptors:Record<'monthly_report'|'savings_revie
 };
 export const specialReportFactKeys=Object.values(specialReportFactDescriptors).flatMap(f=>Object.keys(f));
 const factAliases:Readonly<Record<string,readonly string[]>>={
+ cohort_refund_share:['доля возвратов'],cohort_purchase_total:['валовая сумма покупок'],cohort_refund_total:['сумма связанных возвратов'],
  total:['итог','сумма по операциям','сумма за период','всего'],
  monthly_average:['среднемесячное значение','среднемесячные расходы','среднемесячные доходы','в среднем за месяц'],
  ending:['итог','итоговая сумма','итог накоплений','итог вклада','накопленная сумма','конечная сумма'],
@@ -164,7 +167,7 @@ export function explicitFactKey(kind:string,phrase:string,metric?:string|null,gr
   total:{label:'Сумма по выбранным операциям'},
   ...(groupFiltered?{[selectedGroupTotalFact]:{label:selectedGroupTotalLabel}}:{}),
   ...(['income','expenses','gross_expenses'].includes(metric??'')?{monthly_average:{label:metric==='income'?'Среднемесячные доходы':'Среднемесячные расходы'}}:{})
- }:kind==='loan'?compositionLoanFacts:kind==='monthly_report'||kind==='savings_review'?specialReportFactDescriptors[kind]:calculatorCompositionFacts(kind as GeneralCalculatorKind);
+ }:kind==='loan'?compositionLoanFacts:kind==='refund_cohort'?cohortRefundFactDescriptors:kind==='monthly_report'||kind==='savings_review'?specialReportFactDescriptors[kind]:calculatorCompositionFacts(kind as GeneralCalculatorKind);
  if(!facts)return null;
  const matches=Object.entries(facts).filter(([key,d])=>{
   // A named income average must not read an expense average and vice versa.

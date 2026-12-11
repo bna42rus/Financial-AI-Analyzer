@@ -2,6 +2,8 @@ import {specialReportFacts} from './special-report-facts.ts';
 import {expressionFactKeys,extendedDecisionFactKeys,specialReportFactDescriptors} from './composition-fact-registry.ts';
 import {financialMetric} from '../financial-metrics.ts';
 import {selectedGroupTotalFact,selectedGroupTotalLabel} from '../group-filter.ts';
+import {cohortRefundFacts,validRefundCohortResult} from './aggregate-read.ts';
+import {cohortRefundFactDescriptors} from './composition-fact-registry.ts';
 /** Bounded report fact dependencies. The model names a semantic fact;
  * only the existing financial executor supplies its value. No inferred
  * bank balance, placeholder money, arbitrary formula, or runtime tool. */
@@ -45,6 +47,10 @@ function completedMonths(query:Query,asOf:string):number|null{
  * Generic money is not automatically an available balance or monthly flow. */
 function descriptor(section:CompositionDraftSection,binding:CompositionBinding,asOf:string):Descriptor|null{
  const {field,fact}=binding;
+ if(section.kind==='refund_cohort'){
+  const d=Object.hasOwn(cohortRefundFactDescriptors,fact)?cohortRefundFactDescriptors[fact]:null;
+  return d&&compositionFactAccepts(d,field)?d:null;
+ }
  if(section.kind==='monthly_report'||section.kind==='savings_review'){
   const d=specialReportFactDescriptors[section.kind][fact];
   return field==='baseRubles'&&d?d:null;
@@ -101,6 +107,7 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
  if(!d||result.key!==section.key||result.kind!==section.kind)return unavailable();
  const prefix='s'+index+'.';
  if(result.kind==='monthly_report'||result.kind==='savings_review')return specialReportFacts(result,index).find(f=>f.ref===prefix+binding.fact)??unavailable();
+ if(result.kind==='refund_cohort')return validRefundCohortResult(result.result)?cohortRefundFacts(result.result,index).find(f=>f.ref===prefix+binding.fact)??unavailable():unavailable();
  let report:ReportSection;
  let evidence:MonthlyFlowEvidence[]=[];
  if(section.kind==='read'&&result.kind==='read'){

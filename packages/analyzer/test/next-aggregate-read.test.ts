@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseAggregateRead,resolveAggregateRead,reportExclusionLiteral,resolveReportExclusion} from '../src/next/aggregate-read.ts';
+import {parseAggregateRead,resolveAggregateRead,resolveAggregateSubject,reportExclusionLiteral,resolveReportExclusion,refundCohortSummary,validRefundCohortResult} from '../src/next/aggregate-read.ts';
 import {scope,catalog,id,rows} from './fixtures/next-finances.ts';
 import {aggregateRead} from '../../../apps/api/src/analyzer-next-aggregate-read.ts';
 import {emptyState} from '../src/next/tasks.ts';
@@ -23,6 +23,20 @@ test('whole-month denominator and next month are proven; incomplete periods are 
  const literal=reportExclusionLiteral('Убери из отчёта только ту покупку на 3000, возврат оставь');assert.equal(literal,'3000');
  assert.throws(()=>resolveReportExclusion(literal!,emptyState(scope),env),/TASK_REPORT_EXCLUSION_STALE/);
  assert.equal(reportExclusionLiteral('Убери из отчёта только ту покупку на 3000, возврат оставь и сохрани правило'),null);
+});
+test('typed aggregate evidence requires distinct period spans and preserves stated year and calendar denominator',()=>{
+ const period={...env,question:'Сравни долю возвратов с 1 по 14 ноября 2026 по покупкам за октябрь 2026.'};
+ const cohort={kind:'aggregate_read',analysis:{mode:'cohort_refund_share',purchaseQuote:'октябрь 2026',refundWindow:{kind:'period',quote:'с 1 по 14 ноября 2026'}}} as const;
+ assert.deepEqual(resolveAggregateSubject(cohort,period),{mode:'cohort_refund_share',period:{from:'2026-10-01',through:'2026-10-31'},next:{from:'2026-11-01',through:'2026-11-14'}});
+ assert.throws(()=>resolveAggregateSubject({...cohort,analysis:{...cohort.analysis,refundWindow:{kind:'period',quote:'октябрь 2026'}}},period),/TASK_PERIOD_EVIDENCE_AMBIGUOUS/);
+ const daily={kind:'aggregate_read',analysis:{mode:'daily_without_largest',periodQuote:'октябрь 2026',exclusionQuote:'пропустив самую дорогую покупку',divisorQuote:'все календарные дни'}} as const;
+ const question='Посчитай на все календарные дни октября: октябрь 2026, пропустив самую дорогую покупку.';
+ assert.deepEqual(resolveAggregateSubject(daily,{...env,question}),{mode:'daily_without_largest',period:{from:'2026-10-01',through:'2026-10-31'}});
+ assert.throws(()=>resolveAggregateSubject({...daily,analysis:{...daily.analysis,divisorQuote:'дни с покупками'}},{...env,question:question.replace('все календарные дни','дни с покупками')}),/TASK_EVIDENCE_MISSING/);
+ const cohortFacts=refundCohortSummary(610000n,40000n);
+ assert.equal(cohortFacts.shareBps,'656');
+ assert.ok(validRefundCohortResult({text:'Расчёт возвратов',cohort:cohortFacts}));
+ assert.equal(validRefundCohortResult({text:'Расчёт возвратов',cohort:{...cohortFacts,shareBps:'655'}}),false);
 });
 
 test('aggregate reads retain the ordinary operation date and disclose missing clock evidence',()=>{

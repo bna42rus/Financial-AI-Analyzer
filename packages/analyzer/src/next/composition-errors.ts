@@ -5,6 +5,7 @@ import type {CompositionSection,CompositionResult,ReportRead} from './tasks.ts';
 import {validateMonthlyReportAnswer} from './monthly-financial-report.ts';
 import {validateSavingsReviewResult,validateSavingsPlanSnapshot,savingsReviewSourceSteps,resolveFreshSavingsReviewSource} from './savings-followup.ts';
 import {resolveEducationSection} from './education-composition.ts';
+import {validRefundCohortResult} from './aggregate-read.ts';
 
 /** Explicit, audited input/domain failures only. Database, transport,
  * access, stale revisions, invariant failures and unknown errors stay atomic. */
@@ -96,6 +97,7 @@ export function compositionResultsValid(sections:readonly CompositionSection[],r
   const blocked=compositionDependencyFailed(section,results.slice(0,index));
   if(blocked)return result.kind==='error'&&result.code===dependencyError;
   if(section.kind==='unavailable')return result.kind==='error'&&result.code===section.code;
+  if(section.kind==='refund_cohort')return result.kind==='refund_cohort'&&validRefundCohortResult(result.result);
   if(section.kind==='explanation'){
    if(result.kind!=='explanation')return false;
    try{return result.text===resolveEducationSection(section,sections.slice(0,index),results.slice(0,index));}catch{return false;}

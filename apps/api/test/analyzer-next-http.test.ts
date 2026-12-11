@@ -274,6 +274,73 @@ test('R11 a numbered dependency can use the full sum of semantically selected gr
  assert.equal(downstream.calculation.metrics[1].value,'6000');
  assert.equal(calls,4);
 });
+test('R11 typed aggregate evidence uses independently quoted cohort dates and preserves finance on a hypothetical exclusion',async()=>{
+ const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b=await body();
+ const text='Связанные возвраты за ноябрь 2026 покрыли какую долю валовой суммы покупок за октябрь 2026?';
+ outputs=[intent('explain',{subject:{kind:'aggregate_read',analysis:{mode:'cohort_refund_share',purchaseQuote:'октябрь 2026',refundWindow:{kind:'period',quote:'ноябрь 2026'}}}})];
+ const response=await run({...b,text});
+ assert.equal(response.statusCode,200,response.body);
+ const cohort=response.json();
+ assert.equal(cohort.result.status,'explanation',response.body);
+ assert.match(cohort.answer.text,/Валовая сумма покупок: 6\s100,00 ₽/u);
+ assert.match(cohort.answer.text,/Подтверждённые возвраты за 2026-11-01 — 2026-11-30: 400,00 ₽/u);
+ assert.match(cohort.answer.text,/Доля подтверждённых возвратов: 6,56%/u);
+ const dependencyIds=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE message_id=$1',[b.id])).rows.map(row=>row.transaction_id);
+ assert.ok(dependencyIds.includes(transactions.get(1))&&dependencyIds.includes(transactions.get(13)));
+ assert.equal(calls,2);
+
+ const base=await run({...b,id:randomUUID(),text:'Сколько потратил за ноябрь 2026?' });
+ assert.equal(base.statusCode,200,base.body);
+ assert.equal(base.json().result.status,'completed',base.body);
+ assert.equal(base.json().answer.analysis.value,'740000');
+ const before=await saved(b),financeBefore=await within(db=>financeView(db,'first'));
+ const scenario='Какой был бы итог в этой сводке, если списание за покупку на 3000 рублей не считать, а возвраты оставить как есть?';
+ outputs=[intent('explain',{subject:{kind:'aggregate_read',analysis:{mode:'report_exclude_purchase',reportQuote:'в этой сводке',amountQuote:'3000 рублей',refundQuote:'возвраты оставить как есть'}}})];
+ const excluded=await run({...b,id:randomUUID(),text:scenario});
+ assert.equal(excluded.statusCode,200,excluded.body);
+ assert.equal(excluded.json().result.status,'explanation',excluded.body);
+ assert.match(excluded.json().answer.text,/Возвраты сохранены: 400,00 ₽/u);
+ assert.match(excluded.json().answer.text,/Чистые расходы после исключения: 4\s400,00 ₽/u);
+ const after=await saved(b),financeAfter=await within(db=>financeView(db,'first'));
+ assert.equal(after.active,before.active);
+ assert.deepEqual(after.history,before.history);
+ assert.equal(financeAfter.revision,financeBefore.revision);
+ assert.equal(calls,4);
+});
+test('R11 a refund cohort shares the read snapshot and supplies a typed percentage to the graph',async()=>{
+ const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
+ const b=await body();
+ const quotes=['Связанные возвраты за ноябрь 2026 покрыли какую долю валовой суммы покупок за октябрь 2026',
+  'Сколько потратил за ноябрь 2026',
+  'Процент от суммы: сумма 10000 рублей, процент из раздела 1 (доля возвратов)'];
+ const candidate=(purchaseMonth:string)=>intent('report',{steps:[
+  {key:'cohort',sourceQuote:quotes[0]!.replace('октябрь 2026',purchaseMonth),after:[],bindings:[],intent:intent('explain',{subject:{kind:'aggregate_read',analysis:{mode:'cohort_refund_share',purchaseQuote:purchaseMonth,refundWindow:{kind:'period',quote:'ноябрь 2026'}}}}).intent},
+  {key:'expenses',sourceQuote:quotes[1],after:[],bindings:[],intent:intent('read',{metric:'expenses',grouping:'none',comparison:'none',conditions:[{field:'period',op:'set',expression:'ноябрь 2026'}],options:{}}).intent},
+  {key:'portion',sourceQuote:quotes[2],after:['cohort'],bindings:[{field:'percent',step:'cohort',fact:'cohort_refund_share'}],intent:intent('calculate',{calculator:'percentage',edits:[{field:'baseRubles',op:'set',value:'10000',quote:'10000 рублей'}]}).intent},
+ ]});
+ const text=quotes.join('. ')+'.';
+ outputs=[candidate('октябрь 2026')];
+ const checked=await run({...b,text});
+ assert.equal(checked.statusCode,200,checked.body);
+ const {answer,result}=checked.json();
+ assert.equal(result.status,'completed',checked.body);
+ assert.equal(answer.report.sections[1].answer.analysis.value,'740000');
+ assert.equal(answer.report.sections[2].calculation.input.percent,'6.56');
+ assert.equal(answer.report.sections[2].calculation.metrics[1].value,'65600');
+ assert.ok(answer.report.facts.some((fact:any)=>fact.ref==='s1.cohort_refund_share'&&fact.unit==='percent'&&fact.value==='656'));
+ const ids=(await pg.owner.query('SELECT transaction_id FROM finance.analyzer_dependency WHERE message_id=$1',[b.id])).rows.map(row=>row.transaction_id);
+ for(const index of [1,10,13])assert.ok(ids.includes(transactions.get(index)));
+ assert.equal(calls,2);
+ outputs=[candidate('август 2026')];
+ const incomplete=await run({...b,id:randomUUID(),text:text.replace('октябрь 2026','август 2026')});
+ assert.equal(incomplete.statusCode,200,incomplete.body);
+ assert.equal(incomplete.json().result.status,'completed',incomplete.body);
+ const partial=incomplete.json().answer.report;
+ assert.equal(partial.sections[1].answer.analysis.value,'740000');
+ assert.equal(partial.sections[2].error.code,'TASK_COMPOSITION_FACT_UNAVAILABLE');
+ assert.ok(!partial.facts.some((fact:any)=>fact.ref==='s1.cohort_refund_share'));
+});
 test('standard S-A HTTP baseline resolves financial reads without AI',async(t)=>{
  const transactions=await within(db=>seedAnalyzerStandardLedger(db,'first'));
  const october=['2026-10-01','2026-10-31'] as const, november=['2026-11-01','2026-11-30'] as const;

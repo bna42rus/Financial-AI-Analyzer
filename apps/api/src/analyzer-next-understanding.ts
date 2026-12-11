@@ -14,7 +14,8 @@ import {registryUnderstandingContract} from './analyzer-next-registry-contract.t
 import {bankOfferContract} from './analyzer-next-bank-contract.ts';
 import {cashflowCalendarContract,calendarFundingContract} from './analyzer-next-cashflow-contract.ts';
 import {standaloneInvestmentContract,standaloneInvestmentGraphContract,bondCalendarContract,historicalDepositTaxContract,investmentDiagnosticContract} from './analyzer-next-investment-contract.ts';
-import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema,ledgerSubjectSchemas,purchaseIntentSchema,unavailableReportStepSchema} from '../../../packages/analyzer/src/next/intent.ts';
+import {budgetIntentSchema,proposalIntentSchema,independentReadReportSchema,sourceIntentSchema,ledgerSubjectSchemas,purchaseIntentSchema,unavailableReportStepSchema,aggregateReadIntentSchema,cohortReadIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
+import {aggregateReadSubjectSchema,cohortRefundFactFields} from '../../../packages/analyzer/src/next/aggregate-read.ts';
 import {nextCallFingerprint} from './analyzer-next-model-call.ts';
 import type {CallReceipt,CompletionInput} from './assistant-workflow.ts';
 import type {ProviderInput} from '../../../packages/analyzer/src/next/workflow.ts';
@@ -35,12 +36,13 @@ import {purchaseSubjectSchema,purchaseModelSignal,ledgerAnalysisGuide} from '../
 
 // Keep the pre-extension contracts available by their original receipt
 // fingerprints. Both providers use the same schema for ordinary and graph reads.
-export function extendSemanticGraph(call:CompletionInput,input:ProviderInput,legacy=false):CompletionInput{
+export function extendSemanticGraph(call:CompletionInput,input:ProviderInput,version:'filters'|'group_facts'|'cohorts'='cohorts'):CompletionInput{
  if(input.context.pending)return call;
  const schema=structuredClone(call.schema);
+ const legacy=version==='filters',cohorts=version==='cohorts';
  const continuing=input.context.tasks.some(task=>task.kind==='read'&&task.groupFilter);
  const revision=!legacy&&reportRevisionSignal(input.question,true)&&!!(input.context.failedComposition||input.context.tasks.some(task=>task.kind==='composed_report'&&task.graph));
- let grouped=false,partial=false,groupedBindings=false;
+ let grouped=false,partial=false,groupedBindings=false,aggregate=false,cohort=false;
  type ChildSchema={properties?:Record<string,unknown>&{action?:{enum?:unknown[]}}};
  type StepSchema={properties:{sourceQuote?:unknown;intent:ChildSchema&{anyOf?:ChildSchema[]};bindings?:{items?:{properties?:{fact?:{enum?:unknown[]}}}}}};
  type Parameters=Record<string,unknown>&{steps?:{items?:StepSchema}};
@@ -59,24 +61,45 @@ export function extendSemanticGraph(call:CompletionInput,input:ProviderInput,leg
    if(step?.intent&&(step.intent.anyOf||step.intent.properties)){
     step.sourceQuote??={type:'string',minLength:1,maxLength:1000};
     const children=step.intent.anyOf??[step.intent],fact=step.bindings?.items?.properties?.fact;
-    if(!legacy&&fact?.enum&&children.some(child=>child.properties?.action?.enum?.includes('read'))){
-     fact.enum=[...new Set([...fact.enum,selectedGroupTotalFact])];
-     groupedBindings=true;
+    const graphRead=!legacy&&children.some(child=>child.properties?.action?.enum?.includes('read'));
+    if(graphRead){
+     if(fact?.enum){
+      fact.enum=[...new Set([...fact.enum,selectedGroupTotalFact,...(cohorts?Object.keys(cohortRefundFactFields):[])])];
+      groupedBindings=true;
+     }
+     if(cohorts)cohort=true;
     }
-    step.intent={anyOf:[...children,unavailableReportStepSchema]};
+    step.intent={anyOf:[...children,unavailableReportStepSchema,...(cohorts&&graphRead?[cohortReadIntentSchema]:[])]};
     partial=true;
    }
   }
   Object.values(value).forEach(visit);
  };
  visit(schema);
- if(!grouped&&!partial)return call;
- const groupGuide=grouped?'\nread.groupFilter: условия на агрегаты групп; population=metric или whole_purchase. quote — точная фраза, valueQuote — буквальный порог с единицей. Итог относится к исходной выборке. read.rowSelection: логический отбор частей операций; field и expression те же, что в conditions, quote охватывает всё условие, negated инвертирует его. Область и даты, общие для всех альтернатив, передай в conditions. У обоих фильтров set.anyOf — ИЛИ между списками, И внутри списка, clear — явная цитата о снятии.':'';
+ if(cohorts&&!revision){
+  type SubjectBranch=ChildSchema&{properties?:{parameters?:{properties?:{subject?:{anyOf?:unknown[]}}}}};
+  const top=(schema as {anyOf?:{properties?:{intent?:{anyOf?:SubjectBranch[]}}}[]}).anyOf?.[0]?.properties?.intent?.anyOf;
+  if(top?.some(action=>action.properties?.action?.enum?.some(name=>name==='read'||name==='explain'))){
+   const subject=top.find(action=>action.properties?.action?.enum?.includes('explain'))?.properties?.parameters?.properties?.subject;
+   if(subject?.anyOf)subject.anyOf.push(aggregateReadSubjectSchema);
+   else top.push(aggregateReadIntentSchema);
+   aggregate=true;
+  }
+ }
+ if(!grouped&&!partial&&!aggregate)return call;
+ const groupGuide=grouped?(!cohorts?'\nread.groupFilter: условия на агрегаты групп; population=metric или whole_purchase. quote — точная фраза, valueQuote — буквальный порог с единицей. Итог относится к исходной выборке. read.rowSelection: логический отбор частей операций; field и expression те же, что в conditions, quote охватывает всё условие, negated инвертирует его. Область и даты, общие для всех альтернатив, передай в conditions. У обоих фильтров set.anyOf — ИЛИ между списками, И внутри списка, clear — явная цитата о снятии.':
+  '\nread.groupFilter — агрегаты metric или whole_purchase, valueQuote — порог с единицей. rowSelection — условия на части операций, negated означает НЕ. Общие область и даты в conditions. set.anyOf — ИЛИ между списками, И внутри списка. quote — полное условие или явное снятие для clear.'):'';
  const continuationGuide=grouped&&continuing?'\nДля изменения одного сохранённого порога используй continue/reference и replace_threshold: alternative и condition с 1, operator=null сохраняет сравнение, quote и valueQuote дословно из текущей реплики. Остальные условия сохраняются.':'';
  const revisionGuide=grouped&&revision?'\nВ revision/edit меняй порог выбранного раздела через groupFilter.replace_threshold. alternative и condition с 1, operator=null сохраняет сравнение, quote и valueQuote из текущей реплики.':'';
- const partialGuide=partial?'\nШаг unavailable допустим в report с доступными действиями, если от этого шага ничего не зависит и он ничего не использует. Для всех шагов сохрани action целиком в sourceQuote. Причины: outside_finance — вне финансов, capability_unavailable — отсутствует инструмент. Недостаток данных или неоднозначность требуют уточнения.':'';
- const factGuide=groupedBindings?'\nДля суммы по всем отобранным группам свяжи read с groupFilter через selected_group_total. Это не общий итог исходной выборки.':'';
- const expanded={...call,schema,prompt:call.prompt+groupGuide+continuationGuide+revisionGuide+partialGuide+factGuide};
+ const partialGuide=partial?(!cohorts?'\nШаг unavailable допустим в report с доступными действиями, если от этого шага ничего не зависит и он ничего не использует. Для всех шагов сохрани action целиком в sourceQuote. Причины: outside_finance — вне финансов, capability_unavailable — отсутствует инструмент. Недостаток данных или неоднозначность требуют уточнения.':
+  '\nunavailable — независимый шаг без инструмента либо вне финансов, только при наличии доступных шагов. sourceQuote охватывает каждый шаг. Нехватка данных и неоднозначность требуют уточнения.'):'';
+ const factGuide=groupedBindings?(cohorts?'\nselected_group_total — итог отобранных групп. cohort_refund_share — доля подтверждённых возвратов в процентах.':'\nДля суммы по всем отобранным группам свяжи read с groupFilter через selected_group_total. Это не общий итог исходной выборки.'):'';
+ const aggregateGuide=aggregate?'\nexplain aggregate_read: cohort_refund_share — покупки и возвраты по отдельным датам, в report нужен sourceQuote. daily_without_largest — календарное среднее без крупнейшей покупки. report_exclude_purchase — пробный пересчёт с сохранением возвратов. Цитаты дословные.':
+  cohort?'\nВ report explain aggregate_read — доля возвратов по когорте, sourceQuote и отдельные цитаты для двух периодов.':'';
+ let prompt=call.prompt;
+ if(cohorts&&prompt.includes('\nПроверь перед отправкой JSON:'))prompt=prompt.replace(/\nВнешний объект имеет ровно два ключа\.[^\n]*/u,'');
+ if(cohorts&&prompt.includes('\nВыполни независимый разбор исходной реплики.'))prompt=prompt.replace(/\nСначала восстанови все существенные условия исходной реплики\.[^\n]*/u,'');
+ const expanded={...call,schema,prompt:prompt+groupGuide+continuationGuide+revisionGuide+partialGuide+factGuide+aggregateGuide};
  const compacted=boundedExtendedUnderstandingContract(expanded,input,Math.min(understandingEnvelopeBytes(call),64500));
  return boundedIndependentActionContract(compacted,input);
 }
@@ -185,8 +208,10 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
     const semantic=semanticExpressionUnderstanding(operators,input);
     if(matches(semantic))return semantic;
     if(stored?.phase==='understand'){
-     const previousGraph=extendSemanticGraph(semantic,input,true);
-     if(matches(previousGraph))return previousGraph;
+     for(const version of ['group_facts','filters'] as const){
+      const previousGraph=extendSemanticGraph(semantic,input,version);
+      if(matches(previousGraph))return previousGraph;
+     }
     }
     return extendSemanticGraph(semantic,input);
  };

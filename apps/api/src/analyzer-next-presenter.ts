@@ -1,4 +1,5 @@
 import {specialReportFacts} from '../../../packages/analyzer/src/next/special-report-facts.ts';
+import {cohortRefundFacts} from '../../../packages/analyzer/src/next/aggregate-read.ts';
 import {savingsPlanSnapshot} from '../../../packages/analyzer/src/next/savings-followup.ts';
 import {decisionMetadata} from '../../../packages/analyzer/src/next/decision-scenario-calculators.ts';
 import {calculatorFieldLabel} from '../../../packages/analyzer/src/next/local-calculators.ts';
@@ -152,6 +153,12 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
     if(result.kind==='explanation'){
      sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Пояснение'});
      narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+'. '+result.text});
+    }else if(result.kind==='refund_cohort'){
+     specialFacts.push(...cohortRefundFacts(result.result,sections.length+1));
+     sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Возвраты по когорте покупок'});
+     narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+'. '+result.result.text});
+     if(result.result.cohort&&prepared.sections.some(section=>section.kind==='bound_calculation'&&section.bindings.some(binding=>binding.step===result.key&&binding.fact==='cohort_refund_share')))
+      narrative.push({kind:'limitation',text:'Доля возвратов, переданная в расчёт, округлена до 0,01 процентного пункта.'});
     }else if(result.kind==='monthly_report'){
      specialFacts.push(...specialReportFacts(result,sections.length+1));
      if(!result.answer.report)throw new TypeError('NEXT_RESULT_INVALID');
@@ -392,6 +399,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
   return unavailable('Не удалось безопасно связать исходный показатель и следующий расчёт. Уточните, какой результат использовать и в каком качестве.',code,true);
  if(code==='TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE')return unavailable(compositionErrorText(code),code,true);
  if(code==='TASK_GROUP_FILTER_CONTEXT_REQUIRED')return unavailable('В выбранном отчёте нет сохранённого отбора групп.',code,true);
+ if(code==='TASK_REPORT_EXCLUSION_STALE'||code==='TASK_REPORT_EXCLUSION_SCOPE')return unavailable('Сначала покажите исходный отчёт чистых расходов на актуальных данных с точным периодом. Для пересчёта укажите одну целую покупку.',code,true);
  if(code==='TASK_ROW_SELECTION_CONTEXT_REQUIRED')return unavailable('В выбранном отчёте нет сохранённых логических условий на операции.',code,true);
  if(code==='TASK_GROUP_SCOPE_CONFLICT')return unavailable('Для отбора по агрегатам укажите показатель и разрез групп, например магазины или категории.',code,true);
  if(code==='TASK_GROUP_THRESHOLD_LITERAL_REQUIRED'||code==='TASK_GROUP_COMPARATOR_CONFLICT'||code==='TASK_GROUP_THRESHOLD_UNIT_CONFLICT')

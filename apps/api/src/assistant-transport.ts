@@ -41,11 +41,11 @@ export function assistantWireBody(call:CompletionInput,bound:{modelVersion:strin
 
 /** Deduplicate identical schema nodes, including calculator continuations.
  * The server keeps the original closed schema; no constraint is removed. */
-export function compactAssistantSchema(schema: unknown,minLength=96): unknown {
+export function compactAssistantSchema(schema: unknown,minLength=96,shortNames=false): unknown {
   const counts=new Map<string,number>(),nodes=new Map<string,any>();
   const walk=(v:any)=>{if(!v||typeof v!=='object')return;if(Array.isArray(v)){v.forEach(walk);return;}if(typeof v.type==='string'||Array.isArray(v.anyOf)||minLength<96&&Array.isArray(v.enum)){const key=JSON.stringify(v);if(key.length>=minLength){counts.set(key,(counts.get(key)??0)+1);nodes.set(key,v);}}Object.values(v).forEach(walk);};
   walk(schema);
-  const names=new Map([...counts].filter(([,count])=>count>1).map(([key],i)=>[key,'d'+(i+1)]));
+  const names=new Map([...counts].filter(([,count])=>count>1).map(([key],i)=>[key,shortNames?i.toString(36):'d'+(i+1)]));
   const convert=(v:any,definition?:string):any=>{if(!v||typeof v!=='object')return v;if(Array.isArray(v))return v.map(x=>convert(x));const key=JSON.stringify(v),name=names.get(key);if(name&&key!==definition)return {$ref:'#/$defs/'+name};return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,convert(x)]));};
   const root=convert(schema);
   if(names.size)root.$defs=Object.fromEntries([...names].map(([key,name])=>[name,convert(nodes.get(key),key)]));
@@ -63,17 +63,18 @@ export function compactAssistantSchema(schema: unknown,minLength=96): unknown {
 /** JSON Schema string enums imply their type. Keep every accepted value and
  * the original journal fingerprint, which uses the server contract. */
 export function compactUnderstandingWireSchema(schema:unknown):unknown{
- let logicalSelection=false;
+ let logicalSelection=false,aggregate=false;
  const strip=(value:unknown):unknown=>{
   if(Array.isArray(value))return value.map(strip);
   if(!value||typeof value!=='object')return value;
   const object=value as Record<string,unknown>;
   if(Object.hasOwn(object,'rowSelection')&&Object.hasOwn(object,'groupFilter'))logicalSelection=true;
+  if(Array.isArray(object.enum)&&object.enum.includes('aggregate_read'))aggregate=true;
   const stringEnum=object.type==='string'&&Array.isArray(object.enum)&&object.enum.every(entry=>typeof entry==='string');
   return Object.fromEntries(Object.entries(object).filter(([key])=>!stringEnum||key!=='type').map(([key,entry])=>[key,strip(entry)]));
  };
  const stripped=strip(schema);
  // The extended analytical contract repeats smaller schema nodes. Older
  // logical contracts retain their original serialized transport schema.
- return compactAssistantSchema(stripped,logicalSelection?40:48);
+ return compactAssistantSchema(stripped,logicalSelection||aggregate?40:48,aggregate);
 }

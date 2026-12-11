@@ -16,6 +16,7 @@ import {canonicalFinancial} from './financial-equality.ts';
 
 function referencedFact(source:ReportStep|undefined,factPhrase:string){
  const intent=source?.intent;
+ if(intent?.action==='explain'&&intent.parameters.subject.kind==='aggregate_read'&&intent.parameters.subject.analysis.mode==='cohort_refund_share')return explicitFactKey('refund_cohort',factPhrase);
  if(!intent||!['calculate','read','monthly_report','savings_review'].includes(intent.action))return null;
  const read=intent.action==='read'?intent.parameters:null;
  return explicitFactKey(intent.action==='calculate'?intent.parameters.calculator:intent.action,factPhrase,read?.metric,read?.groupFilter?.operation==='set');

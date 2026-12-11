@@ -1,6 +1,8 @@
 import {readRefreshRequest} from '../../../packages/analyzer/src/next/read-refresh.ts';
 import {assertReferences} from './operations.ts';
 import {isAggregateRead} from '../../../packages/analyzer/src/next/aggregate-read.ts';
+import type {RefundCohortRead} from '../../../packages/analyzer/src/next/aggregate-read.ts';
+import {connectedDependencies} from '../../../packages/analyzer/src/dependencies.ts';
 import {HttpError} from './types.ts';
 import {reportRevisionSignal,revisionReportHandle,selectedRevisionGraph} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {merchantDictionaryRevision} from '../../../packages/finance-core/src/merchant-dictionary.ts';
@@ -17,6 +19,7 @@ import {registryReferenceSignal} from '../../../packages/analyzer/src/obligation
 import type {AssistantModel} from './assistant-workflow.ts';
 import {prepareAssistantChange} from './assistant-changes.ts';
 import {ledgerEvidence} from './analyzer-next-ledger-evidence.ts';
+import {aggregateRead} from './analyzer-next-aggregate-read.ts';
 import {inspectAnalyzerChange} from './analyzer-next-inspection.ts';
 import {readAnalyzerClassification} from './classification-store.ts';
 import {readAnalyzerBudgets} from './analyzer-budget-read.ts';
@@ -164,7 +167,7 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
      }
      return results;
     }),
-    readGraph:(run,modelVersion,onRead)=>within(async db=>{
+    readGraph:(run,modelVersion,onRead,onEvidence)=>within(async db=>{
      // Graph edges may consume historical facts: keep all of them in one
      // request-local snapshot, even when individual reads look ordinary.
      const snapshot=reportSnapshot(db,true);
@@ -173,7 +176,17 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
       if(monthlyEvidence)await attachMonthlyCoverage(db,await snapshot.dataset(),query,result);
       onRead({...result,answer:{...result.answer,presentation}});
       return result.answer.result!;
-     },{reviewSavings:(request:SavingsFollowup,source:SavingsPlanSource)=>timed('readMs',()=>inspectFreshSavingsFollowup(db,userId,env,request,source,snapshot.dataset))}));
+     },{
+      reviewSavings:(request:SavingsFollowup,source:SavingsPlanSource)=>timed('readMs',()=>inspectFreshSavingsFollowup(db,userId,env,request,source,snapshot.dataset)),
+      readCohort:(request:RefundCohortRead)=>timed('readMs',async()=>{
+       const dataset=await snapshot.dataset();
+       if(dataset.state.generation!==env.scope.generation||dataset.state.revision!==env.dataRevision)throw new PreparationError('TASK_RESULT_STALE');
+       await assertReferences(db,userId,env.global.filter);
+       const {dependencyIds,...result}=aggregateRead(request,env,{catalog:dataset.state,rows:dataset.operations,links:dataset.links,activeLinkIds:new Set(dataset.state.links.filter(link=>link.active).map(link=>link.id))});
+       onEvidence(connectedDependencies(dependencyIds,dataset.links));
+       return result;
+      }),
+     }));
     }),
     monthlyReport:(request,global)=>within(async db=>{
      const snapshot=reportSnapshot(db,true),dataset=await snapshot.dataset();
