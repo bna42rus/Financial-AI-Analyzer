@@ -229,6 +229,14 @@ export function extendNextUnderstandingContract(previous:CompletionInput,input:P
     }
     const analytical=extendSemanticGraph(semantic,input);
     if(matches(analytical))return analytical;
+    if(stored?.phase==='understand'){
+     const legacyTyped=extendTypedAnalysisContract(analytical,input,true);
+     if(matches(legacyTyped))return legacyTyped;
+     const legacyReplacement=compositionReplacementContract(legacyTyped,input,true);
+     if(matches(legacyReplacement))return legacyReplacement;
+     const legacyPlan=compositionPlanContract(previous,legacyReplacement,input);
+     if(matches(legacyPlan))return legacyPlan;
+    }
     const typedAnalysis=extendTypedAnalysisContract(analytical,input);
     if(matches(typedAnalysis))return typedAnalysis;
     const replacement=compositionReplacementContract(typedAnalysis,input);

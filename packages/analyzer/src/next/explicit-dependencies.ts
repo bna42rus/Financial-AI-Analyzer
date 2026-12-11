@@ -14,10 +14,12 @@ import {localReportIntent} from './local-report.ts';
 import {explicitFactKey} from './composition-fact-registry.ts';
 import {canonicalFinancial} from './financial-equality.ts';
 import {sectionCalculator} from './composition-revision.ts';
+import {publicBankCalculator} from './public-bank-scenario.ts';
 
 function referencedFact(source:ReportStep|undefined,factPhrase:string){
  const intent=source?.intent;
  if(intent?.action==='goal'||intent?.action==='contract')return explicitFactKey(intent.action==='goal'?'goal':'contract_terms',factPhrase);
+ if(intent?.action==='source'&&intent.parameters.kind==='bank_offer_scenario')return explicitFactKey(publicBankCalculator(intent.parameters.product),factPhrase);
  if(intent?.action==='explain'){
   const {subject}=intent.parameters;
   if(subject.kind==='specialized_read'||subject.kind==='aggregate_read')return explicitFactKey(subject.analysis.mode==='cohort_refund_share'?'refund_cohort':subject.analysis.mode,factPhrase);
@@ -71,6 +73,7 @@ function restoredFact(section:CompositionDraftSection|undefined,phrase:string){
  if(!section)return null;
  if(section.kind==='read')return explicitFactKey('read',phrase,section.query.metric,!!section.query.options?.groupFilter);
  if(section.kind==='specialized_read')return explicitFactKey(section.request.mode,phrase);
+ if(section.kind==='public_bank_scenario')return explicitFactKey(publicBankCalculator(section.scenario.request.product),phrase);
  return explicitFactKey(sectionCalculator(section)??section.kind,phrase);
 }
 function comparableEdits(parameters:CalculationParameters){

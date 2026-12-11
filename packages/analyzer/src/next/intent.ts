@@ -1,6 +1,10 @@
 import {continuedGroupFilterEditSchema} from '../group-filter.ts';
 import {aggregateReadSubjectSchema,cohortReadSubjectSchema,cohortEditSubjectSchema} from './aggregate-read.ts';
 import {specializedSubjectSchema} from './specialized-read.ts';
+import {specializedEditSchema} from './specialized-revision.ts';
+import {publicBankScenarioSchema} from './public-bank-scenario.ts';
+import type {PublicBankScenarioSubject} from './public-bank-scenario.ts';
+import type {SpecializedMode} from './specialized-read.ts';
 import {rowSelectionEditSchema} from './row-selection.ts';
 import type {RowSelectionEdit} from './row-selection.ts';
 import type {GroupFilterEdit} from '../group-filter.ts';
@@ -86,7 +90,7 @@ export type SimpleIntent =
   | Envelope<'explain',{subject:{kind:'concept'; question:string}|{kind:'result'; handle:string}|LedgerSubject|RegistryReadSubject|PurchaseSubject}>
   | Envelope<'advise',{goal:string; constraints:string[]; evidence:string[]}>
   | Envelope<'propose',NextChange>
-  | Envelope<'source',FinancialSourceRequest>
+  | Envelope<'source',FinancialSourceRequest|PublicBankScenarioSubject>
   | Envelope<'interface',{command:string}>
   | Envelope<'clarify',{question:string; missing:string[]}>
   | Envelope<'unavailable',{reason:'outside_finance'|'capability_unavailable'}>
@@ -98,6 +102,7 @@ export const aggregateReadIntentSchema=envelope('explain',closed({subject:aggreg
 export const cohortReadIntentSchema=envelope('explain',closed({subject:cohortReadSubjectSchema}));
 export const cohortEditIntentSchema=envelope('explain',closed({subject:cohortEditSubjectSchema}));
 export const specializedReadIntentSchema=envelope('explain',closed({subject:specializedSubjectSchema}));
+export const specializedEditIntentSchema=(mode?:SpecializedMode|'public_bank_scenario')=>envelope('explain',closed({subject:specializedEditSchema(mode)}));
 const unavailableIntent=envelope('unavailable',closed({reason:en(['outside_finance','capability_unavailable'])}));
 export const unavailableReportStepSchema={...unavailableIntent,properties:{...unavailableIntent.properties,
  binding:closed({mode:en(['new'])}),presentation:closed({format:en(['auto']),detail:en(['normal'])})}};
@@ -122,6 +127,7 @@ export const budgetIntentSchema=envelope('budgets',{...budgetReadSchema,required
 export const proposalIntentSchema=envelope('propose',assistantChangeSchema);
 export const sourceIntentSchema=envelope('source',financialSourceSchema);
 export const bankOfferIntentSchema=envelope('source',bankOfferSchema);
+export const publicBankScenarioIntentSchema=envelope('source',publicBankScenarioSchema);
 const readSchema=envelope('read',closed({metric:nullable(en(readCapability.metrics)), grouping:nullable(en(readCapability.groupings)), comparison:nullable(en(readCapability.comparisons)), conditions:list(conditionEditSchema,32), options:analysisOptionsSchema}));
 export const groupFilterReadSchema={...readSchema,properties:{...readSchema.properties,parameters:{
  ...readSchema.properties.parameters as ReturnType<typeof closed>,
@@ -195,8 +201,8 @@ export function parseIntent(raw:unknown):Intent {
        assertClosedSchema(frame,reportRevisionSchema({type:'null'},params.revision,maxCompositionSections));
       }else assertClosedSchema(frame,reportSchema({type:'null'},quoted));
       for(const step of (raw as Extract<Intent,{action:'report'}>).parameters.steps)
-        assertClosedSchema(step.intent,{anyOf:params?.revision&&params.revision!=='replace'?[...reportRevisionChildSchemas.map(s=>s===readSchema?groupFilterReadSchema:s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:s),depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,cohortEditIntentSchema,goalIntentSchema]:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,...(quoted?[unavailableReportStepSchema,aggregateReadIntentSchema,specializedReadIntentSchema,contractTermsIntentSchema,goalIntentSchema]:[])]});
-    } else assertClosedSchema(raw,{anyOf:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,registryReadIntentSchema,purchaseIntentSchema,aggregateReadIntentSchema,specializedReadIntentSchema,cohortEditIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema]});
+        assertClosedSchema(step.intent,{anyOf:params?.revision&&params.revision!=='replace'?[...reportRevisionChildSchemas.map(s=>s===readSchema?groupFilterReadSchema:s===registryCalendarIntentSchema?registryCalendarRuntimeIntentSchema:s===legacyCalculationIntentSchema?runtimeCalculationIntentSchema:s),depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,cohortEditIntentSchema,specializedEditIntentSchema(),goalIntentSchema]:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,...(quoted?[unavailableReportStepSchema,aggregateReadIntentSchema,specializedReadIntentSchema,contractTermsIntentSchema,goalIntentSchema,publicBankScenarioIntentSchema]:[])]});
+    } else assertClosedSchema(raw,{anyOf:[...runtimeSimpleSchemas,standaloneInvestmentRuntimeIntentSchema,registryCalendarRuntimeIntentSchema,depositContractIntentSchema,explicitDecisionIntentSchema,extendedDecisionIntentSchema,expressionIntentSchema,monthlyReportIntentSchema,savingsReviewIntentSchema,registryReadIntentSchema,purchaseIntentSchema,aggregateReadIntentSchema,specializedReadIntentSchema,cohortEditIntentSchema,goalIntentSchema,envelope('source',marketReferenceSchema),bankOfferIntentSchema,publicBankScenarioIntentSchema]});
   } catch {invalid();}
   const intent = structuredClone(raw) as Intent;
   if(intent.action!=='report') {checkSimple(intent); return intent;}

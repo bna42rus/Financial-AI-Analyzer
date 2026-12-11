@@ -27,6 +27,7 @@ import type {CompositionSection,CompositionDraftSection,CompositionResult} from 
 import type {Presentation,ReportStep} from './intent.ts';
 import {calculatorCompositionFacts,registeredScenarioFactKeys,compositionLoanFacts,compositionFactAccepts,isMonthlyCompositionFact,compositionExtraFactKeys,compositionExtraBindingFields,standaloneInvestmentFactKeys,investmentDiagnosticFactKeys,cashflowCalendarFactKeys,depositContractFactKeys,explicitDecisionFactKeys,explicitCapitalFields,explicitCapitalFact} from './composition-fact-registry.ts';
 import type {CompositionFactDescriptor as Descriptor} from './composition-fact-registry.ts';
+import {publicBankCalculator} from './public-bank-scenario.ts';
 export {compositionExtraFactKeys,compositionExtraBindingFields} from './composition-fact-registry.ts';
 
 export const compositionBindingFields=['baseRubles','monthlyExpensesRubles','monthlyIncomeRubles','targetRubles','reserveRubles'] as const;
@@ -72,6 +73,12 @@ function descriptor(section:CompositionDraftSection,binding:CompositionBinding,a
  if(section.kind==='monthly_report'||section.kind==='savings_review'){
   const d=specialReportFactDescriptors[section.kind][fact];
   return field==='baseRubles'&&d?d:null;
+ }
+ if(section.kind==='public_bank_scenario'){
+  const calculator=publicBankCalculator(section.scenario.request.product);
+  const fields=calculator==='loan'?compositionLoanFacts:calculatorCompositionFacts(calculator);
+  const d=fields&&Object.hasOwn(fields,fact)?fields[fact]:null;
+  return d&&compositionFactAccepts(d,field)?d:null;
  }
  if(![...compositionBindingFields,...compositionLoanBindingFields,...compositionExtraBindingFields,...explicitCapitalFields].includes(field as never)||
     ![...compositionFactKeys,...compositionExtraFactKeys,...standaloneInvestmentFactKeys,...investmentDiagnosticFactKeys,...cashflowCalendarFactKeys,...registeredScenarioFactKeys,...depositContractFactKeys,...explicitDecisionFactKeys,...extendedDecisionFactKeys,...expressionFactKeys,selectedGroupTotalFact].includes(fact))return null;
@@ -166,6 +173,9 @@ function sourceFact(section:CompositionSection,result:CompositionResult,binding:
   if(binding.fact==='goal_monthly_capacity')return {ref:prefix+binding.fact,label:d.label,unit:'money',value:result.execution.monthlyAvailableMinor,display:factDisplay(result.execution.monthlyAvailableMinor,'money'),flow:true,flowRole:'monthly_rate',periodMonths:1};
   report={index,label:d.label,calculation:result.result};
   evidence=result.facts.flatMap(fact=>fact.monthlyFlowEvidence??[]);
+ }else if(result.kind==='public_bank_scenario'){
+  if(result.application.kind!=='calculation')return unavailable();
+  report={index,label:d.label,calculation:result.application.result};
  }else if(result.kind==='bound_loan'){
   if(section.kind!=='bound_loan')return unavailable();
   report={index,label:d.label,calculation:result.result};

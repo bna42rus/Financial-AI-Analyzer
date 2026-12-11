@@ -29,6 +29,9 @@ type Request=
  |{mode:'approximate_purchase';amountFrom?:string;amountThrough?:string}
  |SpendingPlan|BudgetComparison|CatalogAnalysis|AggregateRead;
 export type ScopedSelection={kind:'scoped_selection';period:Period}&Request;
+export const directScopedModes=['expense_union','merchant_profile','counterparty_transfer','disabled_account','latest_communication','approximate_purchase'] as const;
+type DirectMode=typeof directScopedModes[number];
+export type DirectScopedRead=Extract<ScopedSelection,{mode:DirectMode}>;
 export type ScopedSelectionSubject={kind:'scoped_selection';questionQuote:string};
 type Parsed=
  |{mode:'expense_union';groups:{category:string;bank?:string}[];exclude?:string;excludeDelivery:boolean;period?:string}
@@ -106,6 +109,9 @@ export function resolveScopedSelection(subject:ScopedSelectionSubject,env:Enviro
   return {kind:'scoped_selection',...resolveSpendingPlan(parsed,env)};
  let period:Period={};
  if(parsed.period){if(!isExactPeriodLiteral(parsed.period,env.date))throw new TypeError('TASK_PERIOD_UNSUPPORTED');period=periodExpression(parsed.period,parsed.period,env.date);}
+ return resolveDirectScopedRead(parsed,env,period);
+}
+export function resolveDirectScopedRead(parsed:Extract<Parsed,{mode:DirectMode}>,env:Environment,period:Period):DirectScopedRead{
  const category=(label:string,implicit=false)=>resolveOwnedCategory(label,env,implicit);
  const base={kind:'scoped_selection' as const,period};
  if(parsed.mode==='expense_union'){
@@ -135,7 +141,7 @@ export function resolveScopedSelection(subject:ScopedSelectionSubject,env:Enviro
   const names=env.catalog.counterparties.map(c=>c.name);
   // An employer is an actual named counterparty, not a guessed source of income.
   const label=parsed.party==='работодателя'?'работодатель':parsed.party;
-  const candidates=names.flatMap((n,i)=>foldSource(n)===label?[i]:[]);
+  const candidates=names.flatMap((n,i)=>foldSource(n)===foldSource(label)?[i]:[]);
   const i=candidates.length===1?candidates[0]!:sourceNameIndex('counterparties',parsed.party,env.question,names);
   return {...base,mode:parsed.mode,counterpartyId:env.catalog.counterparties[i]!.id,direction:parsed.direction};
  }
@@ -150,7 +156,7 @@ export function resolveScopedSelection(subject:ScopedSelectionSubject,env:Enviro
  return {...base,mode:parsed.mode,amountFrom,amountThrough};
 }
 
-function resolveOwnedCategory(label:string,env:Environment,implicit=false){
+export function resolveOwnedCategory(label:string,env:Environment,implicit=false){
   const categories=env.catalog.categories;
   const names=label.includes('/')?categories.map(c=>c.parentId?(categories.find(p=>p.id===c.parentId)?.name??'')+' / '+c.name:c.name):categories.map(c=>c.name);
   const index=implicit?names.map(foldSource).flatMap((n,i)=>n===foldSource(label)?[i]:[]):[sourceNameIndex('categories',label,env.question,names)];

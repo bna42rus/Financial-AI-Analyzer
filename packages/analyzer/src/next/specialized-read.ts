@@ -1,5 +1,5 @@
 import {factDisplay} from '../fact-display.ts';
-import {parseQuotedMoney} from '../money-literals.ts';
+import {parseMoneyRange,parseQuotedMoney} from '../money-literals.ts';
 import type {Fact} from '../report.ts';
 import {questionQuote} from '../task-literals.ts';
 import {resolveBudgetComparison} from './budget-decisions.ts';
@@ -8,6 +8,8 @@ import {isExactPeriodLiteral,periodExpression,periodFacts,quotedRolePeriod} from
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {spokenMoneyLiteral,spokenPercentLiteral} from './spoken-numbers.ts';
 import {resolveSpendingPlan} from './spending-plans.ts';
+import {resolveDirectScopedRead,resolveOwnedCategory} from './scoped-selection.ts';
+import type {DirectScopedRead} from './scoped-selection.ts';
 import type {AggregateRead} from './aggregate-read.ts';
 import type {BudgetComparison} from './budget-decisions.ts';
 import type {CatalogAnalysis} from './catalog-analysis.ts';
@@ -17,11 +19,17 @@ import type {Environment} from './tasks.ts';
 type Groups={first:string[];second:string[]};
 type Request=
  |Extract<AggregateRead,{mode:'other_transfer_frequency'|'merchant_threshold'|'daily_without_largest'}>
- |CatalogAnalysis|SpendingPlan|BudgetComparison;
+ |DirectScopedRead|CatalogAnalysis|SpendingPlan|BudgetComparison;
 export type SpecializedRead={kind:'scoped_selection'}&Request;
 export type SpecializedSubject={kind:'specialized_read';analysis:
  |{mode:'other_transfer_frequency';periodQuote:string|null;ownTransfers:'exclude'}
  |{mode:'merchant_threshold';periodQuote:string|null;sumAboveQuote:string;purchaseAtMostQuote:string}
+ |{mode:'merchant_profile';periodQuote:string|null;merchantQuote:string}
+ |{mode:'disabled_account';periodQuote:string|null;accountQuote:string}
+ |{mode:'approximate_purchase';periodQuote:string|null;rangeQuote:string|null}
+ |{mode:'counterparty_transfer';periodQuote:string|null;partyQuote:string;direction:'in'|'out'}
+ |{mode:'latest_communication';periodQuote:string|null}
+ |{mode:'expense_union';periodQuote:string|null;clauses:{categoryQuote:string;bankQuote:string|null}[];excludeQuote:string|null;excludeDelivery:boolean}
  |{mode:'party_rename_history';periodQuote:string|null;partyQuote:string}
  |{mode:'category_structure';periodQuote:string|null}
  |{mode:'budget_compare';periodQuote:string|null;categoryQuote:string;budgetQuote:string}
@@ -37,9 +45,16 @@ const closed=(properties:Record<string,unknown>)=>({type:'object',additionalProp
 const list=(items:unknown,minItems:number,maxItems:number)=>({type:'array',items,minItems,maxItems});
 const names=list(q,1,5),groups=closed({first:names,second:names});
 const analysis=(mode:string,fields:Record<string,unknown>={},periodQuote:unknown=optional(q))=>closed({mode:en(mode),periodQuote,...fields});
+const clauses=list(closed({categoryQuote:q,bankQuote:optional(q)}),1,12);
 export const specializedSubjectSchema=closed({kind:en('specialized_read'),analysis:{anyOf:[
  analysis('other_transfer_frequency',{ownTransfers:en('exclude')}),
  analysis('merchant_threshold',{sumAboveQuote:q,purchaseAtMostQuote:q}),
+ analysis('merchant_profile',{merchantQuote:q}),
+ analysis('disabled_account',{accountQuote:q}),
+ analysis('approximate_purchase',{rangeQuote:optional(q)}),
+ analysis('counterparty_transfer',{partyQuote:q,direction:en('in','out')}),
+ analysis('latest_communication'),
+ analysis('expense_union',{clauses,excludeQuote:optional(q),excludeDelivery:{type:'boolean'}}),
  analysis('party_rename_history',{partyQuote:q}),
  analysis('category_structure'),
  analysis('budget_compare',{categoryQuote:q,budgetQuote:q}),
@@ -57,6 +72,12 @@ export function suggestedSpecializedModes(question:string):Set<SpecializedMode>{
  if(/переимен|смен\p{L}* (?:им[ея]|названи)|изменени\p{L}* (?:им[ея]|названи)/u.test(q))modes.add('party_rename_history');
  if(/категори/u.test(q)&&/структур|дерев|одноим|повторяющ|дубл|реорганиз/u.test(q))modes.add('category_structure');
  if(/магазин|торгов\p{L}* точк|продавц/u.test(q)&&/выше|больше|дороже|превыш|максим|предел/u.test(q))modes.add('merchant_threshold');
+ if(/алиас|(?:разн|подтвержден)\p{L}* (?:вариант\p{L}* (?:имен|названи)|написани)|подтвержденн\p{L}* профил/u.test(q))modes.add('merchant_profile');
+ if(/отключ\p{L}*|исключ\p{L}* из аналитик/u.test(q)&&/счет/u.test(q))modes.add('disabled_account');
+ if(/покупк/u.test(q)&&/диапазон|примерно|приблизительн|около|от\s+\d+.{0,50}\s+до\s+\d+/u.test(q))modes.add('approximate_purchase');
+ if(/перевод|перевел|перевела/u.test(q)&&/контрагент|работодател|исходящ|входящ/u.test(q))modes.add('counterparty_transfer');
+ if(/последн/u.test(q)&&/(?:пять|5)(?![\p{L}\p{N}])/u.test(q)&&/связ[ьи]/u.test(q))modes.add('latest_communication');
+ if(/расход|трат|потрат/u.test(q)&&/доставк|категори/u.test(q)&&/кроме|исключ|\sбез\s|т[ -]?банк|сбер|тинькофф/u.test(q))modes.add('expense_union');
  if(/категори/u.test(q)&&/бюджет/u.test(q)&&/свер|сравн|отлич|разниц|расхожд/u.test(q))modes.add('budget_compare');
  if(/необязательн|обязательн.{0,30}(?:расход|трат|категори)|(?:расход|трат|категори).{0,30}обязательн|рабочи.{0,70}личн|личн.{0,70}рабочи/u.test(q))modes.add('spending_partition');
  if(/эконом|освобод|высвобод/u.test(q)||/сократ|выгод/u.test(q)&&/трат|расход|категори|такси|доставк/u.test(q)){
@@ -88,6 +109,23 @@ export function resolveSpecializedRead(subject:SpecializedSubject,env:Environmen
  const period=a.periodQuote===null?undefined:periodQuote(a.periodQuote);
  const scoped=(request:Request):SpecializedRead=>({kind:'scoped_selection',...request});
  const quotedGroups=(g:Groups)=>({first:g.first.map(named),second:g.second.map(named)});
+ const direct=(request:Parameters<typeof resolveDirectScopedRead>[0])=>resolveDirectScopedRead(request,env,period?quotedRolePeriod(period,env.question,env.date):{});
+ if(a.mode==='merchant_profile')return direct({mode:a.mode,merchant:named(a.merchantQuote)});
+ if(a.mode==='disabled_account')return direct({mode:a.mode,account:named(a.accountQuote)});
+ if(a.mode==='counterparty_transfer')return direct({mode:a.mode,party:named(a.partyQuote),direction:a.direction});
+ if(a.mode==='latest_communication'){
+  if(!suggestedSpecializedModes(env.question).has(a.mode))throw new TypeError('TASK_EVIDENCE_MISSING');
+  return direct({mode:a.mode});
+ }
+ if(a.mode==='approximate_purchase'){
+  const rawRange=a.rangeQuote===null?null:purchaseRange(src(a.rangeQuote));
+  if(!rawRange&&(!suggestedSpecializedModes(env.question).has(a.mode)||/от\s+[\d ]+.{0,60}\s+до\s+\d/u.test(foldSource(env.question))))throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
+  return {...direct({mode:a.mode}),...(rawRange?{amountFrom:rawRange.from,amountThrough:rawRange.through}:{})};
+ }
+ if(a.mode==='expense_union'){
+  if(a.excludeDelivery&&!/доставк/u.test(foldSource(env.question)))throw new TypeError('TASK_EVIDENCE_MISSING');
+  return direct({mode:a.mode,groups:a.clauses.map(c=>({category:named(c.categoryQuote),bank:c.bankQuote===null?undefined:named(c.bankQuote)})),exclude:a.excludeQuote===null?undefined:named(a.excludeQuote),excludeDelivery:a.excludeDelivery});
+ }
  if(a.mode==='other_transfer_frequency'||a.mode==='merchant_threshold'){
   const {from,through}=period?periodExpression(period,period,env.date):env.global.filter;
   if(!from||!through||from>env.date)throw new TypeError('TASK_PERIOD_UNSUPPORTED');
@@ -102,38 +140,56 @@ export function resolveSpecializedRead(subject:SpecializedSubject,env:Environmen
  if(a.mode==='budget_compare')return scoped(resolveBudgetComparison({mode:a.mode,period,category:named(a.categoryQuote),budget:named(a.budgetQuote)},env));
  if(a.mode==='spending_partition')return scoped(resolveSpendingPlan({mode:a.mode,period,partition:a.partition,groups:a.groups?quotedGroups(a.groups):undefined},env));
  if(a.mode==='spending_target'){
-  const literal=src(a.targetQuote);
-  let target:string;
-  try{
-   const amount=BigInt(parseQuotedMoney(literal,env.question));
-   if(amount<=0n)throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
-   target=(amount/100n).toString()+'.'+(amount%100n).toString().padStart(2,'0');
-  }catch{
-   const spoken=spokenMoneyLiteral(foldSource(literal),true);
-   if(!spoken)throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
-   target=spoken;
-  }
-  return scoped(resolveSpendingPlan({mode:a.mode,period,target,labels:a.categories?.map(named)},env));
+  return scoped(resolveSpendingPlan({mode:a.mode,period,target:savingsTarget(src(a.targetQuote),env.question),labels:a.categories?.map(named)},env));
  }
  if(a.mode==='spending_comparison'){
   const previous=periodQuote(a.previousQuote);
   if(!distinctQuotes(a.periodQuote,previous,env.question))throw new TypeError('TASK_PERIOD_EVIDENCE_AMBIGUOUS');
   return scoped(resolveSpendingPlan({mode:a.mode,period,previous,label:named(a.categoryQuote)},env));
  }
- const percent=(quote:string)=>{
-  const text=src(quote),source=foldSource(env.question);
-  if(!sourceOccurrences(text,env.question).some(span=>!/[.,+\-]/u.test(source[span.start-1]??'')))throw new TypeError('TASK_EVIDENCE_MISSING');
-  const numeric=/^(\d{1,3}(?:[.,]\d{1,2})?)\s*%$/u.exec(text)?.[1]??spokenPercentLiteral(foldSource(text))?.replace(/%$/u,'');
-  const value=numeric===undefined?NaN:Number(numeric.replace(',','.'));
-  if(!Number.isFinite(value)||value<0||value>100)throw new TypeError('TASK_EVIDENCE_MISSING');
-  return value;
- };
  if(!distinctQuotes(...a.percentQuotes,env.question))throw new TypeError('TASK_EVIDENCE_MISSING');
- return scoped(resolveSpendingPlan({mode:a.mode,period,groups:quotedGroups(a.groups),percents:[percent(a.percentQuotes[0]),percent(a.percentQuotes[1])]},env));
+ return scoped(resolveSpendingPlan({mode:a.mode,period,groups:quotedGroups(a.groups),percents:a.percentQuotes.map(value=>percentLiteral(src(value),env.question)) as [number,number]},env));
+}
+
+export function savingsTarget(literal:string,question:string){
+ try{
+  const amount=BigInt(parseQuotedMoney(literal,question));
+  if(amount<=0n)throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
+  return (amount/100n).toString()+'.'+(amount%100n).toString().padStart(2,'0');
+ }catch{
+  const spoken=spokenMoneyLiteral(foldSource(literal),true);
+  if(!spoken)throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
+  return spoken;
+ }
+}
+export function percentLiteral(text:string,question:string){
+ const source=foldSource(question);
+ if(!sourceOccurrences(text,question).some(span=>!/[.,+\-]/u.test(source[span.start-1]??'')))throw new TypeError('TASK_EVIDENCE_MISSING');
+ const numeric=/^(\d{1,3}(?:[.,]\d{1,2})?)\s*%$/u.exec(text)?.[1]??spokenPercentLiteral(foldSource(text))?.replace(/%$/u,'');
+ const value=numeric===undefined?NaN:Number(numeric.replace(',','.'));
+ if(!Number.isFinite(value)||value<0||value>100)throw new TypeError('TASK_EVIDENCE_MISSING');
+ return value;
+}
+
+export function purchaseRange(quote:string){
+ const match=/^от (.+?) до (.+)$/u.exec(foldSource(quote));
+ if(!match)throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
+ const range=parseMoneyRange(match[1],match[2]);
+ if(BigInt(range.from)<0n||BigInt(range.from)>BigInt(range.through))throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
+ return range;
 }
 
 // Each output names its scope and unit. Counts never bind to loan durations.
+const selectionFacts=(label:string)=>({
+ selection_total:{unit:'money',label},selection_count:{unit:'count',label:'Число выбранных операций'},
+} as const);
 export const specializedFactFields={
+ merchant_profile:selectionFacts('Расходы по подтверждённому профилю магазина'),
+ disabled_account:selectionFacts('Исключённые расходы по отключённому счёту'),
+ approximate_purchase:selectionFacts('Валовая сумма покупок в диапазоне'),
+ counterparty_transfer:selectionFacts('Сумма переводов по карточке контрагента и направлению'),
+ latest_communication:selectionFacts('Сумма выбранных последних оплат связи'),
+ expense_union:selectionFacts('Расходы по объединённой выборке'),
  other_transfer_frequency:{leading_transfer_total:{unit:'money',label:'Сумма переводов единственному лидеру'},leading_transfer_count:{unit:'count',label:'Число переводов единственному лидеру'}},
  merchant_threshold:{matched_merchant_count:{unit:'count',label:'Число подходящих магазинов'},matched_merchant_expenses:{unit:'money',label:'Чистые расходы по подходящим магазинам'}},
  daily_without_largest:{expenses_without_largest:{unit:'money',label:'Расходы без крупнейшей покупки'},daily_expenses_without_largest:{unit:'money',label:'Средние расходы за календарный день без крупнейшей покупки',flowRole:'daily_rate'}},
@@ -147,13 +203,14 @@ export const specializedFactFields={
 } as const;
 export type SpecializedMode=keyof typeof specializedFactFields;
 export function isSpecializedMode(mode:string):mode is SpecializedMode{return Object.hasOwn(specializedFactFields,mode);}
-export type SpecializedResult={text:string;values?:Record<string,string>};
+export type SpecializedResult={text:string;values?:Record<string,string>;unavailable?:true};
 export const specializedFactKeys=Object.values(specializedFactFields).flatMap(Object.keys);
 export function specializedFields(mode:SpecializedMode):Readonly<Record<string,{unit:'money'|'count';label:string;flowRole?:Fact['flowRole']}>>{
  return specializedFactFields[mode];
 }
 export function validSpecializedResult(mode:SpecializedMode,result:SpecializedResult):boolean{
- if(!result||typeof result.text!=='string'||!result.text.length||result.text.length>20000||Object.keys(result).some(key=>key!=='text'&&key!=='values'))return false;
+ if(!result||typeof result.text!=='string'||!result.text.length||result.text.length>20000||Object.keys(result).some(key=>!['text','values','unavailable'].includes(key)))return false;
+ if(result.unavailable!==undefined)return result.unavailable===true&&result.values===undefined;
  if(result.values===undefined)return true;
  const fields=specializedFields(mode);
  return !!result.values&&typeof result.values==='object'&&!Array.isArray(result.values)&&Object.entries(result.values).every(([key,value])=>

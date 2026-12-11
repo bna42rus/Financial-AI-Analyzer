@@ -1,8 +1,6 @@
 import {readRefreshRequest} from '../../../packages/analyzer/src/next/read-refresh.ts';
 import {assertReferences} from './operations.ts';
-import {isAggregateRead} from '../../../packages/analyzer/src/next/aggregate-read.ts';
 import type {AggregateResult,RefundCohortRead} from '../../../packages/analyzer/src/next/aggregate-read.ts';
-import {isSpecializedMode} from '../../../packages/analyzer/src/next/specialized-read.ts';
 import type {SpecializedRead,SpecializedResult} from '../../../packages/analyzer/src/next/specialized-read.ts';
 import type {LedgerEvidence} from '../../../packages/analyzer/src/next/ledger-evidence.ts';
 import {connectedDependencies} from '../../../packages/analyzer/src/dependencies.ts';
@@ -121,9 +119,20 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
   };
   const readLedger=async(db:PoolClient,request:LedgerEvidence,dataset:Dataset):Promise<AggregateResult&SpecializedResult&{dependencyIds:string[];scopedContextAccepted?:true}>=>{
    const data={catalog:dataset.state,rows:dataset.operations};
-   if(request.kind==='scoped_selection'&&(isAggregateRead(request)||isSpecializedMode(request.mode)||request.mode==='expense_union')){
+   if(request.kind==='scoped_selection'){
     if(dataset.state.generation!==env.scope.generation||dataset.state.revision!==env.dataRevision)throw new TypeError('TASK_SCOPED_UNION_STALE');
-    await assertReferences(db,userId,request.mode==='report_exclude_purchase'?request.scopeFilter:env.global.filter);
+    const filter=request.mode==='report_exclude_purchase'?request.scopeFilter:env.global.filter;
+    const categoryIds=request.mode==='expense_union'?[...request.groups.map(group=>group.categoryId),...request.excludedIds]:
+     request.mode==='budget_compare'||request.mode==='latest_communication'?[request.categoryId]:
+     request.mode==='spending_partition'||request.mode==='spending_alternatives'?[...request.groups.first,...request.groups.second,...(request.mode==='spending_partition'?request.overrides?.map(item=>item.categoryId)??[]:[])]:
+     request.mode==='spending_target'?request.groups:request.mode==='spending_comparison'?request.categories:[];
+    const accountId=request.mode==='disabled_account'?request.accountId:null;
+    const partyId=request.mode==='counterparty_transfer'?request.counterpartyId:request.mode==='party_rename_history'?request.partyId:null;
+    await assertReferences(db,userId,{...filter,
+     ...(categoryIds.length?{categoryIds:[...filter.categoryIds??[],...categoryIds]}:{}),
+     ...(accountId?{accountIds:[...filter.accountIds??[],accountId]}:{}),
+     ...(partyId?{counterpartyIds:[...filter.counterpartyIds??[],partyId]}:{}),
+    });
    }
    if(request.kind==='scoped_selection'){
     if(request.mode==='party_rename_history'||request.mode==='category_structure')return catalogAnalysis(db,userId,request,env,data,calendar.timezone);
@@ -204,8 +213,8 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
        return {text,...(cohort?{cohort}:{})};
       },
       readSpecialized:async (request:SpecializedRead)=>{
-       const {text,values}=await readEvidence(request);
-       return {text,...(values?{values}:{})};
+       const {text,values,unavailable}=await readEvidence(request);
+       return {text,...(values?{values}:{}),...(unavailable?{unavailable}:{})};
       },
      }));
     }),
@@ -219,8 +228,8 @@ export function executeNextRequest(pool:Pool,userId:string,value:unknown,provide
     ledgerEvidence:request=>within(async db=>readLedger(db,request,await timed('readMs',()=>operationsDataset(db,userId)))),
     budgets:({view,...request})=>within(db=>readAnalyzerBudgets(db,userId,request,calendar.now,view)),
     inspect:(inspection,sourceAnswerId)=>within(db=>inspectAnalyzerChange(db,userId,inspection,sourceAnswerId,{...calendar,currentDate:env.date},env.global.filter)),
-    source:async request=>{
-     try{return await readFinancialSources(request,env.date);}
+    source:async (request,freshBankTerms)=>{
+     try{return await readFinancialSources(request,env.date,undefined,undefined,freshBankTerms);}
      catch(error){if(error instanceof FinancialSourceError)throw new PreparationError(error.code);throw error;}
     },
     propose:(change,sourceAnswerId)=>within(async db=>{

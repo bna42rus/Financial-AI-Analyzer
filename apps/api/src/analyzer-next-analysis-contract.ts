@@ -1,6 +1,6 @@
 import {aggregateReadIntentSchema,cohortEditIntentSchema,specializedReadIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import {specializedFields,suggestedSpecializedModes} from '../../../packages/analyzer/src/next/specialized-read.ts';
-import {cohortEditSignal} from '../../../packages/analyzer/src/next/scoped-selection.ts';
+import {cohortEditSignal,directScopedModes} from '../../../packages/analyzer/src/next/scoped-selection.ts';
 import {reportRevisionSignal} from '../../../packages/analyzer/src/next/composition-revision.ts';
 import {boundedExtendedUnderstandingContract,boundedIndependentActionContract,understandingEnvelopeBytes} from './analyzer-next-capability-contract.ts';
 import {compositionRevisionContract,expandedRevisionContract} from './analyzer-next-revision-contract.ts';
@@ -12,12 +12,15 @@ const newBinding={type:'object',additionalProperties:false,required:['mode'],pro
 function pinNew<T extends {properties:Record<string,unknown>}>(entry:T){
  return {...entry,properties:{...entry.properties,binding:newBinding}};
 }
-export function extendTypedAnalysisContract(call:CompletionInput,input:ProviderInput):CompletionInput{
+export function extendTypedAnalysisContract(call:CompletionInput,input:ProviderInput,legacy=false):CompletionInput{
  if(input.context.pending)return call;
  const savedGraph=!!(input.context.failedComposition||input.context.tasks.some(task=>task.kind==='composed_report'&&task.graph));
- if(savedGraph&&reportRevisionSignal(input.question,true)&&cohortEditSignal(input.question))
-  return expandedRevisionContract(compositionRevisionContract(call,input,true),input);
+ if(savedGraph&&reportRevisionSignal(input.question,true)&&(!legacy||cohortEditSignal(input.question))){
+  const revision=compositionRevisionContract(call,input,cohortEditSignal(input.question)?'both':'specialized');
+  if(revision!==call)return expandedRevisionContract(revision,input);
+ }
  const modes=suggestedSpecializedModes(input.question),cohort=!!input.context.cohort;
+ if(legacy)for(const mode of directScopedModes)modes.delete(mode);
  if(!modes.size&&!cohort)return call;
  const schema=structuredClone(call.schema) as any;
  const actions=schema.anyOf?.[0]?.properties?.intent?.anyOf;
@@ -55,7 +58,9 @@ export function extendTypedAnalysisContract(call:CompletionInput,input:ProviderI
  }
  if(!(hasSpecialized&&standalone)&&!cohort&&!graph)return call;
  const guides=[
-  hasSpecialized?'explain specialized_read — существующие чтения по именованной схеме. periodQuote, имена, суммы и проценты копируй дословно. null сохраняет обычный период инструмента. Проверь каждую группу, роль и границу; изменение данных требует отдельного действия.':'',
+  hasSpecialized?'explain specialized_read — существующие чтения по именованной схеме. periodQuote, имена, суммы и проценты копируй дословно. null сохраняет обычный период инструмента. '+
+   (directScopedModes.some(mode=>modes.has(mode))?'Для диапазона покупок rangeQuote — целиком «от … до …», для приблизительной суммы без границ — null. Для объединения сохрани пару категории и банка в каждой группе. ':'')+
+   'Проверь каждую группу, роль и границу; изменение данных требует отдельного действия.':'',
   graph?'В report сохрани sourceQuote каждого шага и свяжи только явно запрошенные факты соответствующего режима. Количество операций не является сроком.':'',
   cohort?'explain cohort_edit меняет сохранённую когорту. purchaseQuote — новый период покупок, refundWindow — новое окно возвратов. null сохраняет прежнюю сторону.':'',
  ].filter(Boolean);

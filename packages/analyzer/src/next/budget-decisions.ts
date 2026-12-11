@@ -29,7 +29,7 @@ export function resolveBudgetComparison(parsed:ParsedBudgetComparison,env:Enviro
  const cats=env.catalog.categories;
  const names=parsed.category.includes('/')?cats.map(c=>c.parentId?(cats.find(p=>p.id===c.parentId)?.name??'')+' / '+c.name:c.name):cats.map(c=>c.name);
  const category=cats[sourceNameIndex('categories',parsed.category,env.question,names)];
- if(!category||!['expense','both'].includes(category.role))throw new TypeError('TASK_ENTITY_MISSING');
+ if(!category||!['expense','both'].includes(category.role)||'hidden'in category&&category.hidden===true)throw new TypeError('TASK_ENTITY_MISSING');
  let period:BudgetComparison['period']={};
  if(parsed.period){if(!isExactPeriodLiteral(parsed.period,env.date))throw new TypeError('TASK_PERIOD_UNSUPPORTED');period=periodExpression(parsed.period,parsed.period,env.date);if(!period.from||!period.through)throw new TypeError('TASK_PERIOD_UNSUPPORTED');}
  return {mode:'budget_compare',categoryId:category.id,budget:parsed.budget,period};

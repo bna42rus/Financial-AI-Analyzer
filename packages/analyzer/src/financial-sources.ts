@@ -11,8 +11,28 @@ export const bankOfferBanks=['sber','vtb','domrf'] as const;
 export const bankOfferProducts=['deposit','cash_credit','secondary_mortgage'] as const;
 export const bankOfferSchema=closed({kind:{type:'string',enum:['bank_offers']},product:{type:'string',enum:bankOfferProducts},banks:{type:'array',minItems:1,maxItems:3,uniqueItems:true,items:{type:'string',enum:bankOfferBanks}}});
 export type BankOfferRequest={kind:'bank_offers';product:typeof bankOfferProducts[number];banks:(typeof bankOfferBanks[number])[]};
+export const officialBankProducts={
+ sber:{
+  deposit:'https://www.sberbank.ru/ru/person/contributions/deposits/vklad',
+  cash_credit:'https://www.sberbank.ru/ru/person/credits/money/consumer_unsecured',
+  secondary_mortgage:'https://www.sberbank.ru/ru/person/credits/home/buying_complete_house?id=199',
+ },
+ vtb:{
+  deposit:'https://www.vtb.ru/personal/vklady-i-scheta/vtb-vklad-r/',
+  cash_credit:'https://www.vtb.ru/personal/kredit/nalichnymi/',
+  secondary_mortgage:'https://www.vtb.ru/personal/ipoteka/vtorichnoe-zhile/',
+ },
+ domrf:{
+  deposit:'https://domrfbank.ru/deposits/',
+  cash_credit:'https://domrfbank.ru/loans/credit/',
+  secondary_mortgage:'https://domrfbank.ru/mortgage/programs/gotovoe-zhile/',
+ },
+} as const satisfies Record<BankOfferRequest['banks'][number],Record<BankOfferRequest['product'],string>>;
+export type PublishedBankTerms={
+ fromMinor:string;throughMinor:string;months:number;annualRatePercent:string;validFrom:string;validThrough:string;termsQuote:string;
+}&({product:'deposit';capitalization:'none'|'monthly'}|{product:'cash_credit';payment:'annuity'|'differentiated'});
 export type FinancialSourceRequest=BankOfferRequest|MarketReferenceRequest|{kind:'key_rate';date?:string}|{kind:'currency';currency:string;date?:string;amount?:string}|{kind:'official_guidance';topic:'tax_deposits'|'tax_deductions'|'deposit_insurance'|'credit_insurance'|'investment_risks'};
-export type VerifiedSource={id:string;title:string;url:string;retrievedAt:string;publishedDate?:string;facts:{label:string;value:string;unit:'text'|'percent'|'money';minor?:string}[];notice?:string};
+export type VerifiedSource={id:string;title:string;url:string;retrievedAt:string;publishedDate?:string;facts:{label:string;value:string;unit:'text'|'percent'|'money';minor?:string}[];notice?:string;publishedBankTerms?:PublishedBankTerms[]};
 export type FinancialSourcesResult={version:'cashneuro-financial-sources/1';request:FinancialSourceRequest;sources:VerifiedSource[]};
 export function parseFinancialSourceRequest(value:unknown):FinancialSourceRequest{assertClosedSchema(value,{anyOf:[...financialSourceSchema.anyOf,marketReferenceSchema,bankOfferSchema]});const q=structuredClone(value) as FinancialSourceRequest;if('date'in q&&q.date)dateFact({precision:'day',date:q.date});return q;}
 

@@ -9,6 +9,7 @@ import {factDisplay} from './report.ts';
 import {requiredFinancialMetric} from './financial-metrics.ts';
 import {parseMoneyLiteral} from './money-literals.ts';
 import {spokenDurationMonths,spokenMoneyLiteral,spokenPercentLiteral} from './next/spoken-numbers.ts';
+import {quotedRateRange} from './loan-rate-literal.ts';
 
 const closed=(properties:Record<string,unknown>,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
 const en=(v:readonly string[])=>({type:'string',enum:v});
@@ -90,7 +91,7 @@ function quotedMoney(q:string,value:string){
 }
 function quotedRate(q:string,value:string){
  const text=norm(q),literal=spokenPercentLiteral(text);
- if(/(?:в месяц|ежемесячн|месячн\p{L}* ставк)/u.test(text))return false;
+ if(quotedRateRange(text)||/(?:в месяц|ежемесячн|месячн\p{L}* ставк)/u.test(text))return false;
  const tokens=[...(text.match(/(?<![\d.,-])\d+(?:[.,]\d{1,2})?\s*(?:%|процент(?:а|ов)?)(?!\p{L})/gu)??[]),...(literal?[literal]:[])];
  return tokens.some(s=>sameMoney(s.replace(/\s*(?:%|процент(?:а|ов)?)$/u,''),value));
 }

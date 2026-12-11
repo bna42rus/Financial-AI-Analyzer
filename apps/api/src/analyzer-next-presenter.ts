@@ -1,4 +1,5 @@
 import {specializedFacts} from '../../../packages/analyzer/src/next/specialized-read.ts';
+import {applyPublicBankScenario,publicBankApplicationText} from '../../../packages/analyzer/src/next/public-bank-scenario.ts';
 import {contractTermsFact} from '../../../packages/analyzer/src/next/composition-contract-terms.ts';
 import {specialReportFacts} from '../../../packages/analyzer/src/next/special-report-facts.ts';
 import {cohortRefundFacts} from '../../../packages/analyzer/src/next/aggregate-read.ts';
@@ -17,7 +18,7 @@ import type {Prepared} from '../../../packages/analyzer/src/next/tasks.ts';
 import {deriveReportFact,factDisplay,sectionFacts} from '../../../packages/analyzer/src/report.ts';
 import type {Fact,ReportSection} from '../../../packages/analyzer/src/report.ts';
 import {resolveBoundCompositionInput,resolveBoundLoanInput,resolveBoundRead,resolveGoalCompositionInput} from '../../../packages/analyzer/src/next/composition-bindings.ts';
-import {compositionResultsValid,compositionErrorText,compositionErrorCodes,compositionReadError,partitionReadReportResults,readReportResultsValid} from '../../../packages/analyzer/src/next/composition-errors.ts';
+import {compositionResultsValid,compositionResultIssue,compositionErrorText,compositionErrorCodes,compositionReadError,partitionReadReportResults,readReportResultsValid} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import type {CompositionErrorCode} from '../../../packages/analyzer/src/next/composition-errors.ts';
 import {weekdayLabel} from '../../../packages/analyzer/src/next/weekdays.ts';
 import {asksForLoanOverpaymentDifference} from '../../../packages/analyzer/src/next/local-loan.ts';
@@ -166,6 +167,10 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
      specialFacts.push(...specializedFacts(expected.request.mode,result.result,sections.length+1));
      sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Аналитика'});
      narrative.push({kind:'explanation',text:'Раздел '+displayIndexes[i]+'. '+result.result.text});
+    }else if(result.kind==='public_bank_scenario'){
+     sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Расчёт по публичному тарифу',...(result.sources?{sources:structuredClone(result.sources)}:{}),
+      ...(result.application.kind==='calculation'?{calculation:structuredClone(result.application.result)}:{})});
+     narrative.push({kind:result.application.kind==='calculation'?'explanation':'limitation',text:'Раздел '+displayIndexes[i]+'. '+publicBankApplicationText(result.application)});
     }else if(result.kind==='contract_terms'){
      specialFacts.push(contractTermsFact(sections.length+1));
      sections.push({index:sections.length+1,label:'Раздел '+(i+1)+' · Условия договора'});
@@ -238,8 +243,7 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    }
    const flowEvidence=[...new Map(boundFacts.flatMap(f=>f.monthlyFlowEvidence??[]).map(e=>[JSON.stringify(e),e])).values()];
    for(const e of flowEvidence)narrative.push({kind:'limitation',text:'Среднемесячная сумма по сохранённым операциям за '+e.from+' — '+e.through+': '+e.observedMonths+' из '+e.months+' месяцев с наблюдениями. '+(e.status==='reconciled'?'Заявленные интервалы известных счетов сверены. Месяцы без операций учтены как ноль только при сверенном покрытии.':'Покрытие выписками '+(e.status==='partial'?'частичное':'не подтверждено')+'; расчёт и все зависящие от него суммы — условный сценарий, а не подтверждённый бюджет.')+' Не подтверждаются неучтённые счета, наличные и будущие обязательства.'});
-   const failed=out.sections.filter(section=>section.kind==='error').length;
-   if(failed===out.sections.length)throw new TypeError('NEXT_RESULT_INVALID');
+   const failed=out.sections.filter(compositionResultIssue).length;
    if(prepared.alternatives&&prepared.scenarioCriterion){
     const results=out.sections.map(s=>s.kind==='calculation'?s.result:s.kind==='loan'&&s.results.length===1?s.results[0]!:null);
     const selection=prepared.scenarioCriterion;
@@ -261,6 +265,12 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
    return {registryVersion,mode:'ai',text:prepared.alternatives?(prepared.scenarioCollection?.kind==='append'?'Добавлен новый вариант. ':prepared.scenarioCollection?.kind==='remove'?'Исключены варианты исходного сравнения: '+prepared.scenarioCollection.removed?.join(', ')+'. Оставшиеся варианты пронумерованы заново. ':prepared.scenarioCollection?.kind==='restore'?'Восстановлено сохранённое сравнение с повторным расчётом. ':'')+(failed?'Рассчитано вариантов: '+(out.sections.length-failed)+' из '+out.sections.length+'. Недоступные варианты не заменены нулём.':'Все варианты рассчитаны по своим условиям.')+(prepared.scenarioCriterion?' Сопоставимость и результат по выбранному критерию указаны ниже.':' Общий победитель не определяется автоматически: сравните одинаковые показатели с учётом суммы, срока и условий.')+' Для продолжения укажите номер варианта.':failed?'Выполнена часть задачи: '+(out.sections.length-failed)+' из '+out.sections.length+' разделов. Недоступные результаты не подставлены в зависимые расчёты; ниже указаны причины.':boundFacts.length?'Расчёты выполнены с использованием проверенных результатов предыдущих разделов.':out.sections.some(section=>section.kind==='explanation')?'Расчёты и пояснения по запросу.':'Независимые части задачи рассчитаны отдельно.',report:{version:'cashneuro-report/1',sections,facts,narrative}};
   }
   if(out.kind==='source'){
+   if(out.publicBank){
+    const bank=prepared?.kind==='source'?prepared.publicBank:undefined;
+    if(!bank||!isDeepStrictEqual(applyPublicBankScenario(bank.scenario,out.result,bank.date),out.publicBank))throw new TypeError('NEXT_RESULT_INVALID');
+    return {registryVersion,mode:out.publicBank.kind==='missing'?'clarification':'ai',text:publicBankApplicationText(out.publicBank),sources:structuredClone(out.result),
+     ...(out.publicBank.kind==='calculation'?{calculation:structuredClone(out.publicBank.result)}:{})};
+   }
    if(out.application){
     const gm=prepared?.kind==='source'?prepared.goalMarket:undefined;
     const draft=gm&&prepared?.kind==='source'&&prepared.request.kind==='market_reference'?applyGoalMarket(gm.draft,prepared.request,out.result,gm.selection,gm.date):null;
@@ -445,6 +455,10 @@ export function presentNextResult(result:TurnResult,prepared:Prepared|undefined,
  if(code==='TASK_COMPOSITION_REVISION_UNAVAILABLE')return unavailable('Не найден сохранённый план составного отчёта для продолжения. Выполните исходный расчёт заново, затем укажите номер раздела.',code,true);
  if(code==='TASK_COMPOSITION_REVISION_TARGET')return unavailable('Укажите номер раздела составного отчёта и его новое условие, например: «В разделе 2: ставка 12%». Исходный отчёт не изменён.',code,true);
  if(code==='TASK_COMPOSITION_REVISION_CONFLICT')return unavailable('Изменение не согласуется с исходными условиями или связями разделов. Уточните конкретный параметр; связанное значение меняется в исходном разделе. Предыдущий отчёт сохранён.',code,true);
+ if(code==='TASK_PUBLIC_BANK_AMOUNT_AND_TERM_REQUIRED')return unavailable('Для проверки публичного тарифа укажите сумму в рублях и срок в месяцах.',code,true);
+ if(code==='TASK_PUBLIC_BANK_AMOUNT_REQUIRED')return unavailable('Для проверки публичного тарифа укажите сумму в рублях.',code,true);
+ if(code==='TASK_PUBLIC_BANK_TERM_REQUIRED')return unavailable('Для проверки публичного тарифа укажите срок в месяцах.',code,true);
+ if(code==='TASK_PUBLIC_BANK_RATE_REQUIRED')return unavailable('Для договорного расчёта укажите точную номинальную годовую ставку. Верхняя или нижняя граница ставки не задаёт условия договора.',code,true);
  if(code==='TASK_COMPOSITION_SCOPE_UNRESOLVED')return unavailable('Не удалось однозначно разделить условия между частями задачи. Укажите каждую самостоятельную просьбу отдельно. Ничего из этого отчёта не выполнено.',code,true);
  if(code==='TASK_COMPOSITION_CONTEXT_CHANGED')return unavailable('С момента уточнения изменились данные, доступ, дата или фильтры. Для безопасного пересчёта начните новую задачу с актуальными условиями (например, «Новый расчёт: …»).',code,true);
  if(code==='TASK_COMPOSITION_CLARIFICATION_REQUIRED'||code==='TASK_COMPOSITION_CLARIFICATION_INVALID')

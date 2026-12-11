@@ -12,11 +12,13 @@ import {resolveAggregateSubject} from './aggregate-read.ts';
 import type {AggregateReadSubject,CohortEditSubject} from './aggregate-read.ts';
 import {resolveSpecializedRead} from './specialized-read.ts';
 import type {SpecializedSubject} from './specialized-read.ts';
+import type {SpecializedEditSubject} from './specialized-revision.ts';
 
 export type LedgerSubject=
  |ScopedSelectionSubject
  |AggregateReadSubject
  |SpecializedSubject
+ |SpecializedEditSubject
  |CohortEditSubject
  |{kind:'category_children';categoryQuote:string}
  |{kind:'operation_dates';dateQuote:string;amountQuote:string}
@@ -56,6 +58,7 @@ export function resolveLedgerEvidence(subject:LedgerSubject,env:Environment,stat
  if(subject.kind==='scoped_selection')return resolveScopedSelection(subject,env);
  if(subject.kind==='aggregate_read')return {kind:'scoped_selection',...resolveAggregateSubject(subject,env,state)};
  if(subject.kind==='specialized_read')return resolveSpecializedRead(subject,env);
+ if(subject.kind==='specialized_edit')throw new TypeError('TASK_COMPOSITION_REVISION_CONFLICT');
  if(subject.kind==='cohort_edit'){
   const context=state?.scopedReadContext;
   if(!state||state.active||state.running||state.pending||state.failure||!context||!isCohortContext(context))throw new TypeError('TASK_CONTEXT_INCOMPATIBLE');

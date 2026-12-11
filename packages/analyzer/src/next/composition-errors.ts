@@ -1,6 +1,6 @@
 import {comparisonWindow,type WidgetResult} from '../../../finance-core/src/overview.ts';
 import type {Query} from '../registry.ts';
-import {canonicalFilter} from './financial-equality.ts';
+import {canonicalFilter,canonicalFinancial} from './financial-equality.ts';
 import type {CompositionSection,CompositionResult,ReportRead} from './tasks.ts';
 import {validateMonthlyReportAnswer} from './monthly-financial-report.ts';
 import {validateSavingsReviewResult,validateSavingsPlanSnapshot,savingsReviewSourceSteps,resolveFreshSavingsReviewSource} from './savings-followup.ts';
@@ -8,6 +8,7 @@ import {resolveEducationSection} from './education-composition.ts';
 import {validRefundCohortResult} from './aggregate-read.ts';
 import {validSpecializedResult} from './specialized-read.ts';
 import {validContractTerms} from './composition-contract-terms.ts';
+import {applyPublicBankScenario} from './public-bank-scenario.ts';
 
 /** Explicit, audited input/domain failures only. Database, transport,
  * access, stale revisions, invariant failures and unknown errors stay atomic. */
@@ -41,11 +42,13 @@ type BindingErrorCode=typeof bindingErrors[number];
 const readComparisonError='TASK_COMPOSITION_READ_COMPARISON_UNAVAILABLE' as const;
 const dependencyError='TASK_COMPOSITION_DEPENDENCY_FAILED' as const;
 const recoveryError='TASK_COMPOSITION_RECOVERY_INPUT_REQUIRED' as const;
+const publicBankError='TASK_COMPOSITION_PUBLIC_BANK_TERMS_REQUIRED' as const;
+const specializedScopeError='TASK_COMPOSITION_SPECIALIZED_SCOPE_REQUIRED' as const;
 export const unavailableSectionCodes={outside_finance:'TASK_COMPOSITION_OUTSIDE_FINANCE',capability_unavailable:'TASK_COMPOSITION_CAPABILITY_UNAVAILABLE'} as const;
 export type UnavailableSectionCode=typeof unavailableSectionCodes[keyof typeof unavailableSectionCodes];
-export type CompositionErrorCode=CalculatorErrorCode|BindingErrorCode|typeof readComparisonError|typeof dependencyError|typeof recoveryError|typeof savingsReviewError|typeof savingsSelectionError|UnavailableSectionCode;
+export type CompositionErrorCode=CalculatorErrorCode|BindingErrorCode|typeof readComparisonError|typeof dependencyError|typeof recoveryError|typeof savingsReviewError|typeof savingsSelectionError|typeof publicBankError|typeof specializedScopeError|UnavailableSectionCode;
 export const compositionErrorCodes:readonly CompositionErrorCode[]=[
- ...bindingErrors,dependencyError,recoveryError,readComparisonError,savingsReviewError,savingsSelectionError,...Object.values(unavailableSectionCodes),...(Object.keys(calculatorErrors) as CalculatorErrorCode[]),
+ ...bindingErrors,dependencyError,recoveryError,readComparisonError,savingsReviewError,savingsSelectionError,publicBankError,specializedScopeError,...Object.values(unavailableSectionCodes),...(Object.keys(calculatorErrors) as CalculatorErrorCode[]),
 ];
 function isCalculatorError(code:string):code is CalculatorErrorCode{return Object.hasOwn(calculatorErrors,code);}
 function isBindingError(code:string):code is BindingErrorCode{return (bindingErrors as readonly string[]).includes(code);}
@@ -83,13 +86,19 @@ export function compositionReadError(query:Query,result:WidgetResult):typeof rea
  return result.comparisonFilter===null?readComparisonError:null;
 }
 export function compositionDependencyFailed(section:CompositionSection,previous:readonly CompositionResult[]):boolean{
- if(section.kind==='blocked')return section.after.some(key=>previous.some(result=>result.key===key&&result.kind==='error'));
+ if(section.kind==='blocked')return section.after.some(key=>previous.some(result=>result.key===key&&compositionResultIssue(result)));
  if(section.kind==='explanation'&&section.subject.kind==='section'){
-  const step=section.subject.step;return previous.some(result=>result.key===step&&result.kind==='error');
+  const step=section.subject.step;return previous.some(result=>result.key===step&&compositionResultIssue(result));
  }
  if(section.kind==='savings_review')return previous.some(result=>savingsReviewSourceSteps(section).includes(result.key)&&result.kind==='error');
  const bindings=section.kind==='bound_calculation'||section.kind==='bound_loan'||section.kind==='read'||section.kind==='goal'?section.bindings:undefined;
- return !!bindings?.some(binding=>previous.some(result=>result.key===binding.step&&result.kind==='error'));
+ return !!bindings?.some(binding=>previous.some(result=>result.key===binding.step&&compositionResultIssue(result)));
+}
+export function compositionResultIssue(result:CompositionResult):CompositionErrorCode|null{
+ if(result.kind==='error')return result.code;
+ if(result.kind==='public_bank_scenario'&&result.application.kind==='missing')return publicBankError;
+ if(result.kind==='specialized_read'&&result.result.unavailable)return specializedScopeError;
+ return null;
 }
 /** Shared result contract for execution, checkpoint and presentation. A
  * dependent node cannot succeed after a failed prerequisite; error kinds
@@ -104,6 +113,8 @@ export function compositionResultsValid(sections:readonly CompositionSection[],r
   if(section.kind==='unavailable')return result.kind==='error'&&result.code===section.code;
   if(section.kind==='refund_cohort')return result.kind==='refund_cohort'&&validRefundCohortResult(result.result);
   if(section.kind==='specialized_read')return result.kind==='specialized_read'&&validSpecializedResult(section.request.mode,result.result);
+  if(section.kind==='public_bank_scenario')return result.kind==='public_bank_scenario'&&
+   canonicalFinancial(applyPublicBankScenario(section.scenario,result.sources,section.date))===canonicalFinancial(result.application);
   if(section.kind==='contract_terms')return result.kind==='contract_terms'&&validContractTerms(result.terms)&&JSON.stringify(section.terms)===JSON.stringify(result.terms);
   if(section.kind==='explanation'){
    if(result.kind!=='explanation')return false;
@@ -136,6 +147,8 @@ export function compositionErrorText(code:CompositionErrorCode):string{
  if(code===dependencyError)return 'Не рассчитано: необходимый предыдущий раздел не завершён.';
  if(code==='TASK_COMPOSITION_VALUE_INVALID')return 'Полученное значение не подходит для условий этого расчёта. Уточните исходные данные.';
  if(code===readComparisonError)return 'Не удалось определить период сравнения по заданным условиям и сохранённым операциям. Укажите даты сравнения.';
+ if(code===publicBankError)return 'Нужны подтверждённые условия публичного тарифа для указанной суммы и срока.';
+ if(code===specializedScopeError)return 'Уточните область специализированной выборки.';
  return calculatorErrors[code]+' Уточните параметры.';
 }
 

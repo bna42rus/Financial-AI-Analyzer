@@ -3,8 +3,33 @@ import assert from 'node:assert/strict';
 import {readFinancialSources,resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
 import {PublicSourceCache} from '../src/public-source-cache.ts';
 import {parseFinancialSourceRequest} from '../../../packages/analyzer/src/financial-sources.ts';
+import {applyPublicBankScenario} from '../../../packages/analyzer/src/next/public-bank-scenario.ts';
 const now=()=>new Date('2026-11-17T12:00:00Z');
 beforeEach(()=>resetFinancialSourceCacheForTests());
+test('a dated applicable tariff can drive a scenario, but a cached or advertised rate cannot',async()=>{
+ const request={kind:'bank_offers',banks:['vtb'],product:'deposit'} as const;
+ const selection={request:{...request,banks:[...request.banks]},amountMinor:'10000000',months:3};
+ const title='<h1>ВТБ-Вклад в рублях до 18% годовых</h1>';
+ const cells=(tag:string,values:string[])=>'<tr>'+values.map(value=>'<'+tag+'>'+value+'</'+tag+'>').join('')+'</tr>';
+ const tariff='<table><caption>Действующие тарифы</caption>'+cells('th',['Сумма, ₽','Срок, мес.','Ставка, % годовых','Капитализация','Условия','Действует с','Действует по'])+
+  cells('td',['От 100000 до 200000','3','12','Нет','Для всех клиентов; без комиссий, пополнения и частичного снятия','2026-11-16','2026-11-30'])+'</table>';
+ let html=title+tariff,calls=0;
+ const fetcher:typeof fetch=async (url,options)=>{
+  assert.equal(String(url),'https://www.vtb.ru/personal/vklady-i-scheta/vtb-vklad-r/');
+  assert.equal(options?.body,undefined);
+  calls++;
+  return new Response(html);
+ };
+ const date='2026-11-17',published=await readFinancialSources(request,date,fetcher,now);
+ const application=applyPublicBankScenario(selection,published,date);
+ assert.equal(application.kind==='calculation'&&application.result.kind==='deposit'&&application.result.endingMinor,'10300000');
+ assert.equal(applyPublicBankScenario({...selection,months:2},published,date).kind,'missing');
+ assert.equal(applyPublicBankScenario({...selection,amountMinor:'9999999'},published,date).kind,'missing');
+ html=title+'<template>'+tariff+'</template>';
+ const fresh=await readFinancialSources(request,date,fetcher,now,true);
+ assert.equal(calls,2);
+ assert.equal(applyPublicBankScenario(selection,fresh,date).kind,'missing');
+});
 test('CBR key rate reads only a fixed SOAP endpoint, takes the latest nonfuture official record',async()=>{
  let url='',sent:any;const result=await readFinancialSources({kind:'key_rate'},'2026-11-17',async(u,o)=>{url=String(u);sent=o;return new Response('<KeyRateXMLResult><KeyRate><KR><DT>2026-11-16T00:00:00</DT><Rate>14.25</Rate></KR><KR><DT>2026-11-18T00:00:00</DT><Rate>99</Rate></KR></KeyRate></KeyRateXMLResult>');},now);
  assert.equal(url,'https://www.cbr.ru/DailyInfoWebServ/DailyInfo.asmx');assert.equal(sent.method,'POST');assert.equal(sent.redirect,'error');assert.match(sent.body,/<fromDate>/);assert.equal(result.sources[0]!.facts[0]!.value,'14,25% годовых');assert.equal(result.sources[0]!.publishedDate,'2026-11-16');assert.match(result.sources[0]!.url,/cbr.ru/);

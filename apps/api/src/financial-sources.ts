@@ -187,7 +187,7 @@ async function marketReference(request:Extract<FinancialSourceRequest,{kind:'mar
 }
 
 function money(n:bigint){const a=n<0n?-n:n;return (n<0n?'−':'')+(a/100n).toLocaleString('ru-RU')+','+(a%100n).toString().padStart(2,'0')+' ₽';}
-export async function readFinancialSources(raw:unknown,currentDate:string,fetcher:typeof fetch=fetch,now=()=>new Date()):Promise<FinancialSourcesResult>{
+export async function readFinancialSources(raw:unknown,currentDate:string,fetcher:typeof fetch=fetch,now=()=>new Date(),freshBankTerms=false):Promise<FinancialSourcesResult>{
  const request=parseFinancialSourceRequest(raw),today=day(currentDate),date='date'in request&&request.date?request.date:today;if(date>today)error('FINANCIAL_SOURCE_FUTURE_DATE');
  const at=now().getTime();
  if(!Number.isFinite(at))error('FINANCIAL_SOURCE_FORMAT_CHANGED');
@@ -198,9 +198,12 @@ export async function readFinancialSources(raw:unknown,currentDate:string,fetche
   const sources=await Promise.all([...request.banks].sort().map(async(bank,index):Promise<VerifiedSource>=>{
    const key=JSON.stringify({kind:'bank_offers',product,bank,date});
    try{
-    const result=await publicCache.get(fetcher,key,at,5*60000,async onPartial=>{
+    const fetchOffer=async ()=>{
      const html=await bounded(fetcher,bankOfferUrl(bank,product),{},'html',2_000_000);
-     const offer=parseBankOfferPage(bank,product,html,retrievedAt,0);
+     return parseBankOfferPage(bank,product,html,retrievedAt,0);
+    };
+    const result=await publicCache.get(fetcher,freshBankTerms?'fresh:'+key:key,at,freshBankTerms?0:5*60000,async onPartial=>{
+     const offer=await fetchOffer();
      if(offer.facts.filter(fact=>fact.unit==='percent').length<(product==='deposit'?1:2)){
       onPartial();offer.notice+=' Часть числовых условий не подтверждена; при следующем запросе проверка будет выполнена заново.';
      }

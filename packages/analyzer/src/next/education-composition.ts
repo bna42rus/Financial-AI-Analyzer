@@ -1,6 +1,7 @@
 /** Educational graph nodes use only complete glossary proofs or results of
  * the immediately preceding section. No model-generated numbers, prose,
  * cross-chat handles, private rows, or additional provider calls. */
+import {publicBankApplicationText} from './public-bank-scenario.ts';
 import {conceptDialogue} from './concept-dialogue.ts';
 import {independentReportClauses,sourceCompositionSignal,runtimeReportClauses} from './independent-composition.ts';
 import {foldSource} from './source-literals.ts';
@@ -120,8 +121,11 @@ export function resolveEducationSection(section:EducationSection,previous:readon
  }
  if(result.kind==='monthly_report')return result.answer.text;
  if(result.kind==='savings_review')return result.review.text;
+ if(result.kind==='refund_cohort'||result.kind==='specialized_read')return result.result.text;
+ if(result.kind==='public_bank_scenario'&&result.application.kind==='calculation')return publicBankApplicationText(result.application)+' '+calculationExplanation(result.application.result,section.presentation.detail);
+ if(result.kind==='contract_terms')return 'Для расчёта проверены применимые условия и их единицы по указанному фрагменту договора.';
  if(result.kind==='loan')return result.results.map((r,i)=>(result.results.length>1?'Вариант '+(i+1)+'. ':'')+calculationExplanation(r,section.presentation.detail)).join('\n\n');
- if(result.kind==='calculation'||result.kind==='bound_calculation'||result.kind==='bound_loan')return calculationExplanation(result.result,section.presentation.detail);
+ if(result.kind==='calculation'||result.kind==='bound_calculation'||result.kind==='bound_loan'||result.kind==='goal')return calculationExplanation(result.result,section.presentation.detail);
  throw new TypeError('TASK_RESULT_KIND_MISMATCH');
 }
 

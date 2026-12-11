@@ -12,6 +12,16 @@
     "cases": [
       {
         "tasks": [],
+        "test": "R11 correlated category-bank union, alias profile and confirmed counterparties",
+        "verified": "Те же исполнители обслуживают отдельные запросы и типизированные выборки графа. Синтетический HTTP проверяет корреляцию категории и банка, подтверждённые варианты имён и направление переводов."
+      },
+      {
+        "tasks": [],
+        "test": "R11 exact search on excluded accounts, amount ranges and latest communication payments",
+        "verified": "Синтетический HTTP проверяет чтение исключённого счёта, явный диапазон покупок и выборку последних платежей связи. Обновлённая серверная проверка ссылок сохраняет область."
+      },
+      {
+        "tasks": [],
         "test": "R11 replacement of an unavailable report section restores the proven numbered dependency",
         "verified": "Адресная замена восстанавливает числовую связь по номеру раздела и по проверенной естественной формулировке. Независимый раздел сохраняет период и точный результат."
       },
