@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFinancialSources,resetFinancialSourceCacheForTests} from '../src/financial-sources.ts';
 import {PublicSourceCache} from '../src/public-source-cache.ts';
 import {parseFinancialSourceRequest} from '../../../packages/analyzer/src/financial-sources.ts';
-import {applyPublicBankScenario} from '../../../packages/analyzer/src/next/public-bank-scenario.ts';
+import {applyPublicBankScenario,publicBankScenarioSelection} from '../../../packages/analyzer/src/next/public-bank-scenario.ts';
 const now=()=>new Date('2026-11-17T12:00:00Z');
 beforeEach(()=>resetFinancialSourceCacheForTests());
 test('a dated applicable tariff can drive a scenario, but a cached or advertised rate cannot',async()=>{
@@ -25,6 +25,10 @@ test('a dated applicable tariff can drive a scenario, but a cached or advertised
  assert.equal(application.kind==='calculation'&&application.result.kind==='deposit'&&application.result.endingMinor,'10300000');
  assert.equal(applyPublicBankScenario({...selection,months:2},published,date).kind,'missing');
  assert.equal(applyPublicBankScenario({...selection,amountMinor:'9999999'},published,date).kind,'missing');
+ const question='Рассчитай вклад ВТБ 100000 рублей на 3 месяца по официальному тарифу';
+ const subject={kind:'bank_offer_scenario',bank:'vtb',product:'deposit',amountQuote:'100000 рублей',termQuote:'на 3 месяца'} as const;
+ assert.equal(applyPublicBankScenario(publicBankScenarioSelection(subject,question+' с капитализацией'),published,date).kind,'missing');
+ assert.throws(()=>publicBankScenarioSelection(subject,question.replace('100000 рублей','до 100000 рублей')),/TASK_EVIDENCE_MISSING/);
  html=title+'<template>'+tariff+'</template>';
  const fresh=await readFinancialSources(request,date,fetcher,now,true);
  assert.equal(calls,2);

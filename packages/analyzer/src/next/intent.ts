@@ -1,8 +1,7 @@
 import {continuedGroupFilterEditSchema} from '../group-filter.ts';
 import {aggregateReadSubjectSchema,cohortReadSubjectSchema,cohortEditSubjectSchema} from './aggregate-read.ts';
 import {specializedSubjectSchema} from './specialized-read.ts';
-import {specializedEditSchema} from './specialized-revision.ts';
-import {publicBankScenarioSchema} from './public-bank-scenario.ts';
+import {specializedEditSchema} from './specialized-edit-schema.ts';
 import type {PublicBankScenarioSubject} from './public-bank-scenario.ts';
 import type {SpecializedMode} from './specialized-read.ts';
 import {rowSelectionEditSchema} from './row-selection.ts';
@@ -20,7 +19,7 @@ import type {CalculatorInput} from '../calculators.ts';
 import {assistantChangeSchema} from '../assistant-changes.ts';
 import {localChangeSchema,legacyLocalChangeSchema} from './change.ts';
 import type {NextChange} from './change.ts';
-import {financialSourceSchema,marketReferenceSchema,bankOfferSchema} from '../financial-sources.ts';
+import {financialSourceSchema,marketReferenceSchema,bankOfferSchema,publicBankScenarioSchema} from '../financial-sources.ts';
 import type {FinancialSourceRequest} from '../financial-sources.ts';
 import {readCapability} from '../registry.ts';
 import type {Query} from '../registry.ts';

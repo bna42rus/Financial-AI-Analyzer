@@ -26,7 +26,7 @@ import type {RegistrySnapshot,RegistrySource} from '../obligations.ts';
 import {calculationMissing} from './calculation.ts';
 import {resolveLedgerEvidence} from './ledger-evidence.ts';
 import {applySpecializedEdit} from './specialized-revision.ts';
-import {quotedRateRange} from '../loan-rate-literal.ts';
+import {quotedRateRange} from '../rate-evidence.ts';
 import {applyPublicBankScenario,publicBankScenarioMissing,publicBankScenarioSelection,revisePublicBankScenario} from './public-bank-scenario.ts';
 import type {PublicBankApplication,PublicBankScenario} from './public-bank-scenario.ts';
 import {cohortEditSignal,isCohortContext} from './scoped-selection.ts';

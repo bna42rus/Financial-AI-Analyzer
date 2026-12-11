@@ -8,8 +8,8 @@ import {isExactPeriodLiteral,periodExpression,periodFacts,quotedRolePeriod} from
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {spokenMoneyLiteral,spokenPercentLiteral} from './spoken-numbers.ts';
 import {resolveSpendingPlan} from './spending-plans.ts';
-import {resolveDirectScopedRead,resolveOwnedCategory} from './scoped-selection.ts';
-import type {DirectScopedRead} from './scoped-selection.ts';
+import {resolveDirectScopedRead} from './direct-scoped-read.ts';
+import type {DirectScopedRead} from './direct-scoped-read.ts';
 import type {AggregateRead} from './aggregate-read.ts';
 import type {BudgetComparison} from './budget-decisions.ts';
 import type {CatalogAnalysis} from './catalog-analysis.ts';

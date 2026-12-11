@@ -12,7 +12,7 @@ import {resolveAggregateSubject} from './aggregate-read.ts';
 import type {AggregateReadSubject,CohortEditSubject} from './aggregate-read.ts';
 import {resolveSpecializedRead} from './specialized-read.ts';
 import type {SpecializedSubject} from './specialized-read.ts';
-import type {SpecializedEditSubject} from './specialized-revision.ts';
+import type {SpecializedEditSubject} from './specialized-edit-schema.ts';
 
 export type LedgerSubject=
  |ScopedSelectionSubject

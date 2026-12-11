@@ -1,3 +1,4 @@
+import {directScopedModes} from '../../../packages/analyzer/src/next/direct-scoped-read.ts';
 import {runtimeCalculationIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import {maxCompositionSections} from '../../../packages/analyzer/src/next/independent-composition.ts';
 import type {CompletionInput} from './assistant-workflow.ts';
@@ -7,7 +8,6 @@ import {aggregateReadIntentSchema,cohortEditIntentSchema,contractTermsIntentSche
 import {boundedExtendedUnderstandingContract} from './analyzer-next-capability-contract.ts';
 import {specializedEditIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 import {isSpecializedMode,suggestedSpecializedModes} from '../../../packages/analyzer/src/next/specialized-read.ts';
-import {directScopedModes} from '../../../packages/analyzer/src/next/scoped-selection.ts';
 import {publicBankScenarioSignal} from '../../../packages/analyzer/src/next/public-bank-scenario.ts';
 import {publicBankScenarioIntentSchema} from '../../../packages/analyzer/src/next/intent.ts';
 const cohortGuide='\nДля refund_cohort меняй только указанные даты через explain/cohort_edit. purchaseQuote — новый период покупок, refundWindow — новое окно возвратов, null сохраняет прежний период соответствующей стороны. following_month разрешён для явно запрошенного месяца после периода покупок.';

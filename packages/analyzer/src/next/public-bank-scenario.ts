@@ -7,17 +7,14 @@ import {questionQuote} from '../task-literals.ts';
 import {canonicalFinancial} from './financial-equality.ts';
 import {foldSource,sourceOccurrences} from './source-literals.ts';
 import {spokenDurationMonths,spokenMoneyLiteral} from './spoken-numbers.ts';
-import type {SpecializedEditSubject} from './specialized-revision.ts';
+import type {SpecializedEditSubject} from './specialized-edit-schema.ts';
 
 type Bank=BankOfferRequest['banks'][number];
 type Product=BankOfferRequest['product'];
 export type PublicBankScenarioSubject={kind:'bank_offer_scenario';bank:Bank;product:Product;amountQuote:string|null;termQuote:string|null};
-export type PublicBankScenario={request:BankOfferRequest;amountMinor:string|null;months:number|null};
+type BankConstraints={capitalization?:'none'|'monthly';payment?:'annuity'|'differentiated';restrictedTerms?:true};
+export type PublicBankScenario={request:BankOfferRequest;amountMinor:string|null;months:number|null;constraints?:BankConstraints};
 export type PublicBankApplication={kind:'missing';message:string}|{kind:'calculation';result:CalculatorResult;terms:PublishedBankTerms};
-const en=(...values:string[])=>({type:'string',enum:values});
-const quote={anyOf:[{type:'string',minLength:1,maxLength:160},{type:'null'}]};
-const properties={kind:en('bank_offer_scenario'),bank:en(...bankOfferBanks),product:en('deposit','cash_credit','secondary_mortgage'),amountQuote:quote,termQuote:quote};
-export const publicBankScenarioSchema={type:'object',additionalProperties:false,required:Object.keys(properties),properties};
 const bankPatterns:Record<Bank,RegExp>={
  sber:/(?<![\p{L}\p{N}])сбер(?:банк)?(?:е|а|у|ом)?(?![\p{L}\p{N}])/u,
  vtb:/(?<![\p{L}\p{N}])втб(?![\p{L}\p{N}])/u,
@@ -53,14 +50,14 @@ export function revisePublicBankScenario(prior:PublicBankScenario,subject:Specia
   if((field!=='amount'&&field!=='term')||fields.has(field)||quotes.length!==1)throw new TypeError('TASK_COMPOSITION_REVISION_CONFLICT');
   fields.set(field,quotes[0]!);
  }
- return bankScenarioInputs(fields.get('amount')??null,fields.get('term')??null,question,prior);
+ return bankScenarioInputs(fields.get('amount')??null,fields.get('term')??null,question,prior,true);
 }
-function bankScenarioInputs(amountQuote:string|null,termQuote:string|null,question:string,prior:PublicBankScenario){
- const amount=amountQuote===null?null:questionQuote(amountQuote,question);
- const term=termQuote===null?null:questionQuote(termQuote,question);
+function bankScenarioInputs(amountQuote:string|null,termQuote:string|null,question:string,prior:PublicBankScenario,pinConstraints=false){
+ const amount=amountQuote===null?null:exactScenarioQuote(amountQuote,question);
+ const term=termQuote===null?null:exactScenarioQuote(termQuote,question);
  let {amountMinor,months}=prior;
  if(amount!==null){
-  if(!/(?:руб\p{L}*|₽|тысяч\p{L}*|миллион\p{L}*|тыс\.?|млн\.?)$/u.test(foldSource(amount)))throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
+  if(!/(?:руб\p{L}*\.?|₽|тысяч\p{L}*|миллион\p{L}*|тыс\.?|млн\.?)$/u.test(foldSource(amount)))throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
   try{amountMinor=parseQuotedMoney(amount,question);}catch{
    const spoken=spokenMoneyLiteral(foldSource(amount),false);
    if(!spoken||!sourceOccurrences(amount,question).length)throw new TypeError('TASK_AMOUNT_LITERAL_REQUIRED');
@@ -75,7 +72,27 @@ function bankScenarioInputs(amountQuote:string|null,termQuote:string|null,questi
   months=number?Number(number[1])*(number[2]!.startsWith('месяц')?1:12):spokenDurationMonths(text);
   if(!months||months>600)throw new TypeError('TASK_PERIOD_UNSUPPORTED');
  }
- return {...prior,amountMinor,months};
+ const conditions=bankConstraints(question);
+ if(pinConstraints&&Object.entries(conditions).some(([field,value])=>prior.constraints?.[field as keyof BankConstraints]!==value))throw new TypeError('TASK_COMPOSITION_REVISION_CONFLICT');
+ return {...prior,amountMinor,months,...(!pinConstraints&&Object.keys(conditions).length?{constraints:conditions}:{})};
+}
+function exactScenarioQuote(quote:string,question:string){
+ const literal=questionQuote(quote,question),source=foldSource(question);
+ const bounded=/(?:^|[^\p{L}])(?:от|до|не (?:более|менее)|около|порядка|примерно|минимум|максимум)\s*$|\d\s*[–—-]\s*$/u;
+ if(!sourceOccurrences(literal,question).some(span=>!bounded.test(source.slice(0,span.start))&&
+    !/^\s*(?:[–—-]\s*\d|или\s+\d)/u.test(source.slice(span.end))))throw new TypeError('TASK_EVIDENCE_MISSING');
+ return literal;
+}
+function bankConstraints(question:string):BankConstraints{
+ const text=foldSource(question),constraints:BankConstraints={};
+ const noCapitalization=/без (?:(?:еже)?месячн\p{L}* )?капитализац|не капитализир/u.test(text);
+ const monthly=/месячн\p{L}* капитализац|капитализац\p{L}* раз в месяц|с капитализаци/u.test(text.replace(/без (?:еже)?месячн\p{L}* капитализац\p{L}*/gu,''));
+ const annuity=/аннуитет/u.test(text),differentiated=/дифференцир/u.test(text);
+ if(noCapitalization||monthly)constraints.capitalization=monthly?'monthly':'none';
+ if(annuity||differentiated)constraints.payment=annuity?'annuity':'differentiated';
+ if(noCapitalization&&monthly||annuity&&differentiated||
+    /ежедневн\p{L}* капитализац|с (?:пополнени|частичн\p{L}* сняти|страховани|комисси)|льготн\p{L}* ставк|промоставк|по рекламн\p{L}* акци/u.test(text))constraints.restrictedTerms=true;
+ return constraints;
 }
 
 function missing(message:string):PublicBankApplication{return {kind:'missing',message};}
@@ -107,7 +124,10 @@ export function applyPublicBankScenario(selection:PublicBankScenario,result:Fina
  if(source.url!==officialBankProducts[bank][request.product]||!sourceEvidenceChronology(date,source.retrievedAt,source.publishedDate)||
     Date.parse(date)-Date.parse(source.retrievedAt.slice(0,10))>86400000)
   return missing('Актуальные условия выбранного продукта не подтверждены. '+confirm+extras);
- const matched=(source.publishedBankTerms??[]).filter(terms=>terms.product===request.product&&applicable(terms,amount,months,date));
+ const constraints=selection.constraints;
+ const matched=(source.publishedBankTerms??[]).filter(terms=>terms.product===request.product&&applicable(terms,amount,months,date)&&!constraints?.restrictedTerms&&
+  (!constraints?.capitalization||terms.product==='deposit'&&terms.capitalization===constraints.capitalization)&&
+  (!constraints?.payment||terms.product==='cash_credit'&&terms.payment===constraints.payment));
  if(matched.length!==1)return missing('В первичном источнике не подтверждён единственный применимый тариф для указанной суммы и срока. '+confirm+extras);
  const terms=matched[0]!;
  const base={principalRubles:rubles(amount),months,annualRatePercent:terms.annualRatePercent};

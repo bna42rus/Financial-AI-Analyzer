@@ -9,7 +9,7 @@ import {factDisplay} from './report.ts';
 import {requiredFinancialMetric} from './financial-metrics.ts';
 import {parseMoneyLiteral} from './money-literals.ts';
 import {spokenDurationMonths,spokenMoneyLiteral,spokenPercentLiteral} from './next/spoken-numbers.ts';
-import {quotedRateRange} from './loan-rate-literal.ts';
+import {quotedRateRange} from './rate-evidence.ts';
 
 const closed=(properties:Record<string,unknown>,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
 const en=(v:readonly string[])=>({type:'string',enum:v});

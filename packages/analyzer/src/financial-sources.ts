@@ -10,6 +10,10 @@ export type MarketReferenceRequest={kind:'market_reference';product:'deposit'|'m
 export const bankOfferBanks=['sber','vtb','domrf'] as const;
 export const bankOfferProducts=['deposit','cash_credit','secondary_mortgage'] as const;
 export const bankOfferSchema=closed({kind:{type:'string',enum:['bank_offers']},product:{type:'string',enum:bankOfferProducts},banks:{type:'array',minItems:1,maxItems:3,uniqueItems:true,items:{type:'string',enum:bankOfferBanks}}});
+const en=(...values:string[])=>({type:'string',enum:values});
+const quote={anyOf:[{type:'string',minLength:1,maxLength:160},{type:'null'}]};
+const properties={kind:en('bank_offer_scenario'),bank:en(...bankOfferBanks),product:en('deposit','cash_credit','secondary_mortgage'),amountQuote:quote,termQuote:quote};
+export const publicBankScenarioSchema={type:'object',additionalProperties:false,required:Object.keys(properties),properties};
 export type BankOfferRequest={kind:'bank_offers';product:typeof bankOfferProducts[number];banks:(typeof bankOfferBanks[number])[]};
 export const officialBankProducts={
  sber:{
